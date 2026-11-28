@@ -9,7 +9,8 @@ use notes_core::{
     position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
-    table_tab, toggle_inline_format, toggle_list, unescape_cell_text, ArrowDirection, ColumnSide,
+    table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
+    unescape_cell_text, ArrowDirection, ColumnSide,
     ContextMenuTarget, DocumentSpans, InlineFormat, InlineKind, LineInsertPosition, ListKind,
     ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
     ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit,
@@ -72,6 +73,7 @@ mod ffi {
         italic: &'a [i32],
         highlight: &'a [i32],
         strikethrough: &'a [i32],
+        checked_tasks: &'a [i32],
         links: &'a [i32],
         revealed: &'a [i32],
         hidden: &'a [i32],
@@ -241,6 +243,34 @@ mod ffi {
             document: &QVariant,
             start: i32,
             end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "toggleChecklist"]
+        fn toggle_checklist(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "toggleTaskCompletion"]
+        fn toggle_task_completion(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "toggleCheckboxAt"]
+        fn toggle_checkbox_at(
+            self: &SpanInspector,
+            document: &QVariant,
+            line_start: i32,
+            selection_start: i32,
+            selection_end: i32,
         ) -> QVariant;
 
         #[qinvokable]
@@ -817,6 +847,51 @@ impl ffi::SpanInspector {
         })
     }
 
+    fn toggle_checklist(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            toggle_list(source, selection, ListToggleKind::Task)
+        })
+    }
+
+    fn toggle_task_completion(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, toggle_task_completion)
+    }
+
+    fn toggle_checkbox_at(
+        &self,
+        document: &QVariant,
+        line_start: i32,
+        selection_start: i32,
+        selection_end: i32,
+    ) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let Some(byte_line_start) = byte_offset(&source, line_start) else {
+            return QVariant::default();
+        };
+        let (norm_start, norm_end) = if selection_start <= selection_end {
+            (selection_start, selection_end)
+        } else {
+            (selection_end, selection_start)
+        };
+        let current_sel = byte_offset(&source, norm_start)
+            .zip(byte_offset(&source, norm_end))
+            .map(|(s, e)| s..e)
+            .unwrap_or(byte_line_start..byte_line_start);
+        let Some(edit) = toggle_checkbox_at_line(&source, byte_line_start, current_sel) else {
+            return QVariant::default();
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        if !ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        ) {
+            return QVariant::default();
+        }
+        selection_variant(utf16.selection_start, utf16.selection_end)
+    }
+
     fn list_enter(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
         apply_text_edit(document, start, end, list_enter)
     }
@@ -1324,6 +1399,7 @@ impl ffi::SpanInspector {
                 italic: &ranges.italic,
                 highlight: &ranges.highlight,
                 strikethrough: &ranges.strikethrough,
+                checked_tasks: &ranges.checked_tasks,
                 links: &ranges.links,
                 revealed: &ranges.revealed,
                 hidden: &ranges.hidden,
@@ -1362,7 +1438,9 @@ impl ffi::SpanInspector {
         });
         let lists = spans.list_items.into_iter().filter_map(|item| {
             item.is_active(&selection).then(|| {
-                let label = if item.is_ordered() {
+                let label = if item.is_task() {
+                    String::from("Checkbox")
+                } else if item.is_ordered() {
                     String::from("Numbered List")
                 } else {
                     String::from("Bullet List")
@@ -1424,6 +1502,7 @@ struct MarkdownFormatting {
     italic: Vec<i32>,
     highlight: Vec<i32>,
     strikethrough: Vec<i32>,
+    checked_tasks: Vec<i32>,
     links: Vec<i32>,
     revealed: Vec<i32>,
     hidden: Vec<i32>,
@@ -1471,6 +1550,8 @@ struct RenderedListMarker {
     content_start: i32,
     depth: i32,
     is_ordered: bool,
+    is_task: bool,
+    is_checked: bool,
     label: String,
     gutter_width: i32,
 }
@@ -1486,6 +1567,8 @@ fn rendered_list_markers_variant(items: &[RenderedListMarker]) -> QVariant {
         );
         map.insert(QString::from("depth"), QVariant::from(&item.depth));
         map.insert(QString::from("isOrdered"), QVariant::from(&item.is_ordered));
+        map.insert(QString::from("isTask"), QVariant::from(&item.is_task));
+        map.insert(QString::from("isChecked"), QVariant::from(&item.is_checked));
         map.insert(
             QString::from("label"),
             QVariant::from(&QString::from(item.label.as_str())),
@@ -1814,7 +1897,7 @@ fn markdown_formatting_with_overlays(
     let mut list_gutter_widths: HashMap<usize, i32> = HashMap::new();
     for item in &spans.list_items {
         let width = match item.kind {
-            ListKind::Bullet { .. } => LIST_BASE_GUTTER,
+            ListKind::Bullet { .. } | ListKind::Task { .. } => LIST_BASE_GUTTER,
             ListKind::Ordered { number, .. } => {
                 let digits = number.to_string().len() as i32;
                 LIST_BASE_GUTTER + (digits - 1).max(0) * LIST_EXTRA_DIGIT_WIDTH
@@ -1866,9 +1949,18 @@ fn markdown_formatting_with_overlays(
                 content_start: content_start_qt,
                 depth: i32::from(item.depth),
                 is_ordered: item.is_ordered(),
+                is_task: item.is_task(),
+                is_checked: item.is_checked(),
                 label: item.formatted_marker(),
                 gutter_width: gutter,
             });
+        }
+
+        if item.is_checked() && !item.content.is_empty() {
+            let content_qt = qt_range(item.content.clone());
+            ranges
+                .checked_tasks
+                .extend([content_qt.start, content_qt.end]);
         }
 
         for cont in &item.continuation_lines {
@@ -1892,6 +1984,12 @@ fn markdown_formatting_with_overlays(
                     left_margin,
                     separator_pos,
                 });
+            }
+            if item.is_checked() && cont.indent.end < cont.line.end {
+                let cont_content_qt = qt_range(cont.indent.end..cont.line.end);
+                ranges
+                    .checked_tasks
+                    .extend([cont_content_qt.start, cont_content_qt.end]);
             }
         }
     }
@@ -3007,5 +3105,44 @@ mod tests {
         assert_eq!(toggled.replacement, "- ");
         assert_eq!(toggled.selection_start, 4);
         assert_eq!(toggled.selection_end, 4);
+    }
+
+    #[test]
+    fn renders_and_toggles_checkboxes_with_checked_task_styling_in_utf16() {
+        let source = "- [ ] 📝 Todo\n  - [x] Done";
+        let mut tracker = OccurrenceTracker::default();
+        let (fmt, _, _, markers) = markdown_formatting_with_overlays(
+            source,
+            6,
+            6,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+        );
+        assert_eq!(markers.len(), 2);
+        assert!(markers[0].is_task);
+        assert!(!markers[0].is_checked);
+        assert_eq!(markers[0].content_start, 6);
+        assert_eq!(fmt.list_blocks[0].separator_pos, 5);
+        assert!(markers[1].is_task);
+        assert!(markers[1].is_checked);
+        assert_eq!(markers[1].depth, 1);
+        assert_eq!(fmt.list_blocks[1].left_margin, 48);
+        let done_start = source[..source.find("Done").unwrap()].encode_utf16().count() as i32;
+        assert_eq!(fmt.checked_tasks, [done_start, done_start + 4]);
+
+        // Toggling checkbox at line 0 flips `' '` -> `'x'` in a 1-char edit preserving selection.
+        let edit = text_edit_utf16(source, 8, 8, |s, sel| {
+            notes_core::toggle_checkbox_at_line(s, 0, sel)
+        })
+        .unwrap();
+        assert_eq!(edit.start, 3);
+        assert_eq!(edit.end, 4);
+        assert_eq!(edit.replacement, "x");
+        assert_eq!(edit.selection_start, 8);
+        assert_eq!(edit.selection_end, 8);
     }
 }

@@ -16,9 +16,9 @@ pub use editing::{
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 pub use lists::{
-    list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab, toggle_list,
-    BulletMarker, ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind,
-    OrderedDelimiter,
+    list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab,
+    toggle_checkbox_at_line, toggle_list, toggle_task_completion, BulletMarker,
+    ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
 pub use media::{MediaSpan, MediaSyntax};
 pub use tables::{
@@ -198,7 +198,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut pending_image: Option<PendingImage> = None;
     for (event, mut range) in Parser::new_ext(
         source,
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES,
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS,
     )
     .into_offset_iter()
     {

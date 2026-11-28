@@ -43,12 +43,17 @@ pub enum ListKind {
         number: u64,
         delimiter: OrderedDelimiter,
     },
+    Task {
+        marker: BulletMarker,
+        checked: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListToggleKind {
     Bullet,
     Ordered,
+    Task,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,25 +128,45 @@ impl ListItemSpan {
         }
     }
 
-    /// Visual column where this item's content begins (indent + marker + separator).
+    /// Visual column where nested children begin in CommonMark (indent + list marker width).
+    /// Note that for GFM task items (`- [ ] `), the list marker is `- ` (2 columns), while
+    /// `[ ] ` is parsed as part of the item content.
     pub fn content_column(&self) -> usize {
-        self.indent_columns + visual_width_from(self.indent_columns, self.marker_with_space_len_str_cols())
+        self.indent_columns
+            + match self.kind {
+                ListKind::Bullet { .. } | ListKind::Task { .. } => 2,
+                ListKind::Ordered { .. } => self.marker_with_space.len(),
+            }
     }
 
-    fn marker_with_space_len_str_cols(&self) -> usize {
-        self.marker_with_space.len()
-    }
-
-    /// Display label for ordered lists (e.g. `"1."`, `"10)"`), or empty string for bullets.
+    /// Display label for ordered lists (e.g. `"1."`, `"10)"`), or empty string for bullets/tasks.
     pub fn formatted_marker(&self) -> String {
         match self.kind {
-            ListKind::Bullet { .. } => String::new(),
+            ListKind::Bullet { .. } | ListKind::Task { .. } => String::new(),
             ListKind::Ordered { number, delimiter } => format!("{number}{}", delimiter.as_char()),
         }
     }
 
     pub fn is_ordered(&self) -> bool {
         matches!(self.kind, ListKind::Ordered { .. })
+    }
+
+    pub fn is_task(&self) -> bool {
+        matches!(self.kind, ListKind::Task { .. })
+    }
+
+    pub fn is_checked(&self) -> bool {
+        matches!(self.kind, ListKind::Task { checked: true, .. })
+    }
+
+    /// Byte offset of the `' '` / `'x'` / `'X'` state character inside `[ ]` / `[x]`,
+    /// for `ListKind::Task` items.
+    pub fn task_state_offset(&self) -> Option<usize> {
+        if self.is_task() && self.marker.len() >= 5 {
+            Some(self.marker.end - 2)
+        } else {
+            None
+        }
     }
 }
 
@@ -150,11 +175,6 @@ pub enum ListTabResult {
     Edit(TextEdit),
     ConsumedNoOp,
     NotInList,
-}
-
-fn visual_width_from(start_col: usize, ascii_len: usize) -> usize {
-    let _ = start_col;
-    ascii_len
 }
 
 pub(crate) fn visual_indent_width(indent: &str) -> usize {
@@ -226,7 +246,22 @@ pub(crate) fn parse_list_item(
     if sep != b' ' && sep != b'\t' {
         return None;
     }
-    let content_start = (marker_end + 1).min(l_end);
+
+    let (kind, full_marker_end, content_start) = match kind {
+        ListKind::Bullet { marker } => {
+            if let Some(checked) = parse_task_box_with_space(&source[marker_end + 1..l_end]) {
+                let box_end = marker_end + 4;
+                (
+                    ListKind::Task { marker, checked },
+                    box_end,
+                    (box_end + 1).min(l_end),
+                )
+            } else {
+                (kind, marker_end, (marker_end + 1).min(l_end))
+            }
+        }
+        other => (other, marker_end, (marker_end + 1).min(l_end)),
+    };
     let indent_columns = visual_indent_width(indent_str);
 
     Some(ListItemSpan {
@@ -236,12 +271,25 @@ pub(crate) fn parse_list_item(
         kind,
         line: l_start..l_end,
         indent: l_start..marker_start,
-        marker: marker_start..marker_end,
+        marker: marker_start..full_marker_end,
         marker_with_space: marker_start..content_start,
         content: content_start..l_end,
         indent_columns,
         continuation_lines: Vec::new(),
     })
+}
+
+/// Match `[ ] `, `[x] `, or `[X] ` (or tab separator) at the start of `text`.
+fn parse_task_box_with_space(text: &str) -> Option<bool> {
+    let b = text.as_bytes();
+    if b.len() < 4 || b[0] != b'[' || b[2] != b']' || (b[3] != b' ' && b[3] != b'\t') {
+        return None;
+    }
+    match b[1] {
+        b' ' => Some(false),
+        b'x' | b'X' => Some(true),
+        _ => None,
+    }
 }
 
 pub(crate) fn add_continuation_lines_from_range(
@@ -446,12 +494,22 @@ fn parse_empty_list_line(line: &str) -> Option<(usize, usize, ListKind)> {
         return None;
     };
 
-    // Must have a trailing space or tab separator, and nothing but horizontal whitespace after it.
+    // Must have a trailing space or tab separator, and nothing but horizontal whitespace after it
+    // (or a GFM task box `[ ] ` / `[x] ` followed by horizontal whitespace only).
     let sep = *rest_bytes.get(marker_len)?;
     if sep != b' ' && sep != b'\t' {
         return None;
     }
-    if !rest[marker_len + 1..].trim().is_empty() {
+    let after_sep = &rest[marker_len + 1..];
+    if let ListKind::Bullet { marker } = kind {
+        if let Some(checked) = parse_task_box_with_space(after_sep) {
+            if after_sep[4..].trim().is_empty() {
+                return Some((indent_len, marker_len + 4, ListKind::Task { marker, checked }));
+            }
+            return None;
+        }
+    }
+    if !after_sep.trim().is_empty() {
         return None;
     }
 
@@ -470,7 +528,10 @@ fn resolve_empty_item_placement(
     next_list_id: &mut usize,
 ) -> Option<(u8, usize, Option<usize>)> {
     let same_kind = |other: ListKind| match (other, kind) {
-        (ListKind::Bullet { marker: a }, ListKind::Bullet { marker: b }) => a == b,
+        (ListKind::Bullet { marker: a }, ListKind::Bullet { marker: b })
+        | (ListKind::Task { marker: a, .. }, ListKind::Task { marker: b, .. })
+        | (ListKind::Bullet { marker: a }, ListKind::Task { marker: b, .. })
+        | (ListKind::Task { marker: a, .. }, ListKind::Bullet { marker: b }) => a == b,
         (ListKind::Ordered { delimiter: a, .. }, ListKind::Ordered { delimiter: b, .. }) => a == b,
         _ => false,
     };
@@ -629,6 +690,7 @@ pub(crate) fn insert_list_item_line(
             let offset = item.line.start;
             let new_prefix = match item.kind {
                 ListKind::Bullet { marker } => format!("{indent_str}{} ", marker.as_char()),
+                ListKind::Task { marker, .. } => format!("{indent_str}{} [ ] ", marker.as_char()),
                 ListKind::Ordered { number, delimiter } => {
                     format!("{indent_str}{number}{} ", delimiter.as_char())
                 }
@@ -646,6 +708,7 @@ pub(crate) fn insert_list_item_line(
             let offset = anchor_line_end;
             let new_prefix = match item.kind {
                 ListKind::Bullet { marker } => format!("{indent_str}{} ", marker.as_char()),
+                ListKind::Task { marker, .. } => format!("{indent_str}{} [ ] ", marker.as_char()),
                 ListKind::Ordered { number, delimiter } => {
                     format!("{indent_str}{}{} ", number + 1, delimiter.as_char())
                 }
@@ -697,6 +760,9 @@ pub fn list_enter(source: &str, selection: Range<usize>) -> Option<TextEdit> {
                 ListKind::Bullet { marker } => {
                     (format!("{parent_indent}{} ", marker.as_char()), None)
                 }
+                ListKind::Task { marker, .. } => {
+                    (format!("{parent_indent}{} [ ] ", marker.as_char()), None)
+                }
                 ListKind::Ordered { number, delimiter } => (
                     format!("{parent_indent}{}{} ", number + 1, delimiter.as_char()),
                     Some(parent.list_id),
@@ -723,6 +789,7 @@ pub fn list_enter(source: &str, selection: Range<usize>) -> Option<TextEdit> {
     let indent_str = &source[item.indent.clone()];
     let next_prefix = match item.kind {
         ListKind::Bullet { marker } => format!("{indent_str}{} ", marker.as_char()),
+        ListKind::Task { marker, .. } => format!("{indent_str}{} [ ] ", marker.as_char()),
         ListKind::Ordered { number, delimiter } => {
             format!("{indent_str}{}{} ", number + 1, delimiter.as_char())
         }
@@ -1149,8 +1216,9 @@ pub fn toggle_list(
 
     let all_match_target = target_lines.iter().all(|&(l_start, _)| {
         item_for_line(l_start).is_some_and(|item| match target {
-            ListToggleKind::Bullet => !item.is_ordered(),
+            ListToggleKind::Bullet => matches!(item.kind, ListKind::Bullet { .. }),
             ListToggleKind::Ordered => item.is_ordered(),
+            ListToggleKind::Task => item.is_task(),
         })
     });
 
@@ -1209,11 +1277,26 @@ pub fn toggle_list(
             ListToggleKind::Bullet => {
                 let marker_char = existing
                     .and_then(|it| match it.kind {
-                        ListKind::Bullet { marker } => Some(marker.as_char()),
+                        ListKind::Bullet { marker } | ListKind::Task { marker, .. } => {
+                            Some(marker.as_char())
+                        }
                         ListKind::Ordered { .. } => None,
                     })
                     .unwrap_or('-');
                 let res = format!("{effective_indent}{marker_char} ");
+                depth_content_cols.push((depth, visual_indent_width(&effective_indent) + 2));
+                res
+            }
+            ListToggleKind::Task => {
+                let (marker_char, checked) = existing
+                    .and_then(|it| match it.kind {
+                        ListKind::Task { marker, checked } => Some((marker.as_char(), checked)),
+                        ListKind::Bullet { marker } => Some((marker.as_char(), false)),
+                        ListKind::Ordered { .. } => None,
+                    })
+                    .unwrap_or(('-', false));
+                let box_char = if checked { 'x' } else { ' ' };
+                let res = format!("{effective_indent}{marker_char} [{box_char}] ");
                 depth_content_cols.push((depth, visual_indent_width(&effective_indent) + 2));
                 res
             }
@@ -1230,7 +1313,7 @@ pub fn toggle_list(
                 let delim = existing
                     .and_then(|it| match it.kind {
                         ListKind::Ordered { delimiter, .. } => Some(delimiter.as_char()),
-                        ListKind::Bullet { .. } => None,
+                        ListKind::Bullet { .. } | ListKind::Task { .. } => None,
                     })
                     .unwrap_or('.');
                 let marker_part = format!("{next_num}{delim} ");
@@ -1254,6 +1337,99 @@ pub fn toggle_list(
     }
 
     Some(text_edit_from_diff(source, draft, sel))
+}
+
+/// Toggle the checked state (`[ ]` ↔ `[x]`) of the task list item starting at `line_start_pos`,
+/// preserving the caller's existing selection unchanged.
+pub fn toggle_checkbox_at_line(
+    source: &str,
+    line_start_pos: usize,
+    current_selection: Range<usize>,
+) -> Option<TextEdit> {
+    if line_start_pos >= source.len() || !source.is_char_boundary(line_start_pos) {
+        return None;
+    }
+    let spans = document_spans(source);
+    let item = spans
+        .list_items
+        .iter()
+        .find(|item| item.line.start == line_start_pos && item.is_task())?;
+    let state_offset = item.task_state_offset()?;
+    let replacement = if item.is_checked() { " " } else { "x" };
+    let selection = if valid_selection(source, &current_selection) {
+        current_selection
+    } else {
+        item.content.start..item.content.start
+    };
+    Some(TextEdit {
+        range: state_offset..state_offset + 1,
+        replacement: replacement.to_string(),
+        selection,
+    })
+}
+
+/// Toggle task completion across the current line or selected lines:
+/// - If every non-blank touched line is a task item: unchecks all if all are checked,
+///   otherwise checks all unchecked ones.
+/// - Otherwise converts the touched line(s) into unchecked task items (`- [ ] `).
+pub fn toggle_task_completion(source: &str, selection: Range<usize>) -> Option<TextEdit> {
+    if !valid_selection(source, &selection) {
+        return None;
+    }
+
+    let all_lines = selected_line_ranges(source, &selection);
+    if all_lines.is_empty() {
+        return None;
+    }
+
+    let target_lines: Vec<(usize, usize)> = if all_lines.len() == 1 {
+        all_lines
+    } else {
+        let non_blank: Vec<_> = all_lines
+            .iter()
+            .copied()
+            .filter(|&(s, e)| !source[s..e].trim().is_empty())
+            .collect();
+        if non_blank.is_empty() {
+            all_lines
+        } else {
+            non_blank
+        }
+    };
+
+    let spans = document_spans(source);
+    let tasks: Vec<&ListItemSpan> = target_lines
+        .iter()
+        .filter_map(|&(l_start, _)| {
+            spans
+                .list_items
+                .iter()
+                .find(|item| item.line.start == l_start && item.is_task())
+        })
+        .collect();
+
+    if tasks.len() == target_lines.len() {
+        let all_checked = tasks.iter().all(|item| item.is_checked());
+        let next_char = if all_checked { " " } else { "x" };
+        let edits: Vec<(Range<usize>, String)> = tasks
+            .iter()
+            .filter_map(|item| {
+                let offset = item.task_state_offset()?;
+                if (all_checked && item.is_checked()) || (!all_checked && !item.is_checked()) {
+                    Some((offset..offset + 1, next_char.to_string()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if edits.is_empty() {
+            return None;
+        }
+        let (draft, sel) = apply_replacements(source, &edits, selection);
+        return Some(text_edit_from_diff(source, draft, sel));
+    }
+
+    toggle_list(source, selection, ListToggleKind::Task)
 }
 
 fn renumber_ordered_at_line(
@@ -1283,7 +1459,7 @@ fn renumber_ordered_at_line(
 
     let start_number = forced_start.unwrap_or(match first.kind {
         ListKind::Ordered { number, .. } => number,
-        ListKind::Bullet { .. } => 1,
+        ListKind::Bullet { .. } | ListKind::Task { .. } => 1,
     });
 
     let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
@@ -2070,5 +2246,96 @@ mod tests {
             apply_nl("1. First\r\n2. Second", 4..4, LineInsertPosition::Below),
             ("1. First\r\n2. \r\n3. Second".into(), 13..13)
         );
+    }
+
+    #[test]
+    fn parses_toggles_and_edits_checkbox_task_lists() {
+        use crate::insert_new_line;
+
+        // Parse unchecked, checked (x/X), nested, and empty checkboxes (including after prose).
+        let source = "\
+- [ ] Buy milk
+  - [x] Oat milk
+  - [X] Almond milk
+- [ ] 
+Hello
+- [ ] ";
+        let spans = document_spans(source);
+        let summary: Vec<_> = spans
+            .list_items
+            .iter()
+            .map(|it| {
+                (
+                    it.depth,
+                    it.is_task(),
+                    it.is_checked(),
+                    &source[it.marker_with_space.clone()],
+                    &source[it.content.clone()],
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (0, true, false, "- [ ] ", "Buy milk"),
+                (1, true, true, "- [x] ", "Oat milk"),
+                (1, true, true, "- [X] ", "Almond milk"),
+                (0, true, false, "- [ ] ", ""),
+                (0, true, false, "- [ ] ", ""),
+            ]
+        );
+
+        // Toggle checkbox directly at line start (1-byte flip preserving selection).
+        let edit = toggle_checkbox_at_line("- [ ] Buy milk", 0, 8..8).unwrap();
+        assert_eq!(edit.apply("- [ ] Buy milk"), "- [x] Buy milk");
+        assert_eq!(edit.selection, 8..8);
+        let edit2 = toggle_checkbox_at_line("- [x] Buy milk", 0, 8..8).unwrap();
+        assert_eq!(edit2.apply("- [x] Buy milk"), "- [ ] Buy milk");
+        assert_eq!(edit2.selection, 8..8);
+
+        // Enter on a checked task inserts an unchecked task.
+        let (s, sel) = apply_enter("- [x] Done", 10..10);
+        assert_eq!((s.as_str(), sel), ("- [x] Done\n- [ ] ", 17..17));
+
+        // Enter on empty nested task outdents to parent task style; Enter on empty top-level exits.
+        let (s, sel) = apply_enter("- [ ] Parent\n  - [ ] ", 21..21);
+        assert_eq!((s.as_str(), sel.clone()), ("- [ ] Parent\n- [ ] ", 19..19));
+        let (s, sel) = apply_enter(&s, sel);
+        assert_eq!((s.as_str(), sel), ("- [ ] Parent\n", 13..13));
+
+        // Tab under a task uses 2 spaces (CommonMark marker width of `- `, not 6).
+        let (s, sel) = apply_tab("- [ ] Parent\n- [ ] Child", 19..19, false);
+        assert_eq!((s.as_str(), sel.clone()), ("- [ ] Parent\n  - [ ] Child", 21..21));
+        assert_eq!(document_spans(&s).list_items[1].depth, 1);
+        let (s, sel) = apply_tab(&s, sel, true);
+        assert_eq!((s.as_str(), sel), ("- [ ] Parent\n- [ ] Child", 19..19));
+
+        // Backspace at content start outdents nested task and removes marker at depth 0.
+        let (s, sel) = apply_backspace("- [ ] Parent\n  - [x] Child", 21);
+        assert_eq!((s.as_str(), sel), ("- [ ] Parent\n- [x] Child", 19..19));
+        let (s, sel) = apply_backspace("- [x] Done", 6);
+        assert_eq!((s.as_str(), sel), ("Done", 0..0));
+
+        // Cmd+Enter / Cmd+Shift+Enter inside a task inserts a new unchecked task below/above.
+        let below = insert_new_line("- [x] Done", 7..7, LineInsertPosition::Below).unwrap();
+        assert_eq!((below.apply("- [x] Done").as_str(), below.selection), ("- [x] Done\n- [ ] ", 17..17));
+        let above = insert_new_line("- [x] Done", 7..7, LineInsertPosition::Above).unwrap();
+        assert_eq!((above.apply("- [x] Done").as_str(), above.selection), ("- [ ] \n- [x] Done", 6..6));
+
+        // toggle_list with ListToggleKind::Task converts plain/bullet/ordered <-> task.
+        let (s, sel) = apply_toggle("One\nTwo", 0..7, ListToggleKind::Task);
+        assert_eq!(s, "- [ ] One\n- [ ] Two");
+        let (s, _) = apply_toggle(&s, sel, ListToggleKind::Task);
+        assert_eq!(s, "One\nTwo");
+
+        // toggle_task_completion converts non-task -> unchecked task, then flips [ ] <-> [x].
+        let e1 = toggle_task_completion("Write docs", 3..3).unwrap();
+        let s1 = e1.apply("Write docs");
+        assert_eq!((s1.as_str(), e1.selection.clone()), ("- [ ] Write docs", 9..9));
+        let e2 = toggle_task_completion(&s1, e1.selection).unwrap();
+        let s2 = e2.apply(&s1);
+        assert_eq!((s2.as_str(), e2.selection.clone()), ("- [x] Write docs", 9..9));
+        let e3 = toggle_task_completion(&s2, e2.selection).unwrap();
+        assert_eq!(e3.apply(&s2), "- [ ] Write docs");
     }
 }

@@ -950,6 +950,18 @@ ApplicationWindow {
                 enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
                 onTriggered: if (window.activeNoteView) window.activeNoteView.toggleNumberedList()
             }
+            Action {
+                text: qsTr("&Checklist")
+                shortcut: "Ctrl+Shift+9"
+                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleChecklist()
+            }
+            Action {
+                text: qsTr("Toggle Check&box")
+                shortcut: "Ctrl+L"
+                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleTaskCompletion()
+            }
         }
         Menu {
             title: qsTr("&Table")

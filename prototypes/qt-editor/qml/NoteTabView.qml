@@ -132,6 +132,8 @@ Item {
     function toggleItalic() { editor.toggleItalic() }
     function toggleBulletList() { editor.toggleBulletList() }
     function toggleNumberedList() { editor.toggleNumberedList() }
+    function toggleChecklist() { editor.toggleChecklist() }
+    function toggleTaskCompletion() { editor.toggleTaskCompletion() }
     function insertTable() { editor.insertTable() }
     function tableAddRowAbove() { editor.tableAddRowAbove() }
     function tableAddRowBelow() { editor.tableAddRowBelow() }
@@ -236,7 +238,7 @@ Item {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: root.useSampleText
-                      ? "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n- Bullet list item\n  - Nested bullet item\n    - Deeply nested item\n- Another top-level item\n\n1. First numbered item\n2. Second numbered item\n   1. Nested numbered item\n   2. Another nested item\n3. Third numbered item\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
+                      ? "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n- Bullet list item\n  - Nested bullet item\n    - Deeply nested item\n- Another top-level item\n\n1. First numbered item\n2. Second numbered item\n   1. Nested numbered item\n   2. Another nested item\n3. Third numbered item\n\n- [ ] Unchecked task item\n  - [x] Completed sub-task\n- [x] Click any checkbox to toggle\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
                       : ""
 
                 function syncUndoState() {
@@ -387,14 +389,14 @@ Item {
                 Item {
                     id: listMarkerOverlayLayer
                     anchors.fill: parent
-                    z: 1
-                    enabled: false
+                    z: 2
 
                     Repeater {
                         id: listMarkerRepeater
                         model: editor.renderedListMarkers.length
 
                         Item {
+                            id: markerItem
                             readonly property var currentMarker: editor.renderedListMarkers[index] || null
                             readonly property rect contentRect:
                                 (editor.listLayoutVersion >= 0 && editor.contentHeight >= 0
@@ -404,6 +406,8 @@ Item {
                             readonly property int markerDepth: currentMarker ? currentMarker.depth : 0
                             readonly property int gutterWidth: currentMarker ? currentMarker.gutterWidth : 24
                             readonly property bool isOrdered: currentMarker ? !!currentMarker.isOrdered : false
+                            readonly property bool isTask: currentMarker ? !!currentMarker.isTask : false
+                            readonly property bool isChecked: currentMarker ? !!currentMarker.isChecked : false
 
                             visible: currentMarker !== null && contentRect.height > 0
                             x: Math.max(0, contentRect.x - gutterWidth)
@@ -412,8 +416,8 @@ Item {
                             height: contentRect.height
 
                             Rectangle {
-                                visible: !parent.isOrdered
-                                readonly property int shapeStyle: parent.markerDepth % 3
+                                visible: !markerItem.isOrdered && !markerItem.isTask
+                                readonly property int shapeStyle: markerItem.markerDepth % 3
                                 width: shapeStyle === 2 ? 5 : 6
                                 height: width
                                 radius: shapeStyle === 2 ? 1.2 : width / 2
@@ -426,11 +430,73 @@ Item {
                                 antialiasing: true
                             }
 
+                            Item {
+                                visible: markerItem.isTask
+                                width: 20
+                                height: Math.max(20, parent.height)
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 3
+
+                                Rectangle {
+                                    id: checkboxBox
+                                    width: 14
+                                    height: 14
+                                    radius: 3.5
+                                    anchors.centerIn: parent
+                                    antialiasing: true
+                                    color: markerItem.isChecked
+                                        ? editor.palette.highlight
+                                        : (checkboxMouse.containsMouse ? Qt.alpha(editor.color, 0.08) : "transparent")
+                                    border.width: markerItem.isChecked ? 0 : 1.4
+                                    border.color: checkboxMouse.containsMouse
+                                        ? Qt.alpha(editor.color, 0.72)
+                                        : Qt.alpha(editor.color, 0.45)
+
+                                    Rectangle {
+                                        visible: markerItem.isChecked
+                                        x: 2.3
+                                        y: 7.75
+                                        width: 4.2
+                                        height: 1.7
+                                        radius: 0.85
+                                        rotation: 45
+                                        color: editor.palette.highlightedText
+                                        antialiasing: true
+                                    }
+
+                                    Rectangle {
+                                        visible: markerItem.isChecked
+                                        x: 4.2
+                                        y: 6.25
+                                        width: 8.2
+                                        height: 1.7
+                                        radius: 0.85
+                                        rotation: -45
+                                        color: editor.palette.highlightedText
+                                        antialiasing: true
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: checkboxMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !editor.readOnly && !editor.inputMethodComposing
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function(mouse) {
+                                        mouse.accepted = true
+                                        if (markerItem.currentMarker)
+                                            editor.toggleCheckboxAt(markerItem.currentMarker.lineStart)
+                                    }
+                                }
+                            }
+
                             Text {
-                                visible: parent.isOrdered
+                                visible: markerItem.isOrdered
                                 anchors.fill: parent
                                 anchors.rightMargin: 6
-                                text: currentMarker ? (currentMarker.label || "") : ""
+                                text: markerItem.currentMarker ? (markerItem.currentMarker.label || "") : ""
                                 textFormat: Text.PlainText
                                 font: editor.font
                                 color: Qt.alpha(editor.color, 0.62)
@@ -646,6 +712,8 @@ Item {
                     onItalicTriggered: editor.toggleItalic()
                     onBulletListTriggered: editor.toggleBulletList()
                     onNumberedListTriggered: editor.toggleNumberedList()
+                    onChecklistTriggered: editor.toggleChecklist()
+                    onToggleCheckboxTriggered: editor.toggleTaskCompletion()
                 }
 
                 function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
@@ -746,6 +814,41 @@ Item {
                     if (activeTableIndex >= 0)
                         return
                     applyTextEdit(() => inspector.toggleNumberedList(textDocument, selectionStart, selectionEnd))
+                }
+
+                function toggleChecklist() {
+                    if (activeTableIndex >= 0)
+                        return
+                    applyTextEdit(() => inspector.toggleChecklist(textDocument, selectionStart, selectionEnd))
+                }
+
+                function toggleTaskCompletion() {
+                    if (activeTableIndex >= 0)
+                        return
+                    applyTextEdit(() => inspector.toggleTaskCompletion(textDocument, selectionStart, selectionEnd))
+                }
+
+                function toggleCheckboxAt(lineStart) {
+                    if (readOnly || inputMethodComposing)
+                        return
+                    const hadFocus = activeFocus
+                    const prevStart = selectionStart
+                    const prevEnd = selectionEnd
+                    const prevCursor = cursorPosition
+                    const result = inspector.toggleCheckboxAt(textDocument, lineStart, prevStart, prevEnd)
+                    if (!result || result.start === undefined)
+                        return
+                    if (hadFocus) {
+                        if (prevStart === prevEnd) {
+                            deselect()
+                            cursorPosition = Math.max(0, Math.min(prevCursor, length))
+                        } else if (prevCursor === prevStart) {
+                            select(Math.min(prevEnd, length), Math.min(prevStart, length))
+                        } else {
+                            select(Math.min(prevStart, length), Math.min(prevEnd, length))
+                        }
+                    }
+                    Qt.callLater(refreshMarkdown)
                 }
 
                 function insertLineBelow() {

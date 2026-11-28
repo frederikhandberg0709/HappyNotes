@@ -248,6 +248,7 @@ public:
                               && matches(ranges.italic, italic_)
                               && matches(ranges.highlight, highlight_)
                               && matches(ranges.strikethrough, strikethrough_)
+                              && matches(ranges.checked_tasks, checkedTasks_)
                               && matches(ranges.links, links_)
                               && matches(ranges.revealed, revealed_)
                               && matches(ranges.hidden, hidden_)
@@ -269,6 +270,7 @@ public:
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
         highlight_.assign(ranges.highlight.begin(), ranges.highlight.end());
         strikethrough_.assign(ranges.strikethrough.begin(), ranges.strikethrough.end());
+        checkedTasks_.assign(ranges.checked_tasks.begin(), ranges.checked_tasks.end());
         links_.assign(ranges.links.begin(), ranges.links.end());
         revealed_.assign(ranges.revealed.begin(), ranges.revealed.end());
         hidden_.assign(ranges.hidden.begin(), ranges.hidden.end());
@@ -314,6 +316,11 @@ protected:
         QTextCharFormat strikethrough;
         strikethrough.setFontStrikeOut(true);
         mergeStyle(strikethrough_, length, strikethrough);
+
+        QTextCharFormat checkedTask;
+        checkedTask.setForeground(markerColor_);
+        checkedTask.setFontStrikeOut(true);
+        mergeStyle(checkedTasks_, length, checkedTask);
 
         QTextCharFormat link;
         link.setForeground(linkColor_);
@@ -694,6 +701,7 @@ private:
     std::vector<std::int32_t> italic_;
     std::vector<std::int32_t> highlight_;
     std::vector<std::int32_t> strikethrough_;
+    std::vector<std::int32_t> checkedTasks_;
     std::vector<std::int32_t> links_;
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;

@@ -15,6 +15,8 @@ Menu {
     signal italicTriggered()
     signal bulletListTriggered()
     signal numberedListTriggered()
+    signal checklistTriggered()
+    signal toggleCheckboxTriggered()
 
     // Use the operating system's native context menu (NSMenu on macOS, Win32 menu
     // on Windows, native GTK3 menu on Linux). Qt falls back automatically when a
@@ -96,6 +98,18 @@ Menu {
             visible: root.allowListActions
             enabled: root.editable && root.allowListActions
             onTriggered: root.numberedListTriggered()
+        }
+        MenuItem {
+            text: qsTr("&Checklist")
+            visible: root.allowListActions
+            enabled: root.editable && root.allowListActions
+            onTriggered: root.checklistTriggered()
+        }
+        MenuItem {
+            text: qsTr("Toggle Check&box")
+            visible: root.allowListActions
+            enabled: root.editable && root.allowListActions
+            onTriggered: root.toggleCheckboxTriggered()
         }
     }
 }
