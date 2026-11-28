@@ -6,13 +6,16 @@ import Notes.Editor
 
 ApplicationWindow {
     id: window
-    width: 640
+    width: 820
     height: 420
     visible: true
     title: (modified ? "*" : "") + (noteName || qsTr("Untitled"))
            + " — " + qsTr("Markdown Editor Prototype")
 
     property string noteName
+    property string noteUrl
+    property url workspaceFolder
+    property var workspace: null
     property bool modified: false
     property bool allowClose: false
 
@@ -21,6 +24,34 @@ ApplicationWindow {
 
     function updateModified() {
         modified = note.isModified(editor.textDocument)
+    }
+
+    function refreshFolder(url) {
+        const result = note.listFolder(url)
+        if (result.error) {
+            showFileError(qsTr("Could not read folder"), result.error)
+            return false
+        }
+        workspace = result
+        return true
+    }
+
+    function openFolder(url) {
+        if (!refreshFolder(url))
+            return
+
+        workspaceFolder = url
+        openDialog.currentFolder = url
+        saveDialog.currentFolder = url
+        noteSidebar.focusNotes()
+    }
+
+    function requestOpenNote(url) {
+        if (noteUrl === url) {
+            editor.forceActiveFocus()
+            return
+        }
+        confirmLeaving(function() { openNote(url) })
     }
 
     function openNote(url) {
@@ -36,6 +67,7 @@ ApplicationWindow {
         editor.text = result.source
         note.rememberSource(editor.textDocument)
         noteName = note.fileName()
+        noteUrl = note.fileUrl()
         editor.cursorPosition = 0
         editor.deselect()
         editor.forceActiveFocus()
@@ -51,7 +83,10 @@ ApplicationWindow {
             return false
         }
         noteName = note.fileName()
+        noteUrl = note.fileUrl()
         updateModified()
+        if (url !== undefined && workspace)
+            refreshFolder(workspaceFolder)
         return true
     }
 
@@ -103,6 +138,11 @@ ApplicationWindow {
                 onTriggered: window.confirmLeaving(function() { openDialog.open() })
             }
             Action {
+                text: qsTr("Open &Folder…")
+                shortcut: "Ctrl+Shift+O"
+                onTriggered: folderDialog.open()
+            }
+            Action {
                 text: qsTr("&Save")
                 shortcut: StandardKey.Save
                 onTriggered: window.requestSave()
@@ -116,6 +156,12 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    NativeDialogs.FolderDialog {
+        id: folderDialog
+        title: qsTr("Open Notes Folder")
+        onAccepted: window.openFolder(selectedFolder)
     }
 
     NativeDialogs.FileDialog {
@@ -172,8 +218,33 @@ ApplicationWindow {
         buttons: NativeDialogs.MessageDialog.Ok
     }
 
+    NoteSidebar {
+        id: noteSidebar
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: visible ? Math.min(220, window.width * 0.36) : 0
+        visible: window.workspace !== null
+        folderName: window.workspace ? window.workspace.name : ""
+        notes: window.workspace ? window.workspace.notes : []
+        activeNote: window.noteUrl
+        onNoteRequested: url => window.requestOpenNote(url)
+    }
+
+    Rectangle {
+        id: sidebarDivider
+        anchors.left: noteSidebar.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: noteSidebar.visible ? 1 : 0
+        color: window.palette.mid
+    }
+
     ColumnLayout {
-        anchors.fill: parent
+        anchors.left: sidebarDivider.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         anchors.margins: 20
         spacing: 12
 

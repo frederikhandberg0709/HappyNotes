@@ -5,7 +5,9 @@ use std::{
 };
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QByteArray, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
+use cxx_qt_lib::{QByteArray, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
+
+type VariantMap = QMap<QMapPair_QString_QVariant>;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -42,6 +44,14 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "fileName"]
         fn file_name(self: &LocalNote) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "fileUrl"]
+        fn file_url(self: &LocalNote) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "listFolder"]
+        fn list_folder(self: &LocalNote, url: &QUrl) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "openFile"]
@@ -85,6 +95,44 @@ impl ffi::LocalNote {
             .map_or_else(QString::default, QString::from)
     }
 
+    fn file_url(&self) -> QString {
+        self.file
+            .as_ref()
+            .and_then(|file| path_url(&file.path))
+            .unwrap_or_default()
+    }
+
+    fn list_folder(&self, url: &QUrl) -> QVariant {
+        let result = local_path(url).and_then(|folder| {
+            let notes = markdown_files(&folder).map_err(|error| error.to_string())?;
+            let notes: QList<QVariant> = notes
+                .into_iter()
+                .filter_map(|(name, path)| {
+                    let url = path_url(&path)?;
+                    let mut note = VariantMap::default();
+                    note.insert(
+                        QString::from("name"),
+                        QVariant::from(&QString::from(name.as_str())),
+                    );
+                    note.insert(QString::from("url"), QVariant::from(&url));
+                    Some(QVariant::from(&note))
+                })
+                .collect();
+            let name = folder.file_name().unwrap_or(folder.as_os_str());
+            let mut response = VariantMap::default();
+            response.insert(
+                QString::from("name"),
+                QVariant::from(&QString::from(name.to_string_lossy().as_ref())),
+            );
+            response.insert(QString::from("notes"), QVariant::from(&notes));
+            Ok(response)
+        });
+        match result {
+            Ok(response) => QVariant::from(&response),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
     fn open_file(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
         let result: Result<QString, String> = (|| {
             let path = local_path(url)?;
@@ -97,9 +145,7 @@ impl ffi::LocalNote {
             Ok(source) => ("source", source),
             Err(error) => ("error", QString::from(&error)),
         };
-        let mut response = QMap::<QMapPair_QString_QVariant>::default();
-        response.insert(QString::from(key), QVariant::from(&value));
-        QVariant::from(&response)
+        result_field(key, &value)
     }
 
     fn save_file(self: Pin<&mut Self>, document: &QVariant) -> QString {
@@ -150,7 +196,40 @@ impl ffi::LocalNote {
 fn local_path(url: &QUrl) -> Result<PathBuf, String> {
     url.to_local_file()
         .map(|path| PathBuf::from(String::from(&path)))
-        .ok_or_else(|| "Choose a local file.".into())
+        .ok_or_else(|| "Choose a local file or folder.".into())
+}
+
+fn path_url(path: &Path) -> Option<QString> {
+    let url = QUrl::from_local_file(&QString::from(path.to_str()?));
+    // Provide one encoded form for both the list and the open note's identity in QML.
+    Some(QString::from(url.to_encoded().to_string()))
+}
+
+fn markdown_files(folder: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let mut notes = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        let is_markdown = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
+            });
+        if is_markdown && path.is_file() {
+            if let Ok(name) = entry.file_name().into_string() {
+                notes.push((name, path));
+            }
+        }
+    }
+    notes.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
+    Ok(notes)
+}
+
+fn result_field(key: &str, value: &QString) -> QVariant {
+    let mut response = VariantMap::default();
+    response.insert(QString::from(key), QVariant::from(value));
+    QVariant::from(&response)
 }
 
 fn same_path(first: &Path, second: &Path) -> bool {
@@ -208,7 +287,21 @@ fn error_message(result: Result<(), String>) -> QString {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_source, encode_source};
+    use super::{decode_source, encode_source, local_path, path_url};
+    use cxx_qt_lib::QUrl;
+    use std::path::Path;
+
+    #[test]
+    fn workspace_note_url_round_trips_a_filename_with_reserved_characters() {
+        let path = if cfg!(windows) {
+            Path::new("C:/Notes/My #100% 📓.md")
+        } else {
+            Path::new("/Notes/My #100% 📓.md")
+        };
+        let url = path_url(path).unwrap();
+        assert!(String::from(&url).ends_with("/My%20%23100%25%20%F0%9F%93%93.md"));
+        assert_eq!(local_path(&QUrl::from(&url)).unwrap(), path);
+    }
 
     #[test]
     fn decodes_utf8_with_optional_bom_and_rejects_invalid_bytes() {
