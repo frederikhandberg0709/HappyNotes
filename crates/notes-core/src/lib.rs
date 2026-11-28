@@ -155,7 +155,7 @@ pub struct DocumentSpans {
 
 struct ParagraphTracker {
     range: Range<usize>,
-    has_code_or_html: bool,
+    code_or_html_ranges: Vec<Range<usize>>,
     images: Vec<(Range<usize>, String, String)>,
 }
 
@@ -215,7 +215,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         {
                             current_paragraph = Some(ParagraphTracker {
                                 range: media::trim_line_breaks(source, range),
-                                has_code_or_html: false,
+                                code_or_html_ranges: Vec::new(),
                                 images: Vec::new(),
                             });
                         }
@@ -317,8 +317,8 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                 highlight_openings.pop();
                 if tag == TagEnd::Paragraph {
                     if let Some(para) = current_paragraph.take() {
-                        let trimmed = media::trim_whitespace_range(source, para.range.clone());
-                        if para.images.len() == 1 && para.images[0].0 == trimmed {
+                        let para_trimmed = media::trim_whitespace_range(source, para.range.clone());
+                        if para.images.len() == 1 && para.images[0].0 == para_trimmed {
                             let (img_range, reference, alt) = para.images.into_iter().next().unwrap();
                             if !reference.is_empty() {
                                 spans.media.push(MediaSpan {
@@ -331,10 +331,46 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                                     requested_width: None,
                                 });
                             }
-                        } else if para.images.is_empty() && !para.has_code_or_html {
-                            if let Some(wiki) = media::parse_wiki_embed(source, trimmed, para.range)
-                            {
-                                spans.media.push(wiki);
+                        } else {
+                            for line_range in media::line_ranges(source, para.range) {
+                                let trimmed =
+                                    media::trim_whitespace_range(source, line_range.clone());
+                                if trimmed.is_empty() {
+                                    continue;
+                                }
+                                if let Some((img_range, reference, alt)) = para
+                                    .images
+                                    .iter()
+                                    .find(|(img_range, _, _)| *img_range == trimmed)
+                                {
+                                    if !reference.is_empty() {
+                                        spans.media.push(MediaSpan {
+                                            syntax: MediaSyntax::Markdown,
+                                            source: img_range.clone(),
+                                            paragraph: line_range,
+                                            reference: reference.clone(),
+                                            alt: alt.clone(),
+                                            uuid: None,
+                                            requested_width: None,
+                                        });
+                                    }
+                                    continue;
+                                }
+                                let line_has_image = para.images.iter().any(|(img_range, _, _)| {
+                                    img_range.start < line_range.end
+                                        && line_range.start < img_range.end
+                                });
+                                let line_has_code_or_html =
+                                    para.code_or_html_ranges.iter().any(|r| {
+                                        r.start < line_range.end && line_range.start < r.end
+                                    });
+                                if !line_has_image && !line_has_code_or_html {
+                                    if let Some(wiki) =
+                                        media::parse_wiki_embed(source, trimmed, line_range)
+                                    {
+                                        spans.media.push(wiki);
+                                    }
+                                }
                             }
                         }
                     }
@@ -386,12 +422,12 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                 if let Some(img) = pending_image.as_mut() {
                     img.alt.push_str(&code);
                 } else if let Some(para) = current_paragraph.as_mut() {
-                    para.has_code_or_html = true;
+                    para.code_or_html_ranges.push(range);
                 }
             }
             Event::Html(_) | Event::InlineHtml(_) => {
                 if let Some(para) = current_paragraph.as_mut() {
-                    para.has_code_or_html = true;
+                    para.code_or_html_ranges.push(range);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {

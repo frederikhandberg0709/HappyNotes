@@ -826,8 +826,8 @@ Item {
                     if (editorTap.pressed || inputMethodComposing)
                         return
 
-                    formattedSelectionStart = selectionStart
-                    formattedSelectionEnd = selectionEnd
+                    formattedSelectionStart = activeFocus ? selectionStart : -1
+                    formattedSelectionEnd = activeFocus ? selectionEnd : -1
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
                         markdownMarkerColor, markdownLinkColor,
@@ -908,6 +908,7 @@ Item {
                                 enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
                         }
                     }
+                    Qt.callLater(refreshMarkdown)
                 }
 
                 Component.onCompleted: {

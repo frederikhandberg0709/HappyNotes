@@ -103,7 +103,7 @@ fn hidden_markers(source: &str, formatted_selection: Option<&Range<usize>>) -> V
     let mut markers = Vec::new();
 
     for heading in &spans.headings {
-        let visible = formatted_selection.is_none_or(|sel| heading.is_active(sel));
+        let visible = formatted_selection.is_some_and(|sel| heading.is_active(sel));
         if !visible {
             if let Some(opening) = heading.markers.first() {
                 if !opening.is_empty() {
@@ -131,7 +131,7 @@ fn hidden_markers(source: &str, formatted_selection: Option<&Range<usize>>) -> V
         let Some([opening, closing]) = span.emphasis_markers() else {
             continue;
         };
-        let visible = formatted_selection.is_none_or(|sel| span.is_active(sel));
+        let visible = formatted_selection.is_some_and(|sel| span.is_active(sel));
         if !visible {
             if !opening.is_empty() {
                 markers.push(HiddenMarker {
@@ -149,7 +149,7 @@ fn hidden_markers(source: &str, formatted_selection: Option<&Range<usize>>) -> V
     }
 
     for link in &spans.links {
-        let visible = formatted_selection.is_none_or(|sel| link.is_active(sel));
+        let visible = formatted_selection.is_some_and(|sel| link.is_active(sel));
         if !visible {
             let [opening, closing] = link.markers();
             if !opening.is_empty() {
@@ -929,6 +929,16 @@ mod tests {
         assert_eq!(
             context_menu_selection(source, bold_start..bold_start, bold_active, ContextMenuTarget::Character(bold_start - 2)),
             Some((bold_start - 2)..(bold_start - 2))
+        );
+
+        // When unfocused (formatted_selection is None), all markers are hidden and clicking snaps past them.
+        assert_eq!(
+            context_menu_selection(source, 0..0, None, ContextMenuTarget::Character(0)),
+            Some(2..9)
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, None, ContextMenuTarget::Character(bold_start - 2)),
+            Some(bold_start..bold_start + 4)
         );
 
         // Rejects invalid byte boundaries.

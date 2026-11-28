@@ -54,6 +54,35 @@ pub(crate) fn trim_whitespace_range(source: &str, range: Range<usize>) -> Range<
     start..start + trimmed.len()
 }
 
+/// Split `range` into individual line ranges, excluding trailing `\r` / `\n` characters.
+pub(crate) fn line_ranges(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
+    let bytes = source.as_bytes();
+    let mut lines = Vec::new();
+    let mut line_start = range.start;
+    let mut i = range.start;
+    while i < range.end {
+        if bytes[i] == b'\r' {
+            lines.push(line_start..i);
+            if i + 1 < range.end && bytes[i + 1] == b'\n' {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            line_start = i;
+        } else if bytes[i] == b'\n' {
+            lines.push(line_start..i);
+            i += 1;
+            line_start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if line_start <= range.end {
+        lines.push(line_start..range.end);
+    }
+    lines
+}
+
 /// Parse a standalone wiki embed when `trimmed` is the sole non-whitespace content
 /// of a top-level paragraph and contains no inline code or raw HTML.
 pub(crate) fn parse_wiki_embed(
@@ -326,5 +355,66 @@ Inline ![alt](a.png) text
         assert!(media.is_active(&(0..media.paragraph.start + 1)));
         assert!(media.is_active(&(media.paragraph.end - 1..source.len())));
         assert!(!media.is_active(&(media.paragraph.end..source.len())));
+    }
+
+    #[test]
+    fn parses_standalone_media_lines_without_blank_lines() {
+        let source = "\
+# New feature
+It's now possible to **collapse headings** in `Markdown` files.
+![[Behind the Seams- How We Create Durable, Stylish Denim.mp4]]
+## A heading
+Some content below the heading.
+  ![[assets/CleanShot 2026-06-05 at 10.20.29.mp4]]  
+![Photo](photo.png)
+Lorem ipsum dolor sit amet.";
+        let spans = document_spans(source);
+        assert_eq!(spans.media.len(), 3);
+
+        assert_eq!(spans.media[0].syntax, MediaSyntax::Wiki);
+        assert_eq!(
+            spans.media[0].reference,
+            "Behind the Seams- How We Create Durable, Stylish Denim.mp4"
+        );
+        assert_eq!(
+            &source[spans.media[0].paragraph.clone()],
+            "![[Behind the Seams- How We Create Durable, Stylish Denim.mp4]]"
+        );
+
+        assert_eq!(spans.media[1].syntax, MediaSyntax::Wiki);
+        assert_eq!(
+            spans.media[1].reference,
+            "assets/CleanShot 2026-06-05 at 10.20.29.mp4"
+        );
+        assert_eq!(
+            &source[spans.media[1].paragraph.clone()],
+            "  ![[assets/CleanShot 2026-06-05 at 10.20.29.mp4]]  "
+        );
+        assert_eq!(
+            &source[spans.media[1].source.clone()],
+            "![[assets/CleanShot 2026-06-05 at 10.20.29.mp4]]"
+        );
+
+        assert_eq!(spans.media[2].syntax, MediaSyntax::Markdown);
+        assert_eq!(spans.media[2].reference, "photo.png");
+        assert_eq!(spans.media[2].alt, "Photo");
+        assert_eq!(&source[spans.media[2].paragraph.clone()], "![Photo](photo.png)");
+
+        // Caret on adjacent text lines in the same Markdown paragraph must not activate the embed.
+        let before_line_end = spans.media[1].paragraph.start - 1;
+        assert!(!spans.media[1].is_active(&(before_line_end..before_line_end)));
+        assert!(spans.media[1].is_active(&(spans.media[1].paragraph.start..spans.media[1].paragraph.start)));
+        assert!(!spans.media[1].is_active(&(spans.media[2].paragraph.start..spans.media[2].paragraph.start)));
+    }
+
+    #[test]
+    fn parses_adjacent_media_lines_with_crlf_and_still_excludes_code_on_same_line() {
+        let source = "Intro\r\n![[clip.mp4]]\r\n![[`code.mp4`]]\r\n![alt](img.png)\r\nOutro";
+        let spans = document_spans(source);
+        assert_eq!(spans.media.len(), 2);
+        assert_eq!(spans.media[0].reference, "clip.mp4");
+        assert_eq!(&source[spans.media[0].paragraph.clone()], "![[clip.mp4]]");
+        assert_eq!(spans.media[1].reference, "img.png");
+        assert_eq!(&source[spans.media[1].paragraph.clone()], "![alt](img.png)");
     }
 }

@@ -152,6 +152,14 @@ Item {
         videoPlayer.source = ""
     }
 
+    Shortcut {
+        sequence: "Space"
+        context: Qt.WindowShortcut
+        enabled: root.isCurrentTab && !root.modalBlocked
+                 && !playPauseBtn.activeFocus && !muteBtn.activeFocus
+        onActivated: root.togglePlayPause()
+    }
+
     MediaImageStore {
         id: posterStore
         onMediaUpdated: function(generation, _freshnessKey) {

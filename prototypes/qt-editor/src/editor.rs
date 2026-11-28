@@ -1497,7 +1497,7 @@ fn markdown_formatting_with_overlays(
 
         let active = selection
             .as_ref()
-            .is_none_or(|selection| media.is_active(selection));
+            .is_some_and(|selection| media.is_active(selection));
         let src_range = qt_range(media.source.clone());
         let para_range = qt_range(media.paragraph.clone());
         let preview_total_height = media_heights.get(&occurrence_id).copied().unwrap_or(0);
@@ -1545,7 +1545,7 @@ fn markdown_formatting_with_overlays(
     for heading in &spans.headings {
         let visible = selection
             .as_ref()
-            .is_none_or(|selection| heading.is_active(selection));
+            .is_some_and(|selection| heading.is_active(selection));
         let range = qt_range(heading.source.clone());
         ranges.headings.push(ffi::HeadingFormat {
             start: range.start,
@@ -1569,14 +1569,14 @@ fn markdown_formatting_with_overlays(
         style.extend([position(opening.end), position(closing.start)]);
         let visible = selection
             .as_ref()
-            .is_none_or(|selection| span.is_active(selection));
+            .is_some_and(|selection| span.is_active(selection));
         ranges.add_markers(visible, [opening, closing].into_iter().map(qt_range));
     }
 
     for link in &spans.links {
         let visible = selection
             .as_ref()
-            .is_none_or(|selection| link.is_active(selection));
+            .is_some_and(|selection| link.is_active(selection));
         let styled_range = if visible {
             ranges.add_markers(true, link.delimiters().map(qt_range));
             link.editable_url()
@@ -2338,6 +2338,43 @@ mod tests {
             assert!(item.is_video, "expected video for {}", item.file_name);
         }
         assert!(!media[6].is_video);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hides_all_syntax_when_unfocused() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_unfocused_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("photo.png"), b"data").unwrap();
+
+        let source = "# Heading\n\n**Bold** *italic* ==mark== ~~strike~~ [link](https://example.com)\n\n![Photo](photo.png)";
+        let mut tracker = OccurrenceTracker::default();
+        let (fmt, _, media) = markdown_formatting_with_overlays(
+            source,
+            -1,
+            -1,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+
+        assert!(fmt.revealed.is_empty(), "expected no revealed markers when unfocused");
+        assert!(!fmt.hidden.is_empty(), "expected syntax markers to be hidden when unfocused");
+        assert_eq!(media.len(), 1);
+        assert!(!media[0].active, "expected media source to be collapsed when unfocused");
 
         let _ = fs::remove_dir_all(&dir);
     }
