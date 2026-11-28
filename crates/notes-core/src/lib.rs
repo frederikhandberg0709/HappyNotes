@@ -2,6 +2,8 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
+mod autolinks;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineKind {
     Bold,
@@ -59,12 +61,18 @@ impl HeadingSpan {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct LinkSpan {
-    /// The full inline link in UTF-8 bytes.
+    /// The full link in UTF-8 bytes.
     pub source: Range<usize>,
     /// The link label, including any nested inline syntax, in UTF-8 bytes.
     pub label: Range<usize>,
-    /// The source URL in UTF-8 bytes, excluding wrappers and any link title.
-    pub destination: Range<usize>,
+    syntax: LinkSyntax,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LinkSyntax {
+    Inline { destination: Range<usize> },
+    Reference,
+    Autolink,
 }
 
 impl LinkSpan {
@@ -81,13 +89,28 @@ impl LinkSpan {
     }
 
     /// The punctuation styled as syntax while the link is being edited.
-    pub fn delimiters(&self) -> [Range<usize>; 3] {
+    pub fn delimiters(&self) -> impl Iterator<Item = Range<usize>> {
         let [opening, suffix] = self.markers();
-        [
-            opening,
-            suffix.start..suffix.start + 2,
-            suffix.end - 1..suffix.end,
-        ]
+        let (closing, final_paren) = if matches!(self.syntax, LinkSyntax::Inline { .. }) {
+            (
+                suffix.start..suffix.start + 2,
+                Some(suffix.end - 1..suffix.end),
+            )
+        } else {
+            (suffix, None)
+        };
+        [Some(opening), Some(closing), final_paren]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The URL text that retains link styling while the source is visible.
+    pub fn editable_url(&self) -> Option<Range<usize>> {
+        match &self.syntax {
+            LinkSyntax::Inline { destination } => Some(destination.clone()),
+            LinkSyntax::Autolink => Some(self.label.clone()),
+            LinkSyntax::Reference => None,
+        }
     }
 }
 
@@ -115,27 +138,22 @@ pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
 pub fn document_spans(source: &str) -> DocumentSpans {
     let mut spans = DocumentSpans::default();
     let mut highlight_openings = Vec::new();
-    let mut pending_links: Vec<(Range<usize>, usize)> = Vec::new();
+    let mut pending_links: Vec<(Range<usize>, usize, LinkType)> = Vec::new();
+    let mut prose: Vec<Range<usize>> = Vec::new();
+    let mut link_or_image_depth = 0;
     let mut in_code_block = false;
-    for (event, range) in Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+    for (event, mut range) in
+        Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
     {
-        if let Some((link, label_end)) = pending_links.last_mut() {
+        if let Some((link, label_end, _)) = pending_links.last_mut() {
             // The parser emits child ranges for the label only. Use them to
             // skip any `](` sequences in nested brackets, escapes, or code.
             if *link != range {
                 *label_end = (*label_end).max(range.end);
             } else if matches!(event, Event::End(TagEnd::Link)) {
-                let (link, label_end) = pending_links.pop().unwrap();
-                let after_label = source[label_end..link.end].trim_start_matches([' ', '\t']);
-                let label = link.start + 1..link.end - after_label.len();
-                if let Some(destination) = link_destination(after_label, label.end)
-                    .filter(|_| !source[label.clone()].trim().is_empty())
-                {
-                    spans.links.push(LinkSpan {
-                        source: link,
-                        label,
-                        destination,
-                    });
+                let (link, label_end, kind) = pending_links.pop().unwrap();
+                if let Some(span) = labeled_link(source, link, label_end, kind) {
+                    spans.links.push(span);
                 }
             }
         }
@@ -160,14 +178,34 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         InlineKind::Strikethrough
                     }
                     Tag::Link {
-                        link_type: LinkType::Inline,
+                        link_type,
                         dest_url,
                         ..
                     } => {
-                        if !dest_url.is_empty() && !source[range.clone()].contains(['\r', '\n']) {
-                            pending_links.push((range.clone(), range.start + 1));
+                        link_or_image_depth += 1;
+                        match link_type {
+                            LinkType::Autolink | LinkType::Email => spans.links.push(LinkSpan {
+                                label: range.start + 1..range.end - 1,
+                                source: range.clone(),
+                                syntax: LinkSyntax::Autolink,
+                            }),
+                            LinkType::Inline
+                            | LinkType::Reference
+                            | LinkType::Collapsed
+                            | LinkType::Shortcut
+                                if !dest_url.is_empty()
+                                    && !source[range.clone()].contains(['\r', '\n']) =>
+                            {
+                                pending_links.push((range.clone(), range.start + 1, link_type));
+                            }
+                            _ => {}
                         }
+                        range = with_collapsed_suffix(source, range, link_type);
                         InlineKind::Link
+                    }
+                    Tag::Image { .. } => {
+                        link_or_image_depth += 1;
+                        continue;
                     }
                     Tag::CodeBlock(_) => {
                         in_code_block = true;
@@ -185,19 +223,75 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                 if tag == TagEnd::CodeBlock {
                     in_code_block = false;
                 }
+                if matches!(tag, TagEnd::Link | TagEnd::Image) {
+                    link_or_image_depth -= 1;
+                }
             }
             Event::Text(_) if !in_code_block => {
                 if let Some(opening) = highlight_openings.last_mut() {
-                    scan_highlights(source, range, opening, &mut spans.inlines);
+                    scan_highlights(source, range.clone(), opening, &mut spans.inlines);
+                }
+                if link_or_image_depth == 0 {
+                    // Entities and plain text can arrive as adjacent text events.
+                    match prose.last_mut() {
+                        Some(previous) if previous.end == range.start => previous.end = range.end,
+                        _ => prose.push(range),
+                    }
                 }
             }
             Event::SoftBreak | Event::HardBreak => highlight_openings.fill(None),
             _ => {}
         }
     }
+    for range in prose {
+        for source in autolinks::bare_links(source, range) {
+            spans.inlines.push(InlineSpan {
+                kind: InlineKind::Link,
+                source: source.clone(),
+            });
+            spans.links.push(LinkSpan {
+                label: source.clone(),
+                source,
+                syntax: LinkSyntax::Autolink,
+            });
+        }
+    }
     spans.inlines.sort_by_key(|span| span.source.start);
     spans.links.sort_by_key(|span| span.source.start);
     spans
+}
+
+fn labeled_link(
+    source: &str,
+    link: Range<usize>,
+    label_end: usize,
+    kind: LinkType,
+) -> Option<LinkSpan> {
+    let after_label = source[label_end..link.end].trim_start_matches([' ', '\t']);
+    let label = link.start + 1..link.end - after_label.len();
+    if source[label.clone()].trim().is_empty() || !after_label.starts_with(']') {
+        return None;
+    }
+    let syntax = if kind == LinkType::Inline {
+        LinkSyntax::Inline {
+            destination: link_destination(after_label, label.end)?,
+        }
+    } else {
+        LinkSyntax::Reference
+    };
+    Some(LinkSpan {
+        source: with_collapsed_suffix(source, link, kind),
+        label,
+        syntax,
+    })
+}
+
+fn with_collapsed_suffix(source: &str, mut range: Range<usize>, kind: LinkType) -> Range<usize> {
+    // pulldown-cmark identifies the collapsed link but leaves `[]` out of its range.
+    if kind == LinkType::Collapsed && source[range.end..].starts_with("[]") {
+        range.end += 2;
+    }
+    range
 }
 
 fn link_destination(suffix: &str, offset: usize) -> Option<Range<usize>> {
@@ -329,10 +423,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            &source[links[0].destination.clone()],
+            &source[links[0].editable_url().unwrap()],
             "https://example.com/a(b)"
         );
-        assert_eq!(&source[links[1].destination.clone()], "a(b)");
+        assert_eq!(&source[links[1].editable_url().unwrap()], "a(b)");
     }
 
     #[test]
@@ -341,16 +435,76 @@ mod tests {
         let links = document_spans(source).links;
         let destinations: Vec<_> = links
             .into_iter()
-            .map(|link| &source[link.destination])
+            .map(|link| &source[link.editable_url().unwrap()])
             .collect();
         assert_eq!(destinations, [r"https\://example.com", r"a\>📝 b"]);
     }
 
     #[test]
-    fn leaves_incomplete_or_non_inline_link_source_visible() {
-        let source = "[incomplete](url [reference][id] <https://example.com> ` [code](url) ` ![image](url)\n\n\
-                      [](url) [empty]() [line\nbreak](url)\n\n[id]: /url";
+    fn leaves_incomplete_links_and_code_literal() {
+        let source =
+            "[incomplete](url [unknown][id] ` https://example.com ` ![www.example.com](url)\n\n\
+                      [](url) [empty]() [line\nbreak](url)\n\n```\nhttps://example.com\n```";
         assert!(document_spans(source).links.is_empty());
+    }
+
+    #[test]
+    fn finds_commonmark_reference_links_and_angle_autolinks() {
+        let source = "[**label**][id] [id][] [id] <https://example.com/a> <me@example.com>\n\n[id]: https://example.com";
+        let links = document_spans(source).links;
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| &source[link.source.clone()])
+                .collect::<Vec<_>>(),
+            [
+                "[**label**][id]",
+                "[id][]",
+                "[id]",
+                "<https://example.com/a>",
+                "<me@example.com>"
+            ]
+        );
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| &source[link.label.clone()])
+                .collect::<Vec<_>>(),
+            [
+                "**label**",
+                "id",
+                "id",
+                "https://example.com/a",
+                "me@example.com"
+            ]
+        );
+        assert!(links[0].editable_url().is_none());
+        assert_eq!(&source[links[4].editable_url().unwrap()], "me@example.com");
+    }
+
+    #[test]
+    fn finds_gfm_autolinks_and_excludes_trailing_punctuation() {
+        let source = "📝 youtube.com www.youtube.com. (https://example.com/a(b))). http://example.com/a&amp;b\n\
+                      https://example.com/a&hl; https://bad_domain.com hello@mail+xyz.example\n\
+                      **hello+tag@example.com** mailto:a.b-c_d@a.b. xmpp:foo@bar.baz/txt@bin.com/bin\n\
+                      [https://label.example](https://destination.example)";
+        let links = document_spans(source).links;
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| &source[link.source.clone()])
+                .collect::<Vec<_>>(),
+            [
+                "www.youtube.com",
+                "https://example.com/a(b)",
+                "http://example.com/a&amp;b",
+                "https://example.com/a",
+                "hello+tag@example.com",
+                "mailto:a.b-c_d@a.b",
+                "xmpp:foo@bar.baz/txt@bin.com",
+                "[https://label.example](https://destination.example)",
+            ]
+        );
     }
 
     #[test]

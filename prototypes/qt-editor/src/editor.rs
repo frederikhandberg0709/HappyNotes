@@ -168,7 +168,9 @@ impl MarkdownFormatting {
             &mut self.hidden
         };
         for marker in markers {
-            target.extend([marker.start, marker.end]);
+            if !marker.is_empty() {
+                target.extend([marker.start, marker.end]);
+            }
         }
     }
 }
@@ -220,14 +222,15 @@ fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting
             .as_ref()
             .is_none_or(|selection| link.is_active(selection));
         let styled_range = if visible {
-            ranges.add_markers(true, link.delimiters().into_iter().map(qt_range));
-            link.destination
+            ranges.add_markers(true, link.delimiters().map(qt_range));
+            link.editable_url()
         } else {
             ranges.add_markers(false, link.markers().into_iter().map(qt_range));
-            link.label
+            Some(link.label)
         };
-        let styled_range = qt_range(styled_range);
-        ranges.links.extend([styled_range.start, styled_range.end]);
+        if let Some(styled_range) = styled_range.map(qt_range) {
+            ranges.links.extend([styled_range.start, styled_range.end]);
+        }
     }
     ranges
 }
@@ -246,6 +249,20 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{byte_offset, markdown_formatting};
+
+    #[test]
+    fn keeps_autolinks_styled_when_revealing_angle_brackets() {
+        let source = "<https://example.com> www.example.com";
+        let active = markdown_formatting(source, 4, 4);
+        assert_eq!(active.links, [1, 20, 22, 37]);
+        assert_eq!(active.revealed, [0, 1, 20, 21]);
+        assert!(active.hidden.is_empty());
+
+        let bare_active = markdown_formatting(source, 25, 25);
+        assert_eq!(bare_active.links, active.links);
+        assert_eq!(bare_active.hidden, active.revealed);
+        assert!(bare_active.revealed.is_empty());
+    }
 
     #[test]
     fn reveals_link_syntax_independently_of_inline_markers() {
