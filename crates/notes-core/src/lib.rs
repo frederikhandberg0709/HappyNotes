@@ -3,6 +3,9 @@ use std::ops::Range;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 mod autolinks;
+mod formatting;
+
+pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineKind {

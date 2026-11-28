@@ -1,7 +1,9 @@
 use std::ops::Range;
 
-use cxx_qt_lib::{QColor, QString, QVariant};
-use notes_core::{document_spans, InlineKind};
+use cxx_qt_lib::{QColor, QMap, QMapPair_QString_QVariant, QString, QVariant};
+use notes_core::{document_spans, toggle_inline_format, InlineFormat, InlineKind};
+
+type VariantMap = QMap<QMapPair_QString_QVariant>;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -32,6 +34,15 @@ mod ffi {
         type QVariant = cxx_qt_lib::QVariant;
 
         include!("editor_document.h");
+        #[cxx_name = "noteText"]
+        fn note_text(document: &QVariant) -> QString;
+        #[cxx_name = "replaceDocumentRange"]
+        fn replace_document_range(
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            replacement: &QString,
+        ) -> bool;
         #[cxx_name = "visualLineStart"]
         fn visual_line_start(document: &QVariant, position: i32) -> i32;
 
@@ -68,6 +79,24 @@ mod ffi {
         ) -> i32;
 
         #[qinvokable]
+        #[cxx_name = "toggleBold"]
+        fn toggle_bold(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "toggleItalic"]
+        fn toggle_italic(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: &SpanInspector,
@@ -87,6 +116,14 @@ pub struct SpanInspectorRust;
 impl ffi::SpanInspector {
     fn visual_line_start(&self, document: &QVariant, position: i32) -> i32 {
         ffi::visual_line_start(document, position)
+    }
+
+    fn toggle_bold(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_inline_format(document, start, end, InlineFormat::Bold)
+    }
+
+    fn toggle_italic(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_inline_format(document, start, end, InlineFormat::Italic)
     }
 
     fn heading_tap_position(
@@ -285,6 +322,64 @@ fn heading_tap_position(source: &str, position: i32, previous: Range<i32>) -> i3
     position
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Utf16TextEdit {
+    start: i32,
+    end: i32,
+    replacement: String,
+    selection_start: i32,
+    selection_end: i32,
+}
+
+fn apply_inline_format(
+    document: &QVariant,
+    start: i32,
+    end: i32,
+    format: InlineFormat,
+) -> QVariant {
+    let source = String::from(&ffi::note_text(document));
+    let Some(edit) = toggle_format_utf16(&source, start, end, format) else {
+        return QVariant::default();
+    };
+    if !ffi::replace_document_range(
+        document,
+        edit.start,
+        edit.end,
+        &QString::from(&edit.replacement),
+    ) {
+        return QVariant::default();
+    }
+    let mut selection = VariantMap::default();
+    selection.insert(QString::from("start"), QVariant::from(&edit.selection_start));
+    selection.insert(QString::from("end"), QVariant::from(&edit.selection_end));
+    QVariant::from(&selection)
+}
+
+fn toggle_format_utf16(
+    source: &str,
+    start: i32,
+    end: i32,
+    format: InlineFormat,
+) -> Option<Utf16TextEdit> {
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let byte_start = byte_offset(source, start)?;
+    let byte_end = byte_offset(source, end)?;
+    let edit = toggle_inline_format(source, byte_start..byte_end, format)?;
+    let utf16_offset = |text: &str, byte: usize| text[..byte].encode_utf16().count() as i32;
+    let updated = edit.apply(source);
+    Some(Utf16TextEdit {
+        start: utf16_offset(source, edit.range.start),
+        end: utf16_offset(source, edit.range.end),
+        replacement: edit.replacement,
+        selection_start: utf16_offset(&updated, edit.selection.start),
+        selection_end: utf16_offset(&updated, edit.selection.end),
+    })
+}
+
 fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
     let mut remaining = usize::try_from(utf16_offset).ok()?;
     for (byte, character) in text.char_indices() {
@@ -298,7 +393,10 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{byte_offset, heading_tap_position, markdown_formatting};
+    use super::{
+        byte_offset, heading_tap_position, markdown_formatting, toggle_format_utf16, Utf16TextEdit,
+    };
+    use notes_core::InlineFormat;
 
     #[test]
     fn keeps_autolinks_styled_when_revealing_angle_brackets() {
@@ -456,5 +554,39 @@ mod tests {
         assert_eq!(nested_active.hidden, [23, 25, 30, 32]);
         assert_eq!(nested_active.revealed, [3, 5, 16, 18, 9, 11, 14, 16]);
         assert!(markdown_formatting(source, 12, 26).hidden.is_empty());
+    }
+
+    #[test]
+    fn converts_bold_and_italic_edits_to_utf16_positions() {
+        let source = "📝 cafe\u{301} world";
+        // "📝 " is 3 UTF-16 code units; "cafe\u{301}" is 5 UTF-16 code units (3..8).
+        let bold = toggle_format_utf16(source, 3, 8, InlineFormat::Bold).unwrap();
+        assert_eq!(
+            bold,
+            Utf16TextEdit {
+                start: 3,
+                end: 8,
+                replacement: "**cafe\u{301}**".into(),
+                selection_start: 5,
+                selection_end: 10,
+            }
+        );
+
+        // Reversed selection normalizes cleanly and unwraps italic with emoji prefix.
+        let italic_source = "📝 *cafe\u{301}* world";
+        let unwrap = toggle_format_utf16(italic_source, 9, 4, InlineFormat::Italic).unwrap();
+        assert_eq!(
+            unwrap,
+            Utf16TextEdit {
+                start: 3,
+                end: 10,
+                replacement: "cafe\u{301}".into(),
+                selection_start: 3,
+                selection_end: 8,
+            }
+        );
+
+        // Surrogate midpoint is rejected.
+        assert_eq!(toggle_format_utf16(source, 1, 1, InlineFormat::Bold), None);
     }
 }

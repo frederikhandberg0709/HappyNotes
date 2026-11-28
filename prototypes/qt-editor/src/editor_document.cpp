@@ -161,8 +161,12 @@ private:
 
 QString noteText(const QVariant &document)
 {
+    auto *textDocument = editorDocument(document);
+    if (!textDocument)
+        return {};
+
     // Qt's plain-text conversion also replaces nonbreaking spaces.
-    auto source = editorDocument(document)->toRawText();
+    auto source = textDocument->toRawText();
     return source.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
 }
 
@@ -173,6 +177,26 @@ QString writeNoteFile(const QString &path, const QByteArray &bytes)
         return file.errorString();
 
     return {};
+}
+
+bool replaceDocumentRange(const QVariant &document, std::int32_t start,
+                          std::int32_t end, const QString &replacement)
+{
+    auto *textDocument = editorDocument(document);
+    if (!textDocument)
+        return false;
+
+    const int length = textDocument->toRawText().size();
+    if (start < 0 || end < start || end > length)
+        return false;
+
+    QTextCursor cursor(textDocument);
+    cursor.beginEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(replacement);
+    cursor.endEditBlock();
+    return true;
 }
 
 std::int32_t visualLineStart(const QVariant &document, std::int32_t position)

@@ -115,6 +115,11 @@ ApplicationWindow {
         errorDialog.open()
     }
 
+    function canFormatEditor() {
+        return !editor.readOnly && !editor.inputMethodComposing
+               && !unsavedDialog.opened && !noteSidebar.activeFocus
+    }
+
     Component.onCompleted: note.rememberSource(editor.textDocument)
 
     onClosing: function(event) {
@@ -154,6 +159,22 @@ ApplicationWindow {
                     saveDialog.afterSave = null
                     saveDialog.open()
                 }
+            }
+        }
+        Menu {
+            title: qsTr("F&ormat")
+
+            Action {
+                text: qsTr("&Bold")
+                shortcut: StandardKey.Bold
+                enabled: window.canFormatEditor()
+                onTriggered: editor.toggleBold()
+            }
+            Action {
+                text: qsTr("&Italic")
+                shortcut: StandardKey.Italic
+                enabled: window.canFormatEditor()
+                onTriggered: editor.toggleItalic()
             }
         }
     }
@@ -291,6 +312,35 @@ ApplicationWindow {
                         if (position !== cursorPosition)
                             cursorPosition = position
                     }
+                }
+
+                function applyInlineFormat(run) {
+                    if (readOnly || inputMethodComposing)
+                        return
+
+                    const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
+                    const result = run()
+                    if (!result || result.start === undefined || result.end === undefined)
+                        return
+
+                    if (result.start === result.end) {
+                        deselect()
+                        cursorPosition = result.start
+                    } else if (cursorAtStart) {
+                        select(result.end, result.start)
+                    } else {
+                        select(result.start, result.end)
+                    }
+                    forceActiveFocus()
+                    Qt.callLater(refreshMarkdown)
+                }
+
+                function toggleBold() {
+                    applyInlineFormat(() => inspector.toggleBold(textDocument, selectionStart, selectionEnd))
+                }
+
+                function toggleItalic() {
+                    applyInlineFormat(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
                 }
 
                 Keys.onPressed: function(event) {

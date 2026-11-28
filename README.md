@@ -18,8 +18,12 @@ Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdo
 
 Use **File → Open Folder** to list the folder's top-level `.md` and `.markdown` files in the sidebar. Select a note to open it in the editor. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
 
-`crates/notes-core` exposes app-owned inline span types and activation rules. `prototypes/qt-editor` keeps the QML entry point, CXX-Qt bridge, and UTF-16 conversion at the app boundary.
+Use **Format → Bold** (`Cmd+B` / `Ctrl+B`) and **Format → Italic** (`Cmd+I` / `Ctrl+I`) to toggle bold and italic Markdown markers around the selection or caret.
+
+`crates/notes-core` exposes app-owned Markdown span types and activation rules. `prototypes/qt-editor` contains the QML entry point, CXX-Qt bridge, UTF-16 conversion, and local file handling in `src/local_note.rs`.
 
 The prototype uses Qt's native text layout and undo history. Hidden syntax retains its source positions for editing and clipboard operations. Milestone 1 still needs touch and IME validation on physical phones.
+
+The target architecture puts application rules and authoritative state in a toolkit-independent Rust backend, including document editing, undo/redo, Markdown presentation rules, and workspace persistence. The frontend handles rendering, input, and platform integration through the backend API so the UI toolkit can be replaced.
 
 See the [architecture](docs/architecture.md), [component boundaries](docs/responsibilities.md), and [milestones](docs/milestones.md) for the implementation and release criteria.
