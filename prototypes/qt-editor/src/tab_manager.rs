@@ -7,7 +7,7 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 
-use crate::local_note::{local_path, path_url};
+use crate::local_note::{local_path, parse_file_display_name, path_url};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -258,6 +258,24 @@ struct TabRecord {
     title: String,
     file: Option<FileIdentity>,
     modified: bool,
+}
+
+impl TabRecord {
+    /// Keep tab labels consistent with the Files sidebar: file tabs format
+    /// their filename via `FileDisplayName` (hiding `.json` on `.note.json` and
+    /// `.canvas.json`), while non-file tabs render their title verbatim.
+    fn display_parts(&self) -> (&str, &str, String) {
+        if self.file.is_some() {
+            let display = parse_file_display_name(&self.title);
+            (
+                display.base_name,
+                display.visible_extension,
+                display.display_title(),
+            )
+        } else {
+            (self.title.as_str(), "", self.title.clone())
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -852,6 +870,7 @@ fn fallback_file_name(url: &QUrl, file_name: &QString) -> String {
 
 fn tab_to_variant(tab: &TabRecord) -> QVariant {
     let mut map = VariantMap::default();
+    let (base_name, visible_extension, display_title) = tab.display_parts();
     map.insert(QString::from("id"), QVariant::from(&tab.id));
     map.insert(
         QString::from("kind"),
@@ -860,6 +879,18 @@ fn tab_to_variant(tab: &TabRecord) -> QVariant {
     map.insert(
         QString::from("title"),
         QVariant::from(&QString::from(tab.title.as_str())),
+    );
+    map.insert(
+        QString::from("baseName"),
+        QVariant::from(&QString::from(base_name)),
+    );
+    map.insert(
+        QString::from("visibleExtension"),
+        QVariant::from(&QString::from(visible_extension)),
+    );
+    map.insert(
+        QString::from("displayTitle"),
+        QVariant::from(&QString::from(display_title.as_str())),
     );
     let url = tab
         .file
@@ -1499,5 +1530,68 @@ mod tests {
         let trashed_file_tabs = tabs.handle_item_trashed(&file("/notes/renamed.md"), None, false);
         assert_eq!(trashed_file_tabs, vec![t3]);
         assert!(tabs.recent_files.is_empty());
+    }
+
+    #[test]
+    fn formats_tab_display_names_with_appkit_extension_rules() {
+        let mut tabs = WindowTabs::default();
+        let empty_id = tabs.open_empty_tab();
+        let untitled_id = tabs.open_untitled_tab("Untitled");
+        let md_id = tabs
+            .open_file_tab(file("/notes/Roadmap.md"), "Roadmap.md", TabKind::Note)
+            .tab_id;
+        let note_id = tabs
+            .open_file_tab(
+                file("/notes/Daily.note.json"),
+                "Daily.note.json",
+                TabKind::Note,
+            )
+            .tab_id;
+        let canvas_id = tabs
+            .open_file_tab(
+                file("/notes/System.canvas.json"),
+                "System.canvas.json",
+                TabKind::Note,
+            )
+            .tab_id;
+        let img_id = tabs
+            .open_file_tab(file("/notes/photo.png"), "photo.png", TabKind::Image)
+            .tab_id;
+        let plain_id = tabs
+            .open_file_tab(file("/notes/LICENSE"), "LICENSE", TabKind::Note)
+            .tab_id;
+
+        // First file tab replaced empty_id; open a fresh empty tab for checking.
+        assert_eq!(md_id, empty_id);
+        let fresh_empty_id = tabs.open_empty_tab();
+
+        assert_eq!(
+            tabs.tab_by_id(fresh_empty_id).unwrap().display_parts(),
+            ("New tab", "", "New tab".to_string())
+        );
+        assert_eq!(
+            tabs.tab_by_id(untitled_id).unwrap().display_parts(),
+            ("Untitled", "", "Untitled".to_string())
+        );
+        assert_eq!(
+            tabs.tab_by_id(md_id).unwrap().display_parts(),
+            ("Roadmap", ".md", "Roadmap.md".to_string())
+        );
+        assert_eq!(
+            tabs.tab_by_id(note_id).unwrap().display_parts(),
+            ("Daily", ".note", "Daily.note".to_string())
+        );
+        assert_eq!(
+            tabs.tab_by_id(canvas_id).unwrap().display_parts(),
+            ("System", ".canvas", "System.canvas".to_string())
+        );
+        assert_eq!(
+            tabs.tab_by_id(img_id).unwrap().display_parts(),
+            ("photo", ".png", "photo.png".to_string())
+        );
+        assert_eq!(
+            tabs.tab_by_id(plain_id).unwrap().display_parts(),
+            ("LICENSE", "", "LICENSE".to_string())
+        );
     }
 }

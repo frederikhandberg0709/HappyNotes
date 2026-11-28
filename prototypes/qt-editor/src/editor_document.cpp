@@ -329,6 +329,16 @@ protected:
         forEachRange(hidden_, length, [&](int start, int end) {
             setFormat(start, end - start, hidden);
         });
+
+        // Keep the trailing separator space of rendered list prefixes at baseFont_
+        // height so empty list items keep normal line height, baseline, and caret height.
+        const auto hiddenSeparator = hiddenLineHeightCharFormat();
+        const int blockEnd = blockStart + length;
+        for (const auto &listBlock : listBlocks_) {
+            if (listBlock.separator_pos >= blockStart && listBlock.separator_pos < blockEnd) {
+                setFormat(listBlock.separator_pos - blockStart, 1, hiddenSeparator);
+            }
+        }
     }
 
 private:
@@ -350,7 +360,7 @@ private:
         const int lastBlockNumber = doc->lastBlock().blockNumber();
         std::unordered_map<int, qreal> desiredBottomMargins;
         std::unordered_map<int, qreal> desiredLeftMargins;
-        std::unordered_set<int> desiredMinLineHeight;
+        std::unordered_map<int, qreal> desiredTextIndents;
         qreal tailMargin = 0.0;
 
         for (const auto &item : media_) {
@@ -368,6 +378,7 @@ private:
             }
         }
 
+        const qreal separatorAdvance = measureSpaceAdvance(hiddenLineHeightCharFormat().font());
         for (const auto &listBlock : listBlocks_) {
             const QTextBlock block = doc->findBlock(listBlock.start);
             if (!block.isValid())
@@ -376,14 +387,12 @@ private:
             if (listBlock.left_margin > 0) {
                 desiredLeftMargins[blockNum] = static_cast<qreal>(listBlock.left_margin);
             }
-            if (listBlock.min_line_height) {
-                desiredMinLineHeight.insert(blockNum);
+            if (listBlock.separator_pos >= 0 && separatorAdvance > 0.0) {
+                desiredTextIndents[blockNum] = -separatorAdvance;
             }
         }
 
-        const qreal baseLineHeight = measureLineHeight(baseFont_);
-
-        // Scan blocks so block margins and line heights stay synchronized across edits.
+        // Scan blocks so block margins stay synchronized across edits.
         for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
             const int blockNum = block.blockNumber();
             const auto bottomIt = desiredBottomMargins.find(blockNum);
@@ -392,24 +401,20 @@ private:
             const auto leftIt = desiredLeftMargins.find(blockNum);
             const qreal targetLeft = (leftIt != desiredLeftMargins.end()) ? leftIt->second : 0.0;
 
-            const bool wantMinHeight = desiredMinLineHeight.find(blockNum) != desiredMinLineHeight.end();
-            const int targetHeightType = wantMinHeight
-                ? static_cast<int>(QTextBlockFormat::MinimumHeight)
-                : static_cast<int>(QTextBlockFormat::SingleHeight);
-            const qreal targetHeight = wantMinHeight ? baseLineHeight : 0.0;
+            const auto indentIt = desiredTextIndents.find(blockNum);
+            const qreal targetIndent = (indentIt != desiredTextIndents.end()) ? indentIt->second : 0.0;
 
             const QTextBlockFormat currentFmt = block.blockFormat();
             const bool bottomDiff = !qFuzzyCompare(currentFmt.bottomMargin() + 1.0, targetBottom + 1.0);
             const bool leftDiff = !qFuzzyCompare(currentFmt.leftMargin() + 1.0, targetLeft + 1.0);
-            const bool heightDiff = currentFmt.lineHeightType() != targetHeightType
-                || !qFuzzyCompare(currentFmt.lineHeight() + 1.0, targetHeight + 1.0);
+            const bool indentDiff = !qFuzzyCompare(currentFmt.textIndent() + 1.0, targetIndent + 1.0);
 
-            if (bottomDiff || leftDiff || heightDiff) {
+            if (bottomDiff || leftDiff || indentDiff) {
                 QTextCursor cursor(block);
                 QTextBlockFormat fmt = currentFmt;
                 fmt.setBottomMargin(targetBottom);
                 fmt.setLeftMargin(targetLeft);
-                fmt.setLineHeight(targetHeight, targetHeightType);
+                fmt.setTextIndent(targetIndent);
                 cursor.setBlockFormat(fmt);
             }
         }
@@ -437,6 +442,26 @@ private:
         markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
         hidden.setFont(markerFont);
         return hidden;
+    }
+
+    QTextCharFormat hiddenLineHeightCharFormat() const
+    {
+        QTextCharFormat hidden;
+        hidden.setForeground(Qt::transparent);
+        QFont markerFont = baseFont_;
+        markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
+        markerFont.setStretch(1);
+        hidden.setFont(markerFont);
+        return hidden;
+    }
+
+    static qreal measureSpaceAdvance(const QFont &font)
+    {
+        QTextLayout probe(QStringLiteral(" "), font);
+        probe.beginLayout();
+        QTextLine line = probe.createLine();
+        probe.endLayout();
+        return line.isValid() ? line.cursorToX(1) : 0.0;
     }
 
     QFont fixedFont() const

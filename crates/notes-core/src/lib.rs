@@ -191,6 +191,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut next_list_id = 0usize;
     let mut list_stack: Vec<(usize, bool)> = Vec::new();
     let mut item_stack: Vec<Option<usize>> = Vec::new();
+    let mut excluded_list_ranges: Vec<Range<usize>> = Vec::new();
     let mut table_depth = 0usize;
     let mut in_code_block = false;
     let mut current_paragraph: Option<ParagraphTracker> = None;
@@ -252,6 +253,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     }
                     Tag::BlockQuote(_) => {
                         blockquote_depth += 1;
+                        excluded_list_ranges.push(range);
                         continue;
                     }
                     Tag::List(start_number) => {
@@ -289,6 +291,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     }
                     Tag::Table(alignments) => {
                         table_depth += 1;
+                        excluded_list_ranges.push(range.clone());
                         if blockquote_depth == 0 {
                             let alignments = alignments
                                 .into_iter()
@@ -356,6 +359,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     }
                     Tag::CodeBlock(_) => {
                         in_code_block = true;
+                        excluded_list_ranges.push(range);
                         continue;
                     }
                     _ => continue,
@@ -487,7 +491,13 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     para.code_or_html_ranges.push(range);
                 }
             }
-            Event::Html(_) | Event::InlineHtml(_) => {
+            Event::Html(_) => {
+                excluded_list_ranges.push(range.clone());
+                if let Some(para) = current_paragraph.as_mut() {
+                    para.code_or_html_ranges.push(range);
+                }
+            }
+            Event::InlineHtml(_) => {
                 if let Some(para) = current_paragraph.as_mut() {
                     para.code_or_html_ranges.push(range);
                 }
@@ -510,6 +520,12 @@ pub fn document_spans(source: &str) -> DocumentSpans {
             _ => {}
         }
     }
+    lists::augment_empty_list_items(
+        source,
+        &mut spans.list_items,
+        &excluded_list_ranges,
+        &mut next_list_id,
+    );
     for range in prose {
         for source in autolinks::bare_links(source, range) {
             spans.inlines.push(InlineSpan {

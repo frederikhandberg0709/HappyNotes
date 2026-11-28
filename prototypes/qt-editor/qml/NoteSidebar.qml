@@ -232,6 +232,8 @@ Pane {
             const b = second[i]
             if (a.url !== b.url
                     || a.name !== b.name
+                    || a.baseName !== b.baseName
+                    || a.visibleExtension !== b.visibleExtension
                     || a.parentUrl !== b.parentUrl
                     || a.isDir !== b.isDir
                     || a.kind !== b.kind
@@ -281,6 +283,8 @@ Pane {
                 const expanded = isDir && !!expandedFolders[entry.url]
                 flattened.push({
                     name: entry.name,
+                    baseName: isDir ? entry.name : (entry.baseName !== undefined ? entry.baseName : entry.name),
+                    visibleExtension: isDir ? "" : (entry.visibleExtension || ""),
                     url: entry.url,
                     parentUrl: parentUrl,
                     isDir: isDir,
@@ -482,7 +486,7 @@ Pane {
             text: sidebar.folderName
             textFormat: Text.PlainText
             font.bold: true
-            elide: Text.ElideRight
+            elide: Text.ElideMiddle
             ToolTip.visible: folderTitleHover.hovered && truncated
             ToolTip.text: sidebar.folderName
 
@@ -666,16 +670,20 @@ Pane {
                         }
                     }
 
-                    Label {
+                    FileDisplayNameLabel {
                         id: nameLabel
                         Layout.fillWidth: true
-                        text: delegateItem.modelData.name
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        Layout.minimumWidth: 0
+                        baseName: delegateItem.modelData.baseName
+                        visibleExtension: delegateItem.modelData.visibleExtension
+                        elideMode: Text.ElideMiddle
                         font.bold: delegateItem.opened
-                        color: delegateItem.highlighted
-                               ? delegateItem.palette.highlightedText
-                               : delegateItem.palette.windowText
+                        baseColor: delegateItem.highlighted
+                                   ? delegateItem.palette.highlightedText
+                                   : delegateItem.palette.windowText
+                        extensionColor: delegateItem.highlighted
+                                        ? Qt.alpha(delegateItem.palette.highlightedText, 0.6)
+                                        : Qt.alpha(delegateItem.palette.windowText, 0.4)
                     }
                 }
 

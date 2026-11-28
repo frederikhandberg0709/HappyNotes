@@ -33,7 +33,7 @@ mod ffi {
         start: i32,
         end: i32,
         left_margin: i32,
-        min_line_height: bool,
+        separator_pos: i32,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -1849,15 +1849,21 @@ fn markdown_formatting_with_overlays(
             ranges.add_markers(true, [prefix_qt]);
         } else {
             ranges.add_markers(false, [prefix_qt]);
+            let content_start_qt = position(item.content.start);
+            let separator_pos = if content_start_qt > line_qt.start {
+                content_start_qt - 1
+            } else {
+                -1
+            };
             ranges.list_blocks.push(ffi::ListBlockFormat {
                 start: line_qt.start,
                 end: line_qt.end,
                 left_margin,
-                min_line_height: true,
+                separator_pos,
             });
             rendered_list_markers.push(RenderedListMarker {
                 line_start: line_qt.start,
-                content_start: position(item.content.start),
+                content_start: content_start_qt,
                 depth: i32::from(item.depth),
                 is_ordered: item.is_ordered(),
                 label: item.formatted_marker(),
@@ -1873,12 +1879,18 @@ fn markdown_formatting_with_overlays(
             if cont_raw_active {
                 ranges.add_markers(true, [qt_range(cont.indent.clone())]);
             } else if !raw_active {
-                ranges.add_markers(false, [qt_range(cont.indent.clone())]);
+                let indent_qt = qt_range(cont.indent.clone());
+                let separator_pos = if indent_qt.end > indent_qt.start {
+                    indent_qt.end - 1
+                } else {
+                    -1
+                };
+                ranges.add_markers(false, [indent_qt]);
                 ranges.list_blocks.push(ffi::ListBlockFormat {
                     start: cont_line_qt.start,
                     end: cont_line_qt.end,
                     left_margin,
-                    min_line_height: false,
+                    separator_pos,
                 });
             }
         }
@@ -2922,7 +2934,9 @@ mod tests {
         assert_eq!(markers[0].depth, 0);
         assert_eq!(markers[1].depth, 1);
         assert_eq!(fmt.list_blocks[0].left_margin, 24);
+        assert_eq!(fmt.list_blocks[0].separator_pos, 1);
         assert_eq!(fmt.list_blocks[1].left_margin, 48);
+        assert_eq!(fmt.list_blocks[1].separator_pos, 12);
         // Ordered list with `10.` widens gutter uniformly to 32px for both `1.` and `10.`.
         assert!(markers[2].is_ordered);
         assert_eq!(markers[2].label, "1.");
@@ -2931,6 +2945,22 @@ mod tests {
         assert_eq!(markers[3].gutter_width, 32);
         assert_eq!(fmt.list_blocks[2].left_margin, 32);
         assert_eq!(fmt.list_blocks[3].left_margin, 32);
+
+        // Empty list item (`- `) preserves separator_pos at index 1 so caret & line keep normal height.
+        let (empty_fmt, _, _, empty_markers) = markdown_formatting_with_overlays(
+            "- ",
+            2,
+            2,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+        );
+        assert_eq!(empty_markers.len(), 1);
+        assert_eq!(empty_markers[0].content_start, 2);
+        assert_eq!(empty_fmt.list_blocks[0].separator_pos, 1);
 
         // Moving caret into raw marker (`0..0` on `- 📝 One`) reveals `- ` and removes overlay for item 0.
         let (raw_fmt, _, _, raw_markers) = markdown_formatting_with_overlays(

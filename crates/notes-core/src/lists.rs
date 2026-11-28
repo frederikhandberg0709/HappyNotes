@@ -317,6 +317,236 @@ pub(crate) fn add_continuation_line_after_break(
     }
 }
 
+/// CommonMark §5.2 forbids empty list items (`- `, `1. `, `  - `) from interrupting a
+/// paragraph, so `pulldown-cmark` omits them when typed directly below prose or a parent
+/// item before any text is entered. Augment `list_items` with empty list lines (outside
+/// code blocks, blockquotes, tables, and HTML blocks) so they render and respond to list
+/// editing immediately as soon as the space after the marker is typed.
+pub(crate) fn augment_empty_list_items(
+    source: &str,
+    items: &mut Vec<ListItemSpan>,
+    excluded_ranges: &[Range<usize>],
+    next_list_id: &mut usize,
+) {
+    let mut pos = 0usize;
+    while pos < source.len() {
+        let l_start = pos;
+        let l_end = line_end(source, pos);
+        let next_pos = l_end + line_break_len_at(source, l_end);
+
+        let already_item = items.iter().any(|item| item.line.start == l_start);
+        let excluded = excluded_ranges
+            .iter()
+            .any(|r| r.start <= l_start && l_start < r.end);
+
+        if !already_item && !excluded {
+            if let Some((indent_len, marker_len, kind)) = parse_empty_list_line(&source[l_start..l_end])
+            {
+                let indent_str = &source[l_start..l_start + indent_len];
+                let indent_columns = visual_indent_width(indent_str);
+                let marker_start = l_start + indent_len;
+                let marker_end = marker_start + marker_len;
+                let content_start = marker_end + 1;
+
+                // Remove this line from any item's continuation_lines (e.g. when pulldown-cmark
+                // parsed an indented empty `- ` under `- Parent` as a lazy continuation line).
+                for existing in items.iter_mut() {
+                    existing
+                        .continuation_lines
+                        .retain(|c| c.line.start != l_start);
+                }
+
+                let insert_idx = items.partition_point(|it| it.line.start < l_start);
+                let placement = resolve_empty_item_placement(
+                    source,
+                    &items[..insert_idx],
+                    l_start,
+                    indent_columns,
+                    kind,
+                    next_list_id,
+                );
+
+                // Indented code block guard: >= 4 columns of indentation is only a list item
+                // if it belongs inside a contiguous preceding list item.
+                if let Some((depth, list_id, parent_index)) = placement {
+                    let new_item = ListItemSpan {
+                        depth,
+                        list_id,
+                        parent_index,
+                        kind,
+                        line: l_start..l_end,
+                        indent: l_start..marker_start,
+                        marker: marker_start..marker_end,
+                        marker_with_space: marker_start..content_start,
+                        content: content_start..l_end,
+                        indent_columns,
+                        continuation_lines: Vec::new(),
+                    };
+
+                    for existing in items.iter_mut() {
+                        if let Some(p) = existing.parent_index.as_mut() {
+                            if *p >= insert_idx {
+                                *p += 1;
+                            }
+                        }
+                    }
+                    items.insert(insert_idx, new_item);
+                }
+            }
+        }
+
+        if next_pos <= pos {
+            break;
+        }
+        pos = next_pos;
+    }
+}
+
+fn parse_empty_list_line(line: &str) -> Option<(usize, usize, ListKind)> {
+    let bytes = line.as_bytes();
+    let indent_len = bytes
+        .iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count();
+    let rest = &line[indent_len..];
+    let rest_bytes = rest.as_bytes();
+    let &first = rest_bytes.first()?;
+
+    let (kind, marker_len) = if matches!(first, b'-' | b'*' | b'+') {
+        let marker = match first {
+            b'-' => BulletMarker::Dash,
+            b'*' => BulletMarker::Asterisk,
+            _ => BulletMarker::Plus,
+        };
+        (ListKind::Bullet { marker }, 1)
+    } else if first.is_ascii_digit() {
+        let digits = rest_bytes
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if digits == 0 || digits > 9 {
+            return None;
+        }
+        let delim = match *rest_bytes.get(digits)? {
+            b'.' => OrderedDelimiter::Period,
+            b')' => OrderedDelimiter::Paren,
+            _ => return None,
+        };
+        let number = rest[..digits].parse::<u64>().ok()?;
+        (
+            ListKind::Ordered {
+                number,
+                delimiter: delim,
+            },
+            digits + 1,
+        )
+    } else {
+        return None;
+    };
+
+    // Must have a trailing space or tab separator, and nothing but horizontal whitespace after it.
+    let sep = *rest_bytes.get(marker_len)?;
+    if sep != b' ' && sep != b'\t' {
+        return None;
+    }
+    if !rest[marker_len + 1..].trim().is_empty() {
+        return None;
+    }
+
+    Some((indent_len, marker_len, kind))
+}
+
+fn resolve_empty_item_placement(
+    source: &str,
+    preceding: &[ListItemSpan],
+    line_start_pos: usize,
+    indent_columns: usize,
+    kind: ListKind,
+    next_list_id: &mut usize,
+) -> Option<(u8, usize, Option<usize>)> {
+    if let Some((last_idx, last)) = preceding.iter().enumerate().last() {
+        if lines_are_contiguous_to_offset(source, last, line_start_pos) {
+            // Walk back across contiguous items in this list block to find either a matching
+            // parent (content_column <= indent_columns) or a same-level sibling.
+            for idx in (0..=last_idx).rev() {
+                let candidate = &preceding[idx];
+                if idx < last_idx
+                    && !lines_are_list_contiguous(source, candidate, &preceding[idx + 1])
+                {
+                    break;
+                }
+                if candidate.indent_columns == indent_columns {
+                    let same_list_kind = match (candidate.kind, kind) {
+                        (
+                            ListKind::Bullet { marker: a },
+                            ListKind::Bullet { marker: b },
+                        ) => a == b,
+                        (
+                            ListKind::Ordered { delimiter: a, .. },
+                            ListKind::Ordered { delimiter: b, .. },
+                        ) => a == b,
+                        _ => false,
+                    };
+                    let list_id = if same_list_kind {
+                        candidate.list_id
+                    } else {
+                        let id = *next_list_id;
+                        *next_list_id += 1;
+                        id
+                    };
+                    return Some((candidate.depth, list_id, candidate.parent_index));
+                }
+                if candidate.content_column() <= indent_columns {
+                    let id = *next_list_id;
+                    *next_list_id += 1;
+                    return Some((candidate.depth.saturating_add(1), id, Some(idx)));
+                }
+            }
+        }
+    }
+
+    // Outside a parent list, 4+ columns of indentation is an indented code block, not a list.
+    if indent_columns >= 4 {
+        return None;
+    }
+
+    let id = *next_list_id;
+    *next_list_id += 1;
+    Some((0, id, None))
+}
+
+fn lines_are_contiguous_to_offset(
+    source: &str,
+    prev: &ListItemSpan,
+    target_line_start: usize,
+) -> bool {
+    if prev.line.end >= target_line_start {
+        return false;
+    }
+    let between = &source[prev.line.end..target_line_start];
+    let mut offset = prev.line.end;
+    for raw in between.split_inclusive('\n') {
+        let l_start = offset;
+        let l_end = offset + raw.trim_end_matches(['\r', '\n']).len();
+        offset += raw.len();
+        if l_start == prev.line.end {
+            continue;
+        }
+        let text = &source[l_start..l_end];
+        if text.trim().is_empty() {
+            continue;
+        }
+        let is_prev_cont = prev
+            .continuation_lines
+            .iter()
+            .any(|c| c.line.start == l_start);
+        if !is_prev_cont {
+            return false;
+        }
+    }
+    true
+}
+
 /// Handle `Enter` inside a list item:
 /// - On a non-empty item (caret at or after `content.start`): splits the line and continues
 ///   the list with the next bullet or incremented number, renumbering subsequent siblings.
@@ -1601,5 +1831,54 @@ mod tests {
         let (s, sel) = apply_enter(crlf, end_first..end_first);
         assert_eq!(s, "1. 📝 One\r\n2. \r\n3. Two");
         assert_eq!(sel, end_first + 5..end_first + 5);
+    }
+
+    #[test]
+    fn parses_empty_list_items_interrupting_paragraphs_and_nested_under_items() {
+        // Standalone empty bullet and numbered items.
+        let single_bullet = document_spans("- ");
+        assert_eq!(single_bullet.list_items.len(), 1);
+        assert_eq!(single_bullet.list_items[0].depth, 0);
+        assert!(!single_bullet.list_items[0].is_ordered());
+        assert_eq!(single_bullet.list_items[0].content, 2..2);
+
+        let single_num = document_spans("1. ");
+        assert_eq!(single_num.list_items.len(), 1);
+        assert!(single_num.list_items[0].is_ordered());
+
+        // Empty list item directly after a paragraph (without blank line).
+        let after_para = "Hello world\n- ";
+        let spans = document_spans(after_para);
+        assert_eq!(spans.list_items.len(), 1);
+        assert_eq!(&after_para[spans.list_items[0].line.clone()], "- ");
+        assert_eq!(spans.list_items[0].depth, 0);
+
+        let num_after_para = "Hello world\n1. ";
+        let spans = document_spans(num_after_para);
+        assert_eq!(spans.list_items.len(), 1);
+        assert_eq!(&num_after_para[spans.list_items[0].line.clone()], "1. ");
+        assert!(spans.list_items[0].is_ordered());
+
+        // Empty nested list items directly after a parent item (e.g. after Enter + Tab).
+        let nested_bullet = "- Parent\n  - ";
+        let spans = document_spans(nested_bullet);
+        assert_eq!(spans.list_items.len(), 2);
+        assert_eq!(spans.list_items[0].depth, 0);
+        assert!(spans.list_items[0].continuation_lines.is_empty());
+        assert_eq!(spans.list_items[1].depth, 1);
+        assert_eq!(spans.list_items[1].parent_index, Some(0));
+
+        let nested_ordered = "1. First\n   1. ";
+        let spans = document_spans(nested_ordered);
+        assert_eq!(spans.list_items.len(), 2);
+        assert_eq!(spans.list_items[0].depth, 0);
+        assert_eq!(spans.list_items[1].depth, 1);
+        assert_eq!(spans.list_items[1].parent_index, Some(0));
+        assert!(spans.list_items[1].is_ordered());
+
+        // Indented 4-space empty `- ` at top level or inside code/blockquote stays excluded.
+        assert!(document_spans("    - ").list_items.is_empty());
+        assert!(document_spans("```\n- \n```").list_items.is_empty());
+        assert!(document_spans("> - ").list_items.is_empty());
     }
 }

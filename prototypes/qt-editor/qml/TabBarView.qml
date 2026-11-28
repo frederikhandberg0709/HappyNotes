@@ -238,6 +238,9 @@ Item {
                     readonly property int tabId: modelData.id
                     readonly property string tabKind: modelData.kind || "note"
                     readonly property string tabTitle: modelData.title || qsTr("Untitled")
+                    readonly property string tabBaseName: modelData.baseName !== undefined ? modelData.baseName : tabTitle
+                    readonly property string tabVisibleExtension: modelData.visibleExtension || ""
+                    readonly property string tabDisplayTitle: tabBaseName + tabVisibleExtension
                     readonly property string tabFileUrl: modelData.fileUrl || ""
                     readonly property bool tabModified: !!modelData.modified
                     readonly property bool selected: !root.isHomeSelected && root.selectedTabId === tabId
@@ -247,7 +250,7 @@ Item {
                     readonly property bool hovered: tabMouse.containsMouse || closeMouse.containsMouse
                     readonly property bool showCloseButton: hovered || (selected && !tabModified)
 
-                    width: Math.min(210, Math.max(92, Math.ceil(titleMetrics.width) + 44))
+                    width: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
                     height: 29
                     anchors.verticalCenter: parent.verticalCenter
 
@@ -259,10 +262,9 @@ Item {
                         root.openTabContextMenu(tabPill, tabPill.tabId, tabPill.tabFileUrl, position)
                     }
 
-                    TextMetrics {
+                    FontMetrics {
                         id: titleMetrics
                         font: tabTitleLabel.font
-                        text: tabPill.tabTitle
                     }
 
                     Rectangle {
@@ -430,20 +432,21 @@ Item {
                         }
                     }
 
-                    Label {
+                    FileDisplayNameLabel {
                         id: tabTitleLabel
                         anchors.left: leadingSlot.right
                         anchors.leftMargin: 4
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        text: tabPill.tabTitle
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        baseName: tabPill.tabBaseName
+                        visibleExtension: tabPill.tabVisibleExtension
+                        elideMode: Text.ElideMiddle
                         font.pixelSize: 12
-                        color: tabPill.selected
-                               ? root.palette.windowText
-                               : Qt.alpha(root.palette.windowText, 0.7)
+                        baseColor: tabPill.selected
+                                   ? root.palette.windowText
+                                   : Qt.alpha(root.palette.windowText, 0.7)
+                        extensionColor: Qt.alpha(root.palette.windowText, 0.42)
                     }
 
                     ToolTip.visible: tabMouse.containsMouse && !closeMouse.containsMouse

@@ -14,7 +14,7 @@ ApplicationWindow {
         let prefix = qsTr("Home")
         if (!tabManager.isHomeSelected && activeTabInfo) {
             const mod = activeTabInfo.modified ? "*" : ""
-            prefix = mod + (activeTabInfo.title || qsTr("Untitled"))
+            prefix = mod + (activeTabInfo.displayTitle || activeTabInfo.title || qsTr("Untitled"))
         }
         return prefix + wsSuffix + " — " + qsTr("Markdown Editor Prototype")
     }
@@ -1129,6 +1129,7 @@ ApplicationWindow {
         property bool isDir: false
         property string originalName: ""
         property string extensionSuffix: ""
+        property string visibleExtensionSuffix: ""
         property string errorMessage: ""
 
         anchors.centerIn: Overlay.overlay
@@ -1145,10 +1146,12 @@ ApplicationWindow {
             errorMessage = ""
             if (isDir) {
                 extensionSuffix = ""
+                visibleExtensionSuffix = ""
                 renameField.text = originalName
             } else {
                 const parts = workspaceNote.splitFileName(originalName)
                 extensionSuffix = (parts && parts.extension) ? parts.extension : ""
+                visibleExtensionSuffix = (parts && parts.visibleExtension) ? parts.visibleExtension : ""
                 renameField.text = (parts && parts.baseName !== undefined) ? parts.baseName : originalName
             }
             open()
@@ -1199,10 +1202,10 @@ ApplicationWindow {
                 }
 
                 Label {
-                    visible: !renameDialog.isDir && renameDialog.extensionSuffix.length > 0
-                    text: "." + renameDialog.extensionSuffix
+                    visible: !renameDialog.isDir && renameDialog.visibleExtensionSuffix.length > 0
+                    text: renameDialog.visibleExtensionSuffix
                     textFormat: Text.PlainText
-                    color: Qt.alpha(window.palette.windowText, 0.6)
+                    color: Qt.alpha(window.palette.windowText, 0.42)
                 }
             }
 

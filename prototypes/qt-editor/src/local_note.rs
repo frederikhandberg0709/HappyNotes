@@ -360,6 +360,7 @@ impl ffi::LocalNote {
                     QString::from("name"),
                     QVariant::from(&QString::from(name.as_str())),
                 );
+                insert_display_name_fields(&mut map, &name, is_dir);
                 map.insert(QString::from("isDir"), QVariant::from(&is_dir));
                 map.insert(
                     QString::from("kind"),
@@ -449,10 +450,20 @@ impl ffi::LocalNote {
 
     fn split_file_name(&self, name: &QString) -> QVariant {
         let name_str = String::from(name);
-        let (base, ext) = split_name_and_extension(&name_str);
+        let display = parse_file_display_name(&name_str);
         let mut map = VariantMap::default();
-        map.insert(QString::from("baseName"), QVariant::from(&QString::from(base)));
-        map.insert(QString::from("extension"), QVariant::from(&QString::from(ext)));
+        map.insert(
+            QString::from("baseName"),
+            QVariant::from(&QString::from(display.base_name)),
+        );
+        map.insert(
+            QString::from("extension"),
+            QVariant::from(&QString::from(display.full_extension)),
+        );
+        map.insert(
+            QString::from("visibleExtension"),
+            QVariant::from(&QString::from(display.visible_extension)),
+        );
         QVariant::from(&map)
     }
 }
@@ -663,6 +674,98 @@ struct DirectoryEntry {
     kind: EntryKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileDisplayName<'a> {
+    pub base_name: &'a str,
+    pub full_extension: &'a str,
+    pub visible_extension: &'a str,
+}
+
+impl FileDisplayName<'_> {
+    pub(crate) fn display_title(&self) -> String {
+        let mut out = String::with_capacity(self.base_name.len() + self.visible_extension.len());
+        out.push_str(self.base_name);
+        out.push_str(self.visible_extension);
+        out
+    }
+}
+
+/// Parse a filename into its base name, full on-disk extension, and visible display extension.
+///
+/// Mirrors the AppKit `FileDisplayName` rules:
+/// - `.note.json` hides `.json` and displays `.note` while preserving `note.json` on disk.
+/// - `.canvas.json` hides `.json` and displays `.canvas` while preserving `canvas.json` on disk.
+/// - All other files display their trailing `.ext` extension as-is.
+/// - Extensionless names, dotfiles (e.g. `.gitignore`), and trailing dots have no extension.
+pub(crate) fn parse_file_display_name(name: &str) -> FileDisplayName<'_> {
+    const NOTE_SUFFIX: &str = ".note.json";
+    const CANVAS_SUFFIX: &str = ".canvas.json";
+
+    if name.len() > NOTE_SUFFIX.len()
+        && name
+            .get(name.len() - NOTE_SUFFIX.len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(NOTE_SUFFIX))
+    {
+        return FileDisplayName {
+            base_name: &name[..name.len() - NOTE_SUFFIX.len()],
+            full_extension: "note.json",
+            visible_extension: ".note",
+        };
+    }
+
+    if name.len() > CANVAS_SUFFIX.len()
+        && name
+            .get(name.len() - CANVAS_SUFFIX.len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(CANVAS_SUFFIX))
+    {
+        return FileDisplayName {
+            base_name: &name[..name.len() - CANVAS_SUFFIX.len()],
+            full_extension: "canvas.json",
+            visible_extension: ".canvas",
+        };
+    }
+
+    let Some(dot) = name.rfind('.') else {
+        return FileDisplayName {
+            base_name: name,
+            full_extension: "",
+            visible_extension: "",
+        };
+    };
+    if dot == 0 || dot + 1 >= name.len() {
+        return FileDisplayName {
+            base_name: name,
+            full_extension: "",
+            visible_extension: "",
+        };
+    }
+    FileDisplayName {
+        base_name: &name[..dot],
+        full_extension: &name[dot + 1..],
+        visible_extension: &name[dot..],
+    }
+}
+
+fn insert_display_name_fields(map: &mut VariantMap, name: &str, is_dir: bool) {
+    if is_dir {
+        map.insert(QString::from("baseName"), QVariant::from(&QString::from(name)));
+        map.insert(
+            QString::from("visibleExtension"),
+            QVariant::from(&QString::default()),
+        );
+    } else {
+        let display = parse_file_display_name(name);
+        map.insert(
+            QString::from("baseName"),
+            QVariant::from(&QString::from(display.base_name)),
+        );
+        map.insert(
+            QString::from("visibleExtension"),
+            QVariant::from(&QString::from(display.visible_extension)),
+        );
+    }
+}
+
 fn build_directory_response(folder: &Path) -> Result<VariantMap, String> {
     let entries = directory_entries(folder).map_err(|error| error.to_string())?;
     let entries: QList<QVariant> = entries
@@ -674,6 +777,7 @@ fn build_directory_response(folder: &Path) -> Result<VariantMap, String> {
                 QString::from("name"),
                 QVariant::from(&QString::from(entry.name.as_str())),
             );
+            insert_display_name_fields(&mut item, &entry.name, entry.is_dir);
             item.insert(QString::from("url"), QVariant::from(&url));
             item.insert(QString::from("isDir"), QVariant::from(&entry.is_dir));
             item.insert(
@@ -878,6 +982,7 @@ fn directory_entry_variant(entry: &DirectoryEntry) -> QVariant {
         QString::from("name"),
         QVariant::from(&QString::from(entry.name.as_str())),
     );
+    insert_display_name_fields(&mut item, &entry.name, entry.is_dir);
     item.insert(QString::from("url"), QVariant::from(&url));
     item.insert(QString::from("isDir"), QVariant::from(&entry.is_dir));
     item.insert(
@@ -902,13 +1007,8 @@ fn validate_item_name(raw: &str) -> Result<String, String> {
 }
 
 fn split_name_and_extension(name: &str) -> (&str, &str) {
-    let Some(dot) = name.rfind('.') else {
-        return (name, "");
-    };
-    if dot == 0 || dot + 1 >= name.len() {
-        return (name, "");
-    }
-    (&name[..dot], &name[dot + 1..])
+    let display = parse_file_display_name(name);
+    (display.base_name, display.full_extension)
 }
 
 fn strip_copy_suffix(base: &str) -> &str {
@@ -1466,12 +1566,81 @@ mod tests {
         assert!(renamed_path.is_file());
         assert_eq!(fs::read(&renamed_path).unwrap(), b"A");
 
-        // File name splitting preserves extensions and dotfiles.
+        // File name splitting preserves extensions and dotfiles, including compound note/canvas suffixes.
         assert_eq!(super::split_name_and_extension("Notes.md"), ("Notes", "md"));
         assert_eq!(super::split_name_and_extension("archive.tar.gz"), ("archive.tar", "gz"));
         assert_eq!(super::split_name_and_extension("README"), ("README", ""));
         assert_eq!(super::split_name_and_extension(".gitignore"), (".gitignore", ""));
+        assert_eq!(
+            super::split_name_and_extension("Meeting.note.json"),
+            ("Meeting", "note.json")
+        );
+        assert_eq!(
+            super::split_name_and_extension("Board.canvas.json"),
+            ("Board", "canvas.json")
+        );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_file_display_names_matching_appkit_extension_rules() {
+        let md = super::parse_file_display_name("My Document.md");
+        assert_eq!(md.base_name, "My Document");
+        assert_eq!(md.full_extension, "md");
+        assert_eq!(md.visible_extension, ".md");
+        assert_eq!(md.display_title(), "My Document.md");
+
+        let note = super::parse_file_display_name("Project Plan.note.json");
+        assert_eq!(note.base_name, "Project Plan");
+        assert_eq!(note.full_extension, "note.json");
+        assert_eq!(note.visible_extension, ".note");
+        assert_eq!(note.display_title(), "Project Plan.note");
+
+        let note_upper = super::parse_file_display_name("Project Plan.NOTE.JSON");
+        assert_eq!(note_upper.base_name, "Project Plan");
+        assert_eq!(note_upper.full_extension, "note.json");
+        assert_eq!(note_upper.visible_extension, ".note");
+
+        let canvas = super::parse_file_display_name("Brainstorm.canvas.json");
+        assert_eq!(canvas.base_name, "Brainstorm");
+        assert_eq!(canvas.full_extension, "canvas.json");
+        assert_eq!(canvas.visible_extension, ".canvas");
+        assert_eq!(canvas.display_title(), "Brainstorm.canvas");
+
+        let image = super::parse_file_display_name("Vacation 📓.PNG");
+        assert_eq!(image.base_name, "Vacation 📓");
+        assert_eq!(image.full_extension, "PNG");
+        assert_eq!(image.visible_extension, ".PNG");
+
+        let multi = super::parse_file_display_name("archive.tar.gz");
+        assert_eq!(multi.base_name, "archive.tar");
+        assert_eq!(multi.full_extension, "gz");
+        assert_eq!(multi.visible_extension, ".gz");
+
+        let plain = super::parse_file_display_name("README");
+        assert_eq!(plain.base_name, "README");
+        assert_eq!(plain.full_extension, "");
+        assert_eq!(plain.visible_extension, "");
+
+        let dotfile = super::parse_file_display_name(".gitignore");
+        assert_eq!(dotfile.base_name, ".gitignore");
+        assert_eq!(dotfile.full_extension, "");
+        assert_eq!(dotfile.visible_extension, "");
+
+        let dot_note = super::parse_file_display_name(".note.json");
+        assert_eq!(dot_note.base_name, ".note");
+        assert_eq!(dot_note.full_extension, "json");
+        assert_eq!(dot_note.visible_extension, ".json");
+
+        let dot_json = super::parse_file_display_name(".eslintrc.json");
+        assert_eq!(dot_json.base_name, ".eslintrc");
+        assert_eq!(dot_json.full_extension, "json");
+        assert_eq!(dot_json.visible_extension, ".json");
+
+        let trailing_dot = super::parse_file_display_name("draft.");
+        assert_eq!(trailing_dot.base_name, "draft.");
+        assert_eq!(trailing_dot.full_extension, "");
+        assert_eq!(trailing_dot.visible_extension, "");
     }
 }
