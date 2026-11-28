@@ -163,7 +163,7 @@ Item {
             if (!editor.activeFocus)
                 return
             const maxContentY = Math.max(0, contentHeight - height)
-            const topThreshold = r.y <= root.topInset + 24 ? 0 : Math.max(0, r.y - root.topInset - 8)
+            const topThreshold = r.y <= root.topInset + 32 ? 0 : Math.max(0, r.y - root.topInset - 12)
             if (contentY > topThreshold)
                 contentY = topThreshold
             else if (contentY + height < r.y + r.height + 8)
@@ -177,7 +177,7 @@ Item {
 
             leftPadding: 20
             rightPadding: 20
-            topPadding: root.topInset + 20
+            topPadding: root.topInset + 28
             bottomPadding: 20
             background: Rectangle {
                 color: editor.palette.base
@@ -728,7 +728,21 @@ Item {
                 }
 
                 Keys.onPressed: function(event) {
-                    if (readOnly || inputMethodComposing)
+                    if (inputMethodComposing)
+                        return
+
+                    // Qt maps the macOS Command key to ControlModifier.
+                    const modifiers = event.modifiers & ~Qt.KeypadModifier
+
+                    if (event.key === Qt.Key_Escape && modifiers === Qt.NoModifier) {
+                        if (activeFocus) {
+                            event.accepted = true
+                            focus = false
+                        }
+                        return
+                    }
+
+                    if (readOnly)
                         return
 
                     if (event.matches(StandardKey.Cut) && selectionStart === selectionEnd) {
@@ -737,8 +751,6 @@ Item {
                         return
                     }
 
-                    // Qt maps the macOS Command key to ControlModifier.
-                    const modifiers = event.modifiers & ~Qt.KeypadModifier
                     const hasSelection = selectionStart !== selectionEnd
 
                     // Allow arrow keys to seamlessly enter tables from above or below.

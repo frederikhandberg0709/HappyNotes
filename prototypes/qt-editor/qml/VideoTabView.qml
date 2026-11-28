@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtMultimedia
+import Notes.Editor
 
 Item {
     id: root
@@ -21,6 +22,10 @@ Item {
     property real savedVolume: 1.0
     property bool touchControlsVisible: false
     property string videoErrorMessage: ""
+    property int posterGeneration: 0
+    property string posterCacheKey: ""
+    property real posterAspectRatio: 16.0 / 9.0
+    property int posterRevision: 0
 
     readonly property bool isPlaying: videoPlayer.playbackState === MediaPlayer.PlayingState
     readonly property real effectivePositionMs: isScrubbing ? scrubPositionMs : videoPlayer.position
@@ -89,6 +94,39 @@ Item {
         videoPlayer.position = Math.round(next)
     }
 
+    function refreshPoster() {
+        if (!root.fileUrl || root.fileUrl.length === 0 || !posterStore) {
+            posterCacheKey = ""
+            return
+        }
+        const res = posterStore.requestMedia(
+            root.fileUrl,
+            root.fileUrl,
+            root.posterGeneration,
+            1200,
+            0,
+            false,
+            false,
+            1.0,
+            true
+        )
+        if (res && res.status === "ready") {
+            posterCacheKey = res.cacheKey || ""
+            if (res.naturalWidth > 0 && res.naturalHeight > 0)
+                posterAspectRatio = res.naturalWidth / res.naturalHeight
+            posterRevision += 1
+        }
+    }
+
+    onFileUrlChanged: {
+        posterGeneration += 1
+        posterCacheKey = ""
+        posterAspectRatio = 16.0 / 9.0
+        if (posterStore)
+            posterStore.setNoteGeneration(posterGeneration)
+        refreshPoster()
+    }
+
     onIsCurrentTabChanged: {
         if (!isCurrentTab)
             videoPlayer.pause()
@@ -99,9 +137,27 @@ Item {
             videoPlayer.pause()
     }
 
+    Component.onCompleted: {
+        if (root.fileUrl && root.fileUrl.length > 0 && posterCacheKey.length === 0) {
+            if (posterGeneration === 0)
+                posterGeneration = 1
+            posterStore.setNoteGeneration(posterGeneration)
+            refreshPoster()
+        }
+    }
+
     Component.onDestruction: {
+        posterStore.setNoteGeneration(posterGeneration + 1)
         videoPlayer.stop()
         videoPlayer.source = ""
+    }
+
+    MediaImageStore {
+        id: posterStore
+        onMediaUpdated: function(generation, _freshnessKey) {
+            if (generation === root.posterGeneration)
+                root.refreshPoster()
+        }
     }
 
     AudioOutput {
@@ -130,7 +186,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: 20
         anchors.rightMargin: 20
-        anchors.topMargin: root.topInset + 20
+        anchors.topMargin: root.topInset + 28
         anchors.bottomMargin: 20
         spacing: 12
 
@@ -147,17 +203,37 @@ Item {
                 Accessible.name: root.fileName
             }
 
+            // Show the extracted first video frame while VideoOutput has no active frame
+            // (both before initial Play and after EndOfMedia clears the sink).
+            RoundedMediaImage {
+                id: posterPreview
+                visible: !videoFrameOverlay.hasRenderedFrame && root.posterCacheKey.length > 0
+                x: videoFrameOverlay.x
+                y: videoFrameOverlay.y
+                width: videoFrameOverlay.width
+                height: videoFrameOverlay.height
+                store: posterStore
+                cacheKey: root.posterCacheKey
+                cornerRadius: 0
+                revision: root.posterRevision
+            }
+
             Item {
                 id: videoFrameOverlay
-                readonly property bool hasContentRect:
-                    videoOutput.contentRect.width > 1 && videoOutput.contentRect.height > 1
-                readonly property real fallbackW: Math.min(videoStage.width, videoStage.height * (16.0 / 9.0))
-                readonly property real fallbackH: fallbackW * (9.0 / 16.0)
+                // Qt's VideoOutput reports full item bounds in contentRect even when no frame
+                // is painted yet; sourceRect is only non-empty while a real video frame is active.
+                readonly property bool hasRenderedFrame:
+                    videoOutput.sourceRect.width > 1 && videoOutput.sourceRect.height > 1
+                    && videoOutput.contentRect.width > 1 && videoOutput.contentRect.height > 1
+                readonly property real aspect:
+                    root.posterAspectRatio > 0 ? root.posterAspectRatio : (16.0 / 9.0)
+                readonly property real fallbackW: Math.min(videoStage.width, videoStage.height * aspect)
+                readonly property real fallbackH: fallbackW / aspect
 
-                x: hasContentRect ? videoOutput.contentRect.x : (videoStage.width - fallbackW) / 2
-                y: hasContentRect ? videoOutput.contentRect.y : (videoStage.height - fallbackH) / 2
-                width: hasContentRect ? videoOutput.contentRect.width : fallbackW
-                height: hasContentRect ? videoOutput.contentRect.height : fallbackH
+                x: hasRenderedFrame ? videoOutput.contentRect.x : (videoStage.width - fallbackW) / 2
+                y: hasRenderedFrame ? videoOutput.contentRect.y : (videoStage.height - fallbackH) / 2
+                width: hasRenderedFrame ? videoOutput.contentRect.width : fallbackW
+                height: hasRenderedFrame ? videoOutput.contentRect.height : fallbackH
 
                 MouseArea {
                     anchors.fill: parent

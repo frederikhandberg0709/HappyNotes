@@ -18,7 +18,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: 20
         anchors.rightMargin: 20
-        anchors.topMargin: root.topInset + 20
+        anchors.topMargin: root.topInset + 28
         anchors.bottomMargin: 20
         spacing: 12
 

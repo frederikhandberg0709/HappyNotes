@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtMultimedia
+import Notes.Editor
 
 Popup {
     id: root
@@ -19,6 +20,10 @@ Popup {
     property real savedVolume: 1.0
     property bool touchControlsVisible: false
     property string videoErrorMessage: ""
+    property int posterGeneration: 0
+    property string posterCacheKey: ""
+    property real posterAspectRatio: 16.0 / 9.0
+    property int posterRevision: 0
 
     readonly property bool isPlaying: videoPlayer.playbackState === MediaPlayer.PlayingState
     readonly property real effectivePositionMs: isScrubbing ? scrubPositionMs : videoPlayer.position
@@ -96,7 +101,36 @@ Popup {
         videoPlayer.position = Math.round(next)
     }
 
+    function refreshPoster() {
+        if (!root.isVideo || !root.mediaUrl || root.mediaUrl.length === 0 || !posterStore) {
+            posterCacheKey = ""
+            return
+        }
+        const res = posterStore.requestMedia(
+            root.mediaUrl,
+            root.mediaUrl,
+            root.posterGeneration,
+            1200,
+            0,
+            false,
+            false,
+            1.0,
+            true
+        )
+        if (res && res.status === "ready") {
+            posterCacheKey = res.cacheKey || ""
+            if (res.naturalWidth > 0 && res.naturalHeight > 0)
+                posterAspectRatio = res.naturalWidth / res.naturalHeight
+            posterRevision += 1
+        }
+    }
+
     function releaseVideoPlayback() {
+        posterGeneration += 1
+        posterCacheKey = ""
+        posterAspectRatio = 16.0 / 9.0
+        if (posterStore)
+            posterStore.setNoteGeneration(posterGeneration)
         videoPlayer.stop()
         videoPlayer.source = ""
         isScrubbing = false
@@ -115,6 +149,7 @@ Popup {
         isVideo = !!video
         open()
         if (isVideo) {
+            refreshPoster()
             videoAudio.muted = false
             videoAudio.volume = savedVolume > 0 ? savedVolume : 1.0
             videoPlayer.source = mediaUrl
@@ -135,6 +170,14 @@ Popup {
     }
 
     Component.onDestruction: releaseVideoPlayback()
+
+    MediaImageStore {
+        id: posterStore
+        onMediaUpdated: function(generation, _freshnessKey) {
+            if (generation === root.posterGeneration)
+                root.refreshPoster()
+        }
+    }
 
     AudioOutput {
         id: videoAudio
@@ -238,18 +281,34 @@ Popup {
                 Accessible.name: root.altText.length > 0 ? root.altText : root.fileName
             }
 
-            // Bounds of the actual painted video pixels (falls back to centered 16:9 while loading).
+            RoundedMediaImage {
+                id: posterPreview
+                visible: !videoFrameOverlay.hasRenderedFrame && root.posterCacheKey.length > 0
+                x: videoFrameOverlay.x
+                y: videoFrameOverlay.y
+                width: videoFrameOverlay.width
+                height: videoFrameOverlay.height
+                store: posterStore
+                cacheKey: root.posterCacheKey
+                cornerRadius: 0
+                revision: root.posterRevision
+            }
+
+            // Bounds of the actual painted video pixels (falls back to poster aspect while loading/ended).
             Item {
                 id: videoFrameOverlay
-                readonly property bool hasContentRect:
-                    videoOutput.contentRect.width > 1 && videoOutput.contentRect.height > 1
-                readonly property real fallbackW: Math.min(videoStage.width, videoStage.height * (16.0 / 9.0))
-                readonly property real fallbackH: fallbackW * (9.0 / 16.0)
+                readonly property bool hasRenderedFrame:
+                    videoOutput.sourceRect.width > 1 && videoOutput.sourceRect.height > 1
+                    && videoOutput.contentRect.width > 1 && videoOutput.contentRect.height > 1
+                readonly property real aspect:
+                    root.posterAspectRatio > 0 ? root.posterAspectRatio : (16.0 / 9.0)
+                readonly property real fallbackW: Math.min(videoStage.width, videoStage.height * aspect)
+                readonly property real fallbackH: fallbackW / aspect
 
-                x: hasContentRect ? videoOutput.contentRect.x : (videoStage.width - fallbackW) / 2
-                y: hasContentRect ? videoOutput.contentRect.y : (videoStage.height - fallbackH) / 2
-                width: hasContentRect ? videoOutput.contentRect.width : fallbackW
-                height: hasContentRect ? videoOutput.contentRect.height : fallbackH
+                x: hasRenderedFrame ? videoOutput.contentRect.x : (videoStage.width - fallbackW) / 2
+                y: hasRenderedFrame ? videoOutput.contentRect.y : (videoStage.height - fallbackH) / 2
+                width: hasRenderedFrame ? videoOutput.contentRect.width : fallbackW
+                height: hasRenderedFrame ? videoOutput.contentRect.height : fallbackH
 
                 // Consume clicks on the video frame (preventing backdrop dismiss) and toggle touch controls.
                 MouseArea {

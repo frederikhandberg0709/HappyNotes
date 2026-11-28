@@ -944,10 +944,6 @@ ApplicationWindow {
         activeFile: window.activeFileUrl
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
-        onRefreshRequested: {
-            if (window.workspaceFolder)
-                window.refreshFolder(window.workspaceFolder, false, false)
-        }
         onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
     }
 
