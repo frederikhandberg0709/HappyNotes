@@ -10,9 +10,16 @@
 #include <QSize>
 #include <QString>
 #include <QThreadPool>
+#include <QTimer>
 #include <QVariantMap>
+#include <deque>
 #include <list>
+#include <optional>
 #include <unordered_map>
+
+class QMediaPlayer;
+class QVideoFrame;
+class QVideoSink;
 
 void registerMediaQmlTypes();
 
@@ -46,7 +53,8 @@ public:
                                          qreal requestedWidth,
                                          bool isWiki,
                                          bool hasCaption,
-                                         qreal devicePixelRatio);
+                                         qreal devicePixelRatio,
+                                         bool isVideo = false);
 
     QImage cachedImage(const QString &cacheKey) const;
 
@@ -75,6 +83,12 @@ private:
         qsizetype bytes = 0;
     };
 
+    struct VideoPosterJob {
+        QString localPath;
+        QString freshnessKey;
+        int noteGeneration = 0;
+    };
+
     void enqueueDecode(const QString &localPath,
                        const QString &freshnessKey,
                        const QString &cacheKey,
@@ -88,6 +102,18 @@ private:
                        bool isWiki,
                        bool hasCaption);
 
+    void ensureVideoExtractor();
+    void enqueueVideoPoster(const QString &localPath,
+                            const QString &freshnessKey,
+                            int noteGeneration);
+    void startNextVideoJob();
+    void releaseVideoSource();
+    void finishActiveVideoJob(const QImage &posterImage, int naturalWidth, int naturalHeight);
+    void failActiveVideoJob();
+    void onVideoFrameChanged(const QVideoFrame &frame);
+    void onVideoMetaDataChanged();
+    void onVideoTimeout();
+
     void storeMetadata(const QString &freshnessKey, const MetaEntry &entry);
     void storeImage(const QString &freshnessKey, const QString &cacheKey, const QImage &image);
     void touchImage(const QString &cacheKey) const;
@@ -95,6 +121,8 @@ private:
 
     static constexpr int kMaxMetaEntries = 256;
     static constexpr int kMaxImageEntries = 64;
+    static constexpr int kMaxVideoQueue = 64;
+    static constexpr int kVideoPosterTimeoutMs = 4000;
     static constexpr qsizetype kMaxCacheBytes = 64 * 1024 * 1024;
 
     int currentNoteGeneration_ = 0;
@@ -102,6 +130,15 @@ private:
     QHash<QString, MetaEntry> metaCache_;
     QHash<QString, QString> latestImageKey_;
     QSet<QString> inFlight_;
+
+    // Reusable silent QMediaPlayer + QVideoSink for bounded video poster extraction.
+    QMediaPlayer *videoPlayer_ = nullptr;
+    QVideoSink *videoSink_ = nullptr;
+    QTimer *videoTimeoutTimer_ = nullptr;
+    std::deque<VideoPosterJob> videoQueue_;
+    QSet<QString> videoPendingKeys_;
+    std::optional<VideoPosterJob> activeVideoJob_;
+    QSize observedVideoMetaSize_;
 
     mutable std::list<ImageEntry> lruList_;
     mutable std::unordered_map<QString, std::list<ImageEntry>::iterator> lruIndex_;

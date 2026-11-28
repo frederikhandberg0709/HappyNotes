@@ -21,8 +21,10 @@ fn main() {
             .qml_file("qml/NoteTabView.qml")
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
-            .qml_file("qml/TabBarView.qml"),
+            .qml_file("qml/TabBarView.qml")
+            .qml_file("qml/VideoTabView.qml"),
     )
+    .qt_module("Multimedia")
     .qt_module("Network")
     .qt_module("Quick")
     .include_dir("src")

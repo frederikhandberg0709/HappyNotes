@@ -78,6 +78,10 @@ mod ffi {
         fn ancestor_folders(self: &LocalNote, url: &QUrl) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "fileKind"]
+        fn file_kind(self: &LocalNote, url: &QUrl) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "openFile"]
         fn open_file(self: Pin<&mut LocalNote>, url: &QUrl) -> QVariant;
 
@@ -179,6 +183,16 @@ impl ffi::LocalNote {
             .filter_map(|ancestor| path_url(&ancestor).map(|url| QVariant::from(&url)))
             .collect();
         QVariant::from(&ancestors)
+    }
+
+    fn file_kind(&self, url: &QUrl) -> QString {
+        let Ok(path) = local_path(url) else {
+            return QString::from("file");
+        };
+        if path.is_dir() {
+            return QString::from(EntryKind::Folder.as_str());
+        }
+        QString::from(classify_file_kind(&path).as_str())
     }
 
     fn open_file(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
@@ -423,6 +437,7 @@ enum EntryKind {
     Folder,
     Markdown,
     Image,
+    Video,
     File,
 }
 
@@ -432,6 +447,7 @@ impl EntryKind {
             Self::Folder => "folder",
             Self::Markdown => "markdown",
             Self::Image => "image",
+            Self::Video => "video",
             Self::File => "file",
         }
     }
@@ -526,6 +542,8 @@ fn classify_file_kind(path: &Path) -> EntryKind {
         EntryKind::Markdown
     } else if is_image_extension(extension) {
         EntryKind::Image
+    } else if is_video_extension(extension) {
+        EntryKind::Video
     } else {
         EntryKind::File
     }
@@ -547,6 +565,19 @@ fn is_image_extension(extension: &str) -> bool {
             | "heic"
             | "heif"
     )
+}
+
+pub(crate) fn is_video_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "mp4" | "mov" | "avi" | "mkv" | "m4v" | "webm"
+    )
+}
+
+pub(crate) fn is_video_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(is_video_extension)
 }
 
 fn ancestor_folder_paths(workspace: &Path, target: &Path) -> Vec<PathBuf> {

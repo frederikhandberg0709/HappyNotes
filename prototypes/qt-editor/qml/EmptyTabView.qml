@@ -6,6 +6,7 @@ Item {
     id: root
 
     property var recentFiles: []
+    property real topInset: 0
 
     signal openRecentRequested(var entry)
     signal openFileRequested()
@@ -21,7 +22,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 20
 
-            Item { Layout.preferredHeight: 32 }
+            Item { Layout.preferredHeight: root.topInset + 32 }
 
             ColumnLayout {
                 Layout.fillWidth: true
@@ -89,7 +90,9 @@ Item {
                                 }
 
                                 Label {
-                                    text: recentRow.modelData.kind === "image" ? qsTr("Image") : qsTr("Note")
+                                    text: recentRow.modelData.kind === "image"
+                                          ? qsTr("Image")
+                                          : (recentRow.modelData.kind === "video" ? qsTr("Video") : qsTr("Note"))
                                     font.pixelSize: 11
                                     color: Qt.alpha(recentRow.palette.windowText, 0.5)
                                 }

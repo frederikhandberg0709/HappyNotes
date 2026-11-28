@@ -7,6 +7,7 @@ Item {
 
     readonly property bool isNoteTab: false
     property int tabId: 0
+    property real topInset: 0
     property string fileUrl: ""
     property string fileName: ""
     property bool isCurrentTab: false
@@ -15,7 +16,10 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 20
+        anchors.leftMargin: 20
+        anchors.rightMargin: 20
+        anchors.topMargin: root.topInset + 20
+        anchors.bottomMargin: 20
         spacing: 12
 
         Item {

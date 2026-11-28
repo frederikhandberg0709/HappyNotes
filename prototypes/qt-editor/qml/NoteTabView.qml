@@ -8,6 +8,7 @@ Item {
 
     readonly property bool isNoteTab: true
     property int tabId: 0
+    property real topInset: 0
     property bool isCurrentTab: false
     property bool windowActive: false
     property bool modalBlocked: false
@@ -24,7 +25,7 @@ Item {
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
-    signal mediaViewerRequested(string fileUrl, string altText, string fileName)
+    signal mediaViewerRequested(string fileUrl, string altText, string fileName, bool isVideo)
     signal fileSavedAs(string fileUrl)
 
     SpanInspector { id: inspector }
@@ -144,30 +145,45 @@ Item {
         note.rememberSource(editor.textDocument)
     }
 
-    ColumnLayout {
+    Flickable {
+        id: editorScrollView
         anchors.fill: parent
-        anchors.margins: 20
-        spacing: 12
+        clip: true
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        contentWidth: width
+        contentHeight: Math.max(height, editor.implicitHeight)
 
-        Label {
-            text: qsTr("Markdown source")
-            font.bold: true
+        onContentYChanged: editor.mediaScrollVersion += 1
+        onContentXChanged: editor.mediaScrollVersion += 1
+
+        ScrollBar.vertical: ScrollBar {}
+
+        function ensureVisible(r) {
+            if (!editor.activeFocus)
+                return
+            const maxContentY = Math.max(0, contentHeight - height)
+            const topThreshold = r.y <= root.topInset + 24 ? 0 : Math.max(0, r.y - root.topInset - 8)
+            if (contentY > topThreshold)
+                contentY = topThreshold
+            else if (contentY + height < r.y + r.height + 8)
+                contentY = Math.min(maxContentY, r.y + r.height + 8 - height)
         }
 
-        ScrollView {
-            id: editorScrollView
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+        TextArea {
+            id: editor
+            width: editorScrollView.width
+            height: Math.max(editorScrollView.height, implicitHeight)
 
-            Connections {
-                target: editorScrollView.contentItem
-                ignoreUnknownSignals: true
-                function onContentYChanged() { editor.mediaScrollVersion += 1 }
-                function onContentXChanged() { editor.mediaScrollVersion += 1 }
+            leftPadding: 20
+            rightPadding: 20
+            topPadding: root.topInset + 20
+            bottomPadding: 20
+            background: Rectangle {
+                color: editor.palette.base
             }
 
-            TextArea {
-                id: editor
+            onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
 
                 // TODO: Use the user's Markdown delimiter color when editor settings are available.
                 // Fall back to the theme's muted text color when no preference is set.
@@ -243,11 +259,11 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
 
-                function openMediaViewer(fileUrl, altText, fileName) {
+                function openMediaViewer(fileUrl, altText, fileName, isVideo) {
                     savedViewerSelectionStart = selectionStart
                     savedViewerSelectionEnd = selectionEnd
                     savedViewerCursorPosition = cursorPosition
-                    root.mediaViewerRequested(fileUrl, altText, fileName)
+                    root.mediaViewerRequested(fileUrl, altText, fileName, !!isVideo)
                 }
 
                 function restoreSelectionAfterViewer() {
@@ -273,7 +289,7 @@ Item {
                         if (item && item.active) {
                             const metrics = mediaMetrics[item.occurrenceId]
                             if (metrics && metrics.status === "ready") {
-                                openMediaViewer(item.fileUrl, item.alt, item.fileName)
+                                openMediaViewer(item.fileUrl, item.alt, item.fileName, item.isVideo)
                                 return true
                             }
                         }
@@ -501,7 +517,7 @@ Item {
                             fileName: currentMedia ? currentMedia.fileName : ""
                             altText: currentMedia ? currentMedia.alt : ""
                             isReady: currentMetrics !== null && currentMetrics.status === "ready"
-                            isVideo: false
+                            isVideo: currentMedia ? !!currentMedia.isVideo : false
                             mediaWidth: currentMetrics ? (currentMetrics.mediaWidth || 0) : 0
                             mediaHeight: currentMetrics ? (currentMetrics.mediaHeight || 0) : 0
                             captionHeight: currentMetrics ? (currentMetrics.captionHeight || 0) : 0
@@ -525,8 +541,8 @@ Item {
                                 return topY + srcHeight + 8
                             }
 
-                            onActivateRequested: function(_occId, url, alt, name) {
-                                editor.openMediaViewer(url, alt, name)
+                            onActivateRequested: function(_occId, url, alt, name, isVideo) {
+                                editor.openMediaViewer(url, alt, name, isVideo)
                             }
                         }
                     }
@@ -827,7 +843,8 @@ Item {
                             item.requestedWidth,
                             item.isWiki,
                             item.alt.length > 0,
-                            dpr)
+                            dpr,
+                            !!item.isVideo)
                         nextMetrics[item.occurrenceId] = res
                         const nextH = (res && res.status === "ready" && res.totalHeight > 0)
                                       ? Math.ceil(res.totalHeight)
@@ -923,18 +940,6 @@ Item {
                     Qt.callLater(refreshMarkdown)
                 }
                 onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
-            }
-        }
-
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            text: editor.inputMethodComposing ? qsTr("Composing text…")
-                : qsTr("Active source ranges (UTF-8 bytes): %1").arg(
-                    inspector.activeSpans(
-                        editor.text,
-                        editor.inTable ? editor.activeCellDocumentPos() : editor.selectionStart,
-                        editor.inTable ? editor.activeCellDocumentPos() : editor.selectionEnd))
         }
     }
 }

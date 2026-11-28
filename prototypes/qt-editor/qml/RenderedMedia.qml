@@ -25,7 +25,7 @@ Item {
     property bool interactionAllowed: true
     property int geometryVersion: 0
 
-    signal activateRequested(string occurrenceId, string fileUrl, string altText, string fileName)
+    signal activateRequested(string occurrenceId, string fileUrl, string altText, string fileName, bool isVideo)
 
     // Keep outer input bounds and reserved height fixed while the inner visual group animates.
     width: Math.max(0, mediaWidth)
@@ -35,7 +35,10 @@ Item {
     visible: isReady && mediaWidth > 0 && mediaHeight > 0
 
     Accessible.role: Accessible.Button
-    Accessible.name: altText.length > 0 ? altText : fileName
+    Accessible.name: {
+        const base = altText.length > 0 ? altText : fileName
+        return isVideo ? qsTr("Play video: %1").arg(base) : base
+    }
     Accessible.description: altText
     Accessible.onPressAction: root.activateViewer()
 
@@ -119,7 +122,7 @@ Item {
         if (!visible || !interactionAllowed || !fileUrl)
             return
         cancelInteraction()
-        activateRequested(occurrenceId, fileUrl, altText, fileName)
+        activateRequested(occurrenceId, fileUrl, altText, fileName, isVideo)
     }
 
     onInteractionAllowedChanged: {
@@ -225,7 +228,8 @@ Item {
             color: Qt.rgba(0, 0, 0, root.pressOwned ? 0.30 : (root.effectiveHovered ? 0.15 : 0.0))
         }
 
-        // Video play glyph centered over the media pixels, above the tint and clear of the caption.
+        // Video play glyph (AppKit `play.circle.fill` parity): centered white filled circle
+        // over the media pixels, above the tint and clear of the caption, 30% of shorter edge capped at 72.
         Item {
             id: videoMarker
             visible: root.isVideo
@@ -236,10 +240,13 @@ Item {
             x: (root.mediaWidth - width) / 2
             y: (root.mediaHeight - height) / 2
 
+            // Subtle dark halo so the white circle stays legible on bright video frames.
             Rectangle {
-                anchors.fill: parent
+                anchors.centerIn: parent
+                width: parent.width + 2
+                height: parent.height + 2
                 radius: width / 2
-                color: Qt.rgba(1, 1, 1, 0.92)
+                color: Qt.rgba(0, 0, 0, 0.22)
                 antialiasing: true
             }
 
@@ -251,16 +258,30 @@ Item {
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
-                    ctx.fillStyle = "rgba(0, 0, 0, 0.78)"
-                    ctx.beginPath()
-                    const cx = width * 0.54
+                    const cx = width * 0.5
                     const cy = height * 0.5
-                    const r = width * 0.24
-                    ctx.moveTo(cx - r * 0.75, cy - r * 0.92)
-                    ctx.lineTo(cx + r * 1.05, cy)
-                    ctx.lineTo(cx - r * 0.75, cy + r * 0.92)
+                    const r = Math.min(width, height) * 0.48
+
+                    // Filled white circle.
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.96)"
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, r, 0, Math.PI * 2)
                     ctx.closePath()
                     ctx.fill()
+
+                    // Knock out centered right-pointing play triangle (SF Symbol play.circle.fill look).
+                    ctx.save()
+                    ctx.globalCompositeOperation = "destination-out"
+                    ctx.fillStyle = "#000000"
+                    const triCenterX = cx + r * 0.08
+                    const triR = r * 0.44
+                    ctx.beginPath()
+                    ctx.moveTo(triCenterX - triR * 0.72, cy - triR * 0.88)
+                    ctx.lineTo(triCenterX + triR * 0.98, cy)
+                    ctx.lineTo(triCenterX - triR * 0.72, cy + triR * 0.88)
+                    ctx.closePath()
+                    ctx.fill()
+                    ctx.restore()
                 }
             }
         }

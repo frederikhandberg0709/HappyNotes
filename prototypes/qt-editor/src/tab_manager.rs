@@ -170,6 +170,7 @@ enum TabKind {
     Empty,
     Note,
     Image,
+    Video,
 }
 
 impl TabKind {
@@ -178,12 +179,15 @@ impl TabKind {
             Self::Empty => "empty",
             Self::Note => "note",
             Self::Image => "image",
+            Self::Video => "video",
         }
     }
 
     fn from_file_kind(kind: &str) -> Self {
         if kind.eq_ignore_ascii_case("image") {
             Self::Image
+        } else if kind.eq_ignore_ascii_case("video") {
+            Self::Video
         } else {
             Self::Note
         }
@@ -322,6 +326,7 @@ impl WindowTabs {
     ) -> OpenFileTabResult {
         let kind = match kind {
             TabKind::Image => TabKind::Image,
+            TabKind::Video => TabKind::Video,
             TabKind::Empty | TabKind::Note => TabKind::Note,
         };
         let title = if file_name.trim().is_empty() {

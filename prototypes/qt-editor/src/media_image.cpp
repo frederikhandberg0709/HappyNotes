@@ -1,11 +1,17 @@
 #include "media_image.h"
 
+#include <QColor>
 #include <QImageReader>
+#include <QMediaMetaData>
+#include <QMediaPlayer>
 #include <QMetaObject>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRunnable>
+#include <QTransform>
 #include <QUrl>
+#include <QVideoFrame>
+#include <QVideoSink>
 #include <QtQml/qqml.h>
 #include <algorithm>
 #include <cmath>
@@ -23,11 +29,20 @@ constexpr qreal kMinExplicitWidth = 50.0;
 constexpr qreal kMaxBlockHeight = 400.0;
 constexpr qreal kBaseCaptionHeight = 25.0;
 constexpr qreal kBaseCaptionFontSize = 13.0;
+constexpr int kMaxVideoPosterWidth = 1200;
+constexpr int kMaxVideoPosterHeight = 800;
+constexpr int kFallbackVideoWidth = 640;
+constexpr int kFallbackVideoHeight = 360;
 
 QString buildImageCacheKey(const QString &freshnessKey, int decodeW, int decodeH)
 {
     return freshnessKey + QLatin1Char('@') + QString::number(decodeW)
            + QLatin1Char('x') + QString::number(decodeH);
+}
+
+QString buildVideoPosterKey(const QString &freshnessKey)
+{
+    return QStringLiteral("video:") + freshnessKey;
 }
 
 QSize computeDecodeSize(const MediaLayoutMetrics &layout, qreal dpr)
@@ -55,6 +70,42 @@ QVariantMap makeLayoutResponse(const QString &status,
     map.insert(QStringLiteral("captionFontSize"), layout.captionFontSize);
     map.insert(QStringLiteral("totalHeight"), layout.totalHeight);
     return map;
+}
+
+QImage buildVideoPlaceholder(int width, int height)
+{
+    const int w = std::max(64, std::min(width, kMaxVideoPosterWidth));
+    const int h = std::max(64, std::min(height, kMaxVideoPosterHeight));
+    QImage placeholder(w, h, QImage::Format_ARGB32_Premultiplied);
+    placeholder.fill(QColor(34, 36, 42));
+    return placeholder;
+}
+
+QImage orientVideoFrameImage(const QVideoFrame &frame)
+{
+    QImage image = frame.toImage();
+    if (image.isNull())
+        return {};
+
+    if (frame.mirrored()) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        image = image.flipped(Qt::Horizontal);
+#else
+        image = image.mirrored(true, false);
+#endif
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    const int angle = static_cast<int>(frame.rotation());
+#else
+    const int angle = static_cast<int>(frame.rotationAngle());
+#endif
+    if (angle != 0) {
+        QTransform transform;
+        transform.rotate(static_cast<qreal>(angle));
+        image = image.transformed(transform, Qt::SmoothTransformation);
+    }
+    return image;
 }
 
 class ImageDecodeTask : public QRunnable {
@@ -254,6 +305,10 @@ MediaImageStore::MediaImageStore(QObject *parent)
 
 MediaImageStore::~MediaImageStore()
 {
+    releaseVideoSource();
+    videoQueue_.clear();
+    videoPendingKeys_.clear();
+    activeVideoJob_.reset();
     pool_.clear();
     pool_.waitForDone();
 }
@@ -264,6 +319,14 @@ void MediaImageStore::setNoteGeneration(int generation)
         return;
     currentNoteGeneration_ = generation;
     inFlight_.clear();
+
+    // Drop stale video poster jobs from previous notes and release active media source.
+    videoQueue_.clear();
+    videoPendingKeys_.clear();
+    if (activeVideoJob_.has_value() && activeVideoJob_->noteGeneration != generation) {
+        releaseVideoSource();
+        activeVideoJob_.reset();
+    }
 }
 
 QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
@@ -273,7 +336,8 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
                                           qreal requestedWidth,
                                           bool isWiki,
                                           bool hasCaption,
-                                          qreal devicePixelRatio)
+                                          qreal devicePixelRatio,
+                                          bool isVideo)
 {
     if (freshnessKey.isEmpty() || availableWidth <= 0.0)
         return makeLayoutResponse(QStringLiteral("failed"), {}, {});
@@ -282,6 +346,22 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
     const QString localPath = url.isLocalFile() ? url.toLocalFile() : fileUrl;
     if (localPath.isEmpty())
         return makeLayoutResponse(QStringLiteral("failed"), {}, {});
+
+    if (isVideo) {
+        const QString posterKey = buildVideoPosterKey(freshnessKey);
+        const auto metaIt = metaCache_.constFind(freshnessKey);
+        if (metaIt != metaCache_.constEnd() && metaIt->valid
+            && lruIndex_.find(posterKey) != lruIndex_.end()) {
+            const MediaLayoutMetrics layout = computeMediaLayout(
+                metaIt->naturalWidth, metaIt->naturalHeight,
+                availableWidth, requestedWidth, isWiki, hasCaption);
+            touchImage(posterKey);
+            return makeLayoutResponse(QStringLiteral("ready"), posterKey, layout);
+        }
+
+        enqueueVideoPoster(localPath, freshnessKey, noteGeneration);
+        return makeLayoutResponse(QStringLiteral("loading"), {}, {});
+    }
 
     const auto metaIt = metaCache_.constFind(freshnessKey);
     if (metaIt != metaCache_.constEnd()) {
@@ -351,6 +431,178 @@ void MediaImageStore::onDecodeFinished(int noteGeneration,
         storeImage(freshnessKey, finalCacheKey, image);
 
     emit mediaUpdated(noteGeneration, freshnessKey);
+}
+
+void MediaImageStore::ensureVideoExtractor()
+{
+    if (videoPlayer_)
+        return;
+
+    videoSink_ = new QVideoSink(this);
+    videoPlayer_ = new QMediaPlayer(this);
+    // Keep poster extraction completely silent with audio detached.
+    videoPlayer_->setAudioOutput(nullptr);
+    videoPlayer_->setVideoSink(videoSink_);
+
+    videoTimeoutTimer_ = new QTimer(this);
+    videoTimeoutTimer_->setSingleShot(true);
+
+    connect(videoSink_, &QVideoSink::videoFrameChanged,
+            this, &MediaImageStore::onVideoFrameChanged);
+    connect(videoPlayer_, &QMediaPlayer::metaDataChanged,
+            this, &MediaImageStore::onVideoMetaDataChanged);
+    connect(videoPlayer_, &QMediaPlayer::errorOccurred,
+            this, [this](QMediaPlayer::Error error, const QString &) {
+                if (error != QMediaPlayer::NoError && activeVideoJob_.has_value())
+                    failActiveVideoJob();
+            });
+    connect(videoPlayer_, &QMediaPlayer::mediaStatusChanged,
+            this, [this](QMediaPlayer::MediaStatus status) {
+                if (!activeVideoJob_.has_value())
+                    return;
+                if (status == QMediaPlayer::LoadedMedia) {
+                    if (videoPlayer_->playbackState() != QMediaPlayer::PlayingState)
+                        videoPlayer_->play();
+                } else if (status == QMediaPlayer::InvalidMedia
+                           || status == QMediaPlayer::EndOfMedia) {
+                    failActiveVideoJob();
+                }
+            });
+    connect(videoTimeoutTimer_, &QTimer::timeout,
+            this, &MediaImageStore::onVideoTimeout);
+}
+
+void MediaImageStore::enqueueVideoPoster(const QString &localPath,
+                                         const QString &freshnessKey,
+                                         int noteGeneration)
+{
+    if (videoPendingKeys_.contains(freshnessKey))
+        return;
+    if (activeVideoJob_.has_value() && activeVideoJob_->freshnessKey == freshnessKey)
+        return;
+    if (static_cast<int>(videoQueue_.size()) >= kMaxVideoQueue)
+        return;
+
+    videoPendingKeys_.insert(freshnessKey);
+    videoQueue_.push_back(VideoPosterJob{localPath, freshnessKey, noteGeneration});
+    if (!activeVideoJob_.has_value())
+        startNextVideoJob();
+}
+
+void MediaImageStore::startNextVideoJob()
+{
+    while (!videoQueue_.empty()) {
+        VideoPosterJob next = std::move(videoQueue_.front());
+        videoQueue_.pop_front();
+        videoPendingKeys_.remove(next.freshnessKey);
+
+        if (next.noteGeneration != currentNoteGeneration_)
+            continue;
+
+        const QString posterKey = buildVideoPosterKey(next.freshnessKey);
+        if (lruIndex_.find(posterKey) != lruIndex_.end())
+            continue;
+
+        ensureVideoExtractor();
+        activeVideoJob_ = std::move(next);
+        observedVideoMetaSize_ = QSize();
+
+        videoPlayer_->setAudioOutput(nullptr);
+        videoPlayer_->setSource(QUrl::fromLocalFile(activeVideoJob_->localPath));
+        videoPlayer_->setPosition(0);
+        videoPlayer_->play();
+        videoTimeoutTimer_->start(kVideoPosterTimeoutMs);
+        return;
+    }
+}
+
+void MediaImageStore::releaseVideoSource()
+{
+    if (videoTimeoutTimer_)
+        videoTimeoutTimer_->stop();
+    if (videoPlayer_) {
+        videoPlayer_->stop();
+        videoPlayer_->setSource(QUrl());
+    }
+}
+
+void MediaImageStore::finishActiveVideoJob(const QImage &posterImage,
+                                           int naturalWidth,
+                                           int naturalHeight)
+{
+    if (!activeVideoJob_.has_value())
+        return;
+
+    const VideoPosterJob job = *activeVideoJob_;
+    activeVideoJob_.reset();
+    releaseVideoSource();
+
+    if (job.noteGeneration == currentNoteGeneration_ && !posterImage.isNull()
+        && naturalWidth > 0 && naturalHeight > 0) {
+        const QString posterKey = buildVideoPosterKey(job.freshnessKey);
+        storeMetadata(job.freshnessKey, MetaEntry{true, naturalWidth, naturalHeight});
+        storeImage(job.freshnessKey, posterKey, posterImage);
+        emit mediaUpdated(job.noteGeneration, job.freshnessKey);
+    }
+
+    QMetaObject::invokeMethod(this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
+}
+
+void MediaImageStore::failActiveVideoJob()
+{
+    if (!activeVideoJob_.has_value())
+        return;
+
+    // An existing video with no decodable poster still renders with an aspect-correct
+    // (or 16:9 fallback) placeholder and remains openable in the focused viewer.
+    const int w = (observedVideoMetaSize_.isValid() && observedVideoMetaSize_.width() > 0)
+                      ? observedVideoMetaSize_.width()
+                      : kFallbackVideoWidth;
+    const int h = (observedVideoMetaSize_.isValid() && observedVideoMetaSize_.height() > 0)
+                      ? observedVideoMetaSize_.height()
+                      : kFallbackVideoHeight;
+    finishActiveVideoJob(buildVideoPlaceholder(w, h), w, h);
+}
+
+void MediaImageStore::onVideoMetaDataChanged()
+{
+    if (!activeVideoJob_.has_value() || !videoPlayer_)
+        return;
+
+    const QMediaMetaData meta = videoPlayer_->metaData();
+    QSize res = meta.value(QMediaMetaData::Resolution).toSize();
+    if (res.isValid() && !res.isEmpty()) {
+        const int orient = meta.value(QMediaMetaData::Orientation).toInt();
+        if (orient == 90 || orient == 270)
+            res.transpose();
+        observedVideoMetaSize_ = res;
+    }
+}
+
+void MediaImageStore::onVideoFrameChanged(const QVideoFrame &frame)
+{
+    if (!activeVideoJob_.has_value() || !frame.isValid())
+        return;
+
+    QImage oriented = orientVideoFrameImage(frame);
+    if (oriented.isNull() || oriented.width() <= 0 || oriented.height() <= 0)
+        return;
+
+    const int naturalW = oriented.width();
+    const int naturalH = oriented.height();
+
+    if (oriented.width() > kMaxVideoPosterWidth || oriented.height() > kMaxVideoPosterHeight) {
+        oriented = oriented.scaled(kMaxVideoPosterWidth, kMaxVideoPosterHeight,
+                                   Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    oriented = oriented.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    finishActiveVideoJob(oriented, naturalW, naturalH);
+}
+
+void MediaImageStore::onVideoTimeout()
+{
+    if (activeVideoJob_.has_value())
+        failActiveVideoJob();
 }
 
 void MediaImageStore::enqueueDecode(const QString &localPath,

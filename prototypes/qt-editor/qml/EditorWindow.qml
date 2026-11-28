@@ -59,6 +59,7 @@ ApplicationWindow {
 
     readonly property Component noteTabComponent: Component { NoteTabView {} }
     readonly property Component imageTabComponent: Component { ImageTabView {} }
+    readonly property Component videoTabComponent: Component { VideoTabView {} }
 
     Connections {
         target: tabManager
@@ -138,8 +139,8 @@ ApplicationWindow {
         view.fileError.connect(function(heading, message) {
             window.showFileError(heading, message)
         })
-        view.mediaViewerRequested.connect(function(fileUrl, altText, fileName) {
-            mediaViewer.openMedia(fileUrl, altText, fileName)
+        view.mediaViewerRequested.connect(function(fileUrl, altText, fileName, isVideo) {
+            mediaViewer.openMedia(fileUrl, altText, fileName, !!isVideo)
         })
         view.fileSavedAs.connect(function(fileUrl) {
             if (window.workspace && window.workspaceFolder.toString().length > 0) {
@@ -159,6 +160,7 @@ ApplicationWindow {
         if (!view)
             return null
         view.anchors.fill = tabContentContainer
+        view.topInset = Qt.binding(function() { return tabBar.height })
         view.windowActive = Qt.binding(function() { return window.active })
         view.modalBlocked = Qt.binding(function() { return window.modalBlocked })
         view.devicePixelRatio = Qt.binding(function() {
@@ -180,8 +182,28 @@ ApplicationWindow {
         if (!view)
             return null
         view.anchors.fill = tabContentContainer
+        view.topInset = Qt.binding(function() { return tabBar.height })
         view.mediaViewerRequested.connect(function(url, alt, name) {
-            mediaViewer.openMedia(url, alt, name)
+            mediaViewer.openMedia(url, alt, name, false)
+        })
+        return view
+    }
+
+    function createVideoTabView(tabId, fileUrl, fileName) {
+        const view = videoTabComponent.createObject(tabContentContainer, {
+            tabId: tabId,
+            fileUrl: fileUrl || "",
+            fileName: fileName || "",
+            visible: false,
+            isCurrentTab: false
+        })
+        if (!view)
+            return null
+        view.anchors.fill = tabContentContainer
+        view.topInset = Qt.binding(function() { return tabBar.height })
+        view.modalBlocked = Qt.binding(function() { return window.modalBlocked })
+        view.mediaViewerRequested.connect(function(url, alt, name, isVideo) {
+            mediaViewer.openMedia(url, alt, name, !!isVideo)
         })
         return view
     }
@@ -249,7 +271,39 @@ ApplicationWindow {
             openImageInTab(entry.url, entry.name || "")
             return
         }
+        if (entry.kind === "video") {
+            openVideoInTab(entry.url, entry.name || "")
+            return
+        }
         openNoteInTab(entry.url)
+    }
+
+    function openVideoInTab(url, name) {
+        if (mediaViewer.opened)
+            mediaViewer.close()
+
+        const existingId = tabManager.findTabIdByUrl(url)
+        if (existingId > 0) {
+            tabManager.selectTab(existingId)
+            return true
+        }
+
+        const res = tabManager.openFileTab(url, name || "", "video")
+        if (!res || !res.tabId)
+            return false
+
+        if (!tabViews[res.tabId]) {
+            const info = tabManager.tabById(res.tabId)
+            const view = createVideoTabView(
+                res.tabId,
+                info ? info.fileUrl : url,
+                info ? info.title : (name || "")
+            )
+            if (view)
+                tabViews[res.tabId] = view
+        }
+        syncTabState()
+        return true
     }
 
     function openImageInTab(url, name) {
@@ -323,10 +377,14 @@ ApplicationWindow {
     }
 
     function selectHomeTab() {
+        if (mediaViewer.opened)
+            mediaViewer.close()
         tabManager.selectHome()
     }
 
     function selectTabById(tabId) {
+        if (mediaViewer.opened)
+            mediaViewer.close()
         if (!tabManager.selectTab(tabId))
             return
         if (activeNoteView)
@@ -334,6 +392,8 @@ ApplicationWindow {
     }
 
     function performCloseTab(tabId) {
+        if (mediaViewer.opened)
+            mediaViewer.close()
         const result = tabManager.closeTab(tabId)
         destroyTabView(tabId)
         syncTabState()
@@ -495,6 +555,8 @@ ApplicationWindow {
         }
         if (!closedNotified) {
             closedNotified = true
+            if (mediaViewer.opened)
+                mediaViewer.close()
             workspaceWatcher.clear()
             destroyAllTabViews()
             windowClosed(windowId)
@@ -749,10 +811,18 @@ ApplicationWindow {
 
     NativeDialogs.FileDialog {
         id: openDialog
-        title: qsTr("Open Markdown File")
+        title: qsTr("Open File")
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         onAccepted: {
-            if (window.openNoteInTab(selectedFile))
+            const kind = workspaceNote.fileKind(selectedFile)
+            let opened = false
+            if (kind === "image")
+                opened = window.openImageInTab(selectedFile, "")
+            else if (kind === "video")
+                opened = window.openVideoInTab(selectedFile, "")
+            else
+                opened = window.openNoteInTab(selectedFile)
+            if (opened)
                 saveDialog.currentFolder = currentFolder
         }
     }
@@ -897,33 +967,15 @@ ApplicationWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
 
-        TabBarView {
-            id: tabBar
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: 40
-            tabs: window.tabsList
-            isHomeSelected: tabManager.isHomeSelected
-            selectedTabId: tabManager.selectedTabId
-            onHomeSelected: window.selectHomeTab()
-            onTabSelected: tabId => window.selectTabById(tabId)
-            onTabCloseRequested: tabId => window.requestCloseTab(tabId)
-            onNewTabRequested: window.openEmptyTab()
-            onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
-            onCloseAllTabsRequested: window.requestCloseAllTabs()
-        }
-
         Item {
             id: tabContentContainer
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: tabBar.bottom
-            anchors.bottom: parent.bottom
+            anchors.fill: parent
+            z: 0
 
             HomeTabView {
                 id: homeTabView
                 anchors.fill: parent
+                topInset: tabBar.height
                 visible: tabManager.isHomeSelected
                 workspaceName: window.workspace ? (window.workspace.name || "") : ""
                 hasWorkspace: window.workspace !== null
@@ -938,12 +990,31 @@ ApplicationWindow {
             EmptyTabView {
                 id: emptyTabView
                 anchors.fill: parent
+                topInset: tabBar.height
                 visible: window.activeTabIsEmpty
                 recentFiles: window.recentFilesList
                 onOpenRecentRequested: entry => window.requestOpenFile(entry)
                 onOpenFileRequested: openDialog.open()
                 onStartBlankNoteRequested: window.startBlankNoteInCurrentEmptyTab()
             }
+        }
+
+        TabBarView {
+            id: tabBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 40
+            z: 10
+            tabs: window.tabsList
+            isHomeSelected: tabManager.isHomeSelected
+            selectedTabId: tabManager.selectedTabId
+            onHomeSelected: window.selectHomeTab()
+            onTabSelected: tabId => window.selectTabById(tabId)
+            onTabCloseRequested: tabId => window.requestCloseTab(tabId)
+            onNewTabRequested: window.openEmptyTab()
+            onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
+            onCloseAllTabsRequested: window.requestCloseAllTabs()
         }
     }
 }

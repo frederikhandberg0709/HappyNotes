@@ -9,6 +9,7 @@ Item {
     property bool hasWorkspace: false
     property var recentFiles: []
     property int openTabCount: 0
+    property real topInset: 0
 
     signal openRecentRequested(var entry)
     signal openFolderRequested()
@@ -25,7 +26,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 24
 
-            Item { Layout.preferredHeight: 28 }
+            Item { Layout.preferredHeight: root.topInset + 28 }
 
             ColumnLayout {
                 Layout.fillWidth: true
@@ -140,7 +141,9 @@ Item {
                                 }
 
                                 Label {
-                                    text: recentRow.modelData.kind === "image" ? qsTr("Image") : qsTr("Note")
+                                    text: recentRow.modelData.kind === "image"
+                                          ? qsTr("Image")
+                                          : (recentRow.modelData.kind === "video" ? qsTr("Video") : qsTr("Note"))
                                     font.pixelSize: 11
                                     color: Qt.alpha(recentRow.palette.windowText, 0.5)
                                 }

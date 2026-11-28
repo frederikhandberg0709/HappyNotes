@@ -12,7 +12,7 @@ use notes_core::{
     LineInsertPosition, MediaSpan, MediaSyntax, TableLocation, TableNavigation, TextEdit,
 };
 
-use crate::local_note::{file_freshness_key, path_url, resolve_local_media_path};
+use crate::local_note::{file_freshness_key, is_video_path, path_url, resolve_local_media_path};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -1249,6 +1249,7 @@ struct RenderedMedia {
     paragraph_end: i32,
     active: bool,
     is_wiki: bool,
+    is_video: bool,
     reference: String,
     file_url: String,
     file_name: String,
@@ -1295,6 +1296,7 @@ fn rendered_media_variant(items: &[RenderedMedia]) -> QVariant {
         );
         map.insert(QString::from("active"), QVariant::from(&item.active));
         map.insert(QString::from("isWiki"), QVariant::from(&item.is_wiki));
+        map.insert(QString::from("isVideo"), QVariant::from(&item.is_video));
         map.insert(
             QString::from("reference"),
             QVariant::from(&QString::from(item.reference.as_str())),
@@ -1518,6 +1520,8 @@ fn markdown_formatting_with_overlays(
             });
         }
 
+        let is_video = is_video_path(&resolved_path);
+
         rendered_media.push(RenderedMedia {
             occurrence_id,
             start: src_range.start,
@@ -1526,6 +1530,7 @@ fn markdown_formatting_with_overlays(
             paragraph_end: para_range.end,
             active,
             is_wiki,
+            is_video,
             reference: media.reference.clone(),
             file_url,
             file_name,
@@ -2278,6 +2283,61 @@ mod tests {
         assert_eq!(fmt2.media[0].reserved_height, 216);
         assert!(!fmt2.media[1].active);
         assert_eq!(fmt2.media[1].reserved_height, 208);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classifies_supported_video_extensions_in_rendered_media() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_video_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "clip.mp4",
+            "demo.MOV",
+            "old.avi",
+            "movie.mkv",
+            "apple.m4v",
+            "web.webm",
+            "still.png",
+        ] {
+            fs::write(dir.join(name), b"data").unwrap();
+        }
+
+        let source = "\
+![Demo](clip.mp4)\n\n\
+![[demo.MOV|320]]\n\n\
+![[old.avi]]\n\n\
+![[movie.mkv]]\n\n\
+![[apple.m4v]]\n\n\
+![[web.webm]]\n\n\
+![Photo](still.png)";
+
+        let mut tracker = OccurrenceTracker::default();
+        let (_, _, media) = markdown_formatting_with_overlays(
+            source,
+            0,
+            0,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(media.len(), 7);
+        for item in &media[..6] {
+            assert!(item.is_video, "expected video for {}", item.file_name);
+        }
+        assert!(!media[6].is_video);
 
         let _ = fs::remove_dir_all(&dir);
     }

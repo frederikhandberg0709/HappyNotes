@@ -51,11 +51,6 @@ Item {
     onIsHomeSelectedChanged: Qt.callLater(revealSelectedTab)
     onTabsChanged: Qt.callLater(revealSelectedTab)
 
-    Rectangle {
-        anchors.fill: parent
-        color: Qt.alpha(root.palette.window, 0.96)
-    }
-
     Flickable {
         id: tabFlickable
         anchors.fill: parent
@@ -256,7 +251,7 @@ Item {
                                 border.color: Qt.alpha(root.palette.windowText, 0.45)
 
                                 Rectangle {
-                                    visible: tabPill.tabKind !== "image"
+                                    visible: tabPill.tabKind !== "image" && tabPill.tabKind !== "video"
                                     x: 2.5
                                     y: 4
                                     width: 7
@@ -265,13 +260,33 @@ Item {
                                     color: Qt.alpha(root.palette.windowText, 0.45)
                                 }
                                 Rectangle {
-                                    visible: tabPill.tabKind !== "image"
+                                    visible: tabPill.tabKind !== "image" && tabPill.tabKind !== "video"
                                     x: 2.5
                                     y: 7.5
                                     width: 5
                                     height: 1.2
                                     radius: 0.6
                                     color: Qt.alpha(root.palette.windowText, 0.45)
+                                }
+                                Canvas {
+                                    visible: tabPill.tabKind === "video"
+                                    anchors.centerIn: parent
+                                    width: 7
+                                    height: 8
+                                    readonly property color iconColor: Qt.alpha(root.palette.windowText, 0.55)
+                                    onIconColorChanged: requestPaint()
+                                    onVisibleChanged: if (visible) requestPaint()
+                                    onPaint: {
+                                        const ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.fillStyle = iconColor
+                                        ctx.beginPath()
+                                        ctx.moveTo(1.5, 1)
+                                        ctx.lineTo(6.2, 4)
+                                        ctx.lineTo(1.5, 7)
+                                        ctx.closePath()
+                                        ctx.fill()
+                                    }
                                 }
                                 Rectangle {
                                     visible: tabPill.tabKind === "image"
@@ -431,13 +446,5 @@ Item {
                 ToolTip.text: qsTr("New Tab")
             }
         }
-    }
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 1
-        color: Qt.alpha(root.palette.mid, 0.7)
     }
 }
