@@ -1,0 +1,158 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: root
+
+    property string workspaceName: ""
+    property bool hasWorkspace: false
+    property var recentFiles: []
+    property int openTabCount: 0
+
+    signal openRecentRequested(var entry)
+    signal openFolderRequested()
+    signal openFileRequested()
+    signal newTabRequested()
+
+    ScrollView {
+        anchors.fill: parent
+        contentWidth: availableWidth
+        clip: true
+
+        ColumnLayout {
+            width: Math.min(parent.width - 64, 440)
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 24
+
+            Item { Layout.preferredHeight: 28 }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.hasWorkspace && root.workspaceName.length > 0
+                          ? root.workspaceName
+                          : qsTr("Home")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 24
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.openTabCount > 0
+                          ? (root.openTabCount === 1
+                             ? qsTr("1 tab open in this window.")
+                             : qsTr("%1 tabs open in this window.").arg(root.openTabCount))
+                          : qsTr("Select a note from the sidebar, open a file, or create a new tab.")
+                    color: Qt.alpha(root.palette.windowText, 0.65)
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Button {
+                    text: qsTr("New Tab")
+                    onClicked: root.newTabRequested()
+                }
+
+                Button {
+                    text: qsTr("Open File…")
+                    onClicked: root.openFileRequested()
+                }
+
+                Button {
+                    text: root.hasWorkspace ? qsTr("Switch Folder…") : qsTr("Open Folder…")
+                    onClicked: root.openFolderRequested()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Recently Opened")
+                    font.pixelSize: 18
+                    font.bold: true
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: !root.recentFiles || root.recentFiles.length === 0
+                    spacing: 6
+
+                    Item { Layout.preferredHeight: 12 }
+
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("No recent files")
+                        font.bold: true
+                        color: Qt.alpha(root.palette.windowText, 0.6)
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("Open a note to see it here")
+                        color: Qt.alpha(root.palette.windowText, 0.5)
+                    }
+
+                    Item { Layout.preferredHeight: 12 }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.recentFiles && root.recentFiles.length > 0
+                    spacing: 2
+
+                    Repeater {
+                        model: root.recentFiles || []
+
+                        ItemDelegate {
+                            id: recentRow
+                            required property var modelData
+
+                            Layout.fillWidth: true
+                            leftPadding: 10
+                            rightPadding: 10
+                            topPadding: 7
+                            bottomPadding: 7
+
+                            contentItem: RowLayout {
+                                spacing: 8
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: recentRow.modelData.name || qsTr("Untitled")
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: recentRow.palette.windowText
+                                }
+
+                                Label {
+                                    text: recentRow.modelData.kind === "image" ? qsTr("Image") : qsTr("Note")
+                                    font.pixelSize: 11
+                                    color: Qt.alpha(recentRow.palette.windowText, 0.5)
+                                }
+                            }
+
+                            onClicked: root.openRecentRequested(modelData)
+                        }
+                    }
+                }
+            }
+
+            Item { Layout.preferredHeight: 28 }
+        }
+    }
+}

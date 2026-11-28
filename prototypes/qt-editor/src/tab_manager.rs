@@ -1,0 +1,1215 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    pin::Pin,
+};
+
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
+
+use crate::local_note::{local_path, path_url};
+
+type VariantMap = QMap<QMapPair_QString_QVariant>;
+
+const MAX_RECENT_FILES: usize = 20;
+
+#[cxx_qt::bridge]
+mod ffi {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qurl.h");
+        type QUrl = cxx_qt_lib::QUrl;
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(bool, is_home_selected, cxx_name = "isHomeSelected")]
+        #[qproperty(i32, selected_tab_id, cxx_name = "selectedTabId")]
+        #[qproperty(i32, tab_count, cxx_name = "tabCount")]
+        #[qproperty(bool, has_modified_tabs, cxx_name = "hasModifiedTabs")]
+        #[qproperty(i32, revision)]
+        type TabManager = super::TabManagerRust;
+
+        #[qinvokable]
+        #[cxx_name = "openEmptyTab"]
+        fn open_empty_tab(self: Pin<&mut TabManager>) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "openUntitledTab"]
+        fn open_untitled_tab(self: Pin<&mut TabManager>, title: &QString) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "openFileTab"]
+        fn open_file_tab(
+            self: Pin<&mut TabManager>,
+            file_url: &QUrl,
+            file_name: &QString,
+            kind: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "convertEmptyTabToUntitled"]
+        fn convert_empty_tab_to_untitled(
+            self: Pin<&mut TabManager>,
+            tab_id: i32,
+            title: &QString,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "selectHome"]
+        fn select_home(self: Pin<&mut TabManager>);
+
+        #[qinvokable]
+        #[cxx_name = "selectTab"]
+        fn select_tab(self: Pin<&mut TabManager>, tab_id: i32) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "closeTab"]
+        fn close_tab(self: Pin<&mut TabManager>, tab_id: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "updateTab"]
+        fn update_tab(
+            self: Pin<&mut TabManager>,
+            tab_id: i32,
+            title: &QString,
+            file_url: &QUrl,
+            modified: bool,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "setTabModified"]
+        fn set_tab_modified(self: Pin<&mut TabManager>, tab_id: i32, modified: bool) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "moveTab"]
+        fn move_tab(self: Pin<&mut TabManager>, from_index: i32, to_index: i32) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "switchToShortcutIndex"]
+        fn switch_to_shortcut_index(self: Pin<&mut TabManager>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "switchToPreviousTab"]
+        fn switch_to_previous_tab(self: Pin<&mut TabManager>);
+
+        #[qinvokable]
+        #[cxx_name = "switchToNextTab"]
+        fn switch_to_next_tab(self: Pin<&mut TabManager>);
+
+        #[qinvokable]
+        #[cxx_name = "closeShortcutAction"]
+        fn close_shortcut_action(self: &TabManager) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "findTabIdByUrl"]
+        fn find_tab_id_by_url(self: &TabManager, file_url: &QUrl) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "tabs"]
+        fn tabs(self: &TabManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tabById"]
+        fn tab_by_id(self: &TabManager, tab_id: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "selectedTab"]
+        fn selected_tab(self: &TabManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "modifiedTabIds"]
+        fn modified_tab_ids(self: &TabManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "modifiedTabCount"]
+        fn modified_tab_count(self: &TabManager) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "otherTabIds"]
+        fn other_tab_ids(self: &TabManager, keep_tab_id: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "allTabIds"]
+        fn all_tab_ids(self: &TabManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "recentFiles"]
+        fn recent_files(self: &TabManager) -> QVariant;
+    }
+}
+
+pub struct TabManagerRust {
+    is_home_selected: bool,
+    selected_tab_id: i32,
+    tab_count: i32,
+    has_modified_tabs: bool,
+    revision: i32,
+    state: WindowTabs,
+}
+
+impl Default for TabManagerRust {
+    fn default() -> Self {
+        Self {
+            is_home_selected: true,
+            selected_tab_id: 0,
+            tab_count: 0,
+            has_modified_tabs: false,
+            revision: 0,
+            state: WindowTabs::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabKind {
+    Empty,
+    Note,
+    Image,
+}
+
+impl TabKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Note => "note",
+            Self::Image => "image",
+        }
+    }
+
+    fn from_file_kind(kind: &str) -> Self {
+        if kind.eq_ignore_ascii_case("image") {
+            Self::Image
+        } else {
+            Self::Note
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseShortcutAction {
+    CloseTab,
+    ConfirmCloseWindow,
+    CloseWindow,
+}
+
+impl CloseShortcutAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CloseTab => "close_tab",
+            Self::ConfirmCloseWindow => "confirm_close_window",
+            Self::CloseWindow => "close_window",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileIdentity {
+    url: String,
+    canonical_key: Option<PathBuf>,
+}
+
+impl FileIdentity {
+    fn matches(&self, other: &Self) -> bool {
+        match (&self.canonical_key, &other.canonical_key) {
+            (Some(a), Some(b)) => a == b,
+            _ => !self.url.is_empty() && self.url == other.url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TabRecord {
+    id: i32,
+    kind: TabKind,
+    title: String,
+    file: Option<FileIdentity>,
+    modified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecentFileRecord {
+    identity: FileIdentity,
+    name: String,
+    kind: TabKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpenFileTabResult {
+    tab_id: i32,
+    reused_existing: bool,
+    replaced_empty: bool,
+    created_new: bool,
+    kind: TabKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CloseTabResult {
+    closed: bool,
+    selected_tab_id: i32,
+    is_home_selected: bool,
+}
+
+#[derive(Debug)]
+struct WindowTabs {
+    next_id: i32,
+    tabs: Vec<TabRecord>,
+    is_home_selected: bool,
+    selected_tab_id: i32,
+    recent_files: Vec<RecentFileRecord>,
+}
+
+impl Default for WindowTabs {
+    fn default() -> Self {
+        Self {
+            next_id: 0,
+            tabs: Vec::new(),
+            is_home_selected: true,
+            selected_tab_id: 0,
+            recent_files: Vec::new(),
+        }
+    }
+}
+
+impl WindowTabs {
+    fn allocate_id(&mut self) -> i32 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn open_empty_tab(&mut self) -> i32 {
+        let id = self.allocate_id();
+        self.tabs.push(TabRecord {
+            id,
+            kind: TabKind::Empty,
+            title: "New tab".into(),
+            file: None,
+            modified: false,
+        });
+        self.is_home_selected = false;
+        self.selected_tab_id = id;
+        id
+    }
+
+    fn open_untitled_tab(&mut self, title: &str) -> i32 {
+        let id = self.allocate_id();
+        let trimmed = title.trim();
+        self.tabs.push(TabRecord {
+            id,
+            kind: TabKind::Note,
+            title: if trimmed.is_empty() {
+                "Untitled".into()
+            } else {
+                trimmed.into()
+            },
+            file: None,
+            modified: false,
+        });
+        self.is_home_selected = false;
+        self.selected_tab_id = id;
+        id
+    }
+
+    fn open_file_tab(
+        &mut self,
+        identity: FileIdentity,
+        file_name: &str,
+        kind: TabKind,
+    ) -> OpenFileTabResult {
+        let kind = match kind {
+            TabKind::Image => TabKind::Image,
+            TabKind::Empty | TabKind::Note => TabKind::Note,
+        };
+        let title = if file_name.trim().is_empty() {
+            "Untitled".to_string()
+        } else {
+            file_name.to_string()
+        };
+
+        self.record_recent_file(identity.clone(), title.clone(), kind);
+
+        if let Some(existing) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.file.as_ref().is_some_and(|f| f.matches(&identity)))
+        {
+            existing.title = title;
+            existing.file = Some(identity);
+            let existing_id = existing.id;
+            let existing_kind = existing.kind;
+            self.is_home_selected = false;
+            self.selected_tab_id = existing_id;
+            return OpenFileTabResult {
+                tab_id: existing_id,
+                reused_existing: true,
+                replaced_empty: false,
+                created_new: false,
+                kind: existing_kind,
+            };
+        }
+
+        // Prefer replacing the currently selected empty tab; otherwise replace
+        // the first empty tab in the window (matching AppKit's TabsViewModel).
+        let empty_index = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == self.selected_tab_id && tab.kind == TabKind::Empty)
+            .or_else(|| self.tabs.iter().position(|tab| tab.kind == TabKind::Empty));
+
+        if let Some(index) = empty_index {
+            let tab = &mut self.tabs[index];
+            tab.kind = kind;
+            tab.title = title;
+            tab.file = Some(identity);
+            tab.modified = false;
+            let tab_id = tab.id;
+            self.is_home_selected = false;
+            self.selected_tab_id = tab_id;
+            return OpenFileTabResult {
+                tab_id,
+                reused_existing: false,
+                replaced_empty: true,
+                created_new: false,
+                kind,
+            };
+        }
+
+        let id = self.allocate_id();
+        self.tabs.push(TabRecord {
+            id,
+            kind,
+            title,
+            file: Some(identity),
+            modified: false,
+        });
+        self.is_home_selected = false;
+        self.selected_tab_id = id;
+        OpenFileTabResult {
+            tab_id: id,
+            reused_existing: false,
+            replaced_empty: false,
+            created_new: true,
+            kind,
+        }
+    }
+
+    fn convert_empty_tab_to_untitled(&mut self, tab_id: i32, title: &str) -> bool {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id && tab.kind == TabKind::Empty)
+        else {
+            return false;
+        };
+        let trimmed = title.trim();
+        tab.kind = TabKind::Note;
+        tab.title = if trimmed.is_empty() {
+            "Untitled".into()
+        } else {
+            trimmed.into()
+        };
+        tab.file = None;
+        tab.modified = false;
+        self.is_home_selected = false;
+        self.selected_tab_id = tab_id;
+        true
+    }
+
+    fn select_home(&mut self) {
+        self.is_home_selected = true;
+        self.selected_tab_id = 0;
+    }
+
+    fn select_tab(&mut self, tab_id: i32) -> bool {
+        if !self.tabs.iter().any(|tab| tab.id == tab_id) {
+            return false;
+        }
+        self.is_home_selected = false;
+        self.selected_tab_id = tab_id;
+        true
+    }
+
+    fn close_tab(&mut self, tab_id: i32) -> CloseTabResult {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return CloseTabResult {
+                closed: false,
+                selected_tab_id: self.selected_tab_id,
+                is_home_selected: self.is_home_selected,
+            };
+        };
+
+        let closes_selected = !self.is_home_selected && self.selected_tab_id == tab_id;
+        if closes_selected {
+            if index > 0 {
+                self.selected_tab_id = self.tabs[index - 1].id;
+                self.is_home_selected = false;
+            } else if self.tabs.len() > 1 {
+                self.selected_tab_id = self.tabs[1].id;
+                self.is_home_selected = false;
+            } else {
+                self.selected_tab_id = 0;
+                self.is_home_selected = true;
+            }
+        }
+
+        self.tabs.remove(index);
+
+        CloseTabResult {
+            closed: true,
+            selected_tab_id: self.selected_tab_id,
+            is_home_selected: self.is_home_selected,
+        }
+    }
+
+    fn update_tab(
+        &mut self,
+        tab_id: i32,
+        title: &str,
+        file: Option<FileIdentity>,
+        modified: bool,
+    ) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        let trimmed = title.trim();
+        let next_title = if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else if tab.kind == TabKind::Empty {
+            "New tab".to_string()
+        } else {
+            "Untitled".to_string()
+        };
+        let tab_kind = tab.kind;
+        tab.title = next_title.clone();
+        tab.file = file.clone();
+        tab.modified = modified;
+        if let Some(identity) = file {
+            if tab_kind != TabKind::Empty {
+                self.record_recent_file(identity, next_title, tab_kind);
+            }
+        }
+        true
+    }
+
+    fn set_tab_modified(&mut self, tab_id: i32, modified: bool) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        if tab.modified == modified {
+            return false;
+        }
+        tab.modified = modified;
+        true
+    }
+
+    fn move_tab(&mut self, from_index: usize, to_index: usize) -> bool {
+        if from_index >= self.tabs.len() || to_index >= self.tabs.len() || from_index == to_index {
+            return false;
+        }
+        let tab = self.tabs.remove(from_index);
+        self.tabs.insert(to_index, tab);
+        true
+    }
+
+    fn switch_to_shortcut_index(&mut self, index: i32) {
+        if index <= 0 || self.tabs.is_empty() {
+            self.select_home();
+            return;
+        }
+        let array_index = (index - 1) as usize;
+        let target = if array_index < self.tabs.len() {
+            self.tabs[array_index].id
+        } else {
+            self.tabs[self.tabs.len() - 1].id
+        };
+        self.select_tab(target);
+    }
+
+    fn switch_to_previous_tab(&mut self) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        if self.is_home_selected {
+            let last_id = self.tabs[self.tabs.len() - 1].id;
+            self.select_tab(last_id);
+            return;
+        }
+        let Some(current_index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == self.selected_tab_id)
+        else {
+            let last_id = self.tabs[self.tabs.len() - 1].id;
+            self.select_tab(last_id);
+            return;
+        };
+        if current_index > 0 {
+            let prev_id = self.tabs[current_index - 1].id;
+            self.select_tab(prev_id);
+        } else {
+            self.select_home();
+        }
+    }
+
+    fn switch_to_next_tab(&mut self) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        if self.is_home_selected {
+            let first_id = self.tabs[0].id;
+            self.select_tab(first_id);
+            return;
+        }
+        let Some(current_index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == self.selected_tab_id)
+        else {
+            let first_id = self.tabs[0].id;
+            self.select_tab(first_id);
+            return;
+        };
+        if current_index + 1 < self.tabs.len() {
+            let next_id = self.tabs[current_index + 1].id;
+            self.select_tab(next_id);
+        } else {
+            self.select_home();
+        }
+    }
+
+    fn close_shortcut_action(&self) -> CloseShortcutAction {
+        if !self.is_home_selected && self.selected_tab_id > 0 {
+            CloseShortcutAction::CloseTab
+        } else if !self.tabs.is_empty() {
+            CloseShortcutAction::ConfirmCloseWindow
+        } else {
+            CloseShortcutAction::CloseWindow
+        }
+    }
+
+    fn find_tab_id_by_identity(&self, identity: &FileIdentity) -> Option<i32> {
+        self.tabs
+            .iter()
+            .find(|tab| tab.file.as_ref().is_some_and(|f| f.matches(identity)))
+            .map(|tab| tab.id)
+    }
+
+    fn tab_by_id(&self, tab_id: i32) -> Option<&TabRecord> {
+        self.tabs.iter().find(|tab| tab.id == tab_id)
+    }
+
+    fn selected_tab(&self) -> Option<&TabRecord> {
+        if self.is_home_selected || self.selected_tab_id <= 0 {
+            return None;
+        }
+        self.tab_by_id(self.selected_tab_id)
+    }
+
+    fn modified_tab_ids(&self) -> Vec<i32> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.modified)
+            .map(|tab| tab.id)
+            .collect()
+    }
+
+    fn has_modified_tabs(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.modified)
+    }
+
+    fn other_tab_ids(&self, keep_tab_id: i32) -> Vec<i32> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.id != keep_tab_id)
+            .map(|tab| tab.id)
+            .collect()
+    }
+
+    fn all_tab_ids(&self) -> Vec<i32> {
+        self.tabs.iter().map(|tab| tab.id).collect()
+    }
+
+    fn record_recent_file(&mut self, identity: FileIdentity, name: String, kind: TabKind) {
+        if identity.url.is_empty() {
+            return;
+        }
+        self.recent_files
+            .retain(|entry| !entry.identity.matches(&identity));
+        self.recent_files.insert(
+            0,
+            RecentFileRecord {
+                identity,
+                name,
+                kind,
+            },
+        );
+        if self.recent_files.len() > MAX_RECENT_FILES {
+            self.recent_files.truncate(MAX_RECENT_FILES);
+        }
+    }
+}
+
+fn canonical_path_key(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn file_identity_from_url(url: &QUrl) -> Option<FileIdentity> {
+    let raw = url.to_encoded().to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(path) = local_path(url) {
+        let encoded_url = path_url(&path).map_or(raw, |u| String::from(&u));
+        let canonical_key = canonical_path_key(&path);
+        return Some(FileIdentity {
+            url: encoded_url,
+            canonical_key: Some(canonical_key),
+        });
+    }
+    Some(FileIdentity {
+        url: raw,
+        canonical_key: None,
+    })
+}
+
+fn fallback_file_name(url: &QUrl, file_name: &QString) -> String {
+    let explicit = String::from(file_name);
+    if !explicit.trim().is_empty() {
+        return explicit;
+    }
+    if let Ok(path) = local_path(url) {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            return name.to_string();
+        }
+    }
+    "Untitled".into()
+}
+
+fn tab_to_variant(tab: &TabRecord) -> QVariant {
+    let mut map = VariantMap::default();
+    map.insert(QString::from("id"), QVariant::from(&tab.id));
+    map.insert(
+        QString::from("kind"),
+        QVariant::from(&QString::from(tab.kind.as_str())),
+    );
+    map.insert(
+        QString::from("title"),
+        QVariant::from(&QString::from(tab.title.as_str())),
+    );
+    let url = tab
+        .file
+        .as_ref()
+        .map(|f| f.url.as_str())
+        .unwrap_or_default();
+    map.insert(QString::from("fileUrl"), QVariant::from(&QString::from(url)));
+    map.insert(QString::from("modified"), QVariant::from(&tab.modified));
+    QVariant::from(&map)
+}
+
+impl ffi::TabManager {
+    fn sync_properties(mut self: Pin<&mut Self>) {
+        let is_home = self.state.is_home_selected;
+        let selected_id = self.state.selected_tab_id;
+        let count = self.state.tabs.len() as i32;
+        let has_modified = self.state.has_modified_tabs();
+        let next_revision = *self.revision() + 1;
+
+        self.as_mut().set_is_home_selected(is_home);
+        self.as_mut().set_selected_tab_id(selected_id);
+        self.as_mut().set_tab_count(count);
+        self.as_mut().set_has_modified_tabs(has_modified);
+        self.as_mut().set_revision(next_revision);
+    }
+
+    fn open_empty_tab(mut self: Pin<&mut Self>) -> i32 {
+        let id = self.as_mut().rust_mut().state.open_empty_tab();
+        self.sync_properties();
+        id
+    }
+
+    fn open_untitled_tab(mut self: Pin<&mut Self>, title: &QString) -> i32 {
+        let title_str = String::from(title);
+        let id = self.as_mut().rust_mut().state.open_untitled_tab(&title_str);
+        self.sync_properties();
+        id
+    }
+
+    fn open_file_tab(
+        mut self: Pin<&mut Self>,
+        file_url: &QUrl,
+        file_name: &QString,
+        kind: &QString,
+    ) -> QVariant {
+        let Some(identity) = file_identity_from_url(file_url) else {
+            return QVariant::default();
+        };
+        let resolved_name = fallback_file_name(file_url, file_name);
+        let kind_str = String::from(kind);
+        let parsed_kind = TabKind::from_file_kind(&kind_str);
+        let result = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .open_file_tab(identity, &resolved_name, parsed_kind);
+        self.sync_properties();
+
+        let mut map = VariantMap::default();
+        map.insert(QString::from("tabId"), QVariant::from(&result.tab_id));
+        map.insert(
+            QString::from("reusedExisting"),
+            QVariant::from(&result.reused_existing),
+        );
+        map.insert(
+            QString::from("replacedEmpty"),
+            QVariant::from(&result.replaced_empty),
+        );
+        map.insert(
+            QString::from("createdNew"),
+            QVariant::from(&result.created_new),
+        );
+        map.insert(
+            QString::from("kind"),
+            QVariant::from(&QString::from(result.kind.as_str())),
+        );
+        QVariant::from(&map)
+    }
+
+    fn convert_empty_tab_to_untitled(
+        mut self: Pin<&mut Self>,
+        tab_id: i32,
+        title: &QString,
+    ) -> bool {
+        let title_str = String::from(title);
+        let changed = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .convert_empty_tab_to_untitled(tab_id, &title_str);
+        if changed {
+            self.sync_properties();
+        }
+        changed
+    }
+
+    fn select_home(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().state.select_home();
+        self.sync_properties();
+    }
+
+    fn select_tab(mut self: Pin<&mut Self>, tab_id: i32) -> bool {
+        let changed = self.as_mut().rust_mut().state.select_tab(tab_id);
+        if changed {
+            self.sync_properties();
+        }
+        changed
+    }
+
+    fn close_tab(mut self: Pin<&mut Self>, tab_id: i32) -> QVariant {
+        let result = self.as_mut().rust_mut().state.close_tab(tab_id);
+        if result.closed {
+            self.sync_properties();
+        }
+        let mut map = VariantMap::default();
+        map.insert(QString::from("closed"), QVariant::from(&result.closed));
+        map.insert(
+            QString::from("selectedTabId"),
+            QVariant::from(&result.selected_tab_id),
+        );
+        map.insert(
+            QString::from("isHomeSelected"),
+            QVariant::from(&result.is_home_selected),
+        );
+        QVariant::from(&map)
+    }
+
+    fn update_tab(
+        mut self: Pin<&mut Self>,
+        tab_id: i32,
+        title: &QString,
+        file_url: &QUrl,
+        modified: bool,
+    ) -> bool {
+        let title_str = String::from(title);
+        let identity = file_identity_from_url(file_url);
+        let changed = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .update_tab(tab_id, &title_str, identity, modified);
+        if changed {
+            self.sync_properties();
+        }
+        changed
+    }
+
+    fn set_tab_modified(mut self: Pin<&mut Self>, tab_id: i32, modified: bool) -> bool {
+        let changed = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .set_tab_modified(tab_id, modified);
+        if changed {
+            self.sync_properties();
+        }
+        changed
+    }
+
+    fn move_tab(mut self: Pin<&mut Self>, from_index: i32, to_index: i32) -> bool {
+        let (Ok(from), Ok(to)) = (usize::try_from(from_index), usize::try_from(to_index)) else {
+            return false;
+        };
+        let changed = self.as_mut().rust_mut().state.move_tab(from, to);
+        if changed {
+            self.sync_properties();
+        }
+        changed
+    }
+
+    fn switch_to_shortcut_index(mut self: Pin<&mut Self>, index: i32) {
+        self.as_mut().rust_mut().state.switch_to_shortcut_index(index);
+        self.sync_properties();
+    }
+
+    fn switch_to_previous_tab(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().state.switch_to_previous_tab();
+        self.sync_properties();
+    }
+
+    fn switch_to_next_tab(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().state.switch_to_next_tab();
+        self.sync_properties();
+    }
+
+    fn close_shortcut_action(&self) -> QString {
+        QString::from(self.state.close_shortcut_action().as_str())
+    }
+
+    fn find_tab_id_by_url(&self, file_url: &QUrl) -> i32 {
+        let Some(identity) = file_identity_from_url(file_url) else {
+            return 0;
+        };
+        self.state.find_tab_id_by_identity(&identity).unwrap_or(0)
+    }
+
+    fn tabs(&self) -> QVariant {
+        let list: QList<QVariant> = self.state.tabs.iter().map(tab_to_variant).collect();
+        QVariant::from(&list)
+    }
+
+    fn tab_by_id(&self, tab_id: i32) -> QVariant {
+        self.state
+            .tab_by_id(tab_id)
+            .map(tab_to_variant)
+            .unwrap_or_default()
+    }
+
+    fn selected_tab(&self) -> QVariant {
+        self.state
+            .selected_tab()
+            .map(tab_to_variant)
+            .unwrap_or_default()
+    }
+
+    fn modified_tab_ids(&self) -> QVariant {
+        let list: QList<QVariant> = self
+            .state
+            .modified_tab_ids()
+            .into_iter()
+            .map(|id| QVariant::from(&id))
+            .collect();
+        QVariant::from(&list)
+    }
+
+    fn modified_tab_count(&self) -> i32 {
+        self.state.modified_tab_ids().len() as i32
+    }
+
+    fn other_tab_ids(&self, keep_tab_id: i32) -> QVariant {
+        let list: QList<QVariant> = self
+            .state
+            .other_tab_ids(keep_tab_id)
+            .into_iter()
+            .map(|id| QVariant::from(&id))
+            .collect();
+        QVariant::from(&list)
+    }
+
+    fn all_tab_ids(&self) -> QVariant {
+        let list: QList<QVariant> = self
+            .state
+            .all_tab_ids()
+            .into_iter()
+            .map(|id| QVariant::from(&id))
+            .collect();
+        QVariant::from(&list)
+    }
+
+    fn recent_files(&self) -> QVariant {
+        let list: QList<QVariant> = self
+            .state
+            .recent_files
+            .iter()
+            .map(|entry| {
+                let mut map = VariantMap::default();
+                map.insert(
+                    QString::from("url"),
+                    QVariant::from(&QString::from(entry.identity.url.as_str())),
+                );
+                map.insert(
+                    QString::from("name"),
+                    QVariant::from(&QString::from(entry.name.as_str())),
+                );
+                map.insert(
+                    QString::from("kind"),
+                    QVariant::from(&QString::from(entry.kind.as_str())),
+                );
+                QVariant::from(&map)
+            })
+            .collect();
+        QVariant::from(&list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CloseShortcutAction, FileIdentity, TabKind, WindowTabs};
+    use std::path::PathBuf;
+
+    fn file(path: &str) -> FileIdentity {
+        FileIdentity {
+            url: format!("file://{path}"),
+            canonical_key: Some(PathBuf::from(path)),
+        }
+    }
+
+    #[test]
+    fn starts_on_home_and_closes_window_directly_when_no_tabs_exist() {
+        let tabs = WindowTabs::default();
+        assert!(tabs.is_home_selected);
+        assert_eq!(tabs.selected_tab_id, 0);
+        assert!(tabs.tabs.is_empty());
+        assert_eq!(
+            tabs.close_shortcut_action(),
+            CloseShortcutAction::CloseWindow
+        );
+    }
+
+    #[test]
+    fn cmd_t_creates_empty_tabs_and_cmd_w_behavior_follows_home_and_tab_rules() {
+        let mut tabs = WindowTabs::default();
+
+        // Cmd+T opens an empty tab and selects it.
+        let t1 = tabs.open_empty_tab();
+        assert!(!tabs.is_home_selected);
+        assert_eq!(tabs.selected_tab_id, t1);
+        assert_eq!(tabs.tabs.len(), 1);
+        assert_eq!(tabs.tabs[0].kind, TabKind::Empty);
+        assert_eq!(tabs.tabs[0].title, "New tab");
+        assert_eq!(tabs.close_shortcut_action(), CloseShortcutAction::CloseTab);
+
+        // Switching to Home while tabs exist requires confirmation on Cmd+W.
+        tabs.select_home();
+        assert!(tabs.is_home_selected);
+        assert_eq!(tabs.selected_tab_id, 0);
+        assert_eq!(
+            tabs.close_shortcut_action(),
+            CloseShortcutAction::ConfirmCloseWindow
+        );
+
+        // Selecting the tab again makes Cmd+W close the tab.
+        assert!(tabs.select_tab(t1));
+        assert_eq!(tabs.close_shortcut_action(), CloseShortcutAction::CloseTab);
+
+        // Closing the last tab returns to Home; Cmd+W now closes window directly.
+        let closed = tabs.close_tab(t1);
+        assert!(closed.closed);
+        assert!(closed.is_home_selected);
+        assert_eq!(closed.selected_tab_id, 0);
+        assert!(tabs.tabs.is_empty());
+        assert_eq!(
+            tabs.close_shortcut_action(),
+            CloseShortcutAction::CloseWindow
+        );
+    }
+
+    #[test]
+    fn opening_files_deduplicates_and_replaces_empty_tabs_in_place() {
+        let mut tabs = WindowTabs::default();
+        let e1 = tabs.open_empty_tab();
+        let e2 = tabs.open_empty_tab();
+        assert_eq!(tabs.selected_tab_id, e2);
+
+        // Opening a file while an empty tab is selected replaces that selected empty tab.
+        let res1 = tabs.open_file_tab(file("/notes/a.md"), "a.md", TabKind::Note);
+        assert_eq!(res1.tab_id, e2);
+        assert!(res1.replaced_empty);
+        assert!(!res1.reused_existing);
+        assert!(!res1.created_new);
+        assert_eq!(tabs.tabs.len(), 2);
+        assert_eq!(tabs.tabs[0].id, e1);
+        assert_eq!(tabs.tabs[0].kind, TabKind::Empty);
+        assert_eq!(tabs.tabs[1].id, e2);
+        assert_eq!(tabs.tabs[1].kind, TabKind::Note);
+
+        // Opening the same file again reuses the existing tab instead of duplicating it.
+        let res1_again = tabs.open_file_tab(file("/notes/a.md"), "a.md", TabKind::Note);
+        assert_eq!(res1_again.tab_id, e2);
+        assert!(res1_again.reused_existing);
+        assert_eq!(tabs.tabs.len(), 2);
+
+        // Opening another file replaces the remaining empty tab (e1).
+        let res2 = tabs.open_file_tab(file("/notes/photo.png"), "photo.png", TabKind::Image);
+        assert_eq!(res2.tab_id, e1);
+        assert!(res2.replaced_empty);
+        assert_eq!(res2.kind, TabKind::Image);
+        assert_eq!(tabs.tabs.len(), 2);
+
+        // With no empty tabs left, opening another file appends a new tab.
+        let res3 = tabs.open_file_tab(file("/notes/b.md"), "b.md", TabKind::Note);
+        assert!(res3.created_new);
+        assert_eq!(tabs.tabs.len(), 3);
+        assert_eq!(tabs.selected_tab_id, res3.tab_id);
+    }
+
+    #[test]
+    fn closing_tabs_selects_adjacent_tab_and_preserves_unselected_state() {
+        let mut tabs = WindowTabs::default();
+        let t1 = tabs
+            .open_file_tab(file("/notes/1.md"), "1.md", TabKind::Note)
+            .tab_id;
+        let t2 = tabs
+            .open_file_tab(file("/notes/2.md"), "2.md", TabKind::Note)
+            .tab_id;
+        let t3 = tabs
+            .open_file_tab(file("/notes/3.md"), "3.md", TabKind::Note)
+            .tab_id;
+
+        // Closing an unselected tab keeps current selection.
+        assert!(tabs.select_tab(t2));
+        let closed_unselected = tabs.close_tab(t3);
+        assert!(closed_unselected.closed);
+        assert_eq!(tabs.selected_tab_id, t2);
+        assert!(!tabs.is_home_selected);
+
+        // Closing the first tab while selected moves selection to the next tab.
+        assert!(tabs.select_tab(t1));
+        let closed_first = tabs.close_tab(t1);
+        assert!(closed_first.closed);
+        assert_eq!(closed_first.selected_tab_id, t2);
+        assert!(!closed_first.is_home_selected);
+
+        // Re-add another tab, select it, and close it -> selects left neighbor.
+        let t4 = tabs.open_empty_tab();
+        assert_eq!(tabs.selected_tab_id, t4);
+        let closed_right = tabs.close_tab(t4);
+        assert_eq!(closed_right.selected_tab_id, t2);
+
+        // Closing unselected tab while on Home stays on Home.
+        tabs.select_home();
+        let closed_from_home = tabs.close_tab(t2);
+        assert!(closed_from_home.closed);
+        assert!(closed_from_home.is_home_selected);
+        assert_eq!(closed_from_home.selected_tab_id, 0);
+    }
+
+    #[test]
+    fn tabs_are_completely_isolated_per_window_instance() {
+        let mut window_a = WindowTabs::default();
+        let mut window_b = WindowTabs::default();
+
+        let a1 = window_a
+            .open_file_tab(file("/notes/shared.md"), "shared.md", TabKind::Note)
+            .tab_id;
+        let _a2 = window_a.open_empty_tab();
+
+        assert_eq!(window_a.tabs.len(), 2);
+        assert!(window_b.tabs.is_empty());
+        assert!(window_b.is_home_selected);
+
+        let b1 = window_b
+            .open_file_tab(file("/notes/shared.md"), "shared.md", TabKind::Note)
+            .tab_id;
+        assert_eq!(window_b.tabs.len(), 1);
+        assert_eq!(window_a.tabs.len(), 2);
+
+        window_a.close_tab(a1);
+        assert_eq!(window_a.tabs.len(), 1);
+        assert_eq!(window_b.tabs.len(), 1);
+        assert_eq!(window_b.selected_tab_id, b1);
+    }
+
+    #[test]
+    fn shortcut_navigation_and_reordering_match_appkit_behavior() {
+        let mut tabs = WindowTabs::default();
+        let t1 = tabs
+            .open_file_tab(file("/notes/1.md"), "1.md", TabKind::Note)
+            .tab_id;
+        let t2 = tabs
+            .open_file_tab(file("/notes/2.md"), "2.md", TabKind::Note)
+            .tab_id;
+        let t3 = tabs
+            .open_file_tab(file("/notes/3.md"), "3.md", TabKind::Note)
+            .tab_id;
+
+        // Cmd+1 selects Home, Cmd+2 selects tab 0, Cmd+9 clamps to last tab.
+        tabs.switch_to_shortcut_index(0);
+        assert!(tabs.is_home_selected);
+        tabs.switch_to_shortcut_index(1);
+        assert_eq!(tabs.selected_tab_id, t1);
+        tabs.switch_to_shortcut_index(8);
+        assert_eq!(tabs.selected_tab_id, t3);
+
+        // Next cycles Home -> t1 -> t2 -> t3 -> Home.
+        tabs.switch_to_next_tab();
+        assert!(tabs.is_home_selected);
+        tabs.switch_to_next_tab();
+        assert_eq!(tabs.selected_tab_id, t1);
+
+        // Previous cycles t1 -> Home -> t3 -> t2.
+        tabs.switch_to_previous_tab();
+        assert!(tabs.is_home_selected);
+        tabs.switch_to_previous_tab();
+        assert_eq!(tabs.selected_tab_id, t3);
+        tabs.switch_to_previous_tab();
+        assert_eq!(tabs.selected_tab_id, t2);
+
+        // Reorder tabs.
+        assert!(tabs.move_tab(2, 0));
+        assert_eq!(
+            tabs.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![t3, t1, t2]
+        );
+    }
+
+    #[test]
+    fn tracks_modified_tabs_and_recent_files_newest_first() {
+        let mut tabs = WindowTabs::default();
+        let t1 = tabs
+            .open_file_tab(file("/notes/first.md"), "first.md", TabKind::Note)
+            .tab_id;
+        let t2 = tabs
+            .open_file_tab(file("/notes/second.md"), "second.md", TabKind::Note)
+            .tab_id;
+        tabs.open_file_tab(file("/notes/first.md"), "first.md", TabKind::Note);
+
+        assert_eq!(
+            tabs.recent_files
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first.md", "second.md"]
+        );
+
+        assert!(!tabs.has_modified_tabs());
+        assert!(tabs.set_tab_modified(t1, true));
+        assert!(tabs.set_tab_modified(t2, true));
+        assert!(tabs.has_modified_tabs());
+        assert_eq!(tabs.modified_tab_ids(), vec![t1, t2]);
+        assert!(tabs.set_tab_modified(t1, false));
+        assert_eq!(tabs.modified_tab_ids(), vec![t2]);
+    }
+}

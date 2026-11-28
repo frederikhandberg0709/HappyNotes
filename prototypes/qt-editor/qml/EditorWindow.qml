@@ -6,24 +6,40 @@ import Notes.Editor
 
 ApplicationWindow {
     id: window
-    width: 820
-    height: 420
+    width: 860
+    height: 480
     visible: false
-    title: (modified ? "*" : "") + (noteName || qsTr("Untitled"))
-           + (workspace && workspace.name ? " — " + workspace.name : "")
-           + " — " + qsTr("Markdown Editor Prototype")
+    title: {
+        const wsSuffix = (workspace && workspace.name) ? " — " + workspace.name : ""
+        let prefix = qsTr("Home")
+        if (!tabManager.isHomeSelected && activeTabInfo) {
+            const mod = activeTabInfo.modified ? "*" : ""
+            prefix = mod + (activeTabInfo.title || qsTr("Untitled"))
+        }
+        return prefix + wsSuffix + " — " + qsTr("Markdown Editor Prototype")
+    }
 
     property int windowId: 0
     property bool useSampleText: false
-    property string noteName
-    property string noteUrl
     property url workspaceFolder
     property var workspace: null
-    property bool modified: false
+    property string workspaceDirectory: ""
     property bool allowClose: false
     property bool closedNotified: false
-    property bool viewerOpenedFromSidebar: false
-    property int noteGeneration: 1
+
+    // Per-window tab view instances keyed by tabId (never shared across windows).
+    property var tabViews: ({})
+    property var tabsList: []
+    property var recentFilesList: []
+    property var activeTabInfo: null
+    property var activeTabView: null
+    readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
+    readonly property string activeFileUrl:
+        (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
+    readonly property bool activeTabIsEmpty:
+        !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
+    readonly property bool modalBlocked:
+        mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened || errorDialog.visible
 
     signal newWindowRequested(int sourceWindowId)
     signal launchWindowRequested()
@@ -31,8 +47,8 @@ ApplicationWindow {
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
 
-    SpanInspector { id: inspector }
-    LocalNote { id: note }
+    TabManager { id: tabManager }
+    LocalNote { id: workspaceNote }
     WorkspaceWatcher {
         id: workspaceWatcher
         onChanged: {
@@ -40,13 +56,14 @@ ApplicationWindow {
                 window.refreshFolder(window.workspaceFolder, false, true)
         }
     }
-    MediaImageStore {
-        id: mediaStore
-        onMediaUpdated: function(generation, freshnessKey) {
-            if (generation !== window.noteGeneration)
-                return
-            editor.mediaCacheRevision += 1
-            Qt.callLater(editor.refreshMarkdown)
+
+    readonly property Component noteTabComponent: Component { NoteTabView {} }
+    readonly property Component imageTabComponent: Component { ImageTabView {} }
+
+    Connections {
+        target: tabManager
+        function onRevisionChanged() {
+            window.syncTabState()
         }
     }
 
@@ -59,18 +76,125 @@ ApplicationWindow {
         }
     }
 
-    function updateModified() {
-        modified = note.isModified(editor.textDocument)
+    function syncTabState() {
+        tabsList = tabManager.tabs() || []
+        recentFilesList = tabManager.recentFiles() || []
+        activeTabInfo = tabManager.isHomeSelected ? null : (tabManager.selectedTab() || null)
+
+        const selectedId = tabManager.isHomeSelected ? 0 : tabManager.selectedTabId
+        const keys = Object.keys(tabViews)
+        for (let i = 0; i < keys.length; ++i) {
+            const key = keys[i]
+            const view = tabViews[key]
+            if (!view)
+                continue
+            const isCurrent = selectedId > 0 && Number(key) === selectedId
+            view.visible = isCurrent
+            view.isCurrentTab = isCurrent
+        }
+
+        activeTabView = (selectedId > 0 && tabViews[selectedId]) ? tabViews[selectedId] : null
+    }
+
+    function syncAllModifiedStates() {
+        const keys = Object.keys(tabViews)
+        for (let i = 0; i < keys.length; ++i) {
+            const view = tabViews[keys[i]]
+            if (view && view.isNoteTab) {
+                view.updateModified()
+                tabManager.setTabModified(view.tabId, view.modified)
+            }
+        }
+    }
+
+    function destroyTabView(tabId) {
+        const view = tabViews[tabId]
+        if (!view)
+            return
+        delete tabViews[tabId]
+        if (activeTabView === view)
+            activeTabView = null
+        view.visible = false
+        view.destroy()
+    }
+
+    function destroyAllTabViews() {
+        const keys = Object.keys(tabViews)
+        for (let i = 0; i < keys.length; ++i) {
+            const view = tabViews[keys[i]]
+            if (view) {
+                view.visible = false
+                view.destroy()
+            }
+        }
+        tabViews = ({})
+        activeTabView = null
+    }
+
+    function attachNoteViewSignals(view) {
+        view.metadataChanged.connect(function(tabId, title, fileUrl, modified) {
+            tabManager.updateTab(tabId, title, fileUrl || "", modified)
+        })
+        view.fileError.connect(function(heading, message) {
+            window.showFileError(heading, message)
+        })
+        view.mediaViewerRequested.connect(function(fileUrl, altText, fileName) {
+            mediaViewer.openMedia(fileUrl, altText, fileName)
+        })
+        view.fileSavedAs.connect(function(fileUrl) {
+            if (window.workspace && window.workspaceFolder.toString().length > 0) {
+                window.refreshFolder(window.workspaceFolder, false, true)
+                noteSidebar.revealFile(fileUrl, true)
+            }
+        })
+    }
+
+    function createNoteTabView(tabId, sampleText) {
+        const view = noteTabComponent.createObject(tabContentContainer, {
+            tabId: tabId,
+            useSampleText: !!sampleText,
+            visible: false,
+            isCurrentTab: false
+        })
+        if (!view)
+            return null
+        view.anchors.fill = tabContentContainer
+        view.windowActive = Qt.binding(function() { return window.active })
+        view.modalBlocked = Qt.binding(function() { return window.modalBlocked })
+        view.devicePixelRatio = Qt.binding(function() {
+            return window.screen ? window.screen.devicePixelRatio : 1.0
+        })
+        view.workspaceDirectory = Qt.binding(function() { return window.workspaceDirectory })
+        attachNoteViewSignals(view)
+        return view
+    }
+
+    function createImageTabView(tabId, fileUrl, fileName) {
+        const view = imageTabComponent.createObject(tabContentContainer, {
+            tabId: tabId,
+            fileUrl: fileUrl || "",
+            fileName: fileName || "",
+            visible: false,
+            isCurrentTab: false
+        })
+        if (!view)
+            return null
+        view.anchors.fill = tabContentContainer
+        view.mediaViewerRequested.connect(function(url, alt, name) {
+            mediaViewer.openMedia(url, alt, name)
+        })
+        return view
     }
 
     function refreshFolder(url, resetExpansion, silent) {
-        const result = note.listFolder(url)
+        const result = workspaceNote.listFolder(url)
         if (result.error) {
             if (!silent)
                 showFileError(qsTr("Could not read folder"), result.error)
             return false
         }
         workspace = result
+        workspaceDirectory = workspaceNote.workspaceDirectory()
         noteSidebar.setWorkspace(result, !!resetExpansion)
         return true
     }
@@ -85,102 +209,261 @@ ApplicationWindow {
         if (windowId > 0)
             folderChanged(windowId, url)
         noteSidebar.focusFiles()
-        Qt.callLater(editor.refreshMarkdown)
         return true
+    }
+
+    function openEmptyTab() {
+        if (modalBlocked)
+            return
+        tabManager.openEmptyTab()
+    }
+
+    function startBlankNoteInCurrentEmptyTab() {
+        if (!activeTabIsEmpty || !activeTabInfo)
+            return
+        const tabId = activeTabInfo.id
+        if (!tabManager.convertEmptyTabToUntitled(tabId, qsTr("Untitled")))
+            return
+        const view = createNoteTabView(tabId, false)
+        if (!view)
+            return
+        tabViews[tabId] = view
+        syncTabState()
+        Qt.callLater(view.focusEditor)
+    }
+
+    function openInitialSampleTab() {
+        const tabId = tabManager.openUntitledTab(qsTr("Untitled"))
+        const view = createNoteTabView(tabId, true)
+        if (!view)
+            return
+        tabViews[tabId] = view
+        syncTabState()
+        Qt.callLater(view.focusEditor)
     }
 
     function requestOpenFile(entry) {
         if (!entry || !entry.url)
             return
         if (entry.kind === "image") {
-            viewerOpenedFromSidebar = true
-            mediaViewer.openMedia(entry.url, "", entry.name || "")
+            openImageInTab(entry.url, entry.name || "")
             return
         }
-        requestOpenNote(entry.url)
+        openNoteInTab(entry.url)
     }
 
-    function requestOpenNote(url) {
-        if (noteUrl === url) {
-            editor.forceActiveFocus()
-            return
-        }
-        confirmLeaving(function() { openNote(url) })
-    }
-
-    function openNote(url) {
-        const result = note.openFile(url)
-        if (result.error) {
-            showFileError(qsTr("Could not open file"), result.error)
-            return false
-        }
-
+    function openImageInTab(url, name) {
         if (mediaViewer.opened)
             mediaViewer.close()
 
-        noteGeneration += 1
-        mediaStore.setNoteGeneration(noteGeneration)
-        inspector.resetMediaState()
+        const existingId = tabManager.findTabIdByUrl(url)
+        if (existingId > 0) {
+            tabManager.selectTab(existingId)
+            return true
+        }
 
-        // Assigning identical text is a no-op and would keep the previous note's undo history.
-        editor.clearActiveTableCell()
-        editor.tableHeights = ({})
-        editor.renderedTables = []
-        editor.mediaHeights = ({})
-        editor.mediaMetrics = ({})
-        editor.renderedMedia = []
-        if (editor.text === result.source)
-            editor.text = result.source.length ? "" : "\n"
-        editor.text = result.source
-        editor.lastSyncedText = editor.text
-        inspector.resetDocumentUndo(editor.textDocument)
-        editor.syncUndoState()
-        note.rememberSource(editor.textDocument)
-        noteName = note.fileName()
-        noteUrl = note.fileUrl()
-        editor.cursorPosition = 0
-        editor.deselect()
-        editor.forceActiveFocus()
-        updateModified()
-        Qt.callLater(editor.refreshMarkdown)
+        const res = tabManager.openFileTab(url, name || "", "image")
+        if (!res || !res.tabId)
+            return false
+
+        if (!tabViews[res.tabId]) {
+            const info = tabManager.tabById(res.tabId)
+            const view = createImageTabView(
+                res.tabId,
+                info ? info.fileUrl : url,
+                info ? info.title : (name || "")
+            )
+            if (view)
+                tabViews[res.tabId] = view
+        }
+        syncTabState()
         return true
     }
 
-    function saveNote(url) {
-        const error = url === undefined ? note.saveFile(editor.textDocument)
-                                        : note.saveFileAs(url, editor.textDocument)
-        if (error) {
-            showFileError(qsTr("Could not save note"), error)
+    function openNoteInTab(url) {
+        if (mediaViewer.opened)
+            mediaViewer.close()
+
+        const existingId = tabManager.findTabIdByUrl(url)
+        if (existingId > 0) {
+            tabManager.selectTab(existingId)
+            if (tabViews[existingId] && tabViews[existingId].isNoteTab)
+                Qt.callLater(tabViews[existingId].focusEditor)
+            return true
+        }
+
+        const view = createNoteTabView(0, false)
+        if (!view)
+            return false
+        if (!view.loadFile(url)) {
+            view.destroy()
             return false
         }
-        noteName = note.fileName()
-        noteUrl = note.fileUrl()
-        updateModified()
-        if (url !== undefined && workspace) {
-            refreshFolder(workspaceFolder, false)
-            noteSidebar.revealFile(noteUrl, true)
+
+        const res = tabManager.openFileTab(view.noteUrl, view.noteName, "note")
+        if (!res || !res.tabId) {
+            view.destroy()
+            return false
         }
-        Qt.callLater(editor.refreshMarkdown)
+
+        // If another tab already matched after canonicalization, reuse it cleanly.
+        if (res.reusedExisting && tabViews[res.tabId]) {
+            view.destroy()
+            syncTabState()
+            if (tabViews[res.tabId].isNoteTab)
+                Qt.callLater(tabViews[res.tabId].focusEditor)
+            return true
+        }
+
+        view.tabId = res.tabId
+        tabViews[res.tabId] = view
+        syncTabState()
+        Qt.callLater(view.focusEditor)
         return true
     }
 
-    function requestSave(afterSave) {
-        if (!noteName) {
-            saveDialog.afterSave = afterSave
+    function selectHomeTab() {
+        tabManager.selectHome()
+    }
+
+    function selectTabById(tabId) {
+        if (!tabManager.selectTab(tabId))
+            return
+        if (activeNoteView)
+            Qt.callLater(activeNoteView.focusEditor)
+    }
+
+    function performCloseTab(tabId) {
+        const result = tabManager.closeTab(tabId)
+        destroyTabView(tabId)
+        syncTabState()
+        if (result && result.closed && activeNoteView)
+            Qt.callLater(activeNoteView.focusEditor)
+    }
+
+    function requestCloseTab(tabId, afterClose) {
+        const view = tabViews[tabId]
+        if (view && view.isNoteTab) {
+            view.updateModified()
+            tabManager.setTabModified(tabId, view.modified)
+            if (view.modified) {
+                tabManager.selectTab(tabId)
+                unsavedDialog.targetTabId = tabId
+                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
+                unsavedDialog.onProceed = function() {
+                    performCloseTab(tabId)
+                    if (afterClose)
+                        afterClose()
+                }
+                unsavedDialog.open()
+                return
+            }
+        }
+        performCloseTab(tabId)
+        if (afterClose)
+            afterClose()
+    }
+
+    function requestCloseTabsSequence(tabIds, index) {
+        if (!tabIds || index >= tabIds.length)
+            return
+        const tabId = tabIds[index]
+        if (!tabManager.tabById(tabId)) {
+            requestCloseTabsSequence(tabIds, index + 1)
+            return
+        }
+        requestCloseTab(tabId, function() {
+            requestCloseTabsSequence(tabIds, index + 1)
+        })
+    }
+
+    function requestCloseOtherTabs(keepTabId) {
+        const ids = tabManager.otherTabIds(keepTabId) || []
+        requestCloseTabsSequence(ids, 0)
+    }
+
+    function requestCloseAllTabs() {
+        const ids = tabManager.allTabIds() || []
+        requestCloseTabsSequence(ids, 0)
+    }
+
+    function requestSaveForTab(tabId, afterSave) {
+        const view = tabViews[tabId]
+        if (!view || !view.isNoteTab)
+            return
+        if (!view.noteName) {
+            saveDialog.targetTabId = tabId
+            saveDialog.afterSave = afterSave || null
             saveDialog.open()
-        } else if (saveNote() && afterSave) {
+        } else if (view.saveNote() && afterSave) {
             afterSave()
         }
     }
 
-    function confirmLeaving(proceed) {
-        updateModified()
-        if (modified) {
-            unsavedDialog.proceed = proceed
-            unsavedDialog.open()
-        } else {
-            proceed()
+    function requestSaveActive(afterSave) {
+        if (!activeNoteView)
+            return
+        requestSaveForTab(activeNoteView.tabId, afterSave)
+    }
+
+    function handleCloseShortcut() {
+        if (unsavedDialog.opened || closeWindowConfirmDialog.opened || errorDialog.visible)
+            return
+        if (mediaViewer.opened) {
+            mediaViewer.close()
+            return
         }
+
+        syncAllModifiedStates()
+        const action = tabManager.closeShortcutAction()
+        if (action === "close_tab") {
+            requestCloseTab(tabManager.selectedTabId)
+        } else if (action === "confirm_close_window") {
+            openCloseWindowConfirmation()
+        } else {
+            window.close()
+        }
+    }
+
+    function openCloseWindowConfirmation() {
+        const count = tabManager.tabCount
+        const modCount = tabManager.modifiedTabCount()
+        let msg = count === 1
+            ? qsTr("This window has 1 open tab. Are you sure you want to close it?")
+            : qsTr("This window has %1 open tabs. Are you sure you want to close it?").arg(count)
+        if (modCount === 1)
+            msg += "\n" + qsTr("1 tab has unsaved changes.")
+        else if (modCount > 1)
+            msg += "\n" + qsTr("%1 tabs have unsaved changes.").arg(modCount)
+
+        closeWindowConfirmDialog.messageText = msg
+        closeWindowConfirmDialog.open()
+    }
+
+    function promptUnsavedTabsForWindowClose(modifiedIds, index) {
+        if (!modifiedIds || index >= modifiedIds.length) {
+            allowClose = true
+            Qt.callLater(function() { window.close() })
+            return
+        }
+        const tabId = modifiedIds[index]
+        const view = tabViews[tabId]
+        if (!view || !view.isNoteTab) {
+            promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
+            return
+        }
+        view.updateModified()
+        if (!view.modified) {
+            promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
+            return
+        }
+        tabManager.selectTab(tabId)
+        unsavedDialog.targetTabId = tabId
+        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
+        unsavedDialog.onProceed = function() {
+            promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
+        }
+        unsavedDialog.open()
     }
 
     function showFileError(heading, message) {
@@ -190,28 +473,30 @@ ApplicationWindow {
     }
 
     function canFormatEditor() {
-        return window.active && !editor.readOnly && !editor.inputMethodComposing
-               && !unsavedDialog.opened && !mediaViewer.opened && !noteSidebar.activeFocus
+        return window.active && activeNoteView !== null && activeNoteView.canFormat
+               && !modalBlocked && !noteSidebar.activeFocus
     }
 
     Component.onCompleted: {
-        mediaStore.setNoteGeneration(noteGeneration)
-        note.rememberSource(editor.textDocument)
+        syncTabState()
+        if (useSampleText)
+            openInitialSampleTab()
     }
 
     onClosing: function(event) {
-        updateModified()
-        if (!allowClose && modified) {
-            event.accepted = false
-            confirmLeaving(function() {
-                allowClose = true
-                Qt.callLater(function() { window.close() })
-            })
-            return
+        syncAllModifiedStates()
+        if (!allowClose) {
+            const modifiedIds = tabManager.modifiedTabIds() || []
+            if (modifiedIds.length > 0) {
+                event.accepted = false
+                promptUnsavedTabsForWindowClose(modifiedIds, 0)
+                return
+            }
         }
         if (!closedNotified) {
             closedNotified = true
             workspaceWatcher.clear()
+            destroyAllTabViews()
             windowClosed(windowId)
         }
     }
@@ -232,38 +517,155 @@ ApplicationWindow {
                 enabled: window.active
                 onTriggered: window.launchWindowRequested()
             }
+            Action {
+                text: qsTr("New &Tab")
+                shortcut: "Ctrl+T"
+                enabled: window.active && !window.modalBlocked
+                onTriggered: window.openEmptyTab()
+            }
             MenuSeparator {}
             Action {
                 text: qsTr("&Open…")
                 shortcut: StandardKey.Open
-                enabled: window.active
-                onTriggered: window.confirmLeaving(function() { openDialog.open() })
+                enabled: window.active && !window.modalBlocked
+                onTriggered: openDialog.open()
             }
             Action {
                 text: qsTr("Open &Folder…")
                 shortcut: "Ctrl+Shift+O"
-                enabled: window.active
+                enabled: window.active && !window.modalBlocked
                 onTriggered: folderDialog.open()
             }
             Action {
                 text: qsTr("&Save")
                 shortcut: StandardKey.Save
-                enabled: window.active
-                onTriggered: window.requestSave()
+                enabled: window.active && window.activeNoteView !== null && !window.modalBlocked
+                onTriggered: window.requestSaveActive()
             }
             Action {
                 text: qsTr("Save &As…")
                 shortcut: StandardKey.SaveAs
-                enabled: window.active
+                enabled: window.active && window.activeNoteView !== null && !window.modalBlocked
                 onTriggered: {
+                    if (!window.activeNoteView)
+                        return
+                    saveDialog.targetTabId = window.activeNoteView.tabId
                     saveDialog.afterSave = null
                     saveDialog.open()
                 }
             }
             MenuSeparator {}
+            Menu {
+                title: qsTr("Select Tab")
+
+                Action {
+                    text: qsTr("Select Home")
+                    shortcut: "Ctrl+1"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: tabManager.switchToShortcutIndex(0)
+                }
+                Action {
+                    text: qsTr("Select Tab 1")
+                    shortcut: "Ctrl+2"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(1)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 2")
+                    shortcut: "Ctrl+3"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(2)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 3")
+                    shortcut: "Ctrl+4"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(3)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 4")
+                    shortcut: "Ctrl+5"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(4)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 5")
+                    shortcut: "Ctrl+6"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(5)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 6")
+                    shortcut: "Ctrl+7"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(6)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 7")
+                    shortcut: "Ctrl+8"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(7)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Select Tab 8")
+                    shortcut: "Ctrl+9"
+                    enabled: window.active && !window.modalBlocked
+                    onTriggered: {
+                        tabManager.switchToShortcutIndex(8)
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                MenuSeparator {}
+                Action {
+                    text: qsTr("Previous Tab")
+                    shortcut: "Ctrl+Alt+Left"
+                    enabled: window.active && !window.modalBlocked && tabManager.tabCount > 0
+                    onTriggered: {
+                        tabManager.switchToPreviousTab()
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+                Action {
+                    text: qsTr("Next Tab")
+                    shortcut: "Ctrl+Alt+Right"
+                    enabled: window.active && !window.modalBlocked && tabManager.tabCount > 0
+                    onTriggered: {
+                        tabManager.switchToNextTab()
+                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                    }
+                }
+            }
+            MenuSeparator {}
             Action {
-                text: qsTr("&Close Window")
+                text: qsTr("&Close Tab")
                 shortcut: "Ctrl+W"
+                enabled: window.active
+                onTriggered: window.handleCloseShortcut()
+            }
+            Action {
+                text: qsTr("Close &Window")
+                shortcut: "Ctrl+Shift+W"
                 enabled: window.active
                 onTriggered: window.close()
             }
@@ -275,13 +677,13 @@ ApplicationWindow {
                 text: qsTr("&Bold")
                 shortcut: StandardKey.Bold
                 enabled: window.canFormatEditor()
-                onTriggered: editor.toggleBold()
+                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBold()
             }
             Action {
                 text: qsTr("&Italic")
                 shortcut: StandardKey.Italic
                 enabled: window.canFormatEditor()
-                onTriggered: editor.toggleItalic()
+                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleItalic()
             }
         }
         Menu {
@@ -291,50 +693,50 @@ ApplicationWindow {
                 text: qsTr("&Insert Table")
                 shortcut: "Ctrl+Alt+T"
                 enabled: window.canFormatEditor()
-                onTriggered: editor.insertTable()
+                onTriggered: if (window.activeNoteView) window.activeNoteView.insertTable()
             }
             MenuSeparator {}
             Action {
                 text: qsTr("Add Row &Above")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableAddRowAbove()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowAbove()
             }
             Action {
                 text: qsTr("Add Row &Below")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableAddRowBelow()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowBelow()
             }
             Action {
                 text: qsTr("&Delete Row")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableDeleteRow()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteRow()
             }
             MenuSeparator {}
             Action {
                 text: qsTr("Add Column &Left")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableAddColumnLeft()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnLeft()
             }
             Action {
                 text: qsTr("Add Column &Right")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableAddColumnRight()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnRight()
             }
             Action {
                 text: qsTr("Delete &Column")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableDeleteColumn()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteColumn()
             }
             MenuSeparator {}
             Action {
                 text: qsTr("&Format Table")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.formatTable()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.formatTable()
             }
             Action {
                 text: qsTr("Delete Table")
-                enabled: window.canFormatEditor() && editor.inTable
-                onTriggered: editor.tableDeleteTable()
+                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteTable()
             }
         }
     }
@@ -350,24 +752,31 @@ ApplicationWindow {
         title: qsTr("Open Markdown File")
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         onAccepted: {
-            if (window.openNote(selectedFile))
+            if (window.openNoteInTab(selectedFile))
                 saveDialog.currentFolder = currentFolder
         }
     }
 
     NativeDialogs.FileDialog {
         id: saveDialog
-        property var afterSave
+        property int targetTabId: 0
+        property var afterSave: null
 
         title: qsTr("Save Markdown File")
         fileMode: NativeDialogs.FileDialog.SaveFile
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         defaultSuffix: "md"
-        onRejected: afterSave = null
-        onAccepted: {
-            const proceed = afterSave
+        onRejected: {
+            targetTabId = 0
             afterSave = null
-            if (window.saveNote(selectedFile)) {
+        }
+        onAccepted: {
+            const tabId = targetTabId
+            const proceed = afterSave
+            targetTabId = 0
+            afterSave = null
+            const view = window.tabViews[tabId]
+            if (view && view.isNoteTab && view.saveNote(selectedFile)) {
                 openDialog.currentFolder = currentFolder
                 if (proceed)
                     proceed()
@@ -377,20 +786,67 @@ ApplicationWindow {
 
     Dialog {
         id: unsavedDialog
-        property var proceed
+        property int targetTabId: 0
+        property string targetTitle: ""
+        property var onProceed: null
 
         anchors.centerIn: Overlay.overlay
         title: qsTr("Save changes?")
         modal: true
+        focus: true
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         closePolicy: Popup.CloseOnEscape
 
-        Label { text: qsTr("This note has unsaved changes.") }
+        Label {
+            text: unsavedDialog.targetTitle.length > 0
+                  ? qsTr("“%1” has unsaved changes.").arg(unsavedDialog.targetTitle)
+                  : qsTr("This note has unsaved changes.")
+        }
 
-        onAccepted: Qt.callLater(window.requestSave, proceed)
+        onAccepted: {
+            const tabId = targetTabId
+            const proceed = onProceed
+            onProceed = null
+            Qt.callLater(window.requestSaveForTab, tabId, proceed)
+        }
         onDiscarded: {
+            const proceed = onProceed
+            onProceed = null
             close()
-            Qt.callLater(proceed)
+            if (proceed)
+                Qt.callLater(proceed)
+        }
+        onRejected: {
+            onProceed = null
+        }
+    }
+
+    Dialog {
+        id: closeWindowConfirmDialog
+        property string messageText: ""
+
+        anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(420, Math.max(300, window.width - 64))
+        title: qsTr("Close window?")
+        modal: true
+        focus: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        closePolicy: Popup.CloseOnEscape
+
+        Component.onCompleted: {
+            const okButton = standardButton(Dialog.Ok)
+            if (okButton)
+                okButton.text = qsTr("Close Window")
+        }
+
+        Label {
+            width: parent.width
+            text: closeWindowConfirmDialog.messageText
+            wrapMode: Text.WordWrap
+        }
+
+        onAccepted: {
+            Qt.callLater(function() { window.close() })
         }
     }
 
@@ -402,12 +858,8 @@ ApplicationWindow {
     MediaViewer {
         id: mediaViewer
         onViewerClosed: {
-            if (window.viewerOpenedFromSidebar) {
-                window.viewerOpenedFromSidebar = false
-                noteSidebar.focusFiles()
-            } else {
-                editor.restoreSelectionAfterViewer()
-            }
+            if (window.activeNoteView)
+                window.activeNoteView.restoreSelectionAfterViewer()
         }
     }
 
@@ -418,8 +870,8 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: visible ? Math.min(240, window.width * 0.36) : 0
         visible: window.workspace !== null
-        localNote: note
-        activeFile: window.noteUrl
+        localNote: workspaceNote
+        activeFile: window.activeFileUrl
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onRefreshRequested: {
@@ -438,802 +890,60 @@ ApplicationWindow {
         color: window.palette.mid
     }
 
-    ColumnLayout {
+    Item {
+        id: workspaceArea
         anchors.left: sidebarDivider.right
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.margins: 20
-        spacing: 12
 
-        Label {
-            text: qsTr("Markdown source")
-            font.bold: true
+        TabBarView {
+            id: tabBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 40
+            tabs: window.tabsList
+            isHomeSelected: tabManager.isHomeSelected
+            selectedTabId: tabManager.selectedTabId
+            onHomeSelected: window.selectHomeTab()
+            onTabSelected: tabId => window.selectTabById(tabId)
+            onTabCloseRequested: tabId => window.requestCloseTab(tabId)
+            onNewTabRequested: window.openEmptyTab()
+            onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
+            onCloseAllTabsRequested: window.requestCloseAllTabs()
         }
 
-        ScrollView {
-            id: editorScrollView
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+        Item {
+            id: tabContentContainer
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: tabBar.bottom
+            anchors.bottom: parent.bottom
 
-            Connections {
-                target: editorScrollView.contentItem
-                ignoreUnknownSignals: true
-                function onContentYChanged() { editor.mediaScrollVersion += 1 }
-                function onContentXChanged() { editor.mediaScrollVersion += 1 }
+            HomeTabView {
+                id: homeTabView
+                anchors.fill: parent
+                visible: tabManager.isHomeSelected
+                workspaceName: window.workspace ? (window.workspace.name || "") : ""
+                hasWorkspace: window.workspace !== null
+                recentFiles: window.recentFilesList
+                openTabCount: tabManager.tabCount
+                onOpenRecentRequested: entry => window.requestOpenFile(entry)
+                onOpenFolderRequested: folderDialog.open()
+                onOpenFileRequested: openDialog.open()
+                onNewTabRequested: window.openEmptyTab()
             }
 
-            TextArea {
-                id: editor
-
-                // TODO: Use the user's Markdown delimiter color when editor settings are available.
-                // Fall back to the theme's muted text color when no preference is set.
-                property color markdownMarkerColor: placeholderTextColor
-                readonly property color markdownLinkColor: palette.link
-                property int formattedSelectionStart: -1
-                property int formattedSelectionEnd: -1
-                property var renderedTables: []
-                property var tableHeights: ({})
-                property int tableLayoutVersion: 0
-                property var renderedMedia: []
-                property var mediaHeights: ({})
-                property var mediaMetrics: ({})
-                property int mediaCacheRevision: 0
-                property int mediaLayoutVersion: 0
-                property int mediaScrollVersion: 0
-                property int savedViewerSelectionStart: 0
-                property int savedViewerSelectionEnd: 0
-                property int savedViewerCursorPosition: 0
-                property string lastSyncedText: ""
-                property bool customCanUndo: false
-                property bool customCanRedo: false
-                property int activeTableIndex: -1
-                property int activeTableRow: -1
-                property int activeTableCol: -1
-                property int tableSyncToken: 0
-                property bool syncingFromTableCell: false
-                readonly property bool inTable: activeTableIndex >= 0
-                readonly property bool mediaInteractionAllowed:
-                    window.active && !mediaViewer.opened && !unsavedDialog.opened && !errorDialog.visible
-
-                Accessible.name: qsTr("Markdown source")
-                focus: true
-                selectByMouse: true
-                persistentSelection: true
-                textFormat: TextEdit.PlainText
-                wrapMode: TextEdit.Wrap
-                text: window.useSampleText
-                      ? "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
-                      : ""
-
-                function syncUndoState() {
-                    customCanUndo = inspector.canUndoDocument(textDocument)
-                    customCanRedo = inspector.canRedoDocument(textDocument)
-                }
-
-                function performUndo() {
-                    if (readOnly || inputMethodComposing)
-                        return
-                    const nextPos = inspector.undoDocument(textDocument)
-                    if (nextPos < 0)
-                        return
-                    lastSyncedText = text
-                    syncUndoState()
-                    deselect()
-                    cursorPosition = Math.max(0, Math.min(nextPos, length))
-                    tableSyncToken += 1
-                    Qt.callLater(refreshMarkdown)
-                    Qt.callLater(window.updateModified)
-                }
-
-                function performRedo() {
-                    if (readOnly || inputMethodComposing)
-                        return
-                    const nextPos = inspector.redoDocument(textDocument)
-                    if (nextPos < 0)
-                        return
-                    lastSyncedText = text
-                    syncUndoState()
-                    deselect()
-                    cursorPosition = Math.max(0, Math.min(nextPos, length))
-                    tableSyncToken += 1
-                    Qt.callLater(refreshMarkdown)
-                    Qt.callLater(window.updateModified)
-                }
-
-                function openMediaViewer(fileUrl, altText, fileName) {
-                    window.viewerOpenedFromSidebar = false
-                    savedViewerSelectionStart = selectionStart
-                    savedViewerSelectionEnd = selectionEnd
-                    savedViewerCursorPosition = cursorPosition
-                    mediaViewer.openMedia(fileUrl, altText, fileName)
-                }
-
-                function restoreSelectionAfterViewer() {
-                    forceActiveFocus()
-                    const clampedStart = Math.max(0, Math.min(savedViewerSelectionStart, length))
-                    const clampedEnd = Math.max(0, Math.min(savedViewerSelectionEnd, length))
-                    const clampedCursor = Math.max(0, Math.min(savedViewerCursorPosition, length))
-                    if (clampedStart !== clampedEnd) {
-                        if (clampedCursor === clampedStart)
-                            select(clampedEnd, clampedStart)
-                        else
-                            select(clampedStart, clampedEnd)
-                    } else {
-                        deselect()
-                        cursorPosition = clampedCursor
-                    }
-                    Qt.callLater(refreshMarkdown)
-                }
-
-                function activateCurrentMedia() {
-                    for (let i = 0; i < renderedMedia.length; ++i) {
-                        const item = renderedMedia[i]
-                        if (item && item.active) {
-                            const metrics = mediaMetrics[item.occurrenceId]
-                            if (metrics && metrics.status === "ready") {
-                                openMediaViewer(item.fileUrl, item.alt, item.fileName)
-                                return true
-                            }
-                        }
-                    }
-                    return false
-                }
-
-                function clearActiveTableCell() {
-                    activeTableIndex = -1
-                    activeTableRow = -1
-                    activeTableCol = -1
-                }
-
-                function activeTableData() {
-                    if (activeTableIndex < 0 || activeTableIndex >= renderedTables.length)
-                        return null
-                    return renderedTables[activeTableIndex]
-                }
-
-                function activeCellDocumentPos() {
-                    const tbl = activeTableData()
-                    if (!tbl || !tbl.cells)
-                        return cursorPosition
-                    const idx = activeTableRow * tbl.columns + activeTableCol
-                    if (idx >= 0 && idx < tbl.cells.length)
-                        return tbl.cells[idx].editPosition
-                    return tbl.start
-                }
-
-                function enterTableCell(tableIdx, row, col, mode, clickX, clickY) {
-                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
-                        return
-                    if (selectionStart !== selectionEnd)
-                        deselect()
-                    const tbl = renderedTables[tableIdx]
-                    const clampedRow = Math.max(0, Math.min(row, tbl.rowCount - 1))
-                    const clampedCol = Math.max(0, Math.min(col, tbl.columns - 1))
-                    activeTableIndex = tableIdx
-                    activeTableRow = clampedRow
-                    activeTableCol = clampedCol
-                    Qt.callLater(function() {
-                        const item = tableRepeater.itemAt(tableIdx)
-                        if (item)
-                            item.focusCell(clampedRow, clampedCol, mode || "end", clickX || 0, clickY || 0)
-                    })
-                }
-
-                function exitTableToPosition(pos) {
-                    clearActiveTableCell()
-                    forceActiveFocus()
-                    deselect()
-                    cursorPosition = Math.max(0, Math.min(pos, length))
-                    Qt.callLater(refreshMarkdown)
-                }
-
-                function exitTableAbove(tableIdx) {
-                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
-                        return
-                    const tbl = renderedTables[tableIdx]
-                    const pos = inspector.positionBeforeTable(text, tbl.start)
-                    if (pos >= 0)
-                        exitTableToPosition(pos)
-                }
-
-                function exitTableBelow(tableIdx) {
-                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
-                        return
-                    const tbl = renderedTables[tableIdx]
-                    const pos = inspector.positionAfterTable(text, tbl.end)
-                    if (pos >= 0) {
-                        exitTableToPosition(pos)
-                        return
-                    }
-                    // Table is at the very end of the document: append a trailing line so the user can arrow past it.
-                    const endPos = length
-                    insert(endPos, "\n")
-                    exitTableToPosition(endPos + 1)
-                }
-
-                Item {
-                    id: tableOverlayLayer
-                    anchors.fill: parent
-                    z: 2
-
-                    Repeater {
-                        id: tableRepeater
-                        model: editor.renderedTables.length
-
-                        RenderedTable {
-                            readonly property var currentTable: editor.renderedTables[index] || null
-                            readonly property real availableWidth: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
-
-                            visible: currentTable !== null
-                            tableData: currentTable
-                            spanInspector: inspector
-                            baseFont: editor.font
-                            markerColor: editor.markdownMarkerColor
-                            linkColor: editor.markdownLinkColor
-                            maxWidth: availableWidth
-                            activeRow: editor.activeTableIndex === index ? editor.activeTableRow : -1
-                            activeCol: editor.activeTableIndex === index ? editor.activeTableCol : -1
-                            syncToken: editor.tableSyncToken
-                            canUndo: editor.customCanUndo
-                            canRedo: editor.customCanRedo
-                            x: editor.leftPadding
-                            y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
-                                && currentTable && currentTable.start <= editor.length)
-                               ? editor.positionToRectangle(currentTable.start).y
-                               : 0
-
-                            onCellActivated: function(row, col, mode, clickX, clickY) {
-                                editor.enterTableCell(index, row, col, mode, clickX, clickY)
-                            }
-
-                            onCellTextEdited: function(row, col, newText) {
-                                if (!currentTable)
-                                    return
-                                editor.syncingFromTableCell = true
-                                inspector.setTableCell(editor.textDocument, currentTable.start, row, col, newText)
-                                editor.refreshMarkdown()
-                                editor.syncingFromTableCell = false
-                            }
-
-                            onAppendColumnRequested: {
-                                if (!currentTable)
-                                    return
-                                const res = inspector.tableAppendColumn(editor.textDocument, currentTable.start)
-                                if (res && res.col !== undefined) {
-                                    editor.refreshMarkdown()
-                                    editor.enterTableCell(index, 0, res.col, "start", 0, 0)
-                                }
-                            }
-
-                            onAppendRowRequested: {
-                                if (!currentTable)
-                                    return
-                                const res = inspector.tableAppendRow(editor.textDocument, currentTable.start)
-                                if (res && res.row !== undefined) {
-                                    editor.refreshMarkdown()
-                                    editor.enterTableCell(index, res.row, 0, "start", 0, 0)
-                                }
-                            }
-
-                            onMoveColumnRequested: function(fromCol, toCol) {
-                                if (!currentTable)
-                                    return
-                                const wasActive = (editor.activeTableIndex === index)
-                                let nextCol = editor.activeTableCol
-                                if (wasActive) {
-                                    if (nextCol === fromCol)
-                                        nextCol = toCol
-                                    else if (fromCol < nextCol && nextCol <= toCol)
-                                        nextCol -= 1
-                                    else if (toCol <= nextCol && nextCol < fromCol)
-                                        nextCol += 1
-                                }
-                                if (inspector.tableMoveColumn(editor.textDocument, currentTable.start, fromCol, toCol)) {
-                                    editor.tableSyncToken += 1
-                                    editor.refreshMarkdown()
-                                    if (wasActive)
-                                        editor.enterTableCell(index, editor.activeTableRow, nextCol, "end", 0, 0)
-                                }
-                            }
-
-                            onNavigateCellRequested: function(row, col, mode) {
-                                editor.enterTableCell(index, row, col, mode, 0, 0)
-                            }
-
-                            onExitAboveRequested: editor.exitTableAbove(index)
-                            onExitBelowRequested: editor.exitTableBelow(index)
-
-                            onUndoRequested: editor.performUndo()
-
-                            onRedoRequested: editor.performRedo()
-
-                            onTableActionRequested: function(action) {
-                                if (action === "addRowAbove")
-                                    editor.tableAddRowAbove()
-                                else if (action === "addRowBelow")
-                                    editor.tableAddRowBelow()
-                                else if (action === "deleteRow")
-                                    editor.tableDeleteRow()
-                                else if (action === "addColumnLeft")
-                                    editor.tableAddColumnLeft()
-                                else if (action === "addColumnRight")
-                                    editor.tableAddColumnRight()
-                                else if (action === "deleteColumn")
-                                    editor.tableDeleteColumn()
-                                else if (action === "formatTable")
-                                    editor.formatTable()
-                                else if (action === "deleteTable")
-                                    editor.tableDeleteTable()
-                            }
-
-                            onMeasuredHeightChanged: function(tableKey, measuredHeight) {
-                                const previous = editor.tableHeights[tableKey]
-                                if (previous === undefined || Math.abs(previous - measuredHeight) > 1) {
-                                    editor.tableHeights[tableKey] = measuredHeight
-                                    Qt.callLater(editor.refreshMarkdown)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Item {
-                    id: mediaOverlayLayer
-                    anchors.fill: parent
-                    z: 2
-
-                    Repeater {
-                        id: mediaRepeater
-                        model: editor.renderedMedia.length
-
-                        RenderedMedia {
-                            readonly property var currentMedia: editor.renderedMedia[index] || null
-                            readonly property var currentMetrics:
-                                currentMedia ? (editor.mediaMetrics[currentMedia.occurrenceId] || null) : null
-
-                            occurrenceId: currentMedia ? currentMedia.occurrenceId : ""
-                            imageStore: mediaStore
-                            cacheKey: currentMetrics ? (currentMetrics.cacheKey || "") : ""
-                            cacheRevision: editor.mediaCacheRevision
-                            fileUrl: currentMedia ? currentMedia.fileUrl : ""
-                            fileName: currentMedia ? currentMedia.fileName : ""
-                            altText: currentMedia ? currentMedia.alt : ""
-                            isReady: currentMetrics !== null && currentMetrics.status === "ready"
-                            isVideo: false
-                            mediaWidth: currentMetrics ? (currentMetrics.mediaWidth || 0) : 0
-                            mediaHeight: currentMetrics ? (currentMetrics.mediaHeight || 0) : 0
-                            captionHeight: currentMetrics ? (currentMetrics.captionHeight || 0) : 0
-                            captionFontSize: currentMetrics ? (currentMetrics.captionFontSize || 13) : 13
-                            totalHeight: currentMetrics ? (currentMetrics.totalHeight || 0) : 0
-                            baseFont: editor.font
-                            captionColor: editor.markdownMarkerColor
-                            viewportItem: editorScrollView
-                            interactionAllowed: editor.mediaInteractionAllowed
-                            geometryVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
-                            x: editor.leftPadding
-                            y: {
-                                if (editor.mediaLayoutVersion < 0 || editor.contentHeight < 0
-                                        || !currentMedia || currentMedia.paragraphStart > editor.length)
-                                    return 0
-                                const topY = editor.positionToRectangle(currentMedia.paragraphStart).y
-                                if (!currentMedia.active)
-                                    return topY
-                                const srcHeight = inspector.mediaSourceHeight(
-                                    editor.textDocument, currentMedia.paragraphStart)
-                                return topY + srcHeight + 8
-                            }
-
-                            onActivateRequested: function(_occId, url, alt, name) {
-                                editor.openMediaViewer(url, alt, name)
-                            }
-                        }
-                    }
-                }
-
-                TapHandler {
-                    id: editorTap
-                    acceptedModifiers: Qt.NoModifier
-                    onSingleTapped: Qt.callLater(editor.adjustHeadingTap, editor.formattedSelectionStart,
-                                                editor.formattedSelectionEnd)
-                    onPressedChanged: {
-                        if (!pressed)
-                            Qt.callLater(editor.refreshMarkdown)
-                    }
-                }
-
-                ContextMenu.menu: null
-
-                EditorContextMenu {
-                    id: editorContextMenu
-                    target: editor
-                    canUndo: editor.customCanUndo
-                    canRedo: editor.customCanRedo
-                    onUndoTriggered: editor.performUndo()
-                    onRedoTriggered: editor.performRedo()
-                    onBoldTriggered: editor.toggleBold()
-                    onItalicTriggered: editor.toggleItalic()
-                }
-
-                function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
-                    if (inputMethodComposing)
-                        return
-                    if (fromPointer) {
-                        const caretPos = positionAt(localX, localY)
-                        const caretRect = positionToRectangle(caretPos)
-                        const sel = inspector.contextMenuSelection(
-                            textDocument,
-                            selectionStart, selectionEnd,
-                            formattedSelectionStart, formattedSelectionEnd,
-                            caretPos,
-                            localX, localY,
-                            caretRect.x, caretRect.y, caretRect.height
-                        )
-                        if (sel && sel.start !== undefined && sel.end !== undefined) {
-                            if (sel.start === sel.end) {
-                                if (selectionStart !== selectionEnd || cursorPosition !== sel.start) {
-                                    deselect()
-                                    cursorPosition = sel.start
-                                }
-                            } else if (sel.start !== selectionStart || sel.end !== selectionEnd) {
-                                select(sel.start, sel.end)
-                            }
-                        }
-                        if (!activeFocus)
-                            forceActiveFocus()
-                        refreshMarkdown()
-                        const popupPos = mapFromItem(null, sceneX, sceneY)
-                        editorContextMenu.popup(editor, popupPos.x, popupPos.y)
-                    } else {
-                        const rect = positionToRectangle(cursorPosition)
-                        editorContextMenu.popup(editor, rect.x, rect.y + rect.height)
-                    }
-                }
-
-                function adjustHeadingTap(previousStart, previousEnd) {
-                    if (activeFocus && !inputMethodComposing && selectionStart === selectionEnd) {
-                        const position = inspector.headingTapPosition(text, cursorPosition, previousStart, previousEnd)
-                        if (position !== cursorPosition)
-                            cursorPosition = position
-                    }
-                }
-
-                function applyTextEdit(run) {
-                    if (readOnly || inputMethodComposing)
-                        return
-
-                    const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
-                    const result = run()
-                    if (!result || result.start === undefined || result.end === undefined)
-                        return
-
-                    if (result.start === result.end) {
-                        deselect()
-                        cursorPosition = result.start
-                    } else if (cursorAtStart) {
-                        select(result.end, result.start)
-                    } else {
-                        select(result.start, result.end)
-                    }
-                    forceActiveFocus()
-                    Qt.callLater(refreshMarkdown)
-                }
-
-                function toggleBold() {
-                    if (activeTableIndex >= 0) {
-                        const item = tableRepeater.itemAt(activeTableIndex)
-                        if (item)
-                            item.toggleBoldInActiveCell()
-                        return
-                    }
-                    applyTextEdit(() => inspector.toggleBold(textDocument, selectionStart, selectionEnd))
-                }
-
-                function toggleItalic() {
-                    if (activeTableIndex >= 0) {
-                        const item = tableRepeater.itemAt(activeTableIndex)
-                        if (item)
-                            item.toggleItalicInActiveCell()
-                        return
-                    }
-                    applyTextEdit(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
-                }
-
-                function insertLineBelow() {
-                    applyTextEdit(() => inspector.insertLineBelow(textDocument, selectionStart, selectionEnd))
-                }
-
-                function insertLineAbove() {
-                    applyTextEdit(() => inspector.insertLineAbove(textDocument, selectionStart, selectionEnd))
-                }
-
-                function cutParagraph() {
-                    applyTextEdit(() => inspector.cutParagraph(textDocument, cursorPosition))
-                }
-
-                function insertTable() {
-                    const pos = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
-                    const endPos = activeTableIndex >= 0 ? pos : selectionEnd
-                    const result = inspector.insertTable(textDocument, pos, endPos, 3, 2)
-                    if (!result || result.start === undefined)
-                        return
-                    refreshMarkdown()
-                    const cell = inspector.cellAtPosition(text, result.start)
-                    if (cell && cell.tableIndex !== undefined)
-                        enterTableCell(cell.tableIndex, cell.row, cell.col, "all", 0, 0)
-                }
-
-                function applyTableMenuEdit(run) {
-                    const pos = activeCellDocumentPos()
-                    const result = run(pos)
-                    if (!result || result.start === undefined)
-                        return
-                    tableSyncToken += 1
-                    refreshMarkdown()
-                    const cell = inspector.cellAtPosition(text, result.start)
-                    if (cell && cell.tableIndex !== undefined) {
-                        enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
-                    } else {
-                        exitTableToPosition(result.start)
-                    }
-                }
-
-                function tableAddRowAbove() {
-                    applyTableMenuEdit(pos => inspector.tableAddRowAbove(textDocument, pos, pos))
-                }
-
-                function tableAddRowBelow() {
-                    applyTableMenuEdit(pos => inspector.tableAddRowBelow(textDocument, pos, pos))
-                }
-
-                function tableDeleteRow() {
-                    applyTableMenuEdit(pos => inspector.tableDeleteRow(textDocument, pos, pos))
-                }
-
-                function tableDeleteTable() {
-                    applyTableMenuEdit(pos => inspector.tableDeleteTable(textDocument, pos, pos))
-                }
-
-                function tableAddColumnLeft() {
-                    applyTableMenuEdit(pos => inspector.tableAddColumnLeft(textDocument, pos, pos))
-                }
-
-                function tableAddColumnRight() {
-                    applyTableMenuEdit(pos => inspector.tableAddColumnRight(textDocument, pos, pos))
-                }
-
-                function tableDeleteColumn() {
-                    applyTableMenuEdit(pos => inspector.tableDeleteColumn(textDocument, pos, pos))
-                }
-
-                function formatTable() {
-                    applyTableMenuEdit(pos => inspector.formatTable(textDocument, pos, pos))
-                }
-
-                Keys.onPressed: function(event) {
-                    if (readOnly || inputMethodComposing)
-                        return
-
-                    if (event.matches(StandardKey.Cut) && selectionStart === selectionEnd) {
-                        event.accepted = true
-                        cutParagraph()
-                        return
-                    }
-
-                    // Qt maps the macOS Command key to ControlModifier.
-                    const modifiers = event.modifiers & ~Qt.KeypadModifier
-                    const hasSelection = selectionStart !== selectionEnd
-
-                    // Allow arrow keys to seamlessly enter tables from above or below.
-                    if (modifiers === Qt.NoModifier && !hasSelection) {
-                        let dir = ""
-                        if (event.key === Qt.Key_Down && inspector.isOnLastVisualLine(textDocument, cursorPosition))
-                            dir = "down"
-                        else if (event.key === Qt.Key_Up && inspector.isOnFirstVisualLine(textDocument, cursorPosition))
-                            dir = "up"
-                        else if (event.key === Qt.Key_Right)
-                            dir = "right"
-                        else if (event.key === Qt.Key_Left)
-                            dir = "left"
-
-                        if (dir !== "") {
-                            const entry = inspector.tableArrowEntry(text, cursorPosition, dir)
-                            if (entry && entry.tableIndex !== undefined) {
-                                event.accepted = true
-                                enterTableCell(entry.tableIndex, entry.row, entry.col,
-                                               entry.atEnd ? "end" : "start", 0, 0)
-                                return
-                            }
-                        }
-                    }
-
-                    if (event.key === Qt.Key_Space && modifiers === Qt.AltModifier) {
-                        if (activateCurrentMedia()) {
-                            event.accepted = true
-                            return
-                        }
-                    }
-
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        if (modifiers === Qt.ControlModifier) {
-                            event.accepted = true
-                            insertLineBelow()
-                            return
-                        }
-                        if (modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
-                            event.accepted = true
-                            insertLineAbove()
-                            return
-                        }
-                    }
-
-                    if (Qt.platform.os !== "osx" || event.key !== Qt.Key_Backspace
-                            || event.modifiers !== Qt.ControlModifier)
-                        return
-
-                    event.accepted = true
-                    if (selectionStart !== selectionEnd) {
-                        remove(selectionStart, selectionEnd)
-                        return
-                    }
-
-                    const start = inspector.visualLineStart(textDocument, cursorPosition)
-                    if (start < cursorPosition)
-                        remove(start, cursorPosition)
-                }
-
-                function serializedKeyedHeights(heightMap) {
-                    const pairs = []
-                    for (const key in heightMap) {
-                        const value = heightMap[key]
-                        if (value > 0)
-                            pairs.push(key + "=" + Math.ceil(value))
-                    }
-                    return pairs.join(";")
-                }
-
-                function refreshMarkdown() {
-                    // Keep the layout used for hit testing until the tap finishes.
-                    if (editorTap.pressed || inputMethodComposing)
-                        return
-
-                    formattedSelectionStart = selectionStart
-                    formattedSelectionEnd = selectionEnd
-                    const overlayResult = inspector.updateMarkdown(
-                        textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                        markdownMarkerColor, markdownLinkColor,
-                        serializedKeyedHeights(tableHeights),
-                        serializedKeyedHeights(mediaHeights),
-                        note.noteDirectory(),
-                        note.workspaceDirectory())
-                    renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
-                    const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
-
-                    const availableMediaWidth = Math.max(50, editor.width - editor.leftPadding - editor.rightPadding)
-                    const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-                    const nextMetrics = ({})
-                    const activeOccIds = ({})
-                    let heightsChanged = false
-
-                    for (let i = 0; i < mediaList.length; ++i) {
-                        const item = mediaList[i]
-                        activeOccIds[item.occurrenceId] = true
-                        const res = mediaStore.requestMedia(
-                            item.fileUrl,
-                            item.freshnessKey,
-                            window.noteGeneration,
-                            availableMediaWidth,
-                            item.requestedWidth,
-                            item.isWiki,
-                            item.alt.length > 0,
-                            dpr)
-                        nextMetrics[item.occurrenceId] = res
-                        const nextH = (res && res.status === "ready" && res.totalHeight > 0)
-                                      ? Math.ceil(res.totalHeight)
-                                      : 0
-                        const prevH = mediaHeights[item.occurrenceId] || 0
-                        if (Math.abs(nextH - prevH) > 0) {
-                            if (nextH > 0)
-                                mediaHeights[item.occurrenceId] = nextH
-                            else
-                                delete mediaHeights[item.occurrenceId]
-                            heightsChanged = true
-                        }
-                    }
-
-                    for (const oldKey in mediaHeights) {
-                        if (!activeOccIds[oldKey]) {
-                            delete mediaHeights[oldKey]
-                            heightsChanged = true
-                        }
-                    }
-
-                    mediaMetrics = nextMetrics
-                    renderedMedia = mediaList
-
-                    if (activeTableIndex >= renderedTables.length) {
-                        clearActiveTableCell()
-                    } else if (activeTableIndex >= 0) {
-                        const tbl = renderedTables[activeTableIndex]
-                        if (activeTableRow >= tbl.rowCount)
-                            activeTableRow = Math.max(0, tbl.rowCount - 1)
-                        if (activeTableCol >= tbl.columns)
-                            activeTableCol = Math.max(0, tbl.columns - 1)
-                    }
-                    Qt.callLater(function() {
-                        editor.tableLayoutVersion += 1
-                        editor.mediaLayoutVersion += 1
-                    })
-                    if (heightsChanged)
-                        Qt.callLater(refreshMarkdown)
-                }
-
-                onActiveFocusChanged: {
-                    if (activeFocus) {
-                        clearActiveTableCell()
-                        // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
-                        if (selectionStart === selectionEnd) {
-                            const cell = inspector.cellAtPosition(text, cursorPosition)
-                            if (cell && cell.tableIndex !== undefined)
-                                enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
-                        }
-                    }
-                }
-
-                Component.onCompleted: {
-                    lastSyncedText = text
-                    inspector.initDocumentUndo(textDocument)
-                    syncUndoState()
-                    inspector.installContextMenuFilter(editor)
-                    Qt.callLater(refreshMarkdown)
-                }
-                onWidthChanged: {
-                    tableHeights = ({})
-                    Qt.callLater(refreshMarkdown)
-                }
-                onTextChanged: {
-                    // Ignore format-only QTextDocument notifications (e.g. block bottomMargin updates).
-                    if (text === lastSyncedText)
-                        return
-                    lastSyncedText = text
-                    syncUndoState()
-                    if (!syncingFromTableCell) {
-                        tableSyncToken += 1
-                        Qt.callLater(refreshMarkdown)
-                    }
-                    Qt.callLater(window.updateModified)
-                }
-                onCursorPositionChanged: {
-                    if (!syncingFromTableCell && activeFocus && selectionStart === selectionEnd) {
-                        const cell = inspector.cellAtPosition(text, cursorPosition)
-                        if (cell && cell.tableIndex !== undefined) {
-                            enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
-                            return
-                        }
-                    }
-                    Qt.callLater(refreshMarkdown)
-                }
-                onSelectionStartChanged: Qt.callLater(refreshMarkdown)
-                onSelectionEndChanged: Qt.callLater(refreshMarkdown)
-                onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
-                onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
-                onFontChanged: {
-                    tableHeights = ({})
-                    Qt.callLater(refreshMarkdown)
-                }
-                onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
+            EmptyTabView {
+                id: emptyTabView
+                anchors.fill: parent
+                visible: window.activeTabIsEmpty
+                recentFiles: window.recentFilesList
+                onOpenRecentRequested: entry => window.requestOpenFile(entry)
+                onOpenFileRequested: openDialog.open()
+                onStartBlankNoteRequested: window.startBlankNoteInCurrentEmptyTab()
             }
-        }
-
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            text: editor.inputMethodComposing ? qsTr("Composing text…")
-                : qsTr("Active source ranges (UTF-8 bytes): %1").arg(
-                    inspector.activeSpans(
-                        editor.text,
-                        editor.inTable ? editor.activeCellDocumentPos() : editor.selectionStart,
-                        editor.inTable ? editor.activeCellDocumentPos() : editor.selectionEnd))
         }
     }
 }
