@@ -937,6 +937,19 @@ ApplicationWindow {
                 enabled: window.canFormatEditor()
                 onTriggered: if (window.activeNoteView) window.activeNoteView.toggleItalic()
             }
+            MenuSeparator {}
+            Action {
+                text: qsTr("Bulleted &List")
+                shortcut: "Ctrl+Shift+8"
+                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBulletList()
+            }
+            Action {
+                text: qsTr("&Numbered List")
+                shortcut: "Ctrl+Shift+7"
+                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleNumberedList()
+            }
         }
         Menu {
             title: qsTr("&Table")

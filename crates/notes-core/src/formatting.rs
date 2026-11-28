@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::{document_spans, DocumentSpans, HeadingSpan, InlineKind, InlineSpan};
+use crate::{document_spans, DocumentSpans, HeadingSpan, InlineKind, InlineSpan, ListItemSpan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineFormat {
@@ -188,7 +188,9 @@ fn toggle_selection(
     spans: &DocumentSpans,
 ) -> Option<TextEdit> {
     let trimmed = trim_whitespace_range(source, selection)?;
+    let trimmed = trim_list_markers(trimmed, &spans.list_items)?;
     let trimmed = trim_heading_markers(trimmed, &spans.headings)?;
+    let trimmed = trim_whitespace_range(source, trimmed)?;
 
     if let Some(span) = find_enclosing_matching_span(&spans.inlines, format.kind(), &trimmed) {
         return unwrap_or_split_span(source, span, &trimmed, format, &spans.inlines);
@@ -430,10 +432,14 @@ fn has_block_break(source: &str, range: &Range<usize>, spans: &DocumentSpans) ->
         return true;
     }
     if lines.next().is_some()
-        && spans
+        && (spans
             .headings
             .iter()
             .any(|h| h.source.start < range.end && range.start < h.source.end)
+            || spans
+                .list_items
+                .iter()
+                .any(|item| item.line.start < range.end && range.start < item.line.end))
     {
         return true;
     }
@@ -483,6 +489,13 @@ fn toggle_multi_block(
 
 fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Vec<Range<usize>> {
     let headings = &spans.headings;
+    let list_items = &spans.list_items;
+    let trim_block_markers = |r: Range<usize>| {
+        trim_whitespace_range(source, r)
+            .and_then(|r| trim_list_markers(r, list_items))
+            .and_then(|r| trim_heading_markers(r, headings))
+            .and_then(|r| trim_whitespace_range(source, r))
+    };
     let mut chunks = Vec::new();
     let mut current_start: Option<usize> = None;
     let mut current_end = range.start;
@@ -502,20 +515,19 @@ fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Ve
         let is_heading = headings
             .iter()
             .any(|h| h.source.start <= line_start && line_start < h.source.end);
+        let is_list_item = list_items
+            .iter()
+            .any(|item| item.line.start <= line_start && line_start < item.line.end);
 
         if line_content.trim().is_empty() {
             if let Some(start) = current_start.take() {
-                if let Some(chunk) = trim_whitespace_range(source, start..current_end)
-                    .and_then(|r| trim_heading_markers(r, headings))
-                {
+                if let Some(chunk) = trim_block_markers(start..current_end) {
                     chunks.push(chunk);
                 }
             }
         } else if let Some(table) = table {
             if let Some(start) = current_start.take() {
-                if let Some(chunk) = trim_whitespace_range(source, start..current_end)
-                    .and_then(|r| trim_heading_markers(r, headings))
-                {
+                if let Some(chunk) = trim_block_markers(start..current_end) {
                     chunks.push(chunk);
                 }
             }
@@ -534,17 +546,13 @@ fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Ve
                     }
                 }
             }
-        } else if is_heading {
+        } else if is_heading || is_list_item {
             if let Some(start) = current_start.take() {
-                if let Some(chunk) = trim_whitespace_range(source, start..current_end)
-                    .and_then(|r| trim_heading_markers(r, headings))
-                {
+                if let Some(chunk) = trim_block_markers(start..current_end) {
                     chunks.push(chunk);
                 }
             }
-            if let Some(chunk) = trim_whitespace_range(source, line_start..content_end)
-                .and_then(|r| trim_heading_markers(r, headings))
-            {
+            if let Some(chunk) = trim_block_markers(line_start..content_end) {
                 chunks.push(chunk);
             }
         } else {
@@ -556,9 +564,7 @@ fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Ve
     }
 
     if let Some(start) = current_start {
-        if let Some(chunk) = trim_whitespace_range(source, start..current_end)
-            .and_then(|r| trim_heading_markers(r, headings))
-        {
+        if let Some(chunk) = trim_block_markers(start..current_end) {
             chunks.push(chunk);
         }
     }
@@ -587,6 +593,18 @@ fn trim_whitespace_range(source: &str, range: Range<usize>) -> Option<Range<usiz
     let trimmed = trimmed_start.trim_end();
     let end = start + trimmed.len();
     Some(start..end)
+}
+
+fn trim_list_markers(mut range: Range<usize>, list_items: &[ListItemSpan]) -> Option<Range<usize>> {
+    for item in list_items {
+        if range.start >= item.line.start && range.end <= item.line.end {
+            if range.start < item.content.start {
+                range.start = item.content.start;
+            }
+            break;
+        }
+    }
+    (range.start < range.end).then_some(range)
 }
 
 fn trim_heading_markers(mut range: Range<usize>, headings: &[HeadingSpan]) -> Option<Range<usize>> {
@@ -815,5 +833,17 @@ mod tests {
         );
         let (plain, _) = apply(&s, sel, InlineFormat::Bold);
         assert_eq!(plain, source);
+    }
+
+    #[test]
+    fn preserves_list_markers_when_formatting_single_and_multiple_list_items() {
+        let (s, sel) = apply("- Item one", 0..10, InlineFormat::Bold);
+        assert_eq!((s.as_str(), sel), ("- **Item one**", 4..12));
+
+        let multi = "- First\n  - Second\n1. Third";
+        let (s, sel) = apply(multi, 0..multi.len(), InlineFormat::Italic);
+        assert_eq!(s, "- *First*\n  - *Second*\n1. *Third*");
+        let (plain, _) = apply(&s, sel, InlineFormat::Italic);
+        assert_eq!(plain, multi);
     }
 }

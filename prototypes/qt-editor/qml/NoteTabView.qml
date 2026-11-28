@@ -68,6 +68,7 @@ Item {
         editor.clearActiveTableCell()
         editor.tableHeights = ({})
         editor.renderedTables = []
+        editor.renderedListMarkers = []
         editor.mediaHeights = ({})
         editor.mediaMetrics = ({})
         editor.renderedMedia = []
@@ -129,6 +130,8 @@ Item {
 
     function toggleBold() { editor.toggleBold() }
     function toggleItalic() { editor.toggleItalic() }
+    function toggleBulletList() { editor.toggleBulletList() }
+    function toggleNumberedList() { editor.toggleNumberedList() }
     function insertTable() { editor.insertTable() }
     function tableAddRowAbove() { editor.tableAddRowAbove() }
     function tableAddRowBelow() { editor.tableAddRowBelow() }
@@ -204,6 +207,8 @@ Item {
                 property var renderedTables: []
                 property var tableHeights: ({})
                 property int tableLayoutVersion: 0
+                property var renderedListMarkers: []
+                property int listLayoutVersion: 0
                 property var renderedMedia: []
                 property var mediaHeights: ({})
                 property var mediaMetrics: ({})
@@ -231,7 +236,7 @@ Item {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: root.useSampleText
-                      ? "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
+                      ? "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n- Bullet list item\n  - Nested bullet item\n    - Deeply nested item\n- Another top-level item\n\n1. First numbered item\n2. Second numbered item\n   1. Nested numbered item\n   2. Another nested item\n3. Third numbered item\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
                       : ""
 
                 function syncUndoState() {
@@ -377,6 +382,64 @@ Item {
                     const endPos = length
                     insert(endPos, "\n")
                     exitTableToPosition(endPos + 1)
+                }
+
+                Item {
+                    id: listMarkerOverlayLayer
+                    anchors.fill: parent
+                    z: 1
+                    enabled: false
+
+                    Repeater {
+                        id: listMarkerRepeater
+                        model: editor.renderedListMarkers.length
+
+                        Item {
+                            readonly property var currentMarker: editor.renderedListMarkers[index] || null
+                            readonly property rect contentRect:
+                                (editor.listLayoutVersion >= 0 && editor.contentHeight >= 0
+                                 && currentMarker && currentMarker.contentStart <= editor.length)
+                                ? editor.positionToRectangle(currentMarker.contentStart)
+                                : Qt.rect(0, 0, 0, 0)
+                            readonly property int markerDepth: currentMarker ? currentMarker.depth : 0
+                            readonly property int gutterWidth: currentMarker ? currentMarker.gutterWidth : 24
+                            readonly property bool isOrdered: currentMarker ? !!currentMarker.isOrdered : false
+
+                            visible: currentMarker !== null && contentRect.height > 0
+                            x: Math.max(0, contentRect.x - gutterWidth)
+                            y: contentRect.y
+                            width: gutterWidth
+                            height: contentRect.height
+
+                            Rectangle {
+                                visible: !parent.isOrdered
+                                readonly property int shapeStyle: parent.markerDepth % 3
+                                width: shapeStyle === 2 ? 5 : 6
+                                height: width
+                                radius: shapeStyle === 2 ? 1.2 : width / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 9
+                                color: shapeStyle === 1 ? "transparent" : Qt.alpha(editor.color, 0.72)
+                                border.width: shapeStyle === 1 ? 1.25 : 0
+                                border.color: Qt.alpha(editor.color, 0.72)
+                                antialiasing: true
+                            }
+
+                            Text {
+                                visible: parent.isOrdered
+                                anchors.fill: parent
+                                anchors.rightMargin: 6
+                                text: currentMarker ? (currentMarker.label || "") : ""
+                                textFormat: Text.PlainText
+                                font: editor.font
+                                color: Qt.alpha(editor.color, 0.62)
+                                horizontalAlignment: Text.AlignRight
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideNone
+                            }
+                        }
+                    }
                 }
 
                 Item {
@@ -576,10 +639,13 @@ Item {
                     target: editor
                     canUndo: editor.customCanUndo
                     canRedo: editor.customCanRedo
+                    allowListActions: true
                     onUndoTriggered: editor.performUndo()
                     onRedoTriggered: editor.performRedo()
                     onBoldTriggered: editor.toggleBold()
                     onItalicTriggered: editor.toggleItalic()
+                    onBulletListTriggered: editor.toggleBulletList()
+                    onNumberedListTriggered: editor.toggleNumberedList()
                 }
 
                 function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
@@ -625,14 +691,9 @@ Item {
                     }
                 }
 
-                function applyTextEdit(run) {
-                    if (readOnly || inputMethodComposing)
-                        return
-
-                    const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
-                    const result = run()
+                function applyEditResult(result, cursorAtStart) {
                     if (!result || result.start === undefined || result.end === undefined)
-                        return
+                        return false
 
                     if (result.start === result.end) {
                         deselect()
@@ -644,6 +705,15 @@ Item {
                     }
                     forceActiveFocus()
                     Qt.callLater(refreshMarkdown)
+                    return true
+                }
+
+                function applyTextEdit(run) {
+                    if (readOnly || inputMethodComposing)
+                        return false
+
+                    const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
+                    return applyEditResult(run(), cursorAtStart)
                 }
 
                 function toggleBold() {
@@ -666,6 +736,18 @@ Item {
                     applyTextEdit(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
                 }
 
+                function toggleBulletList() {
+                    if (activeTableIndex >= 0)
+                        return
+                    applyTextEdit(() => inspector.toggleBulletList(textDocument, selectionStart, selectionEnd))
+                }
+
+                function toggleNumberedList() {
+                    if (activeTableIndex >= 0)
+                        return
+                    applyTextEdit(() => inspector.toggleNumberedList(textDocument, selectionStart, selectionEnd))
+                }
+
                 function insertLineBelow() {
                     applyTextEdit(() => inspector.insertLineBelow(textDocument, selectionStart, selectionEnd))
                 }
@@ -674,8 +756,24 @@ Item {
                     applyTextEdit(() => inspector.insertLineAbove(textDocument, selectionStart, selectionEnd))
                 }
 
+                function moveParagraphUp() {
+                    applyTextEdit(() => inspector.moveParagraphUp(textDocument, selectionStart, selectionEnd))
+                }
+
+                function moveParagraphDown() {
+                    applyTextEdit(() => inspector.moveParagraphDown(textDocument, selectionStart, selectionEnd))
+                }
+
                 function cutParagraph() {
                     applyTextEdit(() => inspector.cutParagraph(textDocument, cursorPosition))
+                }
+
+                function duplicateParagraphUp() {
+                    applyTextEdit(() => inspector.duplicateParagraphUp(textDocument, selectionStart, selectionEnd))
+                }
+
+                function duplicateParagraphDown() {
+                    applyTextEdit(() => inspector.duplicateParagraphDown(textDocument, selectionStart, selectionEnd))
                 }
 
                 function insertTable() {
@@ -786,6 +884,26 @@ Item {
                         }
                     }
 
+                    if (modifiers === Qt.AltModifier
+                            && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                        event.accepted = true
+                        if (event.key === Qt.Key_Up)
+                            moveParagraphUp()
+                        else
+                            moveParagraphDown()
+                        return
+                    }
+
+                    if (modifiers === (Qt.ControlModifier | Qt.AltModifier)
+                            && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                        event.accepted = true
+                        if (event.key === Qt.Key_Up)
+                            duplicateParagraphUp()
+                        else
+                            duplicateParagraphDown()
+                        return
+                    }
+
                     if (event.key === Qt.Key_Space && modifiers === Qt.AltModifier) {
                         if (activateCurrentMedia()) {
                             event.accepted = true
@@ -804,6 +922,49 @@ Item {
                             insertLineAbove()
                             return
                         }
+                        if (modifiers === Qt.NoModifier) {
+                            if (applyTextEdit(() => inspector.listEnter(textDocument, selectionStart, selectionEnd))) {
+                                event.accepted = true
+                                return
+                            }
+                        }
+                        if (modifiers === Qt.ShiftModifier) {
+                            if (applyTextEdit(() => inspector.listShiftEnter(textDocument, selectionStart, selectionEnd))) {
+                                event.accepted = true
+                                return
+                            }
+                        }
+                    }
+
+                    if (event.key === Qt.Key_Tab && modifiers === Qt.NoModifier) {
+                        const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
+                        const tabRes = inspector.listTab(textDocument, selectionStart, selectionEnd, false)
+                        if (tabRes && tabRes.handled) {
+                            event.accepted = true
+                            if (tabRes.start !== undefined && tabRes.end !== undefined)
+                                applyEditResult(tabRes, cursorAtStart)
+                            return
+                        }
+                    }
+
+                    if ((event.key === Qt.Key_Backtab
+                            && (modifiers === Qt.NoModifier || modifiers === Qt.ShiftModifier))
+                            || (event.key === Qt.Key_Tab && modifiers === Qt.ShiftModifier)) {
+                        const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
+                        const tabRes = inspector.listTab(textDocument, selectionStart, selectionEnd, true)
+                        if (tabRes && tabRes.handled) {
+                            event.accepted = true
+                            if (tabRes.start !== undefined && tabRes.end !== undefined)
+                                applyEditResult(tabRes, cursorAtStart)
+                            return
+                        }
+                    }
+
+                    if (event.key === Qt.Key_Backspace && modifiers === Qt.NoModifier && !hasSelection) {
+                        if (applyTextEdit(() => inspector.listBackspace(textDocument, cursorPosition))) {
+                            event.accepted = true
+                            return
+                        }
                     }
 
                     if (Qt.platform.os !== "osx" || event.key !== Qt.Key_Backspace
@@ -817,8 +978,12 @@ Item {
                     }
 
                     const start = inspector.visualLineStart(textDocument, cursorPosition)
-                    if (start < cursorPosition)
-                        remove(start, cursorPosition)
+                    const listContentStart = inspector.listLineContentStart(text, cursorPosition)
+                    const deleteStart = (listContentStart >= 0 && listContentStart > start)
+                        ? listContentStart
+                        : start
+                    if (deleteStart < cursorPosition)
+                        remove(deleteStart, cursorPosition)
                 }
 
                 function serializedKeyedHeights(heightMap) {
@@ -846,6 +1011,7 @@ Item {
                         note.noteDirectory(),
                         root.workspaceDirectory)
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
+                    renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
 
                     const availableMediaWidth = Math.max(50, editor.width - editor.leftPadding - editor.rightPadding)
@@ -903,6 +1069,7 @@ Item {
                     Qt.callLater(function() {
                         editor.tableLayoutVersion += 1
                         editor.mediaLayoutVersion += 1
+                        editor.listLayoutVersion += 1
                     })
                     if (heightsChanged)
                         Qt.callLater(refreshMarkdown)

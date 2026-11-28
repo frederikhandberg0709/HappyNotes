@@ -240,6 +240,7 @@ public:
     {
         const auto baseFont = document()->defaultFont();
         const bool sameData = matches(ranges.headings, headings_)
+                              && matches(ranges.list_blocks, listBlocks_)
                               && matches(ranges.tables, tables_)
                               && matches(ranges.media, media_)
                               && matches(ranges.table_pipes, tablePipes_)
@@ -260,6 +261,7 @@ public:
             spacerFontCache_.clear();
 
         headings_.assign(ranges.headings.begin(), ranges.headings.end());
+        listBlocks_.assign(ranges.list_blocks.begin(), ranges.list_blocks.end());
         tables_.assign(ranges.tables.begin(), ranges.tables.end());
         media_.assign(ranges.media.begin(), ranges.media.end());
         tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
@@ -274,7 +276,7 @@ public:
         linkColor_ = linkColor;
         baseFont_ = baseFont;
 
-        applyMediaBlockMargins();
+        applyBlockFormats();
         rehighlight();
     }
 
@@ -336,7 +338,7 @@ private:
         return std::equal(incoming.begin(), incoming.end(), stored.begin(), stored.end());
     }
 
-    void applyMediaBlockMargins()
+    void applyBlockFormats()
     {
         auto *doc = document();
         if (!doc)
@@ -346,7 +348,9 @@ private:
         auto guard = undoController->suppress();
 
         const int lastBlockNumber = doc->lastBlock().blockNumber();
-        std::unordered_map<int, qreal> desiredMargins;
+        std::unordered_map<int, qreal> desiredBottomMargins;
+        std::unordered_map<int, qreal> desiredLeftMargins;
+        std::unordered_set<int> desiredMinLineHeight;
         qreal tailMargin = 0.0;
 
         for (const auto &item : media_) {
@@ -360,20 +364,52 @@ private:
             if (blockNum == lastBlockNumber) {
                 tailMargin = std::max(tailMargin, margin);
             } else {
-                desiredMargins[blockNum] = std::max(desiredMargins[blockNum], margin);
+                desiredBottomMargins[blockNum] = std::max(desiredBottomMargins[blockNum], margin);
             }
         }
 
-        // Scan blocks so margins always stay synchronized even after lines are
-        // inserted or deleted above a previously revealed media paragraph.
+        for (const auto &listBlock : listBlocks_) {
+            const QTextBlock block = doc->findBlock(listBlock.start);
+            if (!block.isValid())
+                continue;
+            const int blockNum = block.blockNumber();
+            if (listBlock.left_margin > 0) {
+                desiredLeftMargins[blockNum] = static_cast<qreal>(listBlock.left_margin);
+            }
+            if (listBlock.min_line_height) {
+                desiredMinLineHeight.insert(blockNum);
+            }
+        }
+
+        const qreal baseLineHeight = measureLineHeight(baseFont_);
+
+        // Scan blocks so block margins and line heights stay synchronized across edits.
         for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
             const int blockNum = block.blockNumber();
-            const auto it = desiredMargins.find(blockNum);
-            const qreal target = (it != desiredMargins.end()) ? it->second : 0.0;
-            if (!qFuzzyCompare(block.blockFormat().bottomMargin() + 1.0, target + 1.0)) {
+            const auto bottomIt = desiredBottomMargins.find(blockNum);
+            const qreal targetBottom = (bottomIt != desiredBottomMargins.end()) ? bottomIt->second : 0.0;
+
+            const auto leftIt = desiredLeftMargins.find(blockNum);
+            const qreal targetLeft = (leftIt != desiredLeftMargins.end()) ? leftIt->second : 0.0;
+
+            const bool wantMinHeight = desiredMinLineHeight.find(blockNum) != desiredMinLineHeight.end();
+            const int targetHeightType = wantMinHeight
+                ? static_cast<int>(QTextBlockFormat::MinimumHeight)
+                : static_cast<int>(QTextBlockFormat::SingleHeight);
+            const qreal targetHeight = wantMinHeight ? baseLineHeight : 0.0;
+
+            const QTextBlockFormat currentFmt = block.blockFormat();
+            const bool bottomDiff = !qFuzzyCompare(currentFmt.bottomMargin() + 1.0, targetBottom + 1.0);
+            const bool leftDiff = !qFuzzyCompare(currentFmt.leftMargin() + 1.0, targetLeft + 1.0);
+            const bool heightDiff = currentFmt.lineHeightType() != targetHeightType
+                || !qFuzzyCompare(currentFmt.lineHeight() + 1.0, targetHeight + 1.0);
+
+            if (bottomDiff || leftDiff || heightDiff) {
                 QTextCursor cursor(block);
-                QTextBlockFormat fmt = block.blockFormat();
-                fmt.setBottomMargin(target);
+                QTextBlockFormat fmt = currentFmt;
+                fmt.setBottomMargin(targetBottom);
+                fmt.setLeftMargin(targetLeft);
+                fmt.setLineHeight(targetHeight, targetHeightType);
                 cursor.setBlockFormat(fmt);
             }
         }
@@ -625,6 +661,7 @@ private:
     }
 
     std::vector<HeadingFormat> headings_;
+    std::vector<ListBlockFormat> listBlocks_;
     std::vector<TableBlockFormat> tables_;
     std::vector<MediaBlockFormat> media_;
     std::vector<std::int32_t> tablePipes_;

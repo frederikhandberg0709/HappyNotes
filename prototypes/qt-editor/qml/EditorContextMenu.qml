@@ -7,11 +7,14 @@ Menu {
     required property TextEdit target
     property bool canUndo: target ? target.canUndo : false
     property bool canRedo: target ? target.canRedo : false
+    property bool allowListActions: false
 
     signal undoTriggered()
     signal redoTriggered()
     signal boldTriggered()
     signal italicTriggered()
+    signal bulletListTriggered()
+    signal numberedListTriggered()
 
     // Use the operating system's native context menu (NSMenu on macOS, Win32 menu
     // on Windows, native GTK3 menu on Linux). Qt falls back automatically when a
@@ -78,6 +81,21 @@ Menu {
             text: qsTr("&Italic")
             enabled: root.editable
             onTriggered: root.italicTriggered()
+        }
+        MenuSeparator {
+            visible: root.allowListActions
+        }
+        MenuItem {
+            text: qsTr("Bulleted &List")
+            visible: root.allowListActions
+            enabled: root.editable && root.allowListActions
+            onTriggered: root.bulletListTriggered()
+        }
+        MenuItem {
+            text: qsTr("&Numbered List")
+            visible: root.allowListActions
+            enabled: root.editable && root.allowListActions
+            onTriggered: root.numberedListTriggered()
         }
     }
 }

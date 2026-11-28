@@ -3,13 +3,16 @@ use std::{collections::HashMap, ops::Range, path::Path, pin::Pin};
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
 use notes_core::{
-    context_menu_selection, cut_paragraph, delete_table, document_spans, format_table,
-    insert_new_line, insert_table, position_after_table, position_before_table, render_cell_html,
-    render_cell_plain_text, table_add_column, table_add_row, table_append_column, table_append_row,
-    table_arrow_entry, table_delete_column, table_delete_row, table_enter, table_insert_line_break,
-    table_move_column, table_set_cell, table_tab, toggle_inline_format, unescape_cell_text,
-    ArrowDirection, ColumnSide, ContextMenuTarget, DocumentSpans, InlineFormat, InlineKind,
-    LineInsertPosition, MediaSpan, MediaSyntax, TableLocation, TableNavigation, TextEdit,
+    context_menu_selection, cut_paragraph, delete_table, document_spans, duplicate_paragraph,
+    format_table, insert_new_line, insert_table, list_backspace, list_enter,
+    list_line_content_start, list_shift_enter, list_tab, move_paragraph, position_after_table,
+    position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
+    table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
+    table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
+    table_tab, toggle_inline_format, toggle_list, unescape_cell_text, ArrowDirection, ColumnSide,
+    ContextMenuTarget, DocumentSpans, InlineFormat, InlineKind, LineInsertPosition, ListKind,
+    ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
+    ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit,
 };
 
 use crate::local_note::{file_freshness_key, is_video_path, path_url, resolve_local_media_path};
@@ -23,6 +26,14 @@ mod ffi {
         start: i32,
         end: i32,
         level: u8,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ListBlockFormat {
+        start: i32,
+        end: i32,
+        left_margin: i32,
+        min_line_height: bool,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +64,7 @@ mod ffi {
 
     struct FormattingRanges<'a> {
         headings: &'a [HeadingFormat],
+        list_blocks: &'a [ListBlockFormat],
         tables: &'a [TableBlockFormat],
         media: &'a [MediaBlockFormat],
         table_pipes: &'a [i32],
@@ -214,6 +226,60 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "toggleBulletList"]
+        fn toggle_bullet_list(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "toggleNumberedList"]
+        fn toggle_numbered_list(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "listEnter"]
+        fn list_enter(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "listShiftEnter"]
+        fn list_shift_enter(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "listBackspace"]
+        fn list_backspace(self: &SpanInspector, document: &QVariant, position: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "listTab"]
+        fn list_tab(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            backwards: bool,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "listLineContentStart"]
+        fn list_line_content_start(self: &SpanInspector, source: &QString, position: i32) -> i32;
+
+        #[qinvokable]
         #[cxx_name = "insertLineBelow"]
         fn insert_line_below(
             self: &SpanInspector,
@@ -225,6 +291,42 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "insertLineAbove"]
         fn insert_line_above(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "moveParagraphUp"]
+        fn move_paragraph_up(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "moveParagraphDown"]
+        fn move_paragraph_down(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "duplicateParagraphUp"]
+        fn duplicate_paragraph_up(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "duplicateParagraphDown"]
+        fn duplicate_paragraph_down(
             self: &SpanInspector,
             document: &QVariant,
             start: i32,
@@ -703,6 +805,84 @@ impl ffi::SpanInspector {
         })
     }
 
+    fn toggle_bullet_list(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            toggle_list(source, selection, ListToggleKind::Bullet)
+        })
+    }
+
+    fn toggle_numbered_list(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            toggle_list(source, selection, ListToggleKind::Ordered)
+        })
+    }
+
+    fn list_enter(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, list_enter)
+    }
+
+    fn list_shift_enter(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, list_shift_enter)
+    }
+
+    fn list_backspace(&self, document: &QVariant, position: i32) -> QVariant {
+        apply_text_edit(document, position, position, |source, selection| {
+            list_backspace(source, selection.start)
+        })
+    }
+
+    fn list_tab(&self, document: &QVariant, start: i32, end: i32, backwards: bool) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let (norm_start, norm_end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let (Some(byte_start), Some(byte_end)) = (
+            byte_offset(&source, norm_start),
+            byte_offset(&source, norm_end),
+        ) else {
+            return QVariant::default();
+        };
+        match list_tab(&source, byte_start..byte_end, backwards) {
+            ListTabResult::NotInList => QVariant::default(),
+            ListTabResult::ConsumedNoOp => {
+                let mut map = VariantMap::default();
+                let handled = true;
+                map.insert(QString::from("handled"), QVariant::from(&handled));
+                QVariant::from(&map)
+            }
+            ListTabResult::Edit(edit) => {
+                let utf16 = utf16_edit_from_core(&source, edit);
+                if !ffi::replace_document_range(
+                    document,
+                    utf16.start,
+                    utf16.end,
+                    &QString::from(&utf16.replacement),
+                ) {
+                    return QVariant::default();
+                }
+                let mut map = VariantMap::default();
+                let handled = true;
+                map.insert(QString::from("handled"), QVariant::from(&handled));
+                map.insert(QString::from("start"), QVariant::from(&utf16.selection_start));
+                map.insert(QString::from("end"), QVariant::from(&utf16.selection_end));
+                QVariant::from(&map)
+            }
+        }
+    }
+
+    fn list_line_content_start(&self, source: &QString, position: i32) -> i32 {
+        let source = String::from(source);
+        let Some(byte_pos) = byte_offset(&source, position) else {
+            return -1;
+        };
+        match list_line_content_start(&source, byte_pos) {
+            Some(pos) => source[..pos].encode_utf16().count() as i32,
+            None => -1,
+        }
+    }
+
     fn insert_line_below(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
         apply_text_edit(document, start, end, |source, selection| {
             insert_new_line(source, selection, LineInsertPosition::Below)
@@ -712,6 +892,30 @@ impl ffi::SpanInspector {
     fn insert_line_above(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
         apply_text_edit(document, start, end, |source, selection| {
             insert_new_line(source, selection, LineInsertPosition::Above)
+        })
+    }
+
+    fn move_paragraph_up(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            move_paragraph(source, selection, ParagraphMoveDirection::Up)
+        })
+    }
+
+    fn move_paragraph_down(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            move_paragraph(source, selection, ParagraphMoveDirection::Down)
+        })
+    }
+
+    fn duplicate_paragraph_up(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            duplicate_paragraph(source, selection, ParagraphDuplicateDirection::Up)
+        })
+    }
+
+    fn duplicate_paragraph_down(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            duplicate_paragraph(source, selection, ParagraphDuplicateDirection::Down)
         })
     }
 
@@ -1094,7 +1298,7 @@ impl ffi::SpanInspector {
             link_color.green().clamp(0, 255),
             link_color.blue().clamp(0, 255)
         );
-        let (ranges, rendered_tables, rendered_media) = {
+        let (ranges, rendered_tables, rendered_media, rendered_list_markers) = {
             let mut rust = self.as_mut().rust_mut();
             markdown_formatting_with_overlays(
                 &source,
@@ -1112,6 +1316,7 @@ impl ffi::SpanInspector {
             document,
             &ffi::FormattingRanges {
                 headings: &ranges.headings,
+                list_blocks: &ranges.list_blocks,
                 tables: &ranges.tables,
                 media: &ranges.media,
                 table_pipes: &ranges.table_pipes,
@@ -1135,6 +1340,10 @@ impl ffi::SpanInspector {
             QString::from("media"),
             rendered_media_variant(&rendered_media),
         );
+        response.insert(
+            QString::from("listMarkers"),
+            rendered_list_markers_variant(&rendered_list_markers),
+        );
         QVariant::from(&response)
     }
 
@@ -1150,6 +1359,16 @@ impl ffi::SpanInspector {
             heading
                 .is_active(&selection)
                 .then(|| (heading.source, format!("Heading {}", heading.level)))
+        });
+        let lists = spans.list_items.into_iter().filter_map(|item| {
+            item.is_active(&selection).then(|| {
+                let label = if item.is_ordered() {
+                    String::from("Numbered List")
+                } else {
+                    String::from("Bullet List")
+                };
+                (item.line, label)
+            })
         });
         let tables = spans.tables.into_iter().filter_map(|table| {
             table
@@ -1175,7 +1394,12 @@ impl ffi::SpanInspector {
                 };
                 (span.source, kind.into())
             });
-        let mut active: Vec<_> = headings.chain(tables).chain(media).chain(inlines).collect();
+        let mut active: Vec<_> = headings
+            .chain(lists)
+            .chain(tables)
+            .chain(media)
+            .chain(inlines)
+            .collect();
         if active.is_empty() {
             QString::from("No active spans")
         } else {
@@ -1192,6 +1416,7 @@ impl ffi::SpanInspector {
 #[derive(Default)]
 struct MarkdownFormatting {
     headings: Vec<ffi::HeadingFormat>,
+    list_blocks: Vec<ffi::ListBlockFormat>,
     tables: Vec<ffi::TableBlockFormat>,
     media: Vec<ffi::MediaBlockFormat>,
     table_pipes: Vec<i32>,
@@ -1238,6 +1463,40 @@ struct RenderedTable {
     columns: i32,
     row_count: i32,
     cells: Vec<RenderedCell>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedListMarker {
+    line_start: i32,
+    content_start: i32,
+    depth: i32,
+    is_ordered: bool,
+    label: String,
+    gutter_width: i32,
+}
+
+fn rendered_list_markers_variant(items: &[RenderedListMarker]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for item in items {
+        let mut map = VariantMap::default();
+        map.insert(QString::from("lineStart"), QVariant::from(&item.line_start));
+        map.insert(
+            QString::from("contentStart"),
+            QVariant::from(&item.content_start),
+        );
+        map.insert(QString::from("depth"), QVariant::from(&item.depth));
+        map.insert(QString::from("isOrdered"), QVariant::from(&item.is_ordered));
+        map.insert(
+            QString::from("label"),
+            QVariant::from(&QString::from(item.label.as_str())),
+        );
+        map.insert(
+            QString::from("gutterWidth"),
+            QVariant::from(&item.gutter_width),
+        );
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1402,7 +1661,7 @@ fn markdown_formatting_with_tables(
     link_color_hex: &str,
 ) -> (MarkdownFormatting, Vec<RenderedTable>) {
     let mut tracker = OccurrenceTracker::default();
-    let (fmt, tables, _) = markdown_formatting_with_overlays(
+    let (fmt, tables, _, _) = markdown_formatting_with_overlays(
         source,
         start,
         end,
@@ -1418,6 +1677,8 @@ fn markdown_formatting_with_tables(
 
 const MEDIA_PARAGRAPH_SPACING: i32 = 8;
 const MEDIA_REVEALED_GAP: i32 = 8;
+const LIST_BASE_GUTTER: i32 = 24;
+const LIST_EXTRA_DIGIT_WIDTH: i32 = 8;
 
 /// Format Qt's original source buffer in place, so displayed and source
 /// positions use the same UTF-16 coordinates even for hidden markers.
@@ -1435,13 +1696,19 @@ fn markdown_formatting_with_overlays(
     note_dir: Option<&Path>,
     workspace_dir: Option<&Path>,
     tracker: &mut OccurrenceTracker,
-) -> (MarkdownFormatting, Vec<RenderedTable>, Vec<RenderedMedia>) {
+) -> (
+    MarkdownFormatting,
+    Vec<RenderedTable>,
+    Vec<RenderedMedia>,
+    Vec<RenderedListMarker>,
+) {
     let selection = byte_offset(source, start)
         .zip(byte_offset(source, end))
         .map(|(start, end)| start..end);
     let mut ranges = MarkdownFormatting::default();
     let mut rendered_tables = Vec::new();
     let mut rendered_media = Vec::new();
+    let mut rendered_list_markers = Vec::new();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
     let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
     let spans = document_spans(source);
@@ -1542,6 +1809,81 @@ fn markdown_formatting_with_overlays(
         });
     }
 
+    // Compute uniform gutter width per list container so multi-digit ordered items
+    // (e.g. `1.`..`12.`) align their content column cleanly.
+    let mut list_gutter_widths: HashMap<usize, i32> = HashMap::new();
+    for item in &spans.list_items {
+        let width = match item.kind {
+            ListKind::Bullet { .. } => LIST_BASE_GUTTER,
+            ListKind::Ordered { number, .. } => {
+                let digits = number.to_string().len() as i32;
+                LIST_BASE_GUTTER + (digits - 1).max(0) * LIST_EXTRA_DIGIT_WIDTH
+            }
+        };
+        list_gutter_widths
+            .entry(item.list_id)
+            .and_modify(|existing| *existing = (*existing).max(width))
+            .or_insert(width);
+    }
+
+    let mut item_left_margins: Vec<i32> = Vec::with_capacity(spans.list_items.len());
+    for item in &spans.list_items {
+        let parent_margin = item
+            .parent_index
+            .and_then(|p| item_left_margins.get(p).copied())
+            .unwrap_or(0);
+        let gutter = list_gutter_widths
+            .get(&item.list_id)
+            .copied()
+            .unwrap_or(LIST_BASE_GUTTER);
+        let left_margin = parent_margin + gutter;
+        item_left_margins.push(left_margin);
+
+        let raw_active = selection
+            .as_ref()
+            .is_some_and(|sel| item.is_raw_marker_active(sel));
+        let prefix_qt = qt_range(item.prefix());
+        let line_qt = qt_range(item.line.clone());
+
+        if raw_active {
+            ranges.add_markers(true, [prefix_qt]);
+        } else {
+            ranges.add_markers(false, [prefix_qt]);
+            ranges.list_blocks.push(ffi::ListBlockFormat {
+                start: line_qt.start,
+                end: line_qt.end,
+                left_margin,
+                min_line_height: true,
+            });
+            rendered_list_markers.push(RenderedListMarker {
+                line_start: line_qt.start,
+                content_start: position(item.content.start),
+                depth: i32::from(item.depth),
+                is_ordered: item.is_ordered(),
+                label: item.formatted_marker(),
+                gutter_width: gutter,
+            });
+        }
+
+        for cont in &item.continuation_lines {
+            let cont_raw_active = selection
+                .as_ref()
+                .is_some_and(|sel| cont.is_raw_indent_active(sel));
+            let cont_line_qt = qt_range(cont.line.clone());
+            if cont_raw_active {
+                ranges.add_markers(true, [qt_range(cont.indent.clone())]);
+            } else if !raw_active {
+                ranges.add_markers(false, [qt_range(cont.indent.clone())]);
+                ranges.list_blocks.push(ffi::ListBlockFormat {
+                    start: cont_line_qt.start,
+                    end: cont_line_qt.end,
+                    left_margin,
+                    min_line_height: false,
+                });
+            }
+        }
+    }
+
     for heading in &spans.headings {
         let visible = selection
             .as_ref()
@@ -1588,7 +1930,7 @@ fn markdown_formatting_with_overlays(
             ranges.links.extend([styled_range.start, styled_range.end]);
         }
     }
-    (ranges, rendered_tables, rendered_media)
+    (ranges, rendered_tables, rendered_media, rendered_list_markers)
 }
 
 fn build_rendered_table(
@@ -1642,7 +1984,8 @@ fn heading_tap_position(source: &str, position: i32, previous: Range<i32>) -> i3
     let previous_selection = byte_offset(source, previous.start)
         .zip(byte_offset(source, previous.end))
         .map(|(start, end)| start..end);
-    for heading in document_spans(source).headings {
+    let spans = document_spans(source);
+    for heading in spans.headings {
         let [opening, closing @ ..] = heading.markers.as_slice() else {
             continue;
         };
@@ -1656,6 +1999,24 @@ fn heading_tap_position(source: &str, position: i32, previous: Range<i32>) -> i3
                 .is_some_and(|selection| heading.is_active(selection))
         {
             return source[..opening.end].encode_utf16().count() as i32;
+        }
+    }
+    for item in spans.list_items {
+        if item.prefix().contains(&byte)
+            && !previous_selection
+                .as_ref()
+                .is_some_and(|selection| item.is_raw_marker_active(selection))
+        {
+            return source[..item.content.start].encode_utf16().count() as i32;
+        }
+        for cont in item.continuation_lines {
+            if cont.indent.contains(&byte)
+                && !previous_selection
+                    .as_ref()
+                    .is_some_and(|selection| cont.is_raw_indent_active(selection))
+            {
+                return source[..cont.indent.end].encode_utf16().count() as i32;
+            }
         }
     }
     position
@@ -1783,6 +2144,30 @@ fn insert_line_utf16(
     })
 }
 
+#[cfg(test)]
+fn move_paragraph_utf16(
+    source: &str,
+    start: i32,
+    end: i32,
+    direction: ParagraphMoveDirection,
+) -> Option<Utf16TextEdit> {
+    text_edit_utf16(source, start, end, |s, selection| {
+        move_paragraph(s, selection, direction)
+    })
+}
+
+#[cfg(test)]
+fn duplicate_paragraph_utf16(
+    source: &str,
+    start: i32,
+    end: i32,
+    direction: ParagraphDuplicateDirection,
+) -> Option<Utf16TextEdit> {
+    text_edit_utf16(source, start, end, |s, selection| {
+        duplicate_paragraph(s, selection, direction)
+    })
+}
+
 fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
     let mut remaining = usize::try_from(utf16_offset).ok()?;
     for (byte, character) in text.char_indices() {
@@ -1799,12 +2184,16 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        byte_offset, context_menu_selection_utf16, cut_paragraph_utf16, heading_tap_position,
-        insert_line_utf16, markdown_formatting, markdown_formatting_with_overlays,
-        markdown_formatting_with_tables, parse_keyed_heights, text_edit_utf16, toggle_format_utf16,
-        OccurrenceTracker, Utf16TextEdit,
+        byte_offset, context_menu_selection_utf16, cut_paragraph_utf16, duplicate_paragraph_utf16,
+        heading_tap_position, insert_line_utf16, markdown_formatting,
+        markdown_formatting_with_overlays, markdown_formatting_with_tables, move_paragraph_utf16,
+        parse_keyed_heights, text_edit_utf16, toggle_format_utf16, OccurrenceTracker,
+        Utf16TextEdit,
     };
-    use notes_core::{format_table, insert_table, InlineFormat, LineInsertPosition};
+    use notes_core::{
+        format_table, insert_table, InlineFormat, LineInsertPosition, ParagraphDuplicateDirection,
+        ParagraphMoveDirection,
+    };
 
     #[test]
     fn keeps_autolinks_styled_when_revealing_angle_brackets() {
@@ -2151,6 +2540,137 @@ mod tests {
     }
 
     #[test]
+    fn converts_move_paragraph_edits_to_utf16_positions() {
+        // Line 1: "first" (0..5), '\n' at 5.
+        // Line 2: "📝 cafe\u{301}" (6..14), '\n' at 14.
+        // Line 3: "last" (15..19).
+        let source = "first\n📝 cafe\u{301}\nlast";
+
+        // Move middle line with emoji + combining mark down, preserving selection on "café".
+        let down = move_paragraph_utf16(source, 9, 14, ParagraphMoveDirection::Down).unwrap();
+        assert_eq!(
+            down,
+            Utf16TextEdit {
+                start: 6,
+                end: 19,
+                replacement: "last\n📝 cafe\u{301}".into(),
+                selection_start: 14,
+                selection_end: 19,
+            }
+        );
+
+        // Reversed selection is normalized and moves up cleanly.
+        let up = move_paragraph_utf16(source, 14, 9, ParagraphMoveDirection::Up).unwrap();
+        assert_eq!(
+            up,
+            Utf16TextEdit {
+                start: 0,
+                end: 15,
+                replacement: "📝 cafe\u{301}\nfirst\n".into(),
+                selection_start: 3,
+                selection_end: 8,
+            }
+        );
+
+        // Moving last line up from end-of-document caret places caret at end of moved line.
+        let last_up = move_paragraph_utf16(source, 19, 19, ParagraphMoveDirection::Up).unwrap();
+        assert_eq!(
+            last_up,
+            Utf16TextEdit {
+                start: 6,
+                end: 19,
+                replacement: "last\n📝 cafe\u{301}".into(),
+                selection_start: 10,
+                selection_end: 10,
+            }
+        );
+
+        // Boundaries and surrogate midpoints return None.
+        assert_eq!(
+            move_paragraph_utf16(source, 0, 0, ParagraphMoveDirection::Up),
+            None
+        );
+        assert_eq!(
+            move_paragraph_utf16(source, 19, 19, ParagraphMoveDirection::Down),
+            None
+        );
+        assert_eq!(
+            move_paragraph_utf16(source, 7, 7, ParagraphMoveDirection::Up),
+            None
+        );
+        assert_eq!(
+            move_paragraph_utf16("", 0, 0, ParagraphMoveDirection::Up),
+            None
+        );
+    }
+
+    #[test]
+    fn converts_duplicate_paragraph_edits_to_utf16_positions() {
+        // Line 1: "first" (0..5), '\n' at 5.
+        // Line 2: "📝 cafe\u{301}" (6..14), '\n' at 14.
+        // Line 3: "last" (15..19).
+        let source = "first\n📝 cafe\u{301}\nlast";
+
+        // Duplicate middle line with emoji + combining mark down, moving selection to lower copy.
+        assert_eq!(
+            duplicate_paragraph_utf16(source, 9, 14, ParagraphDuplicateDirection::Down),
+            Some(Utf16TextEdit {
+                start: 14,
+                end: 14,
+                replacement: "\n📝 cafe\u{301}".into(),
+                selection_start: 18,
+                selection_end: 23,
+            })
+        );
+
+        // Reversed selection is normalized and stays on the upper copy when duplicating up.
+        assert_eq!(
+            duplicate_paragraph_utf16(source, 14, 9, ParagraphDuplicateDirection::Up),
+            Some(Utf16TextEdit {
+                start: 6,
+                end: 6,
+                replacement: "📝 cafe\u{301}\n".into(),
+                selection_start: 9,
+                selection_end: 14,
+            })
+        );
+
+        // Duplicating the final line down from the end-of-document caret moves caret to the new end.
+        assert_eq!(
+            duplicate_paragraph_utf16(source, 19, 19, ParagraphDuplicateDirection::Down),
+            Some(Utf16TextEdit {
+                start: 19,
+                end: 19,
+                replacement: "\nlast".into(),
+                selection_start: 24,
+                selection_end: 24,
+            })
+        );
+
+        // Multi-line selection duplicates all spanned lines and shifts selection into the lower copy.
+        assert_eq!(
+            duplicate_paragraph_utf16(source, 9, 17, ParagraphDuplicateDirection::Down),
+            Some(Utf16TextEdit {
+                start: 19,
+                end: 19,
+                replacement: "\n📝 cafe\u{301}\nlast".into(),
+                selection_start: 23,
+                selection_end: 31,
+            })
+        );
+
+        // Surrogate midpoints and out-of-bounds offsets return None.
+        assert_eq!(
+            duplicate_paragraph_utf16(source, 7, 7, ParagraphDuplicateDirection::Up),
+            None
+        );
+        assert_eq!(
+            duplicate_paragraph_utf16(source, 0, 99, ParagraphDuplicateDirection::Down),
+            None
+        );
+    }
+
+    #[test]
     fn converts_context_menu_selections_to_utf16_positions() {
         let source = "📝 **cafe\u{301}** and world";
         let len = source.encode_utf16().count() as i32;
@@ -2230,7 +2750,7 @@ mod tests {
 
         let mut tracker = OccurrenceTracker::default();
         let source1 = "📝 Intro\n\n![[photo.png]]\n\n![[photo.png]]\n\nAfter";
-        let (_, _, media1) = markdown_formatting_with_overlays(
+        let (_, _, media1, _) = markdown_formatting_with_overlays(
             source1,
             0,
             0,
@@ -2261,7 +2781,7 @@ mod tests {
         let first_embed_utf16 = source2[..source2.find("![[").unwrap()]
             .encode_utf16()
             .count() as i32;
-        let (fmt2, _, media2) = markdown_formatting_with_overlays(
+        let (fmt2, _, media2, _) = markdown_formatting_with_overlays(
             source2,
             first_embed_utf16 + 3,
             first_embed_utf16 + 3,
@@ -2322,7 +2842,7 @@ mod tests {
 ![Photo](still.png)";
 
         let mut tracker = OccurrenceTracker::default();
-        let (_, _, media) = markdown_formatting_with_overlays(
+        let (_, _, media, _) = markdown_formatting_with_overlays(
             source,
             0,
             0,
@@ -2357,9 +2877,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("photo.png"), b"data").unwrap();
 
-        let source = "# Heading\n\n**Bold** *italic* ==mark== ~~strike~~ [link](https://example.com)\n\n![Photo](photo.png)";
+        let source = "# Heading\n\n- Bullet item\n1. Numbered item\n\n**Bold** *italic* ==mark== ~~strike~~ [link](https://example.com)\n\n![Photo](photo.png)";
         let mut tracker = OccurrenceTracker::default();
-        let (fmt, _, media) = markdown_formatting_with_overlays(
+        let (fmt, _, media, list_markers) = markdown_formatting_with_overlays(
             source,
             -1,
             -1,
@@ -2373,9 +2893,89 @@ mod tests {
 
         assert!(fmt.revealed.is_empty(), "expected no revealed markers when unfocused");
         assert!(!fmt.hidden.is_empty(), "expected syntax markers to be hidden when unfocused");
+        assert_eq!(list_markers.len(), 2, "expected bullet and numbered markers rendered when unfocused");
         assert_eq!(media.len(), 1);
         assert!(!media[0].active, "expected media source to be collapsed when unfocused");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_list_markers_indentation_and_raw_marker_reveal_in_utf16() {
+        let source = "- 📝 One\n  - Nested\n\n1. First\n10. Tenth";
+        let mut tracker = OccurrenceTracker::default();
+        // Caret inside content of "- 📝 One" keeps bullet rendered.
+        let (fmt, _, _, markers) = markdown_formatting_with_overlays(
+            source,
+            2,
+            2,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+        );
+        assert_eq!(markers.len(), 4);
+        assert!(!markers[0].is_ordered);
+        assert_eq!(markers[0].content_start, 2);
+        assert_eq!(markers[0].depth, 0);
+        assert_eq!(markers[1].depth, 1);
+        assert_eq!(fmt.list_blocks[0].left_margin, 24);
+        assert_eq!(fmt.list_blocks[1].left_margin, 48);
+        // Ordered list with `10.` widens gutter uniformly to 32px for both `1.` and `10.`.
+        assert!(markers[2].is_ordered);
+        assert_eq!(markers[2].label, "1.");
+        assert_eq!(markers[2].gutter_width, 32);
+        assert_eq!(markers[3].label, "10.");
+        assert_eq!(markers[3].gutter_width, 32);
+        assert_eq!(fmt.list_blocks[2].left_margin, 32);
+        assert_eq!(fmt.list_blocks[3].left_margin, 32);
+
+        // Moving caret into raw marker (`0..0` on `- 📝 One`) reveals `- ` and removes overlay for item 0.
+        let (raw_fmt, _, _, raw_markers) = markdown_formatting_with_overlays(
+            source,
+            0,
+            0,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+        );
+        assert_eq!(raw_markers.len(), 3);
+        assert_eq!(raw_fmt.revealed, [0, 2]);
+
+        // Tapping collapsed list prefix snaps to content start; tapping revealed prefix stays put.
+        assert_eq!(heading_tap_position(source, 0, 5..5), 2);
+        assert_eq!(heading_tap_position(source, 0, 1..1), 0);
+    }
+
+    #[test]
+    fn converts_list_edits_to_utf16_positions() {
+        let source = "1. 📝 One\n2. Two";
+        let end_first = source[..source.find('\n').unwrap()].encode_utf16().count() as i32;
+        let enter_edit = text_edit_utf16(source, end_first, end_first, notes_core::list_enter).unwrap();
+        let utf16_units: Vec<u16> = source.encode_utf16().collect();
+        let mut applied_units = utf16_units[..enter_edit.start as usize].to_vec();
+        applied_units.extend(enter_edit.replacement.encode_utf16());
+        applied_units.extend_from_slice(&utf16_units[enter_edit.end as usize..]);
+        assert_eq!(
+            String::from_utf16(&applied_units).unwrap(),
+            "1. 📝 One\n2. \n3. Two"
+        );
+        assert_eq!(enter_edit.selection_start, end_first + 4);
+        assert_eq!(enter_edit.selection_end, end_first + 4);
+
+        let toggled = text_edit_utf16("📝 Item", 2, 2, |s, sel| {
+            notes_core::toggle_list(s, sel, notes_core::ListToggleKind::Bullet)
+        })
+        .unwrap();
+        assert_eq!(toggled.start, 0);
+        assert_eq!(toggled.end, 0);
+        assert_eq!(toggled.replacement, "- ");
+        assert_eq!(toggled.selection_start, 4);
+        assert_eq!(toggled.selection_end, 4);
     }
 }

@@ -5,14 +5,21 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 mod autolinks;
 mod editing;
 mod formatting;
+mod lists;
 mod media;
 mod tables;
 
 pub use editing::{
-    context_menu_selection, cut_paragraph, insert_new_line, ContextMenuTarget, CutEdit,
-    LineInsertPosition,
+    context_menu_selection, cut_paragraph, duplicate_paragraph, insert_new_line, move_paragraph,
+    ContextMenuTarget, CutEdit, LineInsertPosition, ParagraphDuplicateDirection,
+    ParagraphMoveDirection,
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
+pub use lists::{
+    list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab, toggle_list,
+    BulletMarker, ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind,
+    OrderedDelimiter,
+};
 pub use media::{MediaSpan, MediaSyntax};
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,
@@ -144,6 +151,8 @@ fn range_is_active(source: &Range<usize>, selection: &Range<usize>) -> bool {
 #[derive(Default)]
 pub struct DocumentSpans {
     pub headings: Vec<HeadingSpan>,
+    /// Bullet and ordered list items in source order.
+    pub list_items: Vec<ListItemSpan>,
     pub inlines: Vec<InlineSpan>,
     /// Label and marker ranges for inline links that can be rendered in place.
     pub links: Vec<LinkSpan>,
@@ -179,6 +188,9 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut link_or_image_depth = 0;
     let mut blockquote_depth = 0usize;
     let mut list_depth = 0usize;
+    let mut next_list_id = 0usize;
+    let mut list_stack: Vec<(usize, bool)> = Vec::new();
+    let mut item_stack: Vec<Option<usize>> = Vec::new();
     let mut table_depth = 0usize;
     let mut in_code_block = false;
     let mut current_paragraph: Option<ParagraphTracker> = None;
@@ -218,6 +230,17 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                                 code_or_html_ranges: Vec::new(),
                                 images: Vec::new(),
                             });
+                        } else if blockquote_depth == 0
+                            && table_depth == 0
+                            && !in_code_block
+                        {
+                            if let Some(Some(item_idx)) = item_stack.last() {
+                                lists::add_continuation_lines_from_range(
+                                    source,
+                                    &mut spans.list_items[*item_idx],
+                                    range,
+                                );
+                            }
                         }
                         continue;
                     }
@@ -231,8 +254,37 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         blockquote_depth += 1;
                         continue;
                     }
-                    Tag::List(_) => {
+                    Tag::List(start_number) => {
                         list_depth += 1;
+                        if blockquote_depth == 0 && table_depth == 0 && !in_code_block {
+                            let list_id = next_list_id;
+                            next_list_id += 1;
+                            list_stack.push((list_id, start_number.is_some()));
+                        }
+                        continue;
+                    }
+                    Tag::Item => {
+                        if blockquote_depth == 0 && table_depth == 0 && !in_code_block {
+                            if let Some(&(list_id, ordered)) = list_stack.last() {
+                                let depth = (list_stack.len().saturating_sub(1))
+                                    .min(usize::from(u8::MAX)) as u8;
+                                let parent_index = item_stack.last().copied().flatten();
+                                if let Some(item) = lists::parse_list_item(
+                                    source,
+                                    range,
+                                    depth,
+                                    list_id,
+                                    parent_index,
+                                    ordered,
+                                ) {
+                                    let idx = spans.list_items.len();
+                                    spans.list_items.push(item);
+                                    item_stack.push(Some(idx));
+                                } else {
+                                    item_stack.push(None);
+                                }
+                            }
+                        }
                         continue;
                     }
                     Tag::Table(alignments) => {
@@ -379,7 +431,17 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     blockquote_depth = blockquote_depth.saturating_sub(1);
                 }
                 if matches!(tag, TagEnd::List(_)) {
+                    if blockquote_depth == 0 && table_depth == 0 && !in_code_block {
+                        list_stack.pop();
+                    }
                     list_depth = list_depth.saturating_sub(1);
+                }
+                if tag == TagEnd::Item
+                    && blockquote_depth == 0
+                    && table_depth == 0
+                    && !in_code_block
+                {
+                    item_stack.pop();
                 }
                 if tag == TagEnd::Table {
                     table_depth = table_depth.saturating_sub(1);
@@ -433,6 +495,15 @@ pub fn document_spans(source: &str) -> DocumentSpans {
             Event::SoftBreak | Event::HardBreak => {
                 if let Some(img) = pending_image.as_mut() {
                     img.alt.push(' ');
+                }
+                if blockquote_depth == 0 && table_depth == 0 && !in_code_block {
+                    if let Some(Some(item_idx)) = item_stack.last() {
+                        lists::add_continuation_line_after_break(
+                            source,
+                            &mut spans.list_items[*item_idx],
+                            range.end,
+                        );
+                    }
                 }
                 highlight_openings.fill(None);
             }

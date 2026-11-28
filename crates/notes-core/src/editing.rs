@@ -124,6 +124,29 @@ fn hidden_markers(source: &str, formatted_selection: Option<&Range<usize>>) -> V
         }
     }
 
+    for item in &spans.list_items {
+        let raw_visible = formatted_selection.is_some_and(|sel| item.is_raw_marker_active(sel));
+        if !raw_visible {
+            let prefix = item.prefix();
+            if !prefix.is_empty() {
+                markers.push(HiddenMarker {
+                    range: prefix,
+                    side: MarkerSide::Opening,
+                });
+            }
+        }
+        for cont in &item.continuation_lines {
+            let cont_visible =
+                formatted_selection.is_some_and(|sel| cont.is_raw_indent_active(sel));
+            if !cont_visible && !cont.indent.is_empty() {
+                markers.push(HiddenMarker {
+                    range: cont.indent.clone(),
+                    side: MarkerSide::Opening,
+                });
+            }
+        }
+    }
+
     for span in &spans.inlines {
         if span.kind == InlineKind::Link {
             continue;
@@ -269,10 +292,151 @@ pub enum LineInsertPosition {
     Below,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParagraphDuplicateDirection {
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParagraphMoveDirection {
+    Up,
+    Down,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CutEdit {
     pub edit: TextEdit,
     pub clipboard: String,
+}
+
+/// Duplicate the paragraph(s) intersecting `selection` above (`Up`) or below
+/// (`Down`), preserving the relative caret offset or selection range in the
+/// upper (`Up`) or lower (`Down`) copy.
+pub fn duplicate_paragraph(
+    source: &str,
+    selection: Range<usize>,
+    direction: ParagraphDuplicateDirection,
+) -> Option<TextEdit> {
+    let selection = normalize_range(source, selection)?;
+    let sel_start = normalize_crlf_pos(source, selection.start);
+    let sel_end = normalize_crlf_pos(source, selection.end);
+    let normalized = sel_start..sel_end;
+
+    let block_start = line_start(source, normalized.start);
+    let anchor = below_anchor(source, &normalized);
+    let block_end = line_end(source, anchor);
+    let block_text = &source[block_start..block_end];
+    let line_ending = paragraph_line_ending(source, block_start, block_end);
+
+    match direction {
+        ParagraphDuplicateDirection::Up => Some(TextEdit {
+            range: block_start..block_start,
+            replacement: format!("{block_text}{line_ending}"),
+            selection: normalized,
+        }),
+        ParagraphDuplicateDirection::Down => {
+            let shift = block_text.len() + line_ending.len();
+            Some(TextEdit {
+                range: block_end..block_end,
+                replacement: format!("{line_ending}{block_text}"),
+                selection: (normalized.start + shift)..(normalized.end + shift),
+            })
+        }
+    }
+}
+
+fn paragraph_line_ending(source: &str, block_start: usize, block_end: usize) -> &str {
+    let trailing = line_break_len_at(source, block_end);
+    if trailing > 0 {
+        return &source[block_end..block_end + trailing];
+    }
+    let preceding = line_break_len_before(source, block_start);
+    if preceding > 0 {
+        return &source[block_start - preceding..block_start];
+    }
+    detect_line_ending(source)
+}
+
+/// Move the paragraph(s) intersecting `selection` up or down by swapping with the
+/// adjacent paragraph, preserving the caret offset or selection range within the
+/// moved text and keeping an unterminated final paragraph unterminated.
+///
+/// Returns `None` if `selection` is invalid or the paragraph(s) are already at the
+/// requested document boundary.
+pub fn move_paragraph(
+    source: &str,
+    selection: Range<usize>,
+    direction: ParagraphMoveDirection,
+) -> Option<TextEdit> {
+    let selection = normalize_range(source, selection)?;
+    let current = paragraph_range(source, &selection);
+    let up = direction == ParagraphMoveDirection::Up;
+    if up {
+        if current.start == 0 {
+            return None;
+        }
+    } else if current.end >= source.len() {
+        return None;
+    }
+
+    let neighbor_pos = if up { current.start - 1 } else { current.end };
+    let neighbor = paragraph_range(source, &(neighbor_pos..neighbor_pos));
+    let (first, second) = if up {
+        (neighbor, current.clone())
+    } else {
+        (current.clone(), neighbor)
+    };
+
+    let mut first_text = source[first.clone()].to_string();
+    let mut second_text = source[second.clone()].to_string();
+
+    // Keep an unterminated final paragraph unterminated by moving the complete
+    // line terminator (including full CRLF) from `first` to `second`.
+    let first_ending = trailing_line_break(&first_text);
+    if !first_ending.is_empty() && trailing_line_break(&second_text).is_empty() {
+        let ending = first_ending.to_string();
+        first_text.truncate(first_text.len() - ending.len());
+        second_text.push_str(&ending);
+    }
+
+    let union_start = first.start;
+    let union_end = second.end;
+    let moved_len = if up { second_text.len() } else { first_text.len() };
+    let normalized_sel_start = normalize_crlf_pos(source, selection.start);
+    let offset = normalized_sel_start.saturating_sub(current.start).min(moved_len);
+    let new_start = union_start + if up { 0 } else { second_text.len() } + offset;
+    let new_len = selection.len().min(moved_len - offset);
+
+    let mut replacement = String::with_capacity(second_text.len() + first_text.len());
+    replacement.push_str(&second_text);
+    replacement.push_str(&first_text);
+
+    Some(TextEdit {
+        range: union_start..union_end,
+        replacement,
+        selection: new_start..new_start + new_len,
+    })
+}
+
+fn paragraph_range(source: &str, selection: &Range<usize>) -> Range<usize> {
+    let start = line_start(source, selection.start);
+    let anchor = below_anchor(source, selection);
+    let content_end = line_end(source, anchor);
+    let end = content_end + line_break_len_at(source, content_end);
+    start..end
+}
+
+fn trailing_line_break(text: &str) -> &str {
+    if text.ends_with("\r\n") {
+        "\r\n"
+    } else if text.ends_with('\n') {
+        "\n"
+    } else if text.ends_with('\r') {
+        "\r"
+    } else {
+        ""
+    }
 }
 
 /// Cut the current paragraph (line) containing the caret and return both the
@@ -948,6 +1112,420 @@ mod tests {
         );
         assert_eq!(
             context_menu_selection("📝 hi", 0..0, Some(0..0), ContextMenuTarget::EmptySpace(100)),
+            None
+        );
+    }
+
+    #[test]
+    fn context_menu_snaps_past_collapsed_list_markers() {
+        let source = "- First item\n1. Second item";
+        let end = source.len();
+        // Clicking inside collapsed `- ` snaps to "First".
+        assert_eq!(
+            context_menu_selection(
+                source,
+                end..end,
+                Some(end..end),
+                ContextMenuTarget::Character(0)
+            ),
+            Some(2..7)
+        );
+        // Clicking empty space in the margin snaps to content start (`2`).
+        assert_eq!(
+            context_menu_selection(
+                source,
+                end..end,
+                Some(end..end),
+                ContextMenuTarget::EmptySpace(0)
+            ),
+            Some(2..2)
+        );
+        // Clicking inside collapsed `1. ` snaps to "Second".
+        let num_start = source.find("1. ").unwrap();
+        assert_eq!(
+            context_menu_selection(
+                source,
+                0..0,
+                Some(end..end),
+                ContextMenuTarget::Character(num_start)
+            ),
+            Some(num_start + 3..num_start + 9)
+        );
+    }
+
+    fn apply_move(
+        source: &str,
+        selection: Range<usize>,
+        direction: ParagraphMoveDirection,
+    ) -> (String, Range<usize>) {
+        let edit = move_paragraph(source, selection, direction).expect("expected move edit");
+        let updated = edit.apply(source);
+        assert!(updated.is_char_boundary(edit.selection.start));
+        assert!(updated.is_char_boundary(edit.selection.end));
+        (updated, edit.selection)
+    }
+
+    #[test]
+    fn moves_paragraph_up_and_down_preserving_caret_and_selection() {
+        let source = "first\n😀 [[Page|opaque-id]] words\nlast";
+        let words_start = source.find("words").unwrap();
+        let words_end = words_start + "words".len();
+
+        // Move middle paragraph down, preserving selected word.
+        let (moved_down, down_sel) =
+            apply_move(source, words_start..words_end, ParagraphMoveDirection::Down);
+        assert_eq!(moved_down, "first\nlast\n😀 [[Page|opaque-id]] words");
+        assert_eq!(&moved_down[down_sel.clone()], "words");
+
+        // Move back up restores original document and selection.
+        let (moved_up, up_sel) =
+            apply_move(&moved_down, down_sel, ParagraphMoveDirection::Up);
+        assert_eq!(moved_up, source);
+        assert_eq!(up_sel, words_start..words_end);
+
+        // Move caret on first line down and back up.
+        let (first_down, caret_down) = apply_move("first\nsecond\nthird", 2..2, ParagraphMoveDirection::Down);
+        assert_eq!(first_down, "second\nfirst\nthird");
+        assert_eq!(caret_down, 9..9);
+        assert_eq!(
+            apply_move(&first_down, caret_down, ParagraphMoveDirection::Up),
+            ("first\nsecond\nthird".into(), 2..2)
+        );
+    }
+
+    #[test]
+    fn moves_multiline_selections_and_respects_boundaries_for_lf_and_crlf() {
+        for sep in ["\n", "\r\n"] {
+            let source = ["first", "second", "third", "last"].join(sep);
+            let start = source.find("second").unwrap();
+            let end = source.find("third").unwrap() + "third".len();
+
+            let (moved_up, up_sel) =
+                apply_move(&source, start..end, ParagraphMoveDirection::Up);
+            assert_eq!(moved_up, ["second", "third", "first", "last"].join(sep));
+            assert_eq!(&moved_up[up_sel.clone()], format!("second{sep}third"));
+
+            // Top boundary returns None.
+            assert_eq!(
+                move_paragraph(&moved_up, up_sel.clone(), ParagraphMoveDirection::Up),
+                None
+            );
+
+            // Moving back down restores original document and selection.
+            let (restored, restored_sel) =
+                apply_move(&moved_up, up_sel, ParagraphMoveDirection::Down);
+            assert_eq!(restored, source);
+            assert_eq!(restored_sel, start..end);
+
+            // Full-line selection including trailing line break targets only that line.
+            let line_end_with_sep = start + "second".len() + sep.len();
+            let (single_up, single_sel) = apply_move(
+                &source,
+                start..line_end_with_sep,
+                ParagraphMoveDirection::Up,
+            );
+            assert_eq!(single_up, ["second", "first", "third", "last"].join(sep));
+            assert_eq!(&single_up[single_sel], format!("second{sep}"));
+        }
+    }
+
+    #[test]
+    fn keeps_final_paragraph_unterminated_and_preserves_end_caret() {
+        for sep in ["\n", "\r\n", "\r"] {
+            let source = format!("😀 first{sep}last");
+            let end = source.len();
+
+            let (moved_up, up_sel) =
+                apply_move(&source, end..end, ParagraphMoveDirection::Up);
+            assert_eq!(moved_up, format!("last{sep}😀 first"));
+            assert_eq!(up_sel, 4..4);
+
+            let (moved_down, down_sel) =
+                apply_move(&moved_up, up_sel, ParagraphMoveDirection::Down);
+            assert_eq!(moved_down, source);
+            assert_eq!(down_sel, end..end);
+
+            // Bottom boundary returns None.
+            assert_eq!(
+                move_paragraph(&moved_down, down_sel, ParagraphMoveDirection::Down),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn handles_empty_documents_single_lines_blank_lines_and_invalid_ranges() {
+        assert_eq!(move_paragraph("", 0..0, ParagraphMoveDirection::Up), None);
+        assert_eq!(move_paragraph("", 0..0, ParagraphMoveDirection::Down), None);
+
+        assert_eq!(
+            move_paragraph("only line", 4..4, ParagraphMoveDirection::Up),
+            None
+        );
+        assert_eq!(
+            move_paragraph("only line", 4..4, ParagraphMoveDirection::Down),
+            None
+        );
+
+        // Trailing newline: line above it cannot move down; empty trailing line can move up and back down.
+        assert_eq!(
+            move_paragraph("first\n", 0..0, ParagraphMoveDirection::Down),
+            None
+        );
+        let (blank_up, sel) = apply_move("first\n", 6..6, ParagraphMoveDirection::Up);
+        assert_eq!(blank_up, "\nfirst");
+        assert_eq!(sel, 0..0);
+        let (blank_down, sel_down) = apply_move(&blank_up, sel, ParagraphMoveDirection::Down);
+        assert_eq!(blank_down, "first\n");
+        assert_eq!(sel_down, 6..6);
+
+        // Blank line between paragraphs round-trips cleanly.
+        let (across_blank, caret) =
+            apply_move("first\n\nthird", 7..7, ParagraphMoveDirection::Up);
+        assert_eq!(across_blank, "first\nthird\n");
+        assert_eq!(caret, 6..6);
+        let (across_first, caret2) =
+            apply_move(&across_blank, caret, ParagraphMoveDirection::Up);
+        assert_eq!(across_first, "third\nfirst\n");
+        assert_eq!(caret2, 0..0);
+
+        // Selection including trailing newline moved to last line clamps cleanly without trailing break.
+        let (to_last, to_last_sel) =
+            apply_move("first\nsecond", 0..6, ParagraphMoveDirection::Down);
+        assert_eq!(to_last, "second\nfirst");
+        assert_eq!(to_last_sel, 7..12);
+
+        // Caret between \r and \n does not split CRLF.
+        let (crlf_down, crlf_sel) =
+            apply_move("first\r\nsecond\r\nthird", 6..6, ParagraphMoveDirection::Down);
+        assert_eq!(crlf_down, "second\r\nfirst\r\nthird");
+        assert_eq!(crlf_sel, 13..13);
+
+        // Reversed range is normalized; out-of-bounds and non-char-boundary offsets return None.
+        let (rev_up, rev_sel) = apply_move("first\nsecond", 12..6, ParagraphMoveDirection::Up);
+        assert_eq!(rev_up, "second\nfirst");
+        assert_eq!(rev_sel, 0..6);
+
+        assert_eq!(
+            move_paragraph("📝 hi\nnext", 1..1, ParagraphMoveDirection::Down),
+            None
+        );
+        assert_eq!(
+            move_paragraph("📝 hi\nnext", 0..100, ParagraphMoveDirection::Down),
+            None
+        );
+    }
+
+    fn apply_duplicate(
+        source: &str,
+        selection: Range<usize>,
+        direction: ParagraphDuplicateDirection,
+    ) -> (String, Range<usize>) {
+        let edit = duplicate_paragraph(source, selection, direction).expect("expected duplicate edit");
+        (edit.apply(source), edit.selection)
+    }
+
+    #[test]
+    fn duplicates_first_middle_and_last_paragraphs_preserving_caret() {
+        let source = "first\nsecond\nthird";
+
+        // First paragraph: start, middle, end.
+        for pos in [0, 2, 5] {
+            assert_eq!(
+                apply_duplicate(source, pos..pos, ParagraphDuplicateDirection::Up),
+                ("first\nfirst\nsecond\nthird".into(), pos..pos)
+            );
+            assert_eq!(
+                apply_duplicate(source, pos..pos, ParagraphDuplicateDirection::Down),
+                ("first\nfirst\nsecond\nthird".into(), (pos + 6)..(pos + 6))
+            );
+        }
+
+        // Middle paragraph: start, middle, end.
+        for pos in [6, 9, 12] {
+            assert_eq!(
+                apply_duplicate(source, pos..pos, ParagraphDuplicateDirection::Up),
+                ("first\nsecond\nsecond\nthird".into(), pos..pos)
+            );
+            assert_eq!(
+                apply_duplicate(source, pos..pos, ParagraphDuplicateDirection::Down),
+                ("first\nsecond\nsecond\nthird".into(), (pos + 7)..(pos + 7))
+            );
+        }
+
+        // Last paragraph (unterminated): start, middle, end.
+        for pos in [13, 15, 18] {
+            assert_eq!(
+                apply_duplicate(source, pos..pos, ParagraphDuplicateDirection::Up),
+                ("first\nsecond\nthird\nthird".into(), pos..pos)
+            );
+            assert_eq!(
+                apply_duplicate(source, pos..pos, ParagraphDuplicateDirection::Down),
+                ("first\nsecond\nthird\nthird".into(), (pos + 6)..(pos + 6))
+            );
+        }
+    }
+
+    #[test]
+    fn duplicates_single_line_empty_doc_and_empty_lines() {
+        assert_eq!(
+            apply_duplicate("", 0..0, ParagraphDuplicateDirection::Up),
+            ("\n".into(), 0..0)
+        );
+        assert_eq!(
+            apply_duplicate("", 0..0, ParagraphDuplicateDirection::Down),
+            ("\n".into(), 1..1)
+        );
+
+        assert_eq!(
+            apply_duplicate("only line", 4..4, ParagraphDuplicateDirection::Up),
+            ("only line\nonly line".into(), 4..4)
+        );
+        assert_eq!(
+            apply_duplicate("only line", 4..4, ParagraphDuplicateDirection::Down),
+            ("only line\nonly line".into(), 14..14)
+        );
+
+        assert_eq!(
+            apply_duplicate("first\n\nthird", 6..6, ParagraphDuplicateDirection::Up),
+            ("first\n\n\nthird".into(), 6..6)
+        );
+        assert_eq!(
+            apply_duplicate("first\n\nthird", 6..6, ParagraphDuplicateDirection::Down),
+            ("first\n\n\nthird".into(), 7..7)
+        );
+
+        assert_eq!(
+            apply_duplicate("first\n", 6..6, ParagraphDuplicateDirection::Up),
+            ("first\n\n".into(), 6..6)
+        );
+        assert_eq!(
+            apply_duplicate("first\n", 6..6, ParagraphDuplicateDirection::Down),
+            ("first\n\n".into(), 7..7)
+        );
+    }
+
+    #[test]
+    fn duplicates_single_and_multiline_selections() {
+        let source = "first\nsecond\nthird\nfourth";
+
+        // Single-line selection stays on upper or moves to lower copy.
+        assert_eq!(
+            apply_duplicate(source, 7..11, ParagraphDuplicateDirection::Up),
+            ("first\nsecond\nsecond\nthird\nfourth".into(), 7..11)
+        );
+        assert_eq!(
+            apply_duplicate(source, 7..11, ParagraphDuplicateDirection::Down),
+            ("first\nsecond\nsecond\nthird\nfourth".into(), 14..18)
+        );
+
+        // Multi-line selection duplicates all spanned paragraphs.
+        assert_eq!(
+            apply_duplicate(source, 2..10, ParagraphDuplicateDirection::Up),
+            ("first\nsecond\nfirst\nsecond\nthird\nfourth".into(), 2..10)
+        );
+        assert_eq!(
+            apply_duplicate(source, 2..10, ParagraphDuplicateDirection::Down),
+            ("first\nsecond\nfirst\nsecond\nthird\nfourth".into(), 15..23)
+        );
+
+        // Full-line selection including trailing newline targets only that paragraph.
+        assert_eq!(
+            apply_duplicate(source, 6..13, ParagraphDuplicateDirection::Up),
+            ("first\nsecond\nsecond\nthird\nfourth".into(), 6..13)
+        );
+        assert_eq!(
+            apply_duplicate(source, 6..13, ParagraphDuplicateDirection::Down),
+            ("first\nsecond\nsecond\nthird\nfourth".into(), 13..20)
+        );
+
+        // Multi-line selection ending with an empty line duplicates both.
+        let with_blank = "first\n\nthird";
+        assert_eq!(
+            apply_duplicate(with_blank, 0..7, ParagraphDuplicateDirection::Up),
+            ("first\n\nfirst\n\nthird".into(), 0..7)
+        );
+        assert_eq!(
+            apply_duplicate(with_blank, 0..7, ParagraphDuplicateDirection::Down),
+            ("first\n\nfirst\n\nthird".into(), 7..14)
+        );
+
+        // Reversed range is normalized.
+        assert_eq!(
+            apply_duplicate(source, 11..7, ParagraphDuplicateDirection::Down),
+            ("first\nsecond\nsecond\nthird\nfourth".into(), 14..18)
+        );
+    }
+
+    #[test]
+    fn duplicates_markdown_multibyte_and_crlf_and_rejects_invalid_ranges() {
+        let md = "# 📝 **Heading**\nBody";
+        let inside = md.find("Heading").unwrap() + 3;
+        let line_shift = "# 📝 **Heading**\n".len();
+        assert_eq!(
+            apply_duplicate(md, inside..inside, ParagraphDuplicateDirection::Up),
+            ("# 📝 **Heading**\n# 📝 **Heading**\nBody".into(), inside..inside)
+        );
+        assert_eq!(
+            apply_duplicate(md, inside..inside, ParagraphDuplicateDirection::Down),
+            (
+                "# 📝 **Heading**\n# 📝 **Heading**\nBody".into(),
+                (inside + line_shift)..(inside + line_shift)
+            )
+        );
+
+        // CRLF line endings (middle, last, full-line selection, and caret between \r and \n).
+        let crlf = "first\r\nsecond\r\nthird";
+        assert_eq!(
+            apply_duplicate(crlf, 9..9, ParagraphDuplicateDirection::Down),
+            ("first\r\nsecond\r\nsecond\r\nthird".into(), 17..17)
+        );
+        assert_eq!(
+            apply_duplicate(crlf, 17..17, ParagraphDuplicateDirection::Down),
+            ("first\r\nsecond\r\nthird\r\nthird".into(), 24..24)
+        );
+        assert_eq!(
+            apply_duplicate(crlf, 7..15, ParagraphDuplicateDirection::Up),
+            ("first\r\nsecond\r\nsecond\r\nthird".into(), 7..15)
+        );
+        assert_eq!(
+            apply_duplicate(crlf, 7..15, ParagraphDuplicateDirection::Down),
+            ("first\r\nsecond\r\nsecond\r\nthird".into(), 15..23)
+        );
+        assert_eq!(
+            apply_duplicate(crlf, 6..6, ParagraphDuplicateDirection::Up),
+            ("first\r\nfirst\r\nsecond\r\nthird".into(), 5..5)
+        );
+        assert_eq!(
+            apply_duplicate(crlf, 6..6, ParagraphDuplicateDirection::Down),
+            ("first\r\nfirst\r\nsecond\r\nthird".into(), 12..12)
+        );
+
+        // Mixed line endings preserve the target paragraph's terminator.
+        let mixed = "first\nsecond\r\nthird";
+        assert_eq!(
+            apply_duplicate(mixed, 6..14, ParagraphDuplicateDirection::Up),
+            ("first\nsecond\r\nsecond\r\nthird".into(), 6..14)
+        );
+        assert_eq!(
+            apply_duplicate(mixed, 6..14, ParagraphDuplicateDirection::Down),
+            ("first\nsecond\r\nsecond\r\nthird".into(), 14..22)
+        );
+
+        // Standalone CR line endings.
+        let cr = "first\rsecond";
+        assert_eq!(
+            apply_duplicate(cr, 2..2, ParagraphDuplicateDirection::Down),
+            ("first\rfirst\rsecond".into(), 8..8)
+        );
+
+        // Out-of-bounds and non-char-boundary offsets return None.
+        assert_eq!(
+            duplicate_paragraph("📝 hi\nnext", 1..1, ParagraphDuplicateDirection::Down),
+            None
+        );
+        assert_eq!(
+            duplicate_paragraph("📝 hi\nnext", 0..100, ParagraphDuplicateDirection::Up),
             None
         );
     }
