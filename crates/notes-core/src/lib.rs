@@ -7,7 +7,10 @@ mod editing;
 mod formatting;
 mod tables;
 
-pub use editing::{cut_paragraph, insert_new_line, CutEdit, LineInsertPosition};
+pub use editing::{
+    context_menu_selection, cut_paragraph, insert_new_line, ContextMenuTarget, CutEdit,
+    LineInsertPosition,
+};
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,

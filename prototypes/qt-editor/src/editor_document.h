@@ -15,6 +15,12 @@ bool replaceDocumentRange(const QVariant &document, std::int32_t start,
                           std::int32_t end, const QString &replacement);
 void setClipboardText(const QString &text);
 
+struct ContextMenuHit;
+ContextMenuHit hitTestDocument(const QVariant &document, std::int32_t caretPosition,
+                               double clickX, double clickY,
+                               double caretX, double caretY, double caretHeight);
+void installContextMenuFilter(const QVariant &item);
+
 struct FormattingRanges;
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
                              const QColor &markerColor, const QColor &linkColor);

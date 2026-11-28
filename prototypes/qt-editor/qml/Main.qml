@@ -356,6 +356,7 @@ ApplicationWindow {
                 Accessible.name: qsTr("Markdown source")
                 focus: true
                 selectByMouse: true
+                persistentSelection: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
@@ -385,6 +386,8 @@ ApplicationWindow {
                 function enterTableCell(tableIdx, row, col, mode, clickX, clickY) {
                     if (tableIdx < 0 || tableIdx >= renderedTables.length)
                         return
+                    if (selectionStart !== selectionEnd)
+                        deselect()
                     const tbl = renderedTables[tableIdx]
                     const clampedRow = Math.max(0, Math.min(row, tbl.rowCount - 1))
                     const clampedCol = Math.max(0, Math.min(col, tbl.columns - 1))
@@ -453,6 +456,8 @@ ApplicationWindow {
                             activeRow: editor.activeTableIndex === index ? editor.activeTableRow : -1
                             activeCol: editor.activeTableIndex === index ? editor.activeTableCol : -1
                             syncToken: editor.tableSyncToken
+                            canUndo: editor.canUndo
+                            canRedo: editor.canRedo
                             x: editor.leftPadding
                             y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
                                 && currentTable && currentTable.start <= editor.length)
@@ -532,6 +537,25 @@ ApplicationWindow {
                                 Qt.callLater(editor.refreshMarkdown)
                             }
 
+                            onTableActionRequested: function(action) {
+                                if (action === "addRowAbove")
+                                    editor.tableAddRowAbove()
+                                else if (action === "addRowBelow")
+                                    editor.tableAddRowBelow()
+                                else if (action === "deleteRow")
+                                    editor.tableDeleteRow()
+                                else if (action === "addColumnLeft")
+                                    editor.tableAddColumnLeft()
+                                else if (action === "addColumnRight")
+                                    editor.tableAddColumnRight()
+                                else if (action === "deleteColumn")
+                                    editor.tableDeleteColumn()
+                                else if (action === "formatTable")
+                                    editor.formatTable()
+                                else if (action === "deleteTable")
+                                    editor.tableDeleteTable()
+                            }
+
                             onMeasuredHeightChanged: function(tableKey, measuredHeight) {
                                 const previous = editor.tableHeights[tableKey]
                                 if (previous === undefined || Math.abs(previous - measuredHeight) > 1) {
@@ -551,6 +575,60 @@ ApplicationWindow {
                     onPressedChanged: {
                         if (!pressed)
                             Qt.callLater(editor.refreshMarkdown)
+                    }
+                }
+
+                ContextMenu.menu: null
+
+                EditorContextMenu {
+                    id: editorContextMenu
+                    target: editor
+                    onUndoTriggered: {
+                        editor.undo()
+                        editor.tableSyncToken += 1
+                        Qt.callLater(editor.refreshMarkdown)
+                    }
+                    onRedoTriggered: {
+                        editor.redo()
+                        editor.tableSyncToken += 1
+                        Qt.callLater(editor.refreshMarkdown)
+                    }
+                    onBoldTriggered: editor.toggleBold()
+                    onItalicTriggered: editor.toggleItalic()
+                }
+
+                function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
+                    if (inputMethodComposing)
+                        return
+                    if (fromPointer) {
+                        const caretPos = positionAt(localX, localY)
+                        const caretRect = positionToRectangle(caretPos)
+                        const sel = inspector.contextMenuSelection(
+                            textDocument,
+                            selectionStart, selectionEnd,
+                            formattedSelectionStart, formattedSelectionEnd,
+                            caretPos,
+                            localX, localY,
+                            caretRect.x, caretRect.y, caretRect.height
+                        )
+                        if (sel && sel.start !== undefined && sel.end !== undefined) {
+                            if (sel.start === sel.end) {
+                                if (selectionStart !== selectionEnd || cursorPosition !== sel.start) {
+                                    deselect()
+                                    cursorPosition = sel.start
+                                }
+                            } else if (sel.start !== selectionStart || sel.end !== selectionEnd) {
+                                select(sel.start, sel.end)
+                            }
+                        }
+                        if (!activeFocus)
+                            forceActiveFocus()
+                        refreshMarkdown()
+                        const popupPos = mapFromItem(null, sceneX, sceneY)
+                        editorContextMenu.popup(editor, popupPos.x, popupPos.y)
+                    } else {
+                        const rect = positionToRectangle(cursorPosition)
+                        editorContextMenu.popup(editor, rect.x, rect.y + rect.height)
                     }
                 }
 
@@ -783,7 +861,10 @@ ApplicationWindow {
                     }
                 }
 
-                Component.onCompleted: Qt.callLater(refreshMarkdown)
+                Component.onCompleted: {
+                    inspector.installContextMenuFilter(editor)
+                    Qt.callLater(refreshMarkdown)
+                }
                 onWidthChanged: {
                     tableHeights = ({})
                     Qt.callLater(refreshMarkdown)

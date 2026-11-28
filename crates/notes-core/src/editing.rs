@@ -1,6 +1,267 @@
 use std::ops::Range;
 
-use crate::TextEdit;
+use crate::{document_spans, formatting::is_word_char, InlineKind, TextEdit};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextMenuTarget {
+    /// Pointer landed on the character starting at this UTF-8 byte offset.
+    Character(usize),
+    /// Pointer landed outside text (empty space past line end, margin, or above/below text),
+    /// with the nearest caret offset in UTF-8 bytes.
+    EmptySpace(usize),
+}
+
+/// Resolve the selection to apply before opening a context menu.
+///
+/// - Right-clicking inside an existing non-empty selection preserves that selection.
+/// - Right-clicking on a word outside the selection selects that word (snapping past
+///   hidden Markdown syntax markers that are collapsed under the displayed layout).
+/// - Right-clicking on whitespace, punctuation, or empty space outside the selection
+///   clears the selection and places the caret at the clicked offset.
+pub fn context_menu_selection(
+    source: &str,
+    current_selection: Range<usize>,
+    formatted_selection: Option<Range<usize>>,
+    target: ContextMenuTarget,
+) -> Option<Range<usize>> {
+    let current = normalize_range(source, current_selection)?;
+    let formatted = formatted_selection.and_then(|range| normalize_range(source, range));
+
+    match target {
+        ContextMenuTarget::EmptySpace(pos) => {
+            if !is_valid_offset(source, pos) {
+                return None;
+            }
+            if !current.is_empty() && empty_space_inside_selection(source, &current, pos) {
+                return Some(current);
+            }
+            let hidden = hidden_markers(source, formatted.as_ref());
+            let snapped = snap_empty_space_caret(source, pos, &hidden);
+            Some(snapped..snapped)
+        }
+        ContextMenuTarget::Character(raw_pos) => {
+            if !is_valid_offset(source, raw_pos) {
+                return None;
+            }
+            if !current.is_empty() && current.start <= raw_pos && raw_pos < current.end {
+                return Some(current);
+            }
+
+            let hidden = hidden_markers(source, formatted.as_ref());
+            let resolved = resolve_hidden_character_hit(source, raw_pos, &hidden);
+
+            if !current.is_empty() && current.start <= resolved && resolved < current.end {
+                return Some(current);
+            }
+
+            if let Some(word) = word_range_at_character(source, resolved) {
+                return Some(word);
+            }
+
+            Some(resolved..resolved)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkerSide {
+    Opening,
+    Closing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HiddenMarker {
+    range: Range<usize>,
+    side: MarkerSide,
+}
+
+fn normalize_range(source: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let (start, end) = if range.start <= range.end {
+        (range.start, range.end)
+    } else {
+        (range.end, range.start)
+    };
+    (is_valid_offset(source, start) && is_valid_offset(source, end)).then_some(start..end)
+}
+
+fn is_valid_offset(source: &str, offset: usize) -> bool {
+    offset <= source.len() && source.is_char_boundary(offset)
+}
+
+fn empty_space_inside_selection(source: &str, selection: &Range<usize>, pos: usize) -> bool {
+    if selection.start < pos && pos < selection.end {
+        return true;
+    }
+    // An empty line at the very start of a multi-line selection starts with a line break.
+    pos == selection.start
+        && pos < selection.end
+        && source[pos..].starts_with(['\n', '\r'])
+}
+
+fn hidden_markers(source: &str, formatted_selection: Option<&Range<usize>>) -> Vec<HiddenMarker> {
+    let spans = document_spans(source);
+    let mut markers = Vec::new();
+
+    for heading in &spans.headings {
+        let visible = formatted_selection.is_none_or(|sel| heading.is_active(sel));
+        if !visible {
+            if let Some(opening) = heading.markers.first() {
+                if !opening.is_empty() {
+                    markers.push(HiddenMarker {
+                        range: opening.clone(),
+                        side: MarkerSide::Opening,
+                    });
+                }
+            }
+            if let Some(closing) = heading.markers.get(1) {
+                if !closing.is_empty() {
+                    markers.push(HiddenMarker {
+                        range: closing.clone(),
+                        side: MarkerSide::Closing,
+                    });
+                }
+            }
+        }
+    }
+
+    for span in &spans.inlines {
+        if span.kind == InlineKind::Link {
+            continue;
+        }
+        let Some([opening, closing]) = span.emphasis_markers() else {
+            continue;
+        };
+        let visible = formatted_selection.is_none_or(|sel| span.is_active(sel));
+        if !visible {
+            if !opening.is_empty() {
+                markers.push(HiddenMarker {
+                    range: opening,
+                    side: MarkerSide::Opening,
+                });
+            }
+            if !closing.is_empty() {
+                markers.push(HiddenMarker {
+                    range: closing,
+                    side: MarkerSide::Closing,
+                });
+            }
+        }
+    }
+
+    for link in &spans.links {
+        let visible = formatted_selection.is_none_or(|sel| link.is_active(sel));
+        if !visible {
+            let [opening, closing] = link.markers();
+            if !opening.is_empty() {
+                markers.push(HiddenMarker {
+                    range: opening,
+                    side: MarkerSide::Opening,
+                });
+            }
+            if !closing.is_empty() {
+                markers.push(HiddenMarker {
+                    range: closing,
+                    side: MarkerSide::Closing,
+                });
+            }
+        }
+    }
+
+    markers
+}
+
+fn snap_empty_space_caret(source: &str, mut pos: usize, hidden: &[HiddenMarker]) -> usize {
+    // If clicking in the left margin of a collapsed heading landed inside its hidden prefix,
+    // place the caret at the start of the visible heading text.
+    while let Some(marker) = hidden
+        .iter()
+        .find(|m| m.side == MarkerSide::Opening && m.range.start <= pos && pos < m.range.end)
+    {
+        pos = marker.range.end;
+    }
+    pos.min(source.len())
+}
+
+fn resolve_hidden_character_hit(source: &str, raw_pos: usize, hidden: &[HiddenMarker]) -> usize {
+    if let Some(initial) = hidden
+        .iter()
+        .find(|m| m.range.start <= raw_pos && raw_pos < m.range.end)
+    {
+        match initial.side {
+            MarkerSide::Opening => {
+                let mut pos = initial.range.end;
+                while let Some(next) = hidden
+                    .iter()
+                    .find(|m| m.side == MarkerSide::Opening && m.range.start <= pos && pos < m.range.end)
+                {
+                    pos = next.range.end;
+                }
+                return pos.min(source.len());
+            }
+            MarkerSide::Closing => {
+                let mut boundary = initial.range.start;
+                while let Some(prev) = hidden
+                    .iter()
+                    .find(|m| m.side == MarkerSide::Closing && m.range.start < boundary && boundary <= m.range.end)
+                {
+                    boundary = prev.range.start;
+                }
+                if let Some((prev_idx, _)) = source[..boundary].char_indices().next_back() {
+                    return prev_idx;
+                }
+                return boundary;
+            }
+        }
+    }
+    raw_pos
+}
+
+fn word_range_at_character(source: &str, char_pos: usize) -> Option<Range<usize>> {
+    let ch = source.get(char_pos..)?.chars().next()?;
+    if !is_word_char(ch) && !is_intraword_apostrophe(source, char_pos) {
+        return None;
+    }
+
+    let mut start = char_pos;
+    for (idx, prev) in source[..char_pos].char_indices().rev() {
+        if is_word_char(prev) || is_intraword_apostrophe(source, idx) {
+            start = idx;
+        } else {
+            break;
+        }
+    }
+
+    let scan_start = char_pos + ch.len_utf8();
+    let mut end = scan_start;
+    for (offset, next) in source[scan_start..].char_indices() {
+        let abs = scan_start + offset;
+        if is_word_char(next) || is_intraword_apostrophe(source, abs) {
+            end = abs + next.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    Some(start..end)
+}
+
+fn is_intraword_apostrophe(source: &str, idx: usize) -> bool {
+    let Some(ch) = source.get(idx..).and_then(|s| s.chars().next()) else {
+        return false;
+    };
+    if !matches!(ch, '\'' | '\u{2019}') {
+        return false;
+    }
+    let has_prev = source[..idx]
+        .chars()
+        .next_back()
+        .is_some_and(is_word_char);
+    let has_next = source[idx + ch.len_utf8()..]
+        .chars()
+        .next()
+        .is_some_and(is_word_char);
+    has_prev && has_next
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineInsertPosition {
@@ -485,5 +746,199 @@ mod tests {
         // Rejects out-of-bounds and non-char-boundary offsets.
         assert_eq!(cut_paragraph("📝 hi", 1), None);
         assert_eq!(cut_paragraph("📝 hi", 100), None);
+    }
+
+    #[test]
+    fn context_menu_keeps_existing_selection_when_clicked_inside() {
+        let source = "Hello world today";
+        let sel = 0..11; // "Hello world"
+
+        // Clicking any character inside the selection keeps the selection intact.
+        for pos in [0, 4, 5, 6, 10] {
+            assert_eq!(
+                context_menu_selection(source, sel.clone(), Some(sel.clone()), ContextMenuTarget::Character(pos)),
+                Some(sel.clone()),
+                "char pos {pos}"
+            );
+        }
+
+        // Reverse selection range is normalized and kept.
+        assert_eq!(
+            context_menu_selection(
+                source,
+                Range { start: 11, end: 0 },
+                Some(0..11),
+                ContextMenuTarget::Character(3)
+            ),
+            Some(0..11)
+        );
+
+        // Multi-line selection keeps selection when clicking trailing empty space of a selected line.
+        let multi = "first\n\nsecond\nthird";
+        let multi_sel = 0..13; // "first\n\nsecond"
+        assert_eq!(
+            context_menu_selection(multi, multi_sel.clone(), Some(multi_sel.clone()), ContextMenuTarget::EmptySpace(5)),
+            Some(multi_sel.clone())
+        );
+        assert_eq!(
+            context_menu_selection(multi, multi_sel.clone(), Some(multi_sel.clone()), ContextMenuTarget::EmptySpace(6)),
+            Some(multi_sel.clone())
+        );
+
+        // Clicking empty space on the first empty line of a selection starting there keeps it.
+        let leading_blank = "\nsecond";
+        assert_eq!(
+            context_menu_selection(leading_blank, 0..7, Some(0..7), ContextMenuTarget::EmptySpace(0)),
+            Some(0..7)
+        );
+    }
+
+    #[test]
+    fn context_menu_selects_word_when_clicked_outside_selection_or_without_selection() {
+        let source = "Hello, don't stop user\u{2019}s 'quoted' cafe\u{301}!";
+
+        // Right-clicking any character of a word selects the full word.
+        assert_eq!(
+            context_menu_selection(source, 0..0, Some(0..0), ContextMenuTarget::Character(0)),
+            Some(0..5)
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, Some(0..0), ContextMenuTarget::Character(4)),
+            Some(0..5)
+        );
+
+        // Clicking a word outside an existing selection replaces the selection with that word.
+        let dont_start = source.find("don't").unwrap();
+        let dont_end = dont_start + "don't".len();
+        for pos in [dont_start, dont_start + 3, dont_start + 4] {
+            assert_eq!(
+                context_menu_selection(source, 0..5, Some(0..5), ContextMenuTarget::Character(pos)),
+                Some(dont_start..dont_end),
+                "pos {pos}"
+            );
+        }
+
+        // Curly apostrophe inside a word is included, outer single quotes are excluded.
+        let users_start = source.find("user\u{2019}s").unwrap();
+        let users_end = users_start + "user\u{2019}s".len();
+        assert_eq!(
+            context_menu_selection(source, 0..0, Some(0..0), ContextMenuTarget::Character(users_start + 4)),
+            Some(users_start..users_end)
+        );
+
+        let quote_pos = source.find("'quoted'").unwrap();
+        assert_eq!(
+            context_menu_selection(source, 0..0, Some(0..0), ContextMenuTarget::Character(quote_pos)),
+            Some(quote_pos..quote_pos)
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, Some(0..0), ContextMenuTarget::Character(quote_pos + 1)),
+            Some(quote_pos + 1..quote_pos + 7)
+        );
+
+        // Combining marks stay attached to their word.
+        let cafe_start = source.find("cafe\u{301}").unwrap();
+        let cafe_end = cafe_start + "cafe\u{301}".len();
+        assert_eq!(
+            context_menu_selection(source, 0..0, Some(0..0), ContextMenuTarget::Character(cafe_start + 4)),
+            Some(cafe_start..cafe_end)
+        );
+    }
+
+    #[test]
+    fn context_menu_handles_whitespace_punctuation_and_empty_space() {
+        let source = "Hello, world!";
+
+        // Clicking comma, space, or exclamation mark does not select an adjacent word.
+        for pos in [5, 6, 12] {
+            assert_eq!(
+                context_menu_selection(source, 0..5, Some(0..5), ContextMenuTarget::Character(pos)),
+                Some(pos..pos),
+                "non-word pos {pos}"
+            );
+        }
+
+        // Clicking empty space past end of line or in left margin clears selection and places caret.
+        assert_eq!(
+            context_menu_selection(source, 0..5, Some(0..5), ContextMenuTarget::EmptySpace(source.len())),
+            Some(source.len()..source.len())
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..5, Some(0..5), ContextMenuTarget::EmptySpace(0)),
+            Some(0..0)
+        );
+    }
+
+    #[test]
+    fn context_menu_handles_markdown_markers_and_hidden_syntax() {
+        let source = "# Heading\n\n**Bold** and _italic_ and ==~~both~~== and [link](https://example.com) end";
+        let inactive = Some(source.len()..source.len());
+
+        // Clicking inside formatted words selects only the word, never Markdown delimiters.
+        let bold_start = source.find("Bold").unwrap();
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(bold_start + 1)),
+            Some(bold_start..bold_start + 4)
+        );
+        let italic_start = source.find("italic").unwrap();
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(italic_start + 2)),
+            Some(italic_start..italic_start + 6)
+        );
+
+        // Clicking on hidden opening/closing markers snaps into the adjacent visible word.
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(0)),
+            Some(2..9) // "# Heading" -> "Heading"
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(bold_start - 2)),
+            Some(bold_start..bold_start + 4)
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(bold_start + 5)),
+            Some(bold_start..bold_start + 4)
+        );
+
+        // Nested hidden markers `==~~both~~==` snap across all nested delimiters.
+        let both_open = source.find("==~~both~~==").unwrap();
+        let both_word = both_open + 4;
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(both_open)),
+            Some(both_word..both_word + 4)
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(both_word + 6)),
+            Some(both_word..both_word + 4)
+        );
+
+        // Hidden link brackets/destination snap to the visible link label word.
+        let link_open = source.find("[link]").unwrap();
+        let link_word = link_open + 1;
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive.clone(), ContextMenuTarget::Character(link_open)),
+            Some(link_word..link_word + 4)
+        );
+        assert_eq!(
+            context_menu_selection(source, 0..0, inactive, ContextMenuTarget::Character(link_word + 5)),
+            Some(link_word..link_word + 4)
+        );
+
+        // When markers are revealed (active span), clicking directly on `*` does not snap.
+        let bold_active = Some(bold_start..bold_start);
+        assert_eq!(
+            context_menu_selection(source, bold_start..bold_start, bold_active, ContextMenuTarget::Character(bold_start - 2)),
+            Some((bold_start - 2)..(bold_start - 2))
+        );
+
+        // Rejects invalid byte boundaries.
+        assert_eq!(
+            context_menu_selection("📝 hi", 0..0, Some(0..0), ContextMenuTarget::Character(1)),
+            None
+        );
+        assert_eq!(
+            context_menu_selection("📝 hi", 0..0, Some(0..0), ContextMenuTarget::EmptySpace(100)),
+            None
+        );
     }
 }

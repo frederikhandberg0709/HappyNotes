@@ -2,13 +2,13 @@ use std::{collections::HashMap, ops::Range};
 
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
 use notes_core::{
-    cut_paragraph, delete_table, document_spans, format_table, insert_new_line, insert_table,
-    position_after_table, position_before_table, render_cell_html, render_cell_plain_text,
-    table_add_column, table_add_row, table_append_column, table_append_row, table_arrow_entry,
-    table_delete_column, table_delete_row, table_enter, table_insert_line_break, table_move_column,
-    table_set_cell, table_tab, toggle_inline_format, unescape_cell_text, ArrowDirection,
-    ColumnSide, DocumentSpans, InlineFormat, InlineKind, LineInsertPosition, TableLocation,
-    TableNavigation, TextEdit,
+    context_menu_selection, cut_paragraph, delete_table, document_spans, format_table,
+    insert_new_line, insert_table, position_after_table, position_before_table, render_cell_html,
+    render_cell_plain_text, table_add_column, table_add_row, table_append_column, table_append_row,
+    table_arrow_entry, table_delete_column, table_delete_row, table_enter, table_insert_line_break,
+    table_move_column, table_set_cell, table_tab, toggle_inline_format, unescape_cell_text,
+    ArrowDirection, ColumnSide, ContextMenuTarget, DocumentSpans, InlineFormat, InlineKind,
+    LineInsertPosition, TableLocation, TableNavigation, TextEdit,
 };
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
@@ -32,6 +32,12 @@ mod ffi {
         delimiter_end: i32,
         active: bool,
         rendered_height: i32,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ContextMenuHit {
+        on_text: bool,
+        position: i32,
     }
 
     struct FormattingRanges<'a> {
@@ -73,6 +79,18 @@ mod ffi {
         fn is_on_first_visual_line(document: &QVariant, position: i32) -> bool;
         #[cxx_name = "isOnLastVisualLine"]
         fn is_on_last_visual_line(document: &QVariant, position: i32) -> bool;
+        #[cxx_name = "hitTestDocument"]
+        fn hit_test_document(
+            document: &QVariant,
+            caret_position: i32,
+            click_x: f64,
+            click_y: f64,
+            caret_x: f64,
+            caret_y: f64,
+            caret_height: f64,
+        ) -> ContextMenuHit;
+        #[cxx_name = "installContextMenuFilter"]
+        fn install_context_menu_filter(item: &QVariant);
 
         #[cxx_name = "applyMarkdownFormatting"]
         fn apply_markdown_formatting(
@@ -121,6 +139,27 @@ mod ffi {
             previous_start: i32,
             previous_end: i32,
         ) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "installContextMenuFilter"]
+        fn install_context_menu_filter(self: &SpanInspector, item: &QVariant);
+
+        #[qinvokable]
+        #[cxx_name = "contextMenuSelection"]
+        fn context_menu_selection(
+            self: &SpanInspector,
+            document: &QVariant,
+            selection_start: i32,
+            selection_end: i32,
+            formatted_start: i32,
+            formatted_end: i32,
+            caret_position: i32,
+            click_x: f64,
+            click_y: f64,
+            caret_x: f64,
+            caret_y: f64,
+            caret_height: f64,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "isInTable"]
@@ -721,6 +760,49 @@ impl ffi::SpanInspector {
         )
     }
 
+    fn install_context_menu_filter(&self, item: &QVariant) {
+        ffi::install_context_menu_filter(item);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn context_menu_selection(
+        &self,
+        document: &QVariant,
+        selection_start: i32,
+        selection_end: i32,
+        formatted_start: i32,
+        formatted_end: i32,
+        caret_position: i32,
+        click_x: f64,
+        click_y: f64,
+        caret_x: f64,
+        caret_y: f64,
+        caret_height: f64,
+    ) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let hit = ffi::hit_test_document(
+            document,
+            caret_position,
+            click_x,
+            click_y,
+            caret_x,
+            caret_y,
+            caret_height,
+        );
+        let Some((start, end)) = context_menu_selection_utf16(
+            &source,
+            selection_start,
+            selection_end,
+            formatted_start,
+            formatted_end,
+            hit.on_text,
+            hit.position,
+        ) else {
+            return QVariant::default();
+        };
+        selection_variant(start, end)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         &self,
@@ -1161,6 +1243,32 @@ fn cut_paragraph_utf16(source: &str, position: i32) -> Option<(Utf16TextEdit, St
     Some((utf16_edit_from_core(source, cut.edit), cut.clipboard))
 }
 
+fn context_menu_selection_utf16(
+    source: &str,
+    selection_start: i32,
+    selection_end: i32,
+    formatted_start: i32,
+    formatted_end: i32,
+    on_text: bool,
+    hit_position: i32,
+) -> Option<(i32, i32)> {
+    let current_start = byte_offset(source, selection_start)?;
+    let current_end = byte_offset(source, selection_end)?;
+    let formatted = byte_offset(source, formatted_start)
+        .zip(byte_offset(source, formatted_end))
+        .map(|(s, e)| s..e);
+    let hit_byte = byte_offset(source, hit_position)?;
+    let target = if on_text {
+        ContextMenuTarget::Character(hit_byte)
+    } else {
+        ContextMenuTarget::EmptySpace(hit_byte)
+    };
+    let resolved = context_menu_selection(source, current_start..current_end, formatted, target)?;
+    let utf16_start = source[..resolved.start].encode_utf16().count() as i32;
+    let utf16_end = source[..resolved.end].encode_utf16().count() as i32;
+    Some((utf16_start, utf16_end))
+}
+
 #[cfg(test)]
 fn toggle_format_utf16(
     source: &str,
@@ -1201,9 +1309,9 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        byte_offset, cut_paragraph_utf16, heading_tap_position, insert_line_utf16,
-        markdown_formatting, markdown_formatting_with_tables, parse_table_heights, text_edit_utf16,
-        toggle_format_utf16, Utf16TextEdit,
+        byte_offset, context_menu_selection_utf16, cut_paragraph_utf16, heading_tap_position,
+        insert_line_utf16, markdown_formatting, markdown_formatting_with_tables,
+        parse_table_heights, text_edit_utf16, toggle_format_utf16, Utf16TextEdit,
     };
     use notes_core::{format_table, insert_table, InlineFormat, LineInsertPosition};
 
@@ -1549,5 +1657,67 @@ mod tests {
         assert_eq!(cut_paragraph_utf16(source, 1), None);
         assert_eq!(cut_paragraph_utf16(source, 17), None);
         assert_eq!(cut_paragraph_utf16("", 0), None);
+    }
+
+    #[test]
+    fn converts_context_menu_selections_to_utf16_positions() {
+        let source = "📝 **cafe\u{301}** and world";
+        let len = source.encode_utf16().count() as i32;
+        let cafe_start = source[..source.find("cafe").unwrap()].encode_utf16().count() as i32;
+        let cafe_end = cafe_start + "cafe\u{301}".encode_utf16().count() as i32;
+        let world_start = source[..source.find("world").unwrap()].encode_utf16().count() as i32;
+        let world_end = world_start + 5;
+
+        // Right-clicking a word selects it in UTF-16 coordinates (including combining marks).
+        assert_eq!(
+            context_menu_selection_utf16(source, 0, 0, len, len, true, cafe_start + 2),
+            Some((cafe_start, cafe_end))
+        );
+
+        // Right-clicking hidden opening marker before **café** snaps into the word.
+        assert_eq!(
+            context_menu_selection_utf16(source, 0, 0, len, len, true, cafe_start - 2),
+            Some((cafe_start, cafe_end))
+        );
+
+        // Right-clicking inside an existing selection keeps it.
+        assert_eq!(
+            context_menu_selection_utf16(
+                source,
+                cafe_start,
+                world_end,
+                cafe_start,
+                world_end,
+                true,
+                world_start + 1
+            ),
+            Some((cafe_start, world_end))
+        );
+
+        // Right-clicking a word outside an existing selection selects that word.
+        assert_eq!(
+            context_menu_selection_utf16(
+                source,
+                cafe_start,
+                cafe_end,
+                cafe_start,
+                cafe_end,
+                true,
+                world_start + 2
+            ),
+            Some((world_start, world_end))
+        );
+
+        // Right-clicking empty space outside the selection clears it and places caret.
+        assert_eq!(
+            context_menu_selection_utf16(source, cafe_start, cafe_end, cafe_start, cafe_end, false, len),
+            Some((len, len))
+        );
+
+        // Rejects surrogate-splitting UTF-16 offsets.
+        assert_eq!(
+            context_menu_selection_utf16(source, 0, 0, 0, 0, true, 1),
+            None
+        );
     }
 }

@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/editor_document.cpp");
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
+            .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/Main.qml")
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/RenderedTable.qml"),

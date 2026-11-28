@@ -2,8 +2,13 @@
 #include "notes-qt-editor/src/editor.cxxqt.h"
 
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QMetaObject>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QSyntaxHighlighter>
@@ -406,6 +411,120 @@ bool isOnLastVisualLine(const QVariant &document, std::int32_t position)
         return true;
     const QTextLine line = block.layout()->lineForTextPosition(position - block.position());
     return !line.isValid() || line.lineNumber() + 1 >= block.layout()->lineCount();
+}
+
+ContextMenuHit hitTestDocument(const QVariant &document, std::int32_t caretPosition,
+                               double clickX, double clickY,
+                               double caretX, double caretY, double caretHeight)
+{
+    auto *textDocument = editorDocument(document);
+    if (!textDocument)
+        return ContextMenuHit{false, caretPosition};
+
+    const int docLen = textDocument->toRawText().size();
+    const int clampedPos = std::clamp(static_cast<int>(caretPosition), 0, docLen);
+
+    if (caretHeight <= 0.0 || clickY < caretY || clickY > caretY + caretHeight)
+        return ContextMenuHit{false, clampedPos};
+
+    const QTextBlock block = textDocument->findBlock(clampedPos);
+    if (!block.isValid() || !block.layout())
+        return ContextMenuHit{false, clampedPos};
+
+    const int relPos = clampedPos - block.position();
+    const QTextLine line = block.layout()->lineForTextPosition(relPos);
+    if (!line.isValid() || line.textLength() <= 0)
+        return ContextMenuHit{false, clampedPos};
+
+    const qreal originX = caretX - line.cursorToX(relPos);
+    const qreal lineClickX = clickX - originX;
+    const QRectF naturalRect = line.naturalTextRect();
+    if (lineClickX < naturalRect.left() || lineClickX > naturalRect.right())
+        return ContextMenuHit{false, clampedPos};
+
+    int charRel = line.xToCursor(lineClickX, QTextLine::CursorOnCharacter);
+    const int lineEndRel = line.textStart() + line.textLength();
+    if (charRel >= lineEndRel)
+        charRel = block.layout()->previousCursorPosition(lineEndRel, QTextLayout::SkipCharacters);
+    if (charRel < line.textStart())
+        charRel = line.textStart();
+
+    return ContextMenuHit{true, block.position() + charRel};
+}
+
+namespace {
+class EditorContextMenuFilter : public QObject {
+public:
+    explicit EditorContextMenuFilter(QQuickItem *item)
+        : QObject(item)
+        , item_(item)
+    {
+        item->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched != item_ || !item_)
+            return false;
+
+#ifdef Q_OS_MACOS
+        // Prevent macOS Ctrl+Click (which Qt delivers as LeftButton + MetaModifier)
+        // from clearing an existing selection before the ContextMenu event arrives.
+        if (event->type() == QEvent::MouseButtonPress
+            || event->type() == QEvent::MouseButtonRelease) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton
+                && (mouse->modifiers() & Qt::MetaModifier)) {
+                event->accept();
+                return true;
+            }
+        }
+#endif
+
+        if (event->type() != QEvent::ContextMenu)
+            return false;
+
+        // Intercept QContextMenuEvent before QQuickTextEditPrivate::handleContextMenuEvent
+        // replaces the click coordinates with the old caret's cursorRect().center().
+        auto *ctxEvent = static_cast<QContextMenuEvent *>(event);
+        const bool fromPointer = ctxEvent->reason() != QContextMenuEvent::Keyboard;
+        const QPointF scenePos(ctxEvent->pos());
+        const QPointF localPos = item_->mapFromScene(scenePos);
+
+        const bool invoked = QMetaObject::invokeMethod(
+            item_,
+            "handleContextMenu",
+            Qt::DirectConnection,
+            Q_ARG(QVariant, localPos.x()),
+            Q_ARG(QVariant, localPos.y()),
+            Q_ARG(QVariant, scenePos.x()),
+            Q_ARG(QVariant, scenePos.y()),
+            Q_ARG(QVariant, fromPointer));
+
+        if (invoked) {
+            ctxEvent->accept();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    QPointer<QQuickItem> item_;
+};
+} // namespace
+
+void installContextMenuFilter(const QVariant &item)
+{
+    auto *quickItem = qobject_cast<QQuickItem *>(item.value<QObject *>());
+    if (!quickItem)
+        return;
+
+    for (auto *child : quickItem->children()) {
+        if (dynamic_cast<EditorContextMenuFilter *>(child))
+            return;
+    }
+    new EditorContextMenuFilter(quickItem);
 }
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,

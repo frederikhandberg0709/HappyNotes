@@ -14,6 +14,8 @@ Item {
     property int activeRow: -1
     property int activeCol: -1
     property int syncToken: 0
+    property bool canUndo: false
+    property bool canRedo: false
 
     signal cellActivated(int row, int col, string mode, real clickX, real clickY)
     signal cellTextEdited(int row, int col, string text)
@@ -25,6 +27,7 @@ Item {
     signal exitBelowRequested()
     signal undoRequested()
     signal redoRequested()
+    signal tableActionRequested(string action)
     signal measuredHeightChanged(string tableKey, int height)
 
     readonly property int topAreaHeight: 16
@@ -389,14 +392,38 @@ Item {
 
                     color: isDraggedCol ? root.dragColumnTint : root.cellBackground
 
+                    ContextMenu.onRequested: function(position) {
+                        if (!cellBox.cellData)
+                            return
+                        if (cellBox.isActive) {
+                            const pt = cellBox.mapToItem(cellEditor, position.x, position.y)
+                            const scenePt = cellBox.mapToItem(null, position.x, position.y)
+                            cellEditor.handleContextMenu(pt.x, pt.y, scenePt.x, scenePt.y, true)
+                        } else {
+                            root.cellActivated(cellBox.cellRow, cellBox.cellCol, "contextMenu", position.x, position.y)
+                        }
+                    }
+
                     function activateEditor(mode, clickX, clickY) {
                         if (!cellData)
                             return
+                        if (root.spanInspector)
+                            root.spanInspector.installContextMenuFilter(cellEditor)
                         cellEditor.loadingCell = true
                         cellEditor.text = cellData.rawText || ""
                         root.liveActiveCellText = cellEditor.text
                         cellEditor.loadingCell = false
                         cellEditor.forceActiveFocus()
+                        if (mode === "contextMenu") {
+                            cellEditor.deselect()
+                            cellEditor.formattedSelectionStart = -1
+                            cellEditor.formattedSelectionEnd = -1
+                            root.recomputeColumnWidths()
+                            const pt = cellBox.mapToItem(cellEditor, clickX, clickY)
+                            const scenePt = cellBox.mapToItem(null, clickX, clickY)
+                            cellEditor.handleContextMenu(pt.x, pt.y, scenePt.x, scenePt.y, true)
+                            return
+                        }
                         if (mode === "start") {
                             cellEditor.deselect()
                             cellEditor.cursorPosition = 0
@@ -458,6 +485,8 @@ Item {
                     TextEdit {
                         id: cellEditor
                         property bool loadingCell: false
+                        property int formattedSelectionStart: -1
+                        property int formattedSelectionEnd: -1
 
                         visible: cellBox.isActive
                         anchors.left: parent.left
@@ -470,15 +499,117 @@ Item {
                         selectionColor: palette.highlight
                         selectedTextColor: palette.highlightedText
                         selectByMouse: true
+                        persistentSelection: true
                         textFormat: TextEdit.PlainText
                         wrapMode: TextEdit.Wrap
                         horizontalAlignment: TextEdit.AlignLeft
 
+                        Component.onCompleted: {
+                            if (root.spanInspector)
+                                root.spanInspector.installContextMenuFilter(cellEditor)
+                        }
+
+                        ContextMenu.menu: null
+
+                        EditorContextMenu {
+                            id: cellContextMenu
+                            target: cellEditor
+                            canUndo: root.canUndo
+                            canRedo: root.canRedo
+                            onUndoTriggered: root.undoRequested()
+                            onRedoTriggered: root.redoRequested()
+                            onBoldTriggered: cellEditor.applyCellFormat(true)
+                            onItalicTriggered: cellEditor.applyCellFormat(false)
+
+                            MenuSeparator {}
+
+                            Menu {
+                                title: qsTr("&Table")
+                                enabled: !cellEditor.readOnly && !cellEditor.inputMethodComposing
+
+                                MenuItem {
+                                    text: qsTr("Add Row &Above")
+                                    onTriggered: root.tableActionRequested("addRowAbove")
+                                }
+                                MenuItem {
+                                    text: qsTr("Add Row &Below")
+                                    onTriggered: root.tableActionRequested("addRowBelow")
+                                }
+                                MenuItem {
+                                    text: qsTr("&Delete Row")
+                                    onTriggered: root.tableActionRequested("deleteRow")
+                                }
+
+                                MenuSeparator {}
+
+                                MenuItem {
+                                    text: qsTr("Add Column &Left")
+                                    onTriggered: root.tableActionRequested("addColumnLeft")
+                                }
+                                MenuItem {
+                                    text: qsTr("Add Column &Right")
+                                    onTriggered: root.tableActionRequested("addColumnRight")
+                                }
+                                MenuItem {
+                                    text: qsTr("Delete &Column")
+                                    onTriggered: root.tableActionRequested("deleteColumn")
+                                }
+
+                                MenuSeparator {}
+
+                                MenuItem {
+                                    text: qsTr("&Format Table")
+                                    onTriggered: root.tableActionRequested("formatTable")
+                                }
+                                MenuItem {
+                                    text: qsTr("Delete Table")
+                                    onTriggered: root.tableActionRequested("deleteTable")
+                                }
+                            }
+                        }
+
+                        function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
+                            if (!cellBox.isActive || !root.spanInspector || inputMethodComposing)
+                                return
+                            if (fromPointer) {
+                                const caretPos = positionAt(localX, localY)
+                                const caretRect = positionToRectangle(caretPos)
+                                const sel = root.spanInspector.contextMenuSelection(
+                                    textDocument,
+                                    selectionStart, selectionEnd,
+                                    formattedSelectionStart, formattedSelectionEnd,
+                                    caretPos,
+                                    localX, localY,
+                                    caretRect.x, caretRect.y, caretRect.height
+                                )
+                                if (sel && sel.start !== undefined && sel.end !== undefined) {
+                                    if (sel.start === sel.end) {
+                                        if (selectionStart !== selectionEnd || cursorPosition !== sel.start) {
+                                            deselect()
+                                            cursorPosition = sel.start
+                                        }
+                                    } else if (sel.start !== selectionStart || sel.end !== selectionEnd) {
+                                        select(sel.start, sel.end)
+                                    }
+                                }
+                                if (!activeFocus)
+                                    forceActiveFocus()
+                                refreshCellMarkdown()
+                                const popupPos = mapFromItem(null, sceneX, sceneY)
+                                cellContextMenu.popup(cellEditor, popupPos.x, popupPos.y)
+                            } else {
+                                const rect = positionToRectangle(cursorPosition)
+                                cellContextMenu.popup(cellEditor, rect.x, rect.y + rect.height)
+                            }
+                        }
+
                         function refreshCellMarkdown() {
                             if (!cellBox.isActive || !root.spanInspector || inputMethodComposing)
                                 return
+                            formattedSelectionStart = selectionStart
+                            formattedSelectionEnd = selectionEnd
                             root.spanInspector.updateMarkdown(
-                                textDocument, text, selectionStart, selectionEnd,
+                                textDocument, text, formattedSelectionStart, formattedSelectionEnd,
                                 root.markerColor, root.linkColor, "")
                         }
 

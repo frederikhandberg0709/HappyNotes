@@ -1,0 +1,83 @@
+import QtQuick
+import QtQuick.Controls
+
+Menu {
+    id: root
+
+    required property TextEdit target
+    property bool canUndo: target ? target.canUndo : false
+    property bool canRedo: target ? target.canRedo : false
+
+    signal undoTriggered()
+    signal redoTriggered()
+    signal boldTriggered()
+    signal italicTriggered()
+
+    // Use the operating system's native context menu (NSMenu on macOS, Win32 menu
+    // on Windows, native GTK3 menu on Linux). Qt falls back automatically when a
+    // platform plugin does not provide a native QPlatformMenu.
+    popupType: Popup.Native
+
+    readonly property bool hasSelection: target !== null && target.selectedText.length > 0
+    readonly property bool editable: target !== null && !target.readOnly && !target.inputMethodComposing
+
+    MenuItem {
+        text: qsTr("&Undo")
+        enabled: root.editable && root.canUndo
+        onTriggered: root.undoTriggered()
+    }
+    MenuItem {
+        text: qsTr("&Redo")
+        enabled: root.editable && root.canRedo
+        onTriggered: root.redoTriggered()
+    }
+
+    MenuSeparator {}
+
+    MenuItem {
+        text: qsTr("Cu&t")
+        enabled: root.editable && root.hasSelection
+        onTriggered: root.target.cut()
+    }
+    MenuItem {
+        text: qsTr("&Copy")
+        enabled: root.hasSelection
+        onTriggered: root.target.copy()
+    }
+    MenuItem {
+        text: qsTr("&Paste")
+        enabled: root.editable && root.target.canPaste
+        onTriggered: root.target.paste()
+    }
+    MenuItem {
+        text: qsTr("&Delete")
+        enabled: root.editable && root.hasSelection
+        onTriggered: root.target.remove(root.target.selectionStart, root.target.selectionEnd)
+    }
+
+    MenuSeparator {}
+
+    MenuItem {
+        text: qsTr("Select &All")
+        enabled: root.target !== null && root.target.length > 0
+        onTriggered: root.target.selectAll()
+    }
+
+    MenuSeparator {}
+
+    Menu {
+        title: qsTr("F&ormat")
+        enabled: root.editable
+
+        MenuItem {
+            text: qsTr("&Bold")
+            enabled: root.editable
+            onTriggered: root.boldTriggered()
+        }
+        MenuItem {
+            text: qsTr("&Italic")
+            enabled: root.editable
+            onTriggered: root.italicTriggered()
+        }
+    }
+}

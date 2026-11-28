@@ -630,7 +630,7 @@ fn word_range_at(source: &str, pos: usize) -> Option<Range<usize>> {
     (start < end).then_some(start..end)
 }
 
-fn is_word_char(ch: char) -> bool {
+pub(crate) fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || is_combining_mark(ch)
 }
 
