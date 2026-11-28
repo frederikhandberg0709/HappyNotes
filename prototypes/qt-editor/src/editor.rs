@@ -1,9 +1,14 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
-use cxx_qt_lib::{QColor, QMap, QMapPair_QString_QVariant, QString, QVariant};
+use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
 use notes_core::{
-    cut_paragraph, document_spans, insert_new_line, toggle_inline_format, InlineFormat, InlineKind,
-    LineInsertPosition, TextEdit,
+    cut_paragraph, delete_table, document_spans, format_table, insert_new_line, insert_table,
+    position_after_table, position_before_table, render_cell_html, render_cell_plain_text,
+    table_add_column, table_add_row, table_append_column, table_append_row, table_arrow_entry,
+    table_delete_column, table_delete_row, table_enter, table_insert_line_break, table_move_column,
+    table_set_cell, table_tab, toggle_inline_format, unescape_cell_text, ArrowDirection,
+    ColumnSide, DocumentSpans, InlineFormat, InlineKind, LineInsertPosition, TableLocation,
+    TableNavigation, TextEdit,
 };
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
@@ -17,8 +22,22 @@ mod ffi {
         level: u8,
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    struct TableBlockFormat {
+        start: i32,
+        end: i32,
+        header_start: i32,
+        header_end: i32,
+        delimiter_start: i32,
+        delimiter_end: i32,
+        active: bool,
+        rendered_height: i32,
+    }
+
     struct FormattingRanges<'a> {
         headings: &'a [HeadingFormat],
+        tables: &'a [TableBlockFormat],
+        table_pipes: &'a [i32],
         bold: &'a [i32],
         italic: &'a [i32],
         highlight: &'a [i32],
@@ -50,6 +69,10 @@ mod ffi {
         fn set_clipboard_text(text: &QString);
         #[cxx_name = "visualLineStart"]
         fn visual_line_start(document: &QVariant, position: i32) -> i32;
+        #[cxx_name = "isOnFirstVisualLine"]
+        fn is_on_first_visual_line(document: &QVariant, position: i32) -> bool;
+        #[cxx_name = "isOnLastVisualLine"]
+        fn is_on_last_visual_line(document: &QVariant, position: i32) -> bool;
 
         #[cxx_name = "applyMarkdownFormatting"]
         fn apply_markdown_formatting(
@@ -74,6 +97,22 @@ mod ffi {
         fn visual_line_start(self: &SpanInspector, document: &QVariant, position: i32) -> i32;
 
         #[qinvokable]
+        #[cxx_name = "isOnFirstVisualLine"]
+        fn is_on_first_visual_line(
+            self: &SpanInspector,
+            document: &QVariant,
+            position: i32,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "isOnLastVisualLine"]
+        fn is_on_last_visual_line(
+            self: &SpanInspector,
+            document: &QVariant,
+            position: i32,
+        ) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "headingTapPosition"]
         fn heading_tap_position(
             self: &SpanInspector,
@@ -82,6 +121,10 @@ mod ffi {
             previous_start: i32,
             previous_end: i32,
         ) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "isInTable"]
+        fn is_in_table(self: &SpanInspector, source: &QString, start: i32, end: i32) -> bool;
 
         #[qinvokable]
         #[cxx_name = "toggleBold"]
@@ -124,6 +167,179 @@ mod ffi {
         fn cut_paragraph(self: &SpanInspector, document: &QVariant, position: i32) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "insertTable"]
+        fn insert_table(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            columns: i32,
+            rows: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "setTableCell"]
+        fn set_table_cell(
+            self: &SpanInspector,
+            document: &QVariant,
+            table_start: i32,
+            row: i32,
+            col: i32,
+            text: &QString,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "tableAppendColumn"]
+        fn table_append_column(
+            self: &SpanInspector,
+            document: &QVariant,
+            table_start: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableAppendRow"]
+        fn table_append_row(
+            self: &SpanInspector,
+            document: &QVariant,
+            table_start: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableMoveColumn"]
+        fn table_move_column(
+            self: &SpanInspector,
+            document: &QVariant,
+            table_start: i32,
+            from_col: i32,
+            to_col: i32,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "tableArrowEntry"]
+        fn table_arrow_entry(
+            self: &SpanInspector,
+            source: &QString,
+            position: i32,
+            direction: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "cellAtPosition"]
+        fn cell_at_position(self: &SpanInspector, source: &QString, position: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "positionBeforeTable"]
+        fn position_before_table(
+            self: &SpanInspector,
+            source: &QString,
+            table_start: i32,
+        ) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "positionAfterTable"]
+        fn position_after_table(self: &SpanInspector, source: &QString, table_end: i32) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "tableTab"]
+        fn table_tab(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            backwards: bool,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableEnter"]
+        fn table_enter(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableInsertLineBreak"]
+        fn table_insert_line_break(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableAddRowAbove"]
+        fn table_add_row_above(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableAddRowBelow"]
+        fn table_add_row_below(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableDeleteRow"]
+        fn table_delete_row(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableDeleteTable"]
+        fn table_delete_table(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableAddColumnLeft"]
+        fn table_add_column_left(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableAddColumnRight"]
+        fn table_add_column_right(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tableDeleteColumn"]
+        fn table_delete_column(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "formatTable"]
+        fn format_table(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: &SpanInspector,
@@ -133,7 +349,8 @@ mod ffi {
             end: i32,
             marker_color: &QColor,
             link_color: &QColor,
-        );
+            table_heights: &QString,
+        ) -> QVariant;
     }
 }
 
@@ -143,6 +360,33 @@ pub struct SpanInspectorRust;
 impl ffi::SpanInspector {
     fn visual_line_start(&self, document: &QVariant, position: i32) -> i32 {
         ffi::visual_line_start(document, position)
+    }
+
+    fn is_on_first_visual_line(&self, document: &QVariant, position: i32) -> bool {
+        ffi::is_on_first_visual_line(document, position)
+    }
+
+    fn is_on_last_visual_line(&self, document: &QVariant, position: i32) -> bool {
+        ffi::is_on_last_visual_line(document, position)
+    }
+
+    fn is_in_table(&self, source: &QString, start: i32, end: i32) -> bool {
+        let source = String::from(source);
+        let (start, end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let Some(selection) = byte_offset(&source, start)
+            .zip(byte_offset(&source, end))
+            .map(|(s, e)| s..e)
+        else {
+            return false;
+        };
+        document_spans(&source)
+            .tables
+            .iter()
+            .any(|table| table.is_active(&selection))
     }
 
     fn toggle_bold(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
@@ -186,6 +430,283 @@ impl ffi::SpanInspector {
         selection_variant(edit.selection_start, edit.selection_end)
     }
 
+    fn insert_table(
+        &self,
+        document: &QVariant,
+        start: i32,
+        end: i32,
+        columns: i32,
+        rows: i32,
+    ) -> QVariant {
+        let cols = usize::try_from(columns).unwrap_or(3).max(1);
+        let body_rows = usize::try_from(rows).unwrap_or(2);
+        apply_text_edit(document, start, end, |source, selection| {
+            insert_table(source, selection, cols, body_rows)
+        })
+    }
+
+    fn set_table_cell(
+        &self,
+        document: &QVariant,
+        table_start: i32,
+        row: i32,
+        col: i32,
+        text: &QString,
+    ) -> bool {
+        let source = String::from(&ffi::note_text(document));
+        let (Ok(row), Ok(col)) = (usize::try_from(row), usize::try_from(col)) else {
+            return false;
+        };
+        let Some(byte_start) = byte_offset(&source, table_start) else {
+            return false;
+        };
+        let editable = String::from(text);
+        let Some(edit) = table_set_cell(&source, byte_start, row, col, &editable) else {
+            return false;
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        )
+    }
+
+    fn table_append_column(&self, document: &QVariant, table_start: i32) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let Some(byte_start) = byte_offset(&source, table_start) else {
+            return QVariant::default();
+        };
+        let Some((edit, new_col)) = table_append_column(&source, byte_start) else {
+            return QVariant::default();
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        if !ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        ) {
+            return QVariant::default();
+        }
+        let mut map = VariantMap::default();
+        let col = new_col as i32;
+        map.insert(QString::from("col"), QVariant::from(&col));
+        QVariant::from(&map)
+    }
+
+    fn table_append_row(&self, document: &QVariant, table_start: i32) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let Some(byte_start) = byte_offset(&source, table_start) else {
+            return QVariant::default();
+        };
+        let Some((edit, new_row)) = table_append_row(&source, byte_start) else {
+            return QVariant::default();
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        if !ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        ) {
+            return QVariant::default();
+        }
+        let mut map = VariantMap::default();
+        let row = new_row as i32;
+        map.insert(QString::from("row"), QVariant::from(&row));
+        QVariant::from(&map)
+    }
+
+    fn table_move_column(
+        &self,
+        document: &QVariant,
+        table_start: i32,
+        from_col: i32,
+        to_col: i32,
+    ) -> bool {
+        let source = String::from(&ffi::note_text(document));
+        let (Ok(from), Ok(to)) = (usize::try_from(from_col), usize::try_from(to_col)) else {
+            return false;
+        };
+        let Some(byte_start) = byte_offset(&source, table_start) else {
+            return false;
+        };
+        let Some(edit) = table_move_column(&source, byte_start, from, to) else {
+            return false;
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        )
+    }
+
+    fn table_arrow_entry(
+        &self,
+        source: &QString,
+        position: i32,
+        direction: &QString,
+    ) -> QVariant {
+        let source = String::from(source);
+        let dir = match String::from(direction).as_str() {
+            "up" => ArrowDirection::Up,
+            "down" => ArrowDirection::Down,
+            "left" => ArrowDirection::Left,
+            "right" => ArrowDirection::Right,
+            _ => return QVariant::default(),
+        };
+        let Some(byte_pos) = byte_offset(&source, position) else {
+            return QVariant::default();
+        };
+        let Some(entry) = table_arrow_entry(&source, byte_pos, dir) else {
+            return QVariant::default();
+        };
+        let mut map = VariantMap::default();
+        let table_index = entry.table_index as i32;
+        let row = entry.row as i32;
+        let col = entry.col as i32;
+        map.insert(QString::from("tableIndex"), QVariant::from(&table_index));
+        map.insert(QString::from("row"), QVariant::from(&row));
+        map.insert(QString::from("col"), QVariant::from(&col));
+        map.insert(QString::from("atEnd"), QVariant::from(&entry.at_end));
+        QVariant::from(&map)
+    }
+
+    fn cell_at_position(&self, source: &QString, position: i32) -> QVariant {
+        let source = String::from(source);
+        let Some(byte_pos) = byte_offset(&source, position) else {
+            return QVariant::default();
+        };
+        let spans = document_spans(&source);
+        for (table_idx, table) in spans.tables.iter().enumerate() {
+            if let Some(loc) = table.location_at(&source, byte_pos) {
+                let (row, col) = match loc {
+                    TableLocation::Header(c) => (0i32, c as i32),
+                    TableLocation::Delimiter(c) => (0i32, c as i32),
+                    TableLocation::Body { row, col } => ((row + 1) as i32, col as i32),
+                };
+                let mut map = VariantMap::default();
+                let ti = table_idx as i32;
+                map.insert(QString::from("tableIndex"), QVariant::from(&ti));
+                map.insert(QString::from("row"), QVariant::from(&row));
+                map.insert(QString::from("col"), QVariant::from(&col));
+                return QVariant::from(&map);
+            }
+        }
+        QVariant::default()
+    }
+
+    fn position_before_table(&self, source: &QString, table_start: i32) -> i32 {
+        let source = String::from(source);
+        let Some(byte_start) = byte_offset(&source, table_start) else {
+            return -1;
+        };
+        match position_before_table(&source, byte_start) {
+            Some(pos) => source[..pos].encode_utf16().count() as i32,
+            None => -1,
+        }
+    }
+
+    fn position_after_table(&self, source: &QString, table_end: i32) -> i32 {
+        let source = String::from(source);
+        let Some(byte_end) = byte_offset(&source, table_end) else {
+            return -1;
+        };
+        match position_after_table(&source, byte_end) {
+            Some(pos) => source[..pos].encode_utf16().count() as i32,
+            None => -1,
+        }
+    }
+
+    fn table_tab(&self, document: &QVariant, start: i32, end: i32, backwards: bool) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let (norm_start, norm_end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let (Some(byte_start), Some(byte_end)) = (
+            byte_offset(&source, norm_start),
+            byte_offset(&source, norm_end),
+        ) else {
+            return QVariant::default();
+        };
+        let Some(nav) = table_tab(&source, byte_start..byte_end, backwards) else {
+            return QVariant::default();
+        };
+        match nav {
+            TableNavigation::MoveSelection(range) => {
+                let s = source[..range.start].encode_utf16().count() as i32;
+                let e = source[..range.end].encode_utf16().count() as i32;
+                selection_variant(s, e)
+            }
+            TableNavigation::Edit(edit) => {
+                let utf16 = utf16_edit_from_core(&source, edit);
+                if !ffi::replace_document_range(
+                    document,
+                    utf16.start,
+                    utf16.end,
+                    &QString::from(&utf16.replacement),
+                ) {
+                    return QVariant::default();
+                }
+                selection_variant(utf16.selection_start, utf16.selection_end)
+            }
+        }
+    }
+
+    fn table_enter(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, table_enter)
+    }
+
+    fn table_insert_line_break(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, table_insert_line_break)
+    }
+
+    fn table_add_row_above(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            table_add_row(source, selection, LineInsertPosition::Above)
+        })
+    }
+
+    fn table_add_row_below(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            table_add_row(source, selection, LineInsertPosition::Below)
+        })
+    }
+
+    fn table_delete_row(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, table_delete_row)
+    }
+
+    fn table_delete_table(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, delete_table)
+    }
+
+    fn table_add_column_left(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            table_add_column(source, selection, ColumnSide::Left)
+        })
+    }
+
+    fn table_add_column_right(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            table_add_column(source, selection, ColumnSide::Right)
+        })
+    }
+
+    fn table_delete_column(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, table_delete_column)
+    }
+
+    fn format_table(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, format_table)
+    }
+
     fn heading_tap_position(
         &self,
         source: &QString,
@@ -200,6 +721,7 @@ impl ffi::SpanInspector {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         &self,
         document: &QVariant,
@@ -208,13 +730,24 @@ impl ffi::SpanInspector {
         end: i32,
         marker_color: &QColor,
         link_color: &QColor,
-    ) {
+        table_heights: &QString,
+    ) -> QVariant {
         let source = String::from(source);
-        let ranges = markdown_formatting(&source, start, end);
+        let heights = parse_table_heights(&String::from(table_heights));
+        let link_hex = format!(
+            "#{:02x}{:02x}{:02x}",
+            link_color.red().clamp(0, 255),
+            link_color.green().clamp(0, 255),
+            link_color.blue().clamp(0, 255)
+        );
+        let (ranges, rendered_tables) =
+            markdown_formatting_with_tables(&source, start, end, &heights, &link_hex);
         ffi::apply_markdown_formatting(
             document,
             &ffi::FormattingRanges {
                 headings: &ranges.headings,
+                tables: &ranges.tables,
+                table_pipes: &ranges.table_pipes,
                 bold: &ranges.bold,
                 italic: &ranges.italic,
                 highlight: &ranges.highlight,
@@ -226,6 +759,7 @@ impl ffi::SpanInspector {
             marker_color,
             link_color,
         );
+        rendered_tables_variant(&rendered_tables)
     }
 
     fn active_spans(&self, source: &QString, start: i32, end: i32) -> QString {
@@ -241,6 +775,11 @@ impl ffi::SpanInspector {
                 .is_active(&selection)
                 .then(|| (heading.source, format!("Heading {}", heading.level)))
         });
+        let tables = spans.tables.into_iter().filter_map(|table| {
+            table
+                .is_active(&selection)
+                .then(|| (table.source, String::from("Table")))
+        });
         let inlines = spans
             .inlines
             .into_iter()
@@ -255,7 +794,7 @@ impl ffi::SpanInspector {
                 };
                 (span.source, kind.into())
             });
-        let mut active: Vec<_> = headings.chain(inlines).collect();
+        let mut active: Vec<_> = headings.chain(tables).chain(inlines).collect();
         if active.is_empty() {
             QString::from("No active spans")
         } else {
@@ -272,6 +811,8 @@ impl ffi::SpanInspector {
 #[derive(Default)]
 struct MarkdownFormatting {
     headings: Vec<ffi::HeadingFormat>,
+    tables: Vec<ffi::TableBlockFormat>,
+    table_pipes: Vec<i32>,
     bold: Vec<i32>,
     italic: Vec<i32>,
     highlight: Vec<i32>,
@@ -296,31 +837,153 @@ impl MarkdownFormatting {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedCell {
+    row: i32,
+    col: i32,
+    is_header: bool,
+    html: String,
+    raw_text: String,
+    plain_text: String,
+    edit_position: i32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedTable {
+    key: String,
+    start: i32,
+    end: i32,
+    columns: i32,
+    row_count: i32,
+    cells: Vec<RenderedCell>,
+}
+
+fn parse_table_heights(encoded: &str) -> HashMap<String, i32> {
+    let mut map = HashMap::new();
+    for entry in encoded.split(';') {
+        if let Some((key, val)) = entry.split_once('=') {
+            if !key.is_empty() {
+                if let Ok(height) = val.trim().parse::<i32>() {
+                    if height > 0 {
+                        map.insert(key.to_string(), height);
+                    }
+                }
+            }
+        }
+    }
+    map
+}
+
+fn rendered_tables_variant(tables: &[RenderedTable]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for table in tables {
+        let mut cells = QList::<QVariant>::default();
+        for cell in &table.cells {
+            let mut cell_map = VariantMap::default();
+            cell_map.insert(QString::from("row"), QVariant::from(&cell.row));
+            cell_map.insert(QString::from("col"), QVariant::from(&cell.col));
+            cell_map.insert(QString::from("isHeader"), QVariant::from(&cell.is_header));
+            cell_map.insert(
+                QString::from("html"),
+                QVariant::from(&QString::from(cell.html.as_str())),
+            );
+            cell_map.insert(
+                QString::from("rawText"),
+                QVariant::from(&QString::from(cell.raw_text.as_str())),
+            );
+            cell_map.insert(
+                QString::from("plainText"),
+                QVariant::from(&QString::from(cell.plain_text.as_str())),
+            );
+            cell_map.insert(
+                QString::from("editPosition"),
+                QVariant::from(&cell.edit_position),
+            );
+            cells.append(QVariant::from(&cell_map));
+        }
+        let mut table_map = VariantMap::default();
+        table_map.insert(
+            QString::from("key"),
+            QVariant::from(&QString::from(table.key.as_str())),
+        );
+        table_map.insert(QString::from("start"), QVariant::from(&table.start));
+        table_map.insert(QString::from("end"), QVariant::from(&table.end));
+        table_map.insert(QString::from("columns"), QVariant::from(&table.columns));
+        table_map.insert(QString::from("rowCount"), QVariant::from(&table.row_count));
+        table_map.insert(QString::from("cells"), QVariant::from(&cells));
+        list.append(QVariant::from(&table_map));
+    }
+    QVariant::from(&list)
+}
+
+#[cfg(test)]
+fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting {
+    markdown_formatting_with_tables(source, start, end, &HashMap::new(), "#1a73e8").0
+}
+
 /// Format Qt's original source buffer in place, so displayed and source
 /// positions use the same UTF-16 coordinates even for hidden markers.
-fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting {
+/// Tables always remain rendered as interactive visual grids (Obsidian-style).
+fn markdown_formatting_with_tables(
+    source: &str,
+    start: i32,
+    end: i32,
+    table_heights: &HashMap<String, i32>,
+    link_color_hex: &str,
+) -> (MarkdownFormatting, Vec<RenderedTable>) {
     let selection = byte_offset(source, start)
         .zip(byte_offset(source, end))
         .map(|(start, end)| start..end);
     let mut ranges = MarkdownFormatting::default();
+    let mut rendered_tables = Vec::new();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
     let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
     let spans = document_spans(source);
 
-    for heading in spans.headings {
+    for (idx, table) in spans.tables.iter().enumerate() {
+        let key = format!("t{idx}");
+        let rendered_height = table_heights.get(&key).copied().unwrap_or(0);
+        let range = qt_range(table.source.clone());
+        let header_range = qt_range(table.header.source.clone());
+        let delim_range = qt_range(table.delimiter.clone());
+
+        // Keep tables rendered as interactive visual grids rather than switching to raw syntax.
+        ranges.tables.push(ffi::TableBlockFormat {
+            start: range.start,
+            end: range.end,
+            header_start: header_range.start,
+            header_end: header_range.end,
+            delimiter_start: delim_range.start,
+            delimiter_end: delim_range.end,
+            active: false,
+            rendered_height,
+        });
+
+        rendered_tables.push(build_rendered_table(
+            source,
+            table,
+            &spans,
+            key,
+            range,
+            link_color_hex,
+            &position,
+        ));
+    }
+
+    for heading in &spans.headings {
         let visible = selection
             .as_ref()
             .is_none_or(|selection| heading.is_active(selection));
-        let range = qt_range(heading.source);
+        let range = qt_range(heading.source.clone());
         ranges.headings.push(ffi::HeadingFormat {
             start: range.start,
             end: range.end,
             level: heading.level,
         });
-        ranges.add_markers(visible, heading.markers.into_iter().map(qt_range));
+        ranges.add_markers(visible, heading.markers.iter().cloned().map(qt_range));
     }
 
-    for span in spans.inlines {
+    for span in &spans.inlines {
         let style = match span.kind {
             InlineKind::Bold => &mut ranges.bold,
             InlineKind::Italic => &mut ranges.italic,
@@ -338,7 +1001,7 @@ fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting
         ranges.add_markers(visible, [opening, closing].into_iter().map(qt_range));
     }
 
-    for link in spans.links {
+    for link in &spans.links {
         let visible = selection
             .as_ref()
             .is_none_or(|selection| link.is_active(selection));
@@ -347,13 +1010,57 @@ fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting
             link.editable_url()
         } else {
             ranges.add_markers(false, link.markers().into_iter().map(qt_range));
-            Some(link.label)
+            Some(link.label.clone())
         };
         if let Some(styled_range) = styled_range.map(qt_range) {
             ranges.links.extend([styled_range.start, styled_range.end]);
         }
     }
-    ranges
+    (ranges, rendered_tables)
+}
+
+fn build_rendered_table(
+    source: &str,
+    table: &notes_core::TableSpan,
+    spans: &DocumentSpans,
+    key: String,
+    qt_range: Range<i32>,
+    link_color_hex: &str,
+    position: &impl Fn(usize) -> i32,
+) -> RenderedTable {
+    let cols = table.column_count();
+    let row_count = 1 + table.rows.len();
+    let mut cells = Vec::with_capacity(row_count * cols);
+    for (row_idx, row) in table.all_rows().enumerate() {
+        for col_idx in 0..cols {
+            let (html, raw_text, plain_text) = match row.cells.get(col_idx) {
+                Some(cell) => (
+                    render_cell_html(source, cell, spans, link_color_hex),
+                    unescape_cell_text(&source[cell.content.clone()]),
+                    render_cell_plain_text(source, cell, spans),
+                ),
+                None => (String::new(), String::new(), String::new()),
+            };
+            let edit_position = position(row.cell_edit_offset(col_idx));
+            cells.push(RenderedCell {
+                row: row_idx as i32,
+                col: col_idx as i32,
+                is_header: row.is_header,
+                html,
+                raw_text,
+                plain_text,
+                edit_position,
+            });
+        }
+    }
+    RenderedTable {
+        key,
+        start: qt_range.start,
+        end: qt_range.end,
+        columns: cols as i32,
+        row_count: row_count as i32,
+        cells,
+    }
 }
 
 fn heading_tap_position(source: &str, position: i32, previous: Range<i32>) -> i32 {
@@ -491,11 +1198,14 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::{
         byte_offset, cut_paragraph_utf16, heading_tap_position, insert_line_utf16,
-        markdown_formatting, toggle_format_utf16, Utf16TextEdit,
+        markdown_formatting, markdown_formatting_with_tables, parse_table_heights, text_edit_utf16,
+        toggle_format_utf16, Utf16TextEdit,
     };
-    use notes_core::{InlineFormat, LineInsertPosition};
+    use notes_core::{format_table, insert_table, InlineFormat, LineInsertPosition};
 
     #[test]
     fn keeps_autolinks_styled_when_revealing_angle_brackets() {
@@ -553,6 +1263,54 @@ mod tests {
         assert!(inline_selected.hidden.is_empty());
         assert_eq!(inline_selected.headings, inactive.headings);
         assert_eq!(inline_selected.italic, inactive.italic);
+    }
+
+    #[test]
+    fn keeps_tables_rendered_as_interactive_grids_with_utf16_offsets() {
+        let source = "📝 Intro\n\n| Name | Role |\n| --- | --- |\n| **Ada** | Eng |\n\nAfter";
+        let table_start_utf16 = source[..source.find('|').unwrap()].encode_utf16().count() as i32;
+        let heights = parse_table_heights("t0=104");
+
+        let (fmt, rendered) = markdown_formatting_with_tables(source, 0, 0, &heights, "#0066cc");
+        assert_eq!(fmt.tables.len(), 1);
+        assert!(!fmt.tables[0].active);
+        assert_eq!(fmt.tables[0].start, table_start_utf16);
+        assert_eq!(fmt.tables[0].rendered_height, 104);
+
+        assert_eq!(rendered.len(), 1);
+        assert_eq!(rendered[0].key, "t0");
+        assert_eq!(rendered[0].columns, 2);
+        assert_eq!(rendered[0].row_count, 2);
+        assert_eq!(rendered[0].cells.len(), 4);
+        assert_eq!(rendered[0].cells[0].html, "Name");
+        assert_eq!(rendered[0].cells[0].raw_text, "Name");
+        assert_eq!(rendered[0].cells[0].plain_text, "Name");
+        assert!(rendered[0].cells[0].is_header);
+        assert_eq!(rendered[0].cells[2].html, "<b>Ada</b>");
+        assert_eq!(rendered[0].cells[2].raw_text, "**Ada**");
+        assert_eq!(rendered[0].cells[2].plain_text, "Ada");
+        assert!(!rendered[0].cells[2].is_header);
+
+        // Even when selection is inside the table, it stays rendered (no switch to raw syntax mode).
+        let ada_pos = rendered[0].cells[2].edit_position;
+        let (inside_fmt, inside_rendered) =
+            markdown_formatting_with_tables(source, ada_pos, ada_pos, &HashMap::new(), "#0066cc");
+        assert!(!inside_fmt.tables[0].active);
+        assert_eq!(inside_rendered.len(), 1);
+    }
+
+    #[test]
+    fn converts_table_edits_to_utf16_positions() {
+        let source = "📝\n| a | b |\n| - | - |\n| 1 | 2 |";
+        let edit = text_edit_utf16(source, 5, 5, format_table).unwrap();
+        assert_eq!(edit.start, 3);
+        assert!(edit.replacement.contains("| --- | --- |"));
+
+        let inserted = text_edit_utf16("📝", 2, 2, |s, sel| insert_table(s, sel, 2, 1)).unwrap();
+        assert_eq!(inserted.start, 2);
+        assert_eq!(inserted.end, 2);
+        assert_eq!(inserted.selection_start, 6);
+        assert_eq!(inserted.selection_end, 14);
     }
 
     #[test]
@@ -658,7 +1416,6 @@ mod tests {
     #[test]
     fn converts_bold_and_italic_edits_to_utf16_positions() {
         let source = "📝 cafe\u{301} world";
-        // "📝 " is 3 UTF-16 code units; "cafe\u{301}" is 5 UTF-16 code units (3..8).
         let bold = toggle_format_utf16(source, 3, 8, InlineFormat::Bold).unwrap();
         assert_eq!(
             bold,
@@ -671,7 +1428,6 @@ mod tests {
             }
         );
 
-        // Reversed selection normalizes cleanly and unwraps italic with emoji prefix.
         let italic_source = "📝 *cafe\u{301}* world";
         let unwrap = toggle_format_utf16(italic_source, 9, 4, InlineFormat::Italic).unwrap();
         assert_eq!(
@@ -685,15 +1441,11 @@ mod tests {
             }
         );
 
-        // Surrogate midpoint is rejected.
         assert_eq!(toggle_format_utf16(source, 1, 1, InlineFormat::Bold), None);
     }
 
     #[test]
     fn converts_insert_line_edits_to_utf16_positions() {
-        // Line 1: "📝 cafe\u{301}" (8 UTF-16 code units: 2 + 1 + 5), '\n' at 8.
-        // Line 2: "second" (9..15), '\n' at 15.
-        // Line 3: "📝 end" (16..22).
         let source = "📝 cafe\u{301}\nsecond\n📝 end";
 
         assert_eq!(
@@ -717,7 +1469,6 @@ mod tests {
             })
         );
 
-        // Reversed multi-line selection normalizes and places caret on the inserted line.
         assert_eq!(
             insert_line_utf16(source, 19, 10, LineInsertPosition::Below),
             Some(Utf16TextEdit {
@@ -739,7 +1490,6 @@ mod tests {
             })
         );
 
-        // Surrogate midpoint is rejected.
         assert_eq!(
             insert_line_utf16(source, 1, 1, LineInsertPosition::Below),
             None
@@ -752,9 +1502,6 @@ mod tests {
 
     #[test]
     fn converts_cut_paragraph_edits_to_utf16_positions() {
-        // Line 1: "📝 cafe\u{301}" (0..8), '\n' at 8.
-        // Line 2: "second" (9..15), '\n' at 15.
-        // Line 3: "📝 end" (16..22).
         let source = "📝 cafe\u{301}\nsecond\n📝 end";
 
         assert_eq!(
@@ -799,7 +1546,6 @@ mod tests {
             ))
         );
 
-        // Surrogate midpoint and empty document are rejected.
         assert_eq!(cut_paragraph_utf16(source, 1), None);
         assert_eq!(cut_paragraph_utf16(source, 17), None);
         assert_eq!(cut_paragraph_utf16("", 0), None);

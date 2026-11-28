@@ -62,6 +62,9 @@ ApplicationWindow {
         }
 
         // Assigning identical text is a no-op and would keep the previous note's undo history.
+        editor.clearActiveTableCell()
+        editor.tableHeights = ({})
+        editor.renderedTables = []
         if (editor.text === result.source)
             editor.text = result.source.length ? "" : "\n"
         editor.text = result.source
@@ -177,6 +180,59 @@ ApplicationWindow {
                 onTriggered: editor.toggleItalic()
             }
         }
+        Menu {
+            title: qsTr("&Table")
+
+            Action {
+                text: qsTr("&Insert Table")
+                shortcut: "Ctrl+Alt+T"
+                enabled: window.canFormatEditor()
+                onTriggered: editor.insertTable()
+            }
+            MenuSeparator {}
+            Action {
+                text: qsTr("Add Row &Above")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableAddRowAbove()
+            }
+            Action {
+                text: qsTr("Add Row &Below")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableAddRowBelow()
+            }
+            Action {
+                text: qsTr("&Delete Row")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableDeleteRow()
+            }
+            MenuSeparator {}
+            Action {
+                text: qsTr("Add Column &Left")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableAddColumnLeft()
+            }
+            Action {
+                text: qsTr("Add Column &Right")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableAddColumnRight()
+            }
+            Action {
+                text: qsTr("Delete &Column")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableDeleteColumn()
+            }
+            MenuSeparator {}
+            Action {
+                text: qsTr("&Format Table")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.formatTable()
+            }
+            Action {
+                text: qsTr("Delete Table")
+                enabled: window.canFormatEditor() && editor.inTable
+                onTriggered: editor.tableDeleteTable()
+            }
+        }
     }
 
     NativeDialogs.FolderDialog {
@@ -287,13 +343,205 @@ ApplicationWindow {
                 readonly property color markdownLinkColor: palette.link
                 property int formattedSelectionStart: -1
                 property int formattedSelectionEnd: -1
+                property var renderedTables: []
+                property var tableHeights: ({})
+                property int tableLayoutVersion: 0
+                property int activeTableIndex: -1
+                property int activeTableRow: -1
+                property int activeTableCol: -1
+                property int tableSyncToken: 0
+                property bool syncingFromTableCell: false
+                readonly property bool inTable: activeTableIndex >= 0
 
                 Accessible.name: qsTr("Markdown source")
                 focus: true
                 selectByMouse: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
-                text: "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com."
+                text: "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
+
+                function clearActiveTableCell() {
+                    activeTableIndex = -1
+                    activeTableRow = -1
+                    activeTableCol = -1
+                }
+
+                function activeTableData() {
+                    if (activeTableIndex < 0 || activeTableIndex >= renderedTables.length)
+                        return null
+                    return renderedTables[activeTableIndex]
+                }
+
+                function activeCellDocumentPos() {
+                    const tbl = activeTableData()
+                    if (!tbl || !tbl.cells)
+                        return cursorPosition
+                    const idx = activeTableRow * tbl.columns + activeTableCol
+                    if (idx >= 0 && idx < tbl.cells.length)
+                        return tbl.cells[idx].editPosition
+                    return tbl.start
+                }
+
+                function enterTableCell(tableIdx, row, col, mode, clickX, clickY) {
+                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
+                        return
+                    const tbl = renderedTables[tableIdx]
+                    const clampedRow = Math.max(0, Math.min(row, tbl.rowCount - 1))
+                    const clampedCol = Math.max(0, Math.min(col, tbl.columns - 1))
+                    activeTableIndex = tableIdx
+                    activeTableRow = clampedRow
+                    activeTableCol = clampedCol
+                    Qt.callLater(function() {
+                        const item = tableRepeater.itemAt(tableIdx)
+                        if (item)
+                            item.focusCell(clampedRow, clampedCol, mode || "end", clickX || 0, clickY || 0)
+                    })
+                }
+
+                function exitTableToPosition(pos) {
+                    clearActiveTableCell()
+                    forceActiveFocus()
+                    deselect()
+                    cursorPosition = Math.max(0, Math.min(pos, length))
+                    Qt.callLater(refreshMarkdown)
+                }
+
+                function exitTableAbove(tableIdx) {
+                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
+                        return
+                    const tbl = renderedTables[tableIdx]
+                    const pos = inspector.positionBeforeTable(text, tbl.start)
+                    if (pos >= 0)
+                        exitTableToPosition(pos)
+                }
+
+                function exitTableBelow(tableIdx) {
+                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
+                        return
+                    const tbl = renderedTables[tableIdx]
+                    const pos = inspector.positionAfterTable(text, tbl.end)
+                    if (pos >= 0) {
+                        exitTableToPosition(pos)
+                        return
+                    }
+                    // Table is at the very end of the document: append a trailing line so the user can arrow past it.
+                    const endPos = length
+                    insert(endPos, "\n")
+                    exitTableToPosition(endPos + 1)
+                }
+
+                Item {
+                    id: tableOverlayLayer
+                    anchors.fill: parent
+                    z: 2
+
+                    Repeater {
+                        id: tableRepeater
+                        model: editor.renderedTables.length
+
+                        RenderedTable {
+                            readonly property var currentTable: editor.renderedTables[index] || null
+                            readonly property real availableWidth: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
+
+                            visible: currentTable !== null
+                            tableData: currentTable
+                            spanInspector: inspector
+                            baseFont: editor.font
+                            markerColor: editor.markdownMarkerColor
+                            linkColor: editor.markdownLinkColor
+                            maxWidth: availableWidth
+                            activeRow: editor.activeTableIndex === index ? editor.activeTableRow : -1
+                            activeCol: editor.activeTableIndex === index ? editor.activeTableCol : -1
+                            syncToken: editor.tableSyncToken
+                            x: editor.leftPadding
+                            y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
+                                && currentTable && currentTable.start <= editor.length)
+                               ? editor.positionToRectangle(currentTable.start).y
+                               : 0
+
+                            onCellActivated: function(row, col, mode, clickX, clickY) {
+                                editor.enterTableCell(index, row, col, mode, clickX, clickY)
+                            }
+
+                            onCellTextEdited: function(row, col, newText) {
+                                if (!currentTable)
+                                    return
+                                editor.syncingFromTableCell = true
+                                inspector.setTableCell(editor.textDocument, currentTable.start, row, col, newText)
+                                editor.refreshMarkdown()
+                                editor.syncingFromTableCell = false
+                            }
+
+                            onAppendColumnRequested: {
+                                if (!currentTable)
+                                    return
+                                const res = inspector.tableAppendColumn(editor.textDocument, currentTable.start)
+                                if (res && res.col !== undefined) {
+                                    editor.refreshMarkdown()
+                                    editor.enterTableCell(index, 0, res.col, "start", 0, 0)
+                                }
+                            }
+
+                            onAppendRowRequested: {
+                                if (!currentTable)
+                                    return
+                                const res = inspector.tableAppendRow(editor.textDocument, currentTable.start)
+                                if (res && res.row !== undefined) {
+                                    editor.refreshMarkdown()
+                                    editor.enterTableCell(index, res.row, 0, "start", 0, 0)
+                                }
+                            }
+
+                            onMoveColumnRequested: function(fromCol, toCol) {
+                                if (!currentTable)
+                                    return
+                                const wasActive = (editor.activeTableIndex === index)
+                                let nextCol = editor.activeTableCol
+                                if (wasActive) {
+                                    if (nextCol === fromCol)
+                                        nextCol = toCol
+                                    else if (fromCol < nextCol && nextCol <= toCol)
+                                        nextCol -= 1
+                                    else if (toCol <= nextCol && nextCol < fromCol)
+                                        nextCol += 1
+                                }
+                                if (inspector.tableMoveColumn(editor.textDocument, currentTable.start, fromCol, toCol)) {
+                                    editor.tableSyncToken += 1
+                                    editor.refreshMarkdown()
+                                    if (wasActive)
+                                        editor.enterTableCell(index, editor.activeTableRow, nextCol, "end", 0, 0)
+                                }
+                            }
+
+                            onNavigateCellRequested: function(row, col, mode) {
+                                editor.enterTableCell(index, row, col, mode, 0, 0)
+                            }
+
+                            onExitAboveRequested: editor.exitTableAbove(index)
+                            onExitBelowRequested: editor.exitTableBelow(index)
+
+                            onUndoRequested: {
+                                editor.undo()
+                                editor.tableSyncToken += 1
+                                Qt.callLater(editor.refreshMarkdown)
+                            }
+
+                            onRedoRequested: {
+                                editor.redo()
+                                editor.tableSyncToken += 1
+                                Qt.callLater(editor.refreshMarkdown)
+                            }
+
+                            onMeasuredHeightChanged: function(tableKey, measuredHeight) {
+                                const previous = editor.tableHeights[tableKey]
+                                if (previous === undefined || Math.abs(previous - measuredHeight) > 1) {
+                                    editor.tableHeights[tableKey] = measuredHeight
+                                    Qt.callLater(editor.refreshMarkdown)
+                                }
+                            }
+                        }
+                    }
+                }
 
                 TapHandler {
                     id: editorTap
@@ -336,10 +584,22 @@ ApplicationWindow {
                 }
 
                 function toggleBold() {
+                    if (activeTableIndex >= 0) {
+                        const item = tableRepeater.itemAt(activeTableIndex)
+                        if (item)
+                            item.toggleBoldInActiveCell()
+                        return
+                    }
                     applyTextEdit(() => inspector.toggleBold(textDocument, selectionStart, selectionEnd))
                 }
 
                 function toggleItalic() {
+                    if (activeTableIndex >= 0) {
+                        const item = tableRepeater.itemAt(activeTableIndex)
+                        if (item)
+                            item.toggleItalicInActiveCell()
+                        return
+                    }
                     applyTextEdit(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
                 }
 
@@ -355,6 +615,65 @@ ApplicationWindow {
                     applyTextEdit(() => inspector.cutParagraph(textDocument, cursorPosition))
                 }
 
+                function insertTable() {
+                    const pos = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
+                    const endPos = activeTableIndex >= 0 ? pos : selectionEnd
+                    const result = inspector.insertTable(textDocument, pos, endPos, 3, 2)
+                    if (!result || result.start === undefined)
+                        return
+                    refreshMarkdown()
+                    const cell = inspector.cellAtPosition(text, result.start)
+                    if (cell && cell.tableIndex !== undefined)
+                        enterTableCell(cell.tableIndex, cell.row, cell.col, "all", 0, 0)
+                }
+
+                function applyTableMenuEdit(run) {
+                    const pos = activeCellDocumentPos()
+                    const result = run(pos)
+                    if (!result || result.start === undefined)
+                        return
+                    tableSyncToken += 1
+                    refreshMarkdown()
+                    const cell = inspector.cellAtPosition(text, result.start)
+                    if (cell && cell.tableIndex !== undefined) {
+                        enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
+                    } else {
+                        exitTableToPosition(result.start)
+                    }
+                }
+
+                function tableAddRowAbove() {
+                    applyTableMenuEdit(pos => inspector.tableAddRowAbove(textDocument, pos, pos))
+                }
+
+                function tableAddRowBelow() {
+                    applyTableMenuEdit(pos => inspector.tableAddRowBelow(textDocument, pos, pos))
+                }
+
+                function tableDeleteRow() {
+                    applyTableMenuEdit(pos => inspector.tableDeleteRow(textDocument, pos, pos))
+                }
+
+                function tableDeleteTable() {
+                    applyTableMenuEdit(pos => inspector.tableDeleteTable(textDocument, pos, pos))
+                }
+
+                function tableAddColumnLeft() {
+                    applyTableMenuEdit(pos => inspector.tableAddColumnLeft(textDocument, pos, pos))
+                }
+
+                function tableAddColumnRight() {
+                    applyTableMenuEdit(pos => inspector.tableAddColumnRight(textDocument, pos, pos))
+                }
+
+                function tableDeleteColumn() {
+                    applyTableMenuEdit(pos => inspector.tableDeleteColumn(textDocument, pos, pos))
+                }
+
+                function formatTable() {
+                    applyTableMenuEdit(pos => inspector.formatTable(textDocument, pos, pos))
+                }
+
                 Keys.onPressed: function(event) {
                     if (readOnly || inputMethodComposing)
                         return
@@ -367,6 +686,31 @@ ApplicationWindow {
 
                     // Qt maps the macOS Command key to ControlModifier.
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
+                    const hasSelection = selectionStart !== selectionEnd
+
+                    // Allow arrow keys to seamlessly enter tables from above or below.
+                    if (modifiers === Qt.NoModifier && !hasSelection) {
+                        let dir = ""
+                        if (event.key === Qt.Key_Down && inspector.isOnLastVisualLine(textDocument, cursorPosition))
+                            dir = "down"
+                        else if (event.key === Qt.Key_Up && inspector.isOnFirstVisualLine(textDocument, cursorPosition))
+                            dir = "up"
+                        else if (event.key === Qt.Key_Right)
+                            dir = "right"
+                        else if (event.key === Qt.Key_Left)
+                            dir = "left"
+
+                        if (dir !== "") {
+                            const entry = inspector.tableArrowEntry(text, cursorPosition, dir)
+                            if (entry && entry.tableIndex !== undefined) {
+                                event.accepted = true
+                                enterTableCell(entry.tableIndex, entry.row, entry.col,
+                                               entry.atEnd ? "end" : "start", 0, 0)
+                                return
+                            }
+                        }
+                    }
+
                     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                         if (modifiers === Qt.ControlModifier) {
                             event.accepted = true
@@ -395,6 +739,16 @@ ApplicationWindow {
                         remove(start, cursorPosition)
                 }
 
+                function serializedTableHeights() {
+                    const pairs = []
+                    for (const key in tableHeights) {
+                        const value = tableHeights[key]
+                        if (value > 0)
+                            pairs.push(key + "=" + Math.ceil(value))
+                    }
+                    return pairs.join(";")
+                }
+
                 function refreshMarkdown() {
                     // Keep the layout used for hit testing until the tap finishes.
                     if (editorTap.pressed || inputMethodComposing)
@@ -402,21 +756,63 @@ ApplicationWindow {
 
                     formattedSelectionStart = selectionStart
                     formattedSelectionEnd = selectionEnd
-                    inspector.updateMarkdown(textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                                             markdownMarkerColor, markdownLinkColor)
+                    renderedTables = inspector.updateMarkdown(
+                        textDocument, text, formattedSelectionStart, formattedSelectionEnd,
+                        markdownMarkerColor, markdownLinkColor, serializedTableHeights())
+                    if (activeTableIndex >= renderedTables.length) {
+                        clearActiveTableCell()
+                    } else if (activeTableIndex >= 0) {
+                        const tbl = renderedTables[activeTableIndex]
+                        if (activeTableRow >= tbl.rowCount)
+                            activeTableRow = Math.max(0, tbl.rowCount - 1)
+                        if (activeTableCol >= tbl.columns)
+                            activeTableCol = Math.max(0, tbl.columns - 1)
+                    }
+                    Qt.callLater(function() { editor.tableLayoutVersion += 1 })
+                }
+
+                onActiveFocusChanged: {
+                    if (activeFocus) {
+                        clearActiveTableCell()
+                        // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
+                        if (selectionStart === selectionEnd) {
+                            const cell = inspector.cellAtPosition(text, cursorPosition)
+                            if (cell && cell.tableIndex !== undefined)
+                                enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
+                        }
+                    }
                 }
 
                 Component.onCompleted: Qt.callLater(refreshMarkdown)
-                onTextChanged: {
+                onWidthChanged: {
+                    tableHeights = ({})
                     Qt.callLater(refreshMarkdown)
+                }
+                onTextChanged: {
+                    if (!syncingFromTableCell) {
+                        tableSyncToken += 1
+                        Qt.callLater(refreshMarkdown)
+                    }
                     Qt.callLater(window.updateModified)
                 }
-                onCursorPositionChanged: Qt.callLater(refreshMarkdown)
+                onCursorPositionChanged: {
+                    if (!syncingFromTableCell && activeFocus && selectionStart === selectionEnd) {
+                        const cell = inspector.cellAtPosition(text, cursorPosition)
+                        if (cell && cell.tableIndex !== undefined) {
+                            enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
+                            return
+                        }
+                    }
+                    Qt.callLater(refreshMarkdown)
+                }
                 onSelectionStartChanged: Qt.callLater(refreshMarkdown)
                 onSelectionEndChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
-                onFontChanged: Qt.callLater(refreshMarkdown)
+                onFontChanged: {
+                    tableHeights = ({})
+                    Qt.callLater(refreshMarkdown)
+                }
                 onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
             }
         }
@@ -426,7 +822,10 @@ ApplicationWindow {
             wrapMode: Text.WordWrap
             text: editor.inputMethodComposing ? qsTr("Composing text…")
                 : qsTr("Active source ranges (UTF-8 bytes): %1").arg(
-                    inspector.activeSpans(editor.text, editor.selectionStart, editor.selectionEnd))
+                    inspector.activeSpans(
+                        editor.text,
+                        editor.inTable ? editor.activeCellDocumentPos() : editor.selectionStart,
+                        editor.inTable ? editor.activeCellDocumentPos() : editor.selectionEnd))
         }
     }
 }

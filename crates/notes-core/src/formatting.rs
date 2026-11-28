@@ -194,7 +194,7 @@ fn toggle_selection(
         return unwrap_or_split_span(source, span, &trimmed, format, &spans.inlines);
     }
 
-    if has_block_break(source, &trimmed, &spans.headings) {
+    if has_block_break(source, &trimmed, spans) {
         return toggle_multi_block(source, trimmed, format, spans);
     }
 
@@ -403,7 +403,24 @@ fn wrap_single_range(
     }
 }
 
-fn has_block_break(source: &str, range: &Range<usize>, headings: &[HeadingSpan]) -> bool {
+fn has_block_break(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> bool {
+    if spans
+        .tables
+        .iter()
+        .any(|t| t.source.start < range.end && range.start < t.source.end)
+    {
+        // Only treat as a single inline range if the selection stays strictly inside one cell.
+        let inside_single_cell = spans.tables.iter().any(|t| {
+            t.all_rows().any(|row| {
+                row.cells
+                    .iter()
+                    .any(|cell| cell.source.start <= range.start && range.end <= cell.source.end)
+            })
+        });
+        if !inside_single_cell {
+            return true;
+        }
+    }
     let text = &source[range.clone()];
     if !text.contains('\n') {
         return false;
@@ -412,7 +429,12 @@ fn has_block_break(source: &str, range: &Range<usize>, headings: &[HeadingSpan])
     if lines.clone().any(|line| line.trim().is_empty()) {
         return true;
     }
-    if lines.next().is_some() && headings.iter().any(|h| h.source.start < range.end && range.start < h.source.end) {
+    if lines.next().is_some()
+        && spans
+            .headings
+            .iter()
+            .any(|h| h.source.start < range.end && range.start < h.source.end)
+    {
         return true;
     }
     false
@@ -424,7 +446,7 @@ fn toggle_multi_block(
     format: InlineFormat,
     spans: &DocumentSpans,
 ) -> Option<TextEdit> {
-    let chunks = block_chunks(source, &range, &spans.headings);
+    let chunks = block_chunks(source, &range, spans);
     if chunks.is_empty() {
         return None;
     }
@@ -459,7 +481,8 @@ fn toggle_multi_block(
     })
 }
 
-fn block_chunks(source: &str, range: &Range<usize>, headings: &[HeadingSpan]) -> Vec<Range<usize>> {
+fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Vec<Range<usize>> {
+    let headings = &spans.headings;
     let mut chunks = Vec::new();
     let mut current_start: Option<usize> = None;
     let mut current_end = range.start;
@@ -472,6 +495,10 @@ fn block_chunks(source: &str, range: &Range<usize>, headings: &[HeadingSpan]) ->
         let line_content = raw_line.trim_end_matches(['\r', '\n']);
         let content_end = line_start + line_content.len();
 
+        let table = spans
+            .tables
+            .iter()
+            .find(|t| t.source.start <= line_start && line_start < t.source.end);
         let is_heading = headings
             .iter()
             .any(|h| h.source.start <= line_start && line_start < h.source.end);
@@ -482,6 +509,29 @@ fn block_chunks(source: &str, range: &Range<usize>, headings: &[HeadingSpan]) ->
                     .and_then(|r| trim_heading_markers(r, headings))
                 {
                     chunks.push(chunk);
+                }
+            }
+        } else if let Some(table) = table {
+            if let Some(start) = current_start.take() {
+                if let Some(chunk) = trim_whitespace_range(source, start..current_end)
+                    .and_then(|r| trim_heading_markers(r, headings))
+                {
+                    chunks.push(chunk);
+                }
+            }
+            // Format each overlapping cell on this table row; skip the delimiter row.
+            if let Some(row) = table
+                .all_rows()
+                .find(|r| r.source.start <= line_start && line_start <= r.source.end)
+            {
+                for cell in &row.cells {
+                    let s = cell.source.start.max(line_start);
+                    let e = cell.source.end.min(content_end);
+                    if s < e {
+                        if let Some(chunk) = trim_whitespace_range(source, s..e) {
+                            chunks.push(chunk);
+                        }
+                    }
                 }
             }
         } else if is_heading {
@@ -753,5 +803,17 @@ mod tests {
         assert_eq!((s.as_str(), sel.clone()), ("**First**\n\n**Second**", 0..21));
         let (s, sel) = apply(&s, sel, InlineFormat::Bold);
         assert_eq!((s.as_str(), sel), ("First\n\nSecond", 0..13));
+    }
+
+    #[test]
+    fn preserves_table_pipes_and_delimiter_row_when_formatting_across_cells() {
+        let source = "| One | Two |\n| --- | --- |\n| Three | Four |";
+        let (s, sel) = apply(source, 0..source.len(), InlineFormat::Bold);
+        assert_eq!(
+            s,
+            "| **One** | **Two** |\n| --- | --- |\n| **Three** | **Four** |"
+        );
+        let (plain, _) = apply(&s, sel, InlineFormat::Bold);
+        assert_eq!(plain, source);
     }
 }

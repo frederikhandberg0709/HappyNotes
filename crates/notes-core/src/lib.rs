@@ -5,9 +5,18 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 mod autolinks;
 mod editing;
 mod formatting;
+mod tables;
 
 pub use editing::{cut_paragraph, insert_new_line, CutEdit, LineInsertPosition};
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
+pub use tables::{
+    delete_table, escape_cell_text, format_table, insert_table, position_after_table,
+    position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
+    table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
+    table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_alignment,
+    table_set_cell, table_tab, unescape_cell_text, ArrowDirection, ColumnSide, TableAlignment,
+    TableCell, TableEntry, TableLocation, TableNavigation, TableRow, TableSpan,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineKind {
@@ -133,6 +142,8 @@ pub struct DocumentSpans {
     pub inlines: Vec<InlineSpan>,
     /// Label and marker ranges for inline links that can be rendered in place.
     pub links: Vec<LinkSpan>,
+    /// GFM tables in source order.
+    pub tables: Vec<TableSpan>,
 }
 
 /// Discover the inline constructs used by the editor prototype, in source order.
@@ -146,9 +157,13 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut pending_links: Vec<(Range<usize>, usize, LinkType)> = Vec::new();
     let mut prose: Vec<Range<usize>> = Vec::new();
     let mut link_or_image_depth = 0;
+    let mut blockquote_depth = 0usize;
     let mut in_code_block = false;
-    for (event, mut range) in
-        Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+    for (event, mut range) in Parser::new_ext(
+        source,
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES,
+    )
+    .into_offset_iter()
     {
         if let Some((link, label_end, _)) = pending_links.last_mut() {
             // The parser emits child ranges for the label only. Use them to
@@ -171,6 +186,23 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     Tag::Heading { level, .. } => {
                         if let Some(heading) = atx_heading(source, range, level as u8) {
                             spans.headings.push(heading);
+                        }
+                        continue;
+                    }
+                    Tag::BlockQuote(_) => {
+                        blockquote_depth += 1;
+                        continue;
+                    }
+                    Tag::Table(alignments) => {
+                        if blockquote_depth == 0 {
+                            let alignments = alignments
+                                .into_iter()
+                                .map(TableAlignment::from_cmark)
+                                .collect();
+                            if let Some(table) = tables::parse_table_span(source, range, alignments)
+                            {
+                                spans.tables.push(table);
+                            }
                         }
                         continue;
                     }
@@ -225,6 +257,9 @@ pub fn document_spans(source: &str) -> DocumentSpans {
             }
             Event::End(tag) => {
                 highlight_openings.pop();
+                if matches!(tag, TagEnd::BlockQuote(_)) {
+                    blockquote_depth = blockquote_depth.saturating_sub(1);
+                }
                 if tag == TagEnd::CodeBlock {
                     in_code_block = false;
                 }

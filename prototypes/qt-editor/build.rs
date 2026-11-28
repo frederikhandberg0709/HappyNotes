@@ -6,7 +6,8 @@ fn main() {
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
             .qml_file("qml/Main.qml")
-            .qml_file("qml/NoteSidebar.qml"),
+            .qml_file("qml/NoteSidebar.qml")
+            .qml_file("qml/RenderedTable.qml"),
     )
     .qt_module("Network")
     .qt_module("Quick")

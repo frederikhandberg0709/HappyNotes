@@ -2,14 +2,17 @@
 #include "notes-qt-editor/src/editor.cxxqt.h"
 
 #include <QClipboard>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextLayout>
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -26,15 +29,20 @@ public:
     void update(const FormattingRanges &ranges, const QColor &markerColor, const QColor &linkColor)
     {
         const auto baseFont = document()->defaultFont();
-        if (matches(ranges.headings, headings_) && matches(ranges.bold, bold_)
+        if (matches(ranges.headings, headings_) && matches(ranges.tables, tables_)
+            && matches(ranges.table_pipes, tablePipes_) && matches(ranges.bold, bold_)
             && matches(ranges.italic, italic_) && matches(ranges.highlight, highlight_)
-            && matches(ranges.strikethrough, strikethrough_)
-            && matches(ranges.links, links_)
+            && matches(ranges.strikethrough, strikethrough_) && matches(ranges.links, links_)
             && matches(ranges.revealed, revealed_) && matches(ranges.hidden, hidden_)
             && markerColor == markerColor_ && linkColor == linkColor_ && baseFont == baseFont_)
             return;
 
+        if (baseFont != baseFont_)
+            spacerFontCache_.clear();
+
         headings_.assign(ranges.headings.begin(), ranges.headings.end());
+        tables_.assign(ranges.tables.begin(), ranges.tables.end());
+        tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
         bold_.assign(ranges.bold.begin(), ranges.bold.end());
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
         highlight_.assign(ranges.highlight.begin(), ranges.highlight.end());
@@ -51,42 +59,45 @@ public:
 protected:
     void highlightBlock(const QString &text) override
     {
-        formatHeadings(text.size());
+        const int length = text.size();
+        const int blockStart = currentBlock().position();
+
+        // Inactive tables are covered by the rendered table overlay; keep their
+        // underlying blocks transparent and sized to the overlay's exact height.
+        if (formatInactiveTableBlock(blockStart, length))
+            return;
+
+        formatHeadings(length);
+        formatActiveTables(blockStart, length);
 
         QTextCharFormat bold;
         bold.setFontWeight(QFont::Bold);
-        mergeStyle(bold_, text.size(), bold);
+        mergeStyle(bold_, length, bold);
 
         QTextCharFormat italic;
         italic.setFontItalic(true);
-        mergeStyle(italic_, text.size(), italic);
+        mergeStyle(italic_, length, italic);
 
         QTextCharFormat highlight;
         highlight.setBackground(QColor(255, 196, 32, 102));
-        mergeStyle(highlight_, text.size(), highlight);
+        mergeStyle(highlight_, length, highlight);
 
         QTextCharFormat strikethrough;
         strikethrough.setFontStrikeOut(true);
-        mergeStyle(strikethrough_, text.size(), strikethrough);
+        mergeStyle(strikethrough_, length, strikethrough);
 
         QTextCharFormat link;
         link.setForeground(linkColor_);
         link.setFontUnderline(true);
-        mergeStyle(links_, text.size(), link);
+        mergeStyle(links_, length, link);
 
         QTextCharFormat revealed;
         revealed.setForeground(markerColor_);
-        mergeStyle(revealed_, text.size(), revealed);
+        mergeStyle(tablePipes_, length, revealed);
+        mergeStyle(revealed_, length, revealed);
 
-        QTextCharFormat hidden;
-        hidden.setForeground(Qt::transparent);
-        // Keep the actual source characters in the document for native undo
-        // and input methods, while minimizing the space used by their glyphs.
-        QFont markerFont = document()->defaultFont();
-        markerFont.setPixelSize(1);
-        markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
-        hidden.setFont(markerFont);
-        forEachRange(hidden_, text.size(), [&](int start, int end) {
+        const auto hidden = hiddenCharFormat();
+        forEachRange(hidden_, length, [&](int start, int end) {
             setFormat(start, end - start, hidden);
         });
     }
@@ -96,6 +107,155 @@ private:
     static bool matches(rust::Slice<const T> incoming, const std::vector<T> &stored)
     {
         return std::equal(incoming.begin(), incoming.end(), stored.begin(), stored.end());
+    }
+
+    QTextCharFormat hiddenCharFormat() const
+    {
+        QTextCharFormat hidden;
+        hidden.setForeground(Qt::transparent);
+        // Keep the actual source characters in the document for native undo
+        // and input methods, while minimizing the space used by their glyphs.
+        QFont markerFont = baseFont_;
+        markerFont.setPixelSize(1);
+        markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
+        hidden.setFont(markerFont);
+        return hidden;
+    }
+
+    QFont fixedFont() const
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        if (baseFont_.pixelSize() > 0)
+            mono.setPixelSize(baseFont_.pixelSize());
+        else if (baseFont_.pointSizeF() > 0)
+            mono.setPointSizeF(baseFont_.pointSizeF());
+        return mono;
+    }
+
+    static qreal measureLineHeight(const QFont &font)
+    {
+        QTextLayout probe(QStringLiteral(" "), font);
+        probe.beginLayout();
+        QTextLine line = probe.createLine();
+        probe.endLayout();
+        return line.isValid() ? line.height() : 1.0;
+    }
+
+    QFont spacerFontForHeight(int targetPx)
+    {
+        targetPx = std::max(1, targetPx);
+        auto it = spacerFontCache_.find(targetPx);
+        if (it != spacerFontCache_.end())
+            return it->second;
+
+        QFont font = baseFont_;
+        font.setLetterSpacing(QFont::PercentageSpacing, 1);
+        if (targetPx <= 1) {
+            font.setPixelSize(1);
+            spacerFontCache_.emplace(targetPx, font);
+            return font;
+        }
+
+        int lo = 1;
+        int hi = std::max(2, targetPx * 2);
+        int bestSize = 1;
+        qreal bestDiff = 1e9;
+        while (lo <= hi) {
+            const int mid = (lo + hi) / 2;
+            font.setPixelSize(mid);
+            const qreal h = measureLineHeight(font);
+            const qreal diff = std::abs(h - targetPx);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestSize = mid;
+            }
+            if (h < targetPx)
+                lo = mid + 1;
+            else if (h > targetPx)
+                hi = mid - 1;
+            else
+                break;
+        }
+        font.setPixelSize(bestSize);
+        spacerFontCache_.emplace(targetPx, font);
+        return font;
+    }
+
+    bool formatInactiveTableBlock(int blockStart, int length)
+    {
+        const int blockEnd = blockStart + length;
+        for (const auto &table : tables_) {
+            if (table.active)
+                continue;
+            if (blockEnd < table.start || blockStart > table.end)
+                continue;
+
+            const QTextBlock firstBlock = document()->findBlock(table.start);
+            const QTextBlock lastBlock = document()->findBlock(std::max(table.start, table.end - 1));
+            if (!firstBlock.isValid() || !lastBlock.isValid())
+                continue;
+
+            const int currentNumber = currentBlock().blockNumber();
+            const int firstNumber = firstBlock.blockNumber();
+            const int lastNumber = lastBlock.blockNumber();
+            if (currentNumber < firstNumber || currentNumber > lastNumber)
+                continue;
+
+            const int numBlocks = std::max(1, lastNumber - firstNumber + 1);
+            const int blockIndex = currentNumber - firstNumber;
+            const int totalHeight = table.rendered_height > 0
+                ? table.rendered_height
+                : std::max(36, (numBlocks - 1) * 34 + 6);
+            const int y0 = (blockIndex * totalHeight) / numBlocks;
+            const int y1 = ((blockIndex + 1) * totalHeight) / numBlocks;
+            const int targetHeight = std::max(1, y1 - y0);
+
+            if (length > 0) {
+                QTextCharFormat spacer;
+                spacer.setForeground(Qt::transparent);
+                spacer.setFont(spacerFontForHeight(targetHeight));
+                setFormat(0, 1, spacer);
+                if (length > 1)
+                    setFormat(1, length - 1, hiddenCharFormat());
+            }
+            return true;
+        }
+        return false;
+    }
+
+    void formatActiveTables(int blockStart, int length)
+    {
+        const int blockEnd = blockStart + length;
+        const QFont mono = fixedFont();
+
+        for (const auto &table : tables_) {
+            if (!table.active)
+                continue;
+            const int start = std::max(table.start, blockStart);
+            const int end = std::min(table.end, blockEnd);
+            if (start >= end)
+                continue;
+
+            QTextCharFormat tableStyle;
+            tableStyle.setFont(mono);
+            setFormat(start - blockStart, end - start, tableStyle);
+
+            const int headerStart = std::max(table.header_start, blockStart);
+            const int headerEnd = std::min(table.header_end, blockEnd);
+            if (headerStart < headerEnd) {
+                QTextCharFormat headerStyle = tableStyle;
+                headerStyle.setFontWeight(QFont::Bold);
+                setFormat(headerStart - blockStart, headerEnd - headerStart, headerStyle);
+            }
+
+            const int delimStart = std::max(table.delimiter_start, blockStart);
+            const int delimEnd = std::min(table.delimiter_end, blockEnd);
+            if (delimStart < delimEnd) {
+                QTextCharFormat delimStyle = tableStyle;
+                delimStyle.setForeground(markerColor_);
+                setFormat(delimStart - blockStart, delimEnd - delimStart, delimStyle);
+            }
+        }
     }
 
     void formatHeadings(int length)
@@ -148,6 +308,8 @@ private:
     }
 
     std::vector<HeadingFormat> headings_;
+    std::vector<TableBlockFormat> tables_;
+    std::vector<std::int32_t> tablePipes_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
     std::vector<std::int32_t> highlight_;
@@ -155,6 +317,7 @@ private:
     std::vector<std::int32_t> links_;
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
+    std::unordered_map<int, QFont> spacerFontCache_;
     QColor markerColor_;
     QColor linkColor_;
     QFont baseFont_;
@@ -217,6 +380,32 @@ std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
     cursor.setPosition(position);
     cursor.movePosition(QTextCursor::StartOfLine);
     return cursor.position();
+}
+
+bool isOnFirstVisualLine(const QVariant &document, std::int32_t position)
+{
+    auto *textDocument = editorDocument(document);
+    if (!textDocument || position < 0 || position >= textDocument->characterCount())
+        return true;
+
+    const QTextBlock block = textDocument->findBlock(position);
+    if (!block.isValid() || !block.layout())
+        return true;
+    const QTextLine line = block.layout()->lineForTextPosition(position - block.position());
+    return !line.isValid() || line.lineNumber() == 0;
+}
+
+bool isOnLastVisualLine(const QVariant &document, std::int32_t position)
+{
+    auto *textDocument = editorDocument(document);
+    if (!textDocument || position < 0 || position >= textDocument->characterCount())
+        return true;
+
+    const QTextBlock block = textDocument->findBlock(position);
+    if (!block.isValid() || !block.layout())
+        return true;
+    const QTextLine line = block.layout()->lineForTextPosition(position - block.position());
+    return !line.isValid() || line.lineNumber() + 1 >= block.layout()->lineCount();
 }
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
