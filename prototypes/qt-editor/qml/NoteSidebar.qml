@@ -18,6 +18,41 @@ Pane {
     signal fileRequested(var entry)
     signal folderError(string heading, string message)
     signal refreshRequested()
+    signal watchedFoldersChanged(var urls)
+
+    function watchedFolderUrls() {
+        if (!folderUrl)
+            return []
+        const urls = [folderUrl]
+        for (let i = 0; i < visibleItems.length; ++i) {
+            const item = visibleItems[i]
+            if (item.isDir && item.expanded)
+                urls.push(item.url)
+        }
+        return urls
+    }
+
+    function syncWatchedFolders() {
+        watchedFoldersChanged(watchedFolderUrls())
+    }
+
+    function itemsEqual(first, second) {
+        if (!first || !second || first.length !== second.length)
+            return false
+        for (let i = 0; i < first.length; ++i) {
+            const a = first[i]
+            const b = second[i]
+            if (a.url !== b.url
+                    || a.name !== b.name
+                    || a.parentUrl !== b.parentUrl
+                    || a.isDir !== b.isDir
+                    || a.kind !== b.kind
+                    || a.depth !== b.depth
+                    || a.expanded !== b.expanded)
+                return false
+        }
+        return true
+    }
 
     function focusFiles() {
         if (visibleItems.length)
@@ -41,10 +76,11 @@ Pane {
     }
 
     function rebuildVisibleItems(preferredUrl) {
+        const previousIndex = fileList.currentIndex
         const selectedUrl = preferredUrl !== undefined
             ? preferredUrl
-            : (fileList.currentIndex >= 0 && fileList.currentIndex < visibleItems.length
-                ? visibleItems[fileList.currentIndex].url
+            : (previousIndex >= 0 && previousIndex < visibleItems.length
+                ? visibleItems[previousIndex].url
                 : activeFile)
 
         const flattened = []
@@ -76,21 +112,39 @@ Pane {
         if (folderUrl)
             rootAncestors[folderUrl] = true
         appendEntries(rootEntries, 0, folderUrl, rootAncestors)
-        visibleItems = flattened
 
-        if (!visibleItems.length) {
-            fileList.currentIndex = -1
-        } else {
-            const idx = selectedUrl ? visibleItems.findIndex(item => item.url === selectedUrl) : -1
-            if (idx >= 0) {
-                fileList.currentIndex = idx
-            } else if (activeFile) {
-                const activeIdx = visibleItems.findIndex(item => item.url === activeFile)
-                fileList.currentIndex = activeIdx >= 0 ? activeIdx : 0
+        if (!itemsEqual(visibleItems, flattened)) {
+            const savedY = fileList.contentY
+            visibleItems = flattened
+
+            if (!visibleItems.length) {
+                fileList.currentIndex = -1
             } else {
-                fileList.currentIndex = 0
+                const idx = selectedUrl ? visibleItems.findIndex(item => item.url === selectedUrl) : -1
+                if (idx >= 0) {
+                    fileList.currentIndex = idx
+                } else if (activeFile) {
+                    const activeIdx = visibleItems.findIndex(item => item.url === activeFile)
+                    fileList.currentIndex = activeIdx >= 0
+                        ? activeIdx
+                        : Math.max(0, Math.min(previousIndex >= 0 ? previousIndex : 0, visibleItems.length - 1))
+                } else {
+                    fileList.currentIndex = Math.max(
+                        0, Math.min(previousIndex >= 0 ? previousIndex : 0, visibleItems.length - 1))
+                }
             }
+
+            Qt.callLater(function() {
+                const maxY = Math.max(0, fileList.contentHeight - fileList.height)
+                fileList.contentY = Math.max(0, Math.min(savedY, maxY))
+            })
+        } else if (preferredUrl !== undefined && visibleItems.length) {
+            const idx = visibleItems.findIndex(item => item.url === preferredUrl)
+            if (idx >= 0)
+                fileList.currentIndex = idx
         }
+
+        syncWatchedFolders()
     }
 
     function refreshSubtree(url, visited, nextChildren, nextExpanded, reportError) {
@@ -127,6 +181,7 @@ Pane {
             expandedFolders = ({})
             folderChildren = ({})
             visibleItems = []
+            syncWatchedFolders()
             return
         }
 

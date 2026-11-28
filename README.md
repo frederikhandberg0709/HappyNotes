@@ -16,7 +16,7 @@ cargo run --locked -p notes-qt-editor          # Launch the desktop prototype
 
 Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdown files. Saving an unchanged note leaves the original file untouched. Save As makes a byte-for-byte copy of an unchanged note. Edited notes retain their UTF-8 BOM, if present, and use the first line ending found in the original file.
 
-Use **File → Open Folder** to browse the folder's subfolders and files in the sidebar. Expand or collapse subfolders, select a text or Markdown file to open it in the editor, or select an image file to preview it in the media viewer. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
+Use **File → Open Folder** to browse the folder's subfolders and files in the sidebar. Expand or collapse subfolders, select a text or Markdown file to open it in the editor, or select an image file to preview it in the media viewer. The sidebar watches the opened folder and expanded subfolders so external file and folder changes (such as moves, renames, additions, or deletions in Finder) update automatically. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
 
 Use **File → Open Launch Window…** (`Cmd+Shift+N` / `Ctrl+Shift+N`) to open the launch window and open another folder in a separate window instance. Use **File → New Window** (`Cmd+N` / `Ctrl+N`) to open a new window for the active window's folder, and **File → Close Window** (`Cmd+W` / `Ctrl+W`) to close the active window.
 

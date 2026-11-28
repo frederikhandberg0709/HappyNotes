@@ -27,6 +27,13 @@ mod ffi {
         fn note_text(document: &QVariant) -> QString;
         #[cxx_name = "writeNoteFile"]
         fn write_note_file(path: &QString, bytes: &QByteArray) -> QString;
+
+        include!("workspace_watcher.h");
+        #[cxx_name = "registerWorkspaceQmlTypes"]
+        pub fn register_workspace_qml_types();
+        #[allow(dead_code)]
+        #[cxx_name = "watchedLocalPathFromUrl"]
+        fn watched_local_path_from_url(url_or_path: &QString) -> QString;
     }
 
     extern "RustQt" {
@@ -82,6 +89,10 @@ mod ffi {
         #[cxx_name = "saveFileAs"]
         fn save_file_as(self: Pin<&mut LocalNote>, url: &QUrl, document: &QVariant) -> QString;
     }
+}
+
+pub fn register_workspace_qml_types() {
+    ffi::register_workspace_qml_types();
 }
 
 #[derive(Default)]
@@ -631,7 +642,7 @@ fn error_message(result: Result<(), String>) -> QString {
 #[cfg(test)]
 mod tests {
     use super::{
-        ancestor_folder_paths, decode_source, directory_entries, encode_source,
+        ancestor_folder_paths, decode_source, directory_entries, encode_source, ffi,
         file_freshness_key, local_path, path_url, percent_decode_once, resolve_local_media_path,
         EntryKind,
     };
@@ -829,6 +840,18 @@ mod tests {
         assert!(ancestor_folder_paths(&workspace, &outside_file).is_empty());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolves_encoded_folder_urls_for_workspace_watcher() {
+        let path = if cfg!(windows) {
+            Path::new("C:/Notes/My #100% Folder 📓")
+        } else {
+            Path::new("/Notes/My #100% Folder 📓")
+        };
+        let url = path_url(path).unwrap();
+        let watched = ffi::watched_local_path_from_url(&url);
+        assert_eq!(Path::new(String::from(&watched).as_str()), path);
     }
 
     #[test]

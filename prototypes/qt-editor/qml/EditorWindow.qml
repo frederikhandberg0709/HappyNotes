@@ -33,6 +33,13 @@ ApplicationWindow {
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
+    WorkspaceWatcher {
+        id: workspaceWatcher
+        onChanged: {
+            if (window.workspace !== null && window.workspaceFolder.toString().length > 0)
+                window.refreshFolder(window.workspaceFolder, false, true)
+        }
+    }
     MediaImageStore {
         id: mediaStore
         onMediaUpdated: function(generation, freshnessKey) {
@@ -44,18 +51,23 @@ ApplicationWindow {
     }
 
     onActiveChanged: {
-        if (active && windowId > 0)
-            windowActivated(windowId)
+        if (active) {
+            if (windowId > 0)
+                windowActivated(windowId)
+            if (workspace !== null && workspaceFolder.toString().length > 0)
+                refreshFolder(workspaceFolder, false, true)
+        }
     }
 
     function updateModified() {
         modified = note.isModified(editor.textDocument)
     }
 
-    function refreshFolder(url, resetExpansion) {
+    function refreshFolder(url, resetExpansion, silent) {
         const result = note.listFolder(url)
         if (result.error) {
-            showFileError(qsTr("Could not read folder"), result.error)
+            if (!silent)
+                showFileError(qsTr("Could not read folder"), result.error)
             return false
         }
         workspace = result
@@ -64,7 +76,7 @@ ApplicationWindow {
     }
 
     function openFolder(url) {
-        if (!refreshFolder(url, true))
+        if (!refreshFolder(url, true, false))
             return false
 
         workspaceFolder = url
@@ -199,6 +211,7 @@ ApplicationWindow {
         }
         if (!closedNotified) {
             closedNotified = true
+            workspaceWatcher.clear()
             windowClosed(windowId)
         }
     }
@@ -411,8 +424,9 @@ ApplicationWindow {
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onRefreshRequested: {
             if (window.workspaceFolder)
-                window.refreshFolder(window.workspaceFolder, false)
+                window.refreshFolder(window.workspaceFolder, false, false)
         }
+        onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
     }
 
     Rectangle {

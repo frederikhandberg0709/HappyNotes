@@ -5,6 +5,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/editor_document.cpp");
     println!("cargo:rerun-if-changed=src/media_image.h");
     println!("cargo:rerun-if-changed=src/media_image.cpp");
+    println!("cargo:rerun-if-changed=src/workspace_watcher.h");
+    println!("cargo:rerun-if-changed=src/workspace_watcher.cpp");
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
             .qml_file("qml/EditorContextMenu.qml")
@@ -19,7 +21,12 @@ fn main() {
     .qt_module("Network")
     .qt_module("Quick")
     .include_dir("src")
-    .cpp_files(["src/media_image.h", "src/media_image.cpp"])
+    .cpp_files([
+        "src/media_image.h",
+        "src/media_image.cpp",
+        "src/workspace_watcher.h",
+        "src/workspace_watcher.cpp",
+    ])
     .files(["src/editor.rs", "src/local_note.rs", "src/window_manager.rs"]);
     // Compile the Qt document helpers with the same headers and flags as the bridge.
     unsafe {
