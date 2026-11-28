@@ -9,6 +9,118 @@ Item {
     property bool isHomeSelected: true
     property int selectedTabId: 0
     property int contextMenuTabId: 0
+    property bool modelInitialized: false
+
+    ListModel {
+        id: tabModel
+    }
+
+    function finishRemovingTab(tabId) {
+        for (let i = 0; i < tabModel.count; ++i) {
+            const item = tabModel.get(i)
+            if (item.tabId === tabId && item.closing) {
+                tabModel.remove(i)
+                return
+            }
+        }
+    }
+
+    function syncTabModel() {
+        const incoming = root.tabs || []
+        const incomingById = {}
+        for (let i = 0; i < incoming.length; ++i) {
+            incomingById[incoming[i].id] = incoming[i]
+        }
+
+        const presentIds = {}
+        for (let i = 0; i < tabModel.count; ++i) {
+            const entry = tabModel.get(i)
+            const next = incomingById[entry.tabId]
+            if (!next) {
+                if (!entry.closing)
+                    tabModel.setProperty(i, "closing", true)
+                continue
+            }
+
+            presentIds[entry.tabId] = true
+            const nextKind = next.kind || "note"
+            const nextTitle = next.title || qsTr("Untitled")
+            const nextBaseName = next.baseName !== undefined ? next.baseName : nextTitle
+            const nextVisibleExt = next.visibleExtension || ""
+            const nextDisplayTitle = nextBaseName + nextVisibleExt
+            const nextFileUrl = next.fileUrl || ""
+            const nextModified = !!next.modified
+
+            if (entry.closing)
+                tabModel.setProperty(i, "closing", false)
+            if (entry.kind !== nextKind)
+                tabModel.setProperty(i, "kind", nextKind)
+            if (entry.title !== nextTitle)
+                tabModel.setProperty(i, "title", nextTitle)
+            if (entry.baseName !== nextBaseName)
+                tabModel.setProperty(i, "baseName", nextBaseName)
+            if (entry.visibleExtension !== nextVisibleExt)
+                tabModel.setProperty(i, "visibleExtension", nextVisibleExt)
+            if (entry.displayTitle !== nextDisplayTitle)
+                tabModel.setProperty(i, "displayTitle", nextDisplayTitle)
+            if (entry.fileUrl !== nextFileUrl)
+                tabModel.setProperty(i, "fileUrl", nextFileUrl)
+            if (entry.modified !== nextModified)
+                tabModel.setProperty(i, "modified", nextModified)
+        }
+
+        let modelCursor = 0
+        for (let i = 0; i < incoming.length; ++i) {
+            const tab = incoming[i]
+            if (presentIds[tab.id]) {
+                while (modelCursor < tabModel.count) {
+                    const entry = tabModel.get(modelCursor)
+                    if (!entry.closing && entry.tabId === tab.id) {
+                        modelCursor += 1
+                        break
+                    }
+                    if (!entry.closing && entry.tabId !== tab.id) {
+                        let foundIdx = -1
+                        for (let j = modelCursor + 1; j < tabModel.count; ++j) {
+                            const cand = tabModel.get(j)
+                            if (!cand.closing && cand.tabId === tab.id) {
+                                foundIdx = j
+                                break
+                            }
+                        }
+                        if (foundIdx !== -1) {
+                            tabModel.move(foundIdx, modelCursor, 1)
+                            modelCursor += 1
+                            break
+                        }
+                    }
+                    modelCursor += 1
+                }
+            } else {
+                const title = tab.title || qsTr("Untitled")
+                const baseName = tab.baseName !== undefined ? tab.baseName : title
+                const visibleExtension = tab.visibleExtension || ""
+                tabModel.insert(modelCursor, {
+                    tabId: tab.id,
+                    kind: tab.kind || "note",
+                    title: title,
+                    baseName: baseName,
+                    visibleExtension: visibleExtension,
+                    displayTitle: baseName + visibleExtension,
+                    fileUrl: tab.fileUrl || "",
+                    modified: !!tab.modified,
+                    closing: false,
+                    animateEnter: root.modelInitialized
+                })
+                modelCursor += 1
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        syncTabModel()
+        modelInitialized = true
+    }
 
     readonly property string revealMenuLabel: Qt.platform.os === "osx"
         ? qsTr("Reveal in Finder")
@@ -98,7 +210,7 @@ Item {
         if (!isHomeSelected && selectedTabId > 0) {
             for (let i = 0; i < tabRepeater.count; ++i) {
                 const item = tabRepeater.itemAt(i)
-                if (item && item.tabId === selectedTabId) {
+                if (item && !item.closing && item.tabId === selectedTabId) {
                     targetX = item.x
                     targetW = item.width
                     break
@@ -116,15 +228,18 @@ Item {
 
     onSelectedTabIdChanged: Qt.callLater(revealSelectedTab)
     onIsHomeSelectedChanged: Qt.callLater(revealSelectedTab)
-    onTabsChanged: Qt.callLater(revealSelectedTab)
+    onTabsChanged: {
+        syncTabModel()
+        Qt.callLater(revealSelectedTab)
+    }
 
     Flickable {
         id: tabFlickable
         anchors.fill: parent
         anchors.leftMargin: 10
         anchors.rightMargin: 10
-        anchors.topMargin: 5
-        anchors.bottomMargin: 6
+        anchors.topMargin: 0
+        anchors.bottomMargin: 0
         clip: true
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
@@ -152,13 +267,14 @@ Item {
             x: tabRow.width < tabFlickable.width
                ? Math.floor((tabFlickable.width - tabRow.width) / 2)
                : 0
-            height: tabFlickable.height
-            spacing: 4
+            y: 5
+            height: 29
+            spacing: 0
 
             // Permanent Home tab button (matches AppKit's house.fill Home button).
             Item {
                 id: homeButton
-                width: 34
+                width: 36
                 height: 29
                 anchors.verticalCenter: parent.verticalCenter
 
@@ -174,7 +290,9 @@ Item {
 
                 MouseArea {
                     id: homeMouse
-                    anchors.fill: parent
+                    x: 0
+                    width: 34
+                    height: parent.height
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.homeSelected()
@@ -182,7 +300,9 @@ Item {
 
                 Item {
                     id: homeContent
-                    anchors.fill: parent
+                    x: 0
+                    width: 34
+                    height: parent.height
                     scale: homeButton.pressed ? 0.94 : 1.0
 
                     Behavior on scale {
@@ -250,42 +370,153 @@ Item {
 
             Repeater {
                 id: tabRepeater
-                model: root.tabs
+                model: tabModel
 
                 Item {
                     id: tabPill
                     required property int index
-                    required property var modelData
+                    required property int tabId
+                    required property string kind
+                    required property string title
+                    required property string baseName
+                    required property string visibleExtension
+                    required property string displayTitle
+                    required property string fileUrl
+                    required property bool modified
+                    required property bool closing
+                    required property bool animateEnter
 
-                    readonly property int tabId: modelData.id
-                    readonly property string tabKind: modelData.kind || "note"
-                    readonly property string tabTitle: modelData.title || qsTr("Untitled")
-                    readonly property string tabBaseName: modelData.baseName !== undefined ? modelData.baseName : tabTitle
-                    readonly property string tabVisibleExtension: modelData.visibleExtension || ""
-                    readonly property string tabDisplayTitle: tabBaseName + tabVisibleExtension
-                    readonly property string tabFileUrl: modelData.fileUrl || ""
-                    readonly property bool tabModified: !!modelData.modified
-                    readonly property bool selected: !root.isHomeSelected && root.selectedTabId === tabId
+                    readonly property string tabKind: kind
+                    readonly property string tabTitle: title
+                    readonly property string tabBaseName: baseName
+                    readonly property string tabVisibleExtension: visibleExtension
+                    readonly property string tabDisplayTitle: displayTitle
+                    readonly property string tabFileUrl: fileUrl
+                    readonly property bool tabModified: modified
+                    readonly property bool selected: !closing && !root.isHomeSelected && root.selectedTabId === tabId
                     readonly property bool contextMenuOpen:
-                        (fileTabContextMenu.visible || plainTabContextMenu.visible)
+                        !closing
+                        && (fileTabContextMenu.visible || plainTabContextMenu.visible)
                         && root.contextMenuTabId === tabId
-                    readonly property bool hovered: tabMouse.containsMouse || closeMouse.containsMouse
-                    readonly property bool pressed: tabMouse.containsPress
+                    readonly property bool hovered: !closing && (tabMouse.containsMouse || closeMouse.containsMouse)
+                    readonly property bool pressed: !closing && tabMouse.containsPress
                     readonly property bool showCloseButton: hovered || (selected && !tabModified)
                     readonly property real bgAlpha: selected
                         ? (pressed ? 0.20 : (hovered ? 0.16 : 0.12))
                         : (pressed ? 0.10 : (hovered ? 0.06 : 0.0))
+                    readonly property real targetWidth: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
 
-                    width: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
+                    property real slotProgress: animateEnter ? 0.0 : 1.0
+
+                    width: (targetWidth + 4) * slotProgress
                     height: 29
+                    z: closing ? -1 : (selected ? 2 : (hovered ? 1 : 0))
+                    enabled: !closing
                     anchors.verticalCenter: parent.verticalCenter
 
                     Accessible.role: Accessible.PageTab
                     Accessible.name: tabTitle
                     Accessible.selected: selected
 
+                    onSlotProgressChanged: {
+                        if (enterAnimation.running && selected)
+                            root.revealSelectedTab()
+                    }
+
+                    onClosingChanged: {
+                        if (closing) {
+                            enterAnimation.stop()
+                            exitAnimation.start()
+                        } else if (exitAnimation.running || slotProgress < 1.0) {
+                            exitAnimation.stop()
+                            enterAnimation.start()
+                        }
+                    }
+
+                    Component.onCompleted: {
+                        if (closing) {
+                            slotProgress = 0.0
+                            tabMotion.y = -10
+                            tabMotion.scale = 0.86
+                            tabMotion.opacity = 0.0
+                            root.finishRemovingTab(tabId)
+                        } else if (animateEnter) {
+                            enterAnimation.start()
+                        }
+                    }
+
+                    ParallelAnimation {
+                        id: enterAnimation
+                        NumberAnimation {
+                            target: tabPill
+                            property: "slotProgress"
+                            to: 1.0
+                            duration: 210
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: tabMotion
+                            property: "y"
+                            to: 0
+                            duration: 210
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: tabMotion
+                            property: "scale"
+                            to: 1.0
+                            duration: 210
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: tabMotion
+                            property: "opacity"
+                            to: 1.0
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                        onFinished: {
+                            if (tabPill.selected)
+                                root.revealSelectedTab()
+                        }
+                    }
+
+                    ParallelAnimation {
+                        id: exitAnimation
+                        NumberAnimation {
+                            target: tabPill
+                            property: "slotProgress"
+                            to: 0.0
+                            duration: 190
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: tabMotion
+                            property: "y"
+                            to: -10
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: tabMotion
+                            property: "scale"
+                            to: 0.86
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: tabMotion
+                            property: "opacity"
+                            to: 0.0
+                            duration: 150
+                            easing.type: Easing.OutCubic
+                        }
+                        onFinished: root.finishRemovingTab(tabPill.tabId)
+                    }
+
                     ContextMenu.onRequested: function(position) {
-                        root.openTabContextMenu(tabPill, tabPill.tabId, tabPill.tabFileUrl, position)
+                        if (!tabPill.closing)
+                            root.openTabContextMenu(tabPill, tabPill.tabId, tabPill.tabFileUrl, position)
                     }
 
                     FontMetrics {
@@ -296,7 +527,10 @@ Item {
                     // Main click / middle-click area (right-click & Ctrl+click use ContextMenu.onRequested).
                     MouseArea {
                         id: tabMouse
-                        anchors.fill: parent
+                        x: Math.round((parent.width - tabPill.targetWidth) / 2)
+                        width: tabPill.targetWidth
+                        height: parent.height
+                        enabled: !tabPill.closing
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                         cursorShape: Qt.PointingHandCursor
@@ -310,9 +544,19 @@ Item {
                     }
 
                     Item {
-                        id: tabContent
-                        anchors.fill: parent
-                        scale: tabPill.pressed ? 0.97 : 1.0
+                        id: tabMotion
+                        x: Math.round((parent.width - tabPill.targetWidth) / 2)
+                        y: tabPill.animateEnter ? -10 : 0
+                        width: tabPill.targetWidth
+                        height: parent.height
+                        scale: tabPill.animateEnter ? 0.86 : 1.0
+                        opacity: tabPill.animateEnter ? 0.0 : 1.0
+                        transformOrigin: Item.Center
+
+                        Item {
+                            id: tabContent
+                            anchors.fill: parent
+                            scale: tabPill.pressed ? 0.97 : 1.0
 
                         Behavior on scale {
                             NumberAnimation {
@@ -500,9 +744,10 @@ Item {
                                        : Qt.alpha(root.palette.windowText, 0.7)
                             extensionColor: Qt.alpha(root.palette.windowText, 0.42)
                         }
+                        }
                     }
 
-                    ToolTip.visible: tabMouse.containsMouse && !closeMouse.containsMouse
+                    ToolTip.visible: !tabPill.closing && tabMouse.containsMouse && !closeMouse.containsMouse
                     ToolTip.delay: 550
                     ToolTip.text: tabPill.tabKind === "empty"
                                   ? qsTr("New empty tab")
@@ -513,7 +758,7 @@ Item {
             // Add Tab (+) button.
             Item {
                 id: addTabButton
-                width: 30
+                width: 32
                 height: 29
                 anchors.verticalCenter: parent.verticalCenter
 
@@ -525,7 +770,9 @@ Item {
 
                 MouseArea {
                     id: addMouse
-                    anchors.fill: parent
+                    x: 2
+                    width: 30
+                    height: parent.height
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.newTabRequested()
@@ -533,7 +780,9 @@ Item {
 
                 Item {
                     id: addContent
-                    anchors.fill: parent
+                    x: 2
+                    width: 30
+                    height: parent.height
                     scale: addTabButton.pressed ? 0.94 : 1.0
 
                     Behavior on scale {
