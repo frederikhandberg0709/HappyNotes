@@ -8,7 +8,7 @@ fn main() {
             .qt_module("Network")
             .qt_module("Quick")
             .include_dir("src")
-            .files(["src/editor.rs"]);
+            .files(["src/editor.rs", "src/local_note.rs"]);
     // Compile the Qt document helpers with the same headers and flags as the bridge.
     unsafe {
         builder.cc_builder(|cc| {

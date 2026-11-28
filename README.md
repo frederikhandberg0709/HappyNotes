@@ -14,6 +14,8 @@ cargo test --workspace --locked               # Include the Qt adapter tests
 cargo run --locked -p notes-qt-editor          # Launch the desktop prototype
 ```
 
+Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdown files. Saving an unchanged note leaves the original file untouched. Save As makes a byte-for-byte copy of an unchanged note. Edited notes retain their UTF-8 BOM, if present, and use the first line ending found in the original file.
+
 `crates/notes-core` exposes app-owned inline span types and activation rules. `prototypes/qt-editor` keeps the QML entry point, CXX-Qt bridge, and UTF-16 conversion at the app boundary.
 
 The prototype uses Qt's native text layout and undo history. Hidden syntax retains its source positions for editing and clipboard operations. Milestone 1 still needs touch and IME validation on physical phones.

@@ -2,6 +2,7 @@
 #include "notes-qt-editor/src/editor.cxxqt.h"
 
 #include <QQuickTextDocument>
+#include <QSaveFile>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -157,6 +158,22 @@ private:
     QFont baseFont_;
 };
 } // namespace
+
+QString noteText(const QVariant &document)
+{
+    // Qt's plain-text conversion also replaces nonbreaking spaces.
+    auto source = editorDocument(document)->toRawText();
+    return source.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+}
+
+QString writeNoteFile(const QString &path, const QByteArray &bytes)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        return file.errorString();
+
+    return {};
+}
 
 std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
 {
