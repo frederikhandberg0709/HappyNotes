@@ -9,6 +9,7 @@ Item {
     readonly property bool isNoteTab: true
     property int tabId: 0
     property real topInset: 0
+    property Item scrollBarOverlay: null
     property bool isCurrentTab: false
     property bool windowActive: false
     property bool modalBlocked: false
@@ -172,7 +173,7 @@ Item {
         onContentYChanged: editor.mediaScrollVersion += 1
         onContentXChanged: editor.mediaScrollVersion += 1
 
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: editorScrollBar
 
         function ensureVisible(r) {
             if (!editor.activeFocus)
@@ -1233,6 +1234,21 @@ Item {
                     Qt.callLater(refreshMarkdown)
                 }
                 onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
+        }
+    }
+
+    Item {
+        id: scrollBarHost
+        parent: root.scrollBarOverlay ? root.scrollBarOverlay : root
+        anchors.fill: parent
+        visible: root.visible
+
+        ScrollBar {
+            id: editorScrollBar
+            orientation: Qt.Vertical
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
         }
     }
 }

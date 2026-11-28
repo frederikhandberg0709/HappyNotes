@@ -81,8 +81,29 @@ ApplicationWindow {
         }
     }
 
+    function tabsEqual(first, second) {
+        if (!first || !second || first.length !== second.length)
+            return false
+        for (let i = 0; i < first.length; ++i) {
+            const a = first[i]
+            const b = second[i]
+            if (a.id !== b.id
+                    || a.kind !== b.kind
+                    || a.title !== b.title
+                    || a.baseName !== b.baseName
+                    || a.visibleExtension !== b.visibleExtension
+                    || a.displayTitle !== b.displayTitle
+                    || a.fileUrl !== b.fileUrl
+                    || !!a.modified !== !!b.modified)
+                return false
+        }
+        return true
+    }
+
     function syncTabState() {
-        tabsList = tabManager.tabs() || []
+        const nextTabs = tabManager.tabs() || []
+        if (!tabsEqual(tabsList, nextTabs))
+            tabsList = nextTabs
         recentFilesList = tabManager.recentFiles() || []
         activeTabInfo = tabManager.isHomeSelected ? null : (tabManager.selectedTab() || null)
 
@@ -159,7 +180,8 @@ ApplicationWindow {
             tabId: tabId,
             useSampleText: !!sampleText,
             visible: false,
-            isCurrentTab: false
+            isCurrentTab: false,
+            scrollBarOverlay: editorScrollBarOverlay
         })
         if (!view)
             return null
@@ -1387,6 +1409,12 @@ ApplicationWindow {
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
             tintColor: window.activeNoteView !== null ? window.palette.base : window.palette.window
+        }
+
+        Item {
+            id: editorScrollBarOverlay
+            anchors.fill: parent
+            z: 8
         }
 
         TabBarView {
