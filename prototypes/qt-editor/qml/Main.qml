@@ -37,7 +37,7 @@ ApplicationWindow {
                 selectByMouse: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
-                text: "📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry ***collapse* headings** or a [link](https://example.com)."
+                text: "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry ***collapse* headings** or a [link](https://example.com)."
 
                 Keys.onPressed: function(event) {
                     // Qt maps the macOS Command key to ControlModifier.
@@ -56,18 +56,19 @@ ApplicationWindow {
                         remove(start, cursorPosition)
                 }
 
-                function refreshEmphasis() {
+                function refreshMarkdown() {
                     if (!inputMethodComposing)
-                        inspector.updateEmphasis(textDocument, text, selectionStart, selectionEnd, markdownMarkerColor)
+                        inspector.updateMarkdown(textDocument, text, selectionStart, selectionEnd, markdownMarkerColor)
                 }
 
-                Component.onCompleted: Qt.callLater(refreshEmphasis)
-                onTextChanged: Qt.callLater(refreshEmphasis)
-                onCursorPositionChanged: Qt.callLater(refreshEmphasis)
-                onSelectionStartChanged: Qt.callLater(refreshEmphasis)
-                onSelectionEndChanged: Qt.callLater(refreshEmphasis)
-                onMarkdownMarkerColorChanged: Qt.callLater(refreshEmphasis)
-                onInputMethodComposingChanged: Qt.callLater(refreshEmphasis)
+                Component.onCompleted: Qt.callLater(refreshMarkdown)
+                onTextChanged: Qt.callLater(refreshMarkdown)
+                onCursorPositionChanged: Qt.callLater(refreshMarkdown)
+                onSelectionStartChanged: Qt.callLater(refreshMarkdown)
+                onSelectionEndChanged: Qt.callLater(refreshMarkdown)
+                onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
+                onFontChanged: Qt.callLater(refreshMarkdown)
+                onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
             }
         }
 

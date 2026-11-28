@@ -1,10 +1,12 @@
 #include "editor_document.h"
+#include "notes-qt-editor/src/editor.cxxqt.h"
 
 #include <QQuickTextDocument>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -14,44 +16,40 @@ QTextDocument *editorDocument(const QVariant &document)
     return quickDocument ? quickDocument->textDocument() : nullptr;
 }
 
-class EmphasisHighlighter : public QSyntaxHighlighter {
+class MarkdownHighlighter : public QSyntaxHighlighter {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
 
-    void update(rust::Slice<const std::int32_t> bold, rust::Slice<const std::int32_t> italic,
-                rust::Slice<const std::int32_t> highlight,
-                rust::Slice<const std::int32_t> strikethrough,
-                rust::Slice<const std::int32_t> revealed,
-                rust::Slice<const std::int32_t> hidden, const QColor &markerColor)
+    void update(const FormattingRanges &ranges, const QColor &markerColor)
     {
-        if (std::equal(bold.begin(), bold.end(), bold_.begin(), bold_.end())
-            && std::equal(italic.begin(), italic.end(), italic_.begin(), italic_.end())
-            && std::equal(highlight.begin(), highlight.end(), highlight_.begin(), highlight_.end())
-            && std::equal(strikethrough.begin(), strikethrough.end(),
-                          strikethrough_.begin(), strikethrough_.end())
-            && std::equal(revealed.begin(), revealed.end(), revealed_.begin(), revealed_.end())
-            && std::equal(hidden.begin(), hidden.end(), hidden_.begin(), hidden_.end())
-            && markerColor == markerColor_)
+        const auto baseFont = document()->defaultFont();
+        if (matches(ranges.headings, headings_) && matches(ranges.bold, bold_)
+            && matches(ranges.italic, italic_) && matches(ranges.highlight, highlight_)
+            && matches(ranges.strikethrough, strikethrough_)
+            && matches(ranges.revealed, revealed_) && matches(ranges.hidden, hidden_)
+            && markerColor == markerColor_ && baseFont == baseFont_)
             return;
 
-        bold_.assign(bold.begin(), bold.end());
-        italic_.assign(italic.begin(), italic.end());
-        highlight_.assign(highlight.begin(), highlight.end());
-        strikethrough_.assign(strikethrough.begin(), strikethrough.end());
-        revealed_.assign(revealed.begin(), revealed.end());
-        hidden_.assign(hidden.begin(), hidden.end());
+        headings_.assign(ranges.headings.begin(), ranges.headings.end());
+        bold_.assign(ranges.bold.begin(), ranges.bold.end());
+        italic_.assign(ranges.italic.begin(), ranges.italic.end());
+        highlight_.assign(ranges.highlight.begin(), ranges.highlight.end());
+        strikethrough_.assign(ranges.strikethrough.begin(), ranges.strikethrough.end());
+        revealed_.assign(ranges.revealed.begin(), ranges.revealed.end());
+        hidden_.assign(ranges.hidden.begin(), ranges.hidden.end());
         markerColor_ = markerColor;
+        baseFont_ = baseFont;
         rehighlight();
     }
 
 protected:
     void highlightBlock(const QString &text) override
     {
+        formatHeadings(text.size());
+
         QTextCharFormat bold;
         bold.setFontWeight(QFont::Bold);
-        forEachRange(bold_, text.size(), [&](int start, int end) {
-            setFormat(start, end - start, bold);
-        });
+        mergeStyle(bold_, text.size(), bold);
 
         QTextCharFormat italic;
         italic.setFontItalic(true);
@@ -83,6 +81,36 @@ protected:
     }
 
 private:
+    template <typename T>
+    static bool matches(rust::Slice<const T> incoming, const std::vector<T> &stored)
+    {
+        return std::equal(incoming.begin(), incoming.end(), stored.begin(), stored.end());
+    }
+
+    void formatHeadings(int length)
+    {
+        // Match the heading scale in the macOS editor.
+        constexpr qreal scales[] = {2.0, 1.5, 1.17, 1.0, 0.83, 0.67};
+        const int blockStart = currentBlock().position();
+        for (const auto &heading : headings_) {
+            const int start = std::max(heading.start - blockStart, 0);
+            const int end = std::min(heading.end - blockStart, length);
+            if (start >= end)
+                continue;
+
+            const qreal scale = scales[heading.level - 1];
+            QTextCharFormat style;
+            style.setFontWeight(QFont::Bold);
+            if (baseFont_.pixelSize() > 0) {
+                const int size = std::max(1, static_cast<int>(std::lround(baseFont_.pixelSize() * scale)));
+                style.setProperty(QTextFormat::FontPixelSize, size);
+            } else {
+                style.setFontPointSize(baseFont_.pointSizeF() * scale);
+            }
+            setFormat(start, end - start, style);
+        }
+    }
+
     void mergeStyle(const std::vector<std::int32_t> &ranges, int length,
                     const QTextCharFormat &style)
     {
@@ -108,6 +136,7 @@ private:
         }
     }
 
+    std::vector<HeadingFormat> headings_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
     std::vector<std::int32_t> highlight_;
@@ -115,6 +144,7 @@ private:
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
     QColor markerColor_;
+    QFont baseFont_;
 };
 } // namespace
 
@@ -130,23 +160,19 @@ std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
     return cursor.position();
 }
 
-void applyEmphasisFormatting(const QVariant &document, rust::Slice<const std::int32_t> bold,
-                             rust::Slice<const std::int32_t> italic,
-                             rust::Slice<const std::int32_t> highlight,
-                             rust::Slice<const std::int32_t> strikethrough,
-                             rust::Slice<const std::int32_t> revealed,
-                             rust::Slice<const std::int32_t> hidden, const QColor &markerColor)
+void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
+                             const QColor &markerColor)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
         return;
 
     for (auto *child : textDocument->children()) {
-        if (auto *highlighter = dynamic_cast<EmphasisHighlighter *>(child)) {
-            highlighter->update(bold, italic, highlight, strikethrough, revealed, hidden, markerColor);
+        if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {
+            highlighter->update(ranges, markerColor);
             return;
         }
     }
-    auto *highlighter = new EmphasisHighlighter(textDocument);
-    highlighter->update(bold, italic, highlight, strikethrough, revealed, hidden, markerColor);
+    auto *highlighter = new MarkdownHighlighter(textDocument);
+    highlighter->update(ranges, markerColor);
 }

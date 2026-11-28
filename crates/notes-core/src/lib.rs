@@ -38,17 +38,46 @@ impl InlineSpan {
     /// A caret activates its containing spans, including their closing boundary.
     /// A nonempty selection activates every span it overlaps.
     pub fn is_active(&self, selection: &Range<usize>) -> bool {
-        if selection.is_empty() {
-            (self.source.start..=self.source.end).contains(&selection.start)
-        } else {
-            selection.start < self.source.end && self.source.start < selection.end
-        }
+        range_is_active(&self.source, selection)
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct HeadingSpan {
+    pub level: u8,
+    /// The heading line, excluding its line break, in UTF-8 bytes.
+    pub source: Range<usize>,
+    /// The opening and optional closing syntax, including adjoining whitespace.
+    pub markers: Vec<Range<usize>>,
+}
+
+impl HeadingSpan {
+    pub fn is_active(&self, selection: &Range<usize>) -> bool {
+        range_is_active(&self.source, selection)
+    }
+}
+
+fn range_is_active(source: &Range<usize>, selection: &Range<usize>) -> bool {
+    if selection.is_empty() {
+        (source.start..=source.end).contains(&selection.start)
+    } else {
+        selection.start < source.end && source.start < selection.end
+    }
+}
+
+#[derive(Default)]
+pub struct DocumentSpans {
+    pub headings: Vec<HeadingSpan>,
+    pub inlines: Vec<InlineSpan>,
 }
 
 /// Discover the inline constructs used by the editor prototype, in source order.
 pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
-    let mut spans = Vec::new();
+    document_spans(source).inlines.into_iter()
+}
+
+pub fn document_spans(source: &str) -> DocumentSpans {
+    let mut spans = DocumentSpans::default();
     let mut highlight_openings = Vec::new();
     let mut in_code_block = false;
     for (event, range) in Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
@@ -59,6 +88,12 @@ pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
                 // can wrap other inline spans without crossing their boundaries.
                 highlight_openings.push(None);
                 let kind = match tag {
+                    Tag::Heading { level, .. } => {
+                        if let Some(heading) = atx_heading(source, range, level as u8) {
+                            spans.headings.push(heading);
+                        }
+                        continue;
+                    }
                     Tag::Strong => InlineKind::Bold,
                     Tag::Emphasis => InlineKind::Italic,
                     Tag::Strikethrough
@@ -77,7 +112,7 @@ pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
                     }
                     _ => continue,
                 };
-                spans.push(InlineSpan {
+                spans.inlines.push(InlineSpan {
                     kind,
                     source: range,
                 });
@@ -90,15 +125,47 @@ pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
             }
             Event::Text(_) if !in_code_block => {
                 if let Some(opening) = highlight_openings.last_mut() {
-                    scan_highlights(source, range, opening, &mut spans);
+                    scan_highlights(source, range, opening, &mut spans.inlines);
                 }
             }
             Event::SoftBreak | Event::HardBreak => highlight_openings.fill(None),
             _ => {}
         }
     }
-    spans.sort_by_key(|span| span.source.start);
-    spans.into_iter()
+    spans.inlines.sort_by_key(|span| span.source.start);
+    spans
+}
+
+fn atx_heading(source: &str, range: Range<usize>, level: u8) -> Option<HeadingSpan> {
+    let line = source[range.clone()].trim_end_matches(['\r', '\n']);
+    let prefix = line.bytes().take_while(|&byte| byte == b'#').count();
+    // The parser also emits Heading events for Setext headings.
+    if prefix != usize::from(level) || line.contains(['\r', '\n']) {
+        return None;
+    }
+    let after_prefix = &line[prefix..];
+    if !after_prefix.is_empty() && !after_prefix.starts_with([' ', '\t']) {
+        return None;
+    }
+    let content = after_prefix.trim_start_matches([' ', '\t']);
+    let opening_end = line.len() - content.len();
+    let mut markers = Vec::with_capacity(2);
+    markers.push(range.start..range.start + opening_end);
+
+    let trimmed = content.trim_end_matches([' ', '\t']);
+    let before_closing = trimmed.trim_end_matches('#');
+    if before_closing.len() < trimmed.len()
+        && (before_closing.is_empty() || before_closing.ends_with([' ', '\t']))
+    {
+        let closing_start = opening_end + before_closing.trim_end_matches([' ', '\t']).len();
+        markers.push(range.start + closing_start..range.start + line.len());
+    }
+
+    Some(HeadingSpan {
+        level,
+        source: range.start..range.start + line.len(),
+        markers,
+    })
 }
 
 fn scan_highlights(
@@ -146,6 +213,48 @@ fn scan_highlights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_heading_levels_and_marker_ranges() {
+        let source = "# 📝 **One** ###\r\n## Two#\n  ###\tThree \\#\n> #### Four\n##### Five\n###### Six\n# ###\n##";
+        let spans = document_spans(source);
+        let headings: Vec<_> = spans
+            .headings
+            .iter()
+            .map(|heading| {
+                let markers: Vec<_> = heading
+                    .markers
+                    .iter()
+                    .map(|range| &source[range.clone()])
+                    .collect();
+                (heading.level, &source[heading.source.clone()], markers)
+            })
+            .collect();
+        assert_eq!(
+            headings,
+            [
+                (1, "# 📝 **One** ###", vec!["# ", " ###"]),
+                (2, "## Two#", vec!["## "]),
+                (3, "###\tThree \\#", vec!["###\t"]),
+                (4, "#### Four", vec!["#### "]),
+                (5, "##### Five", vec!["##### "]),
+                (6, "###### Six", vec!["###### "]),
+                (1, "# ###", vec!["# ", "###"]),
+                (2, "##", vec!["##"]),
+            ]
+        );
+        assert_eq!(spans.inlines[0].kind, InlineKind::Bold);
+        assert!(spans.headings[0]
+            .is_active(&(spans.headings[0].source.end..spans.headings[0].source.end)));
+        assert!(!spans.headings[0]
+            .is_active(&(spans.headings[1].source.start..spans.headings[1].source.start)));
+    }
+
+    #[test]
+    fn ignores_heading_like_text_outside_atx_headings() {
+        let source = "#hashtag\n========\n\nSetext\n------\n\n\\# escaped\n\n####### too many\n\n    ## indented code\n\n```\n## fenced code\n```";
+        assert!(document_spans(source).headings.is_empty());
+    }
 
     #[test]
     fn reports_full_constructs_in_utf8_byte_ranges() {

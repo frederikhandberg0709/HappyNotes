@@ -1,8 +1,27 @@
+use std::ops::Range;
+
 use cxx_qt_lib::{QColor, QString, QVariant};
-use notes_core::{inline_spans, InlineKind};
+use notes_core::{document_spans, InlineKind};
 
 #[cxx_qt::bridge]
 mod ffi {
+    #[derive(Debug, PartialEq, Eq)]
+    struct HeadingFormat {
+        start: i32,
+        end: i32,
+        level: u8,
+    }
+
+    struct FormattingRanges<'a> {
+        headings: &'a [HeadingFormat],
+        bold: &'a [i32],
+        italic: &'a [i32],
+        highlight: &'a [i32],
+        strikethrough: &'a [i32],
+        revealed: &'a [i32],
+        hidden: &'a [i32],
+    }
+
     unsafe extern "C++" {
         include!("cxx-qt-lib/qcolor.h");
         type QColor = cxx_qt_lib::QColor;
@@ -15,16 +34,10 @@ mod ffi {
         #[cxx_name = "visualLineStart"]
         fn visual_line_start(document: &QVariant, position: i32) -> i32;
 
-        #[cxx_name = "applyEmphasisFormatting"]
-        #[allow(clippy::too_many_arguments)]
-        fn apply_emphasis_formatting(
+        #[cxx_name = "applyMarkdownFormatting"]
+        fn apply_markdown_formatting(
             document: &QVariant,
-            bold: &[i32],
-            italic: &[i32],
-            highlight: &[i32],
-            strikethrough: &[i32],
-            revealed: &[i32],
-            hidden: &[i32],
+            ranges: &FormattingRanges,
             marker_color: &QColor,
         );
     }
@@ -43,8 +56,8 @@ mod ffi {
         fn visual_line_start(self: &SpanInspector, document: &QVariant, position: i32) -> i32;
 
         #[qinvokable]
-        #[cxx_name = "updateEmphasis"]
-        fn update_emphasis(
+        #[cxx_name = "updateMarkdown"]
+        fn update_markdown(
             self: &SpanInspector,
             document: &QVariant,
             source: &QString,
@@ -63,7 +76,7 @@ impl ffi::SpanInspector {
         ffi::visual_line_start(document, position)
     }
 
-    fn update_emphasis(
+    fn update_markdown(
         &self,
         document: &QVariant,
         source: &QString,
@@ -72,15 +85,18 @@ impl ffi::SpanInspector {
         marker_color: &QColor,
     ) {
         let source = String::from(source);
-        let ranges = emphasis_formatting(&source, start, end);
-        ffi::apply_emphasis_formatting(
+        let ranges = markdown_formatting(&source, start, end);
+        ffi::apply_markdown_formatting(
             document,
-            &ranges.bold,
-            &ranges.italic,
-            &ranges.highlight,
-            &ranges.strikethrough,
-            &ranges.revealed,
-            &ranges.hidden,
+            &ffi::FormattingRanges {
+                headings: &ranges.headings,
+                bold: &ranges.bold,
+                italic: &ranges.italic,
+                highlight: &ranges.highlight,
+                strikethrough: &ranges.strikethrough,
+                revealed: &ranges.revealed,
+                hidden: &ranges.hidden,
+            },
             marker_color,
         );
     }
@@ -92,7 +108,15 @@ impl ffi::SpanInspector {
             return QString::from("Selection is outside text boundaries");
         };
         let selection = start..end;
-        let active: Vec<_> = inline_spans(&source)
+        let spans = document_spans(&source);
+        let headings = spans.headings.into_iter().filter_map(|heading| {
+            heading
+                .is_active(&selection)
+                .then(|| (heading.source, format!("Heading {}", heading.level)))
+        });
+        let inlines = spans
+            .inlines
+            .into_iter()
             .filter(|span| span.is_active(&selection))
             .map(|span| {
                 let kind = match span.kind {
@@ -102,19 +126,25 @@ impl ffi::SpanInspector {
                     InlineKind::Strikethrough => "Strikethrough",
                     InlineKind::Link => "Link",
                 };
-                format!("{kind} ({}–{})", span.source.start, span.source.end)
-            })
-            .collect();
+                (span.source, kind.into())
+            });
+        let mut active: Vec<_> = headings.chain(inlines).collect();
         if active.is_empty() {
             QString::from("No active spans")
         } else {
-            QString::from(&active.join(" · "))
+            active.sort_by_key(|(range, _)| range.start);
+            let labels: Vec<_> = active
+                .into_iter()
+                .map(|(range, kind)| format!("{kind} ({}–{})", range.start, range.end))
+                .collect();
+            QString::from(&labels.join(" · "))
         }
     }
 }
 
 #[derive(Default)]
-struct EmphasisFormatting {
+struct MarkdownFormatting {
+    headings: Vec<ffi::HeadingFormat>,
     bold: Vec<i32>,
     italic: Vec<i32>,
     highlight: Vec<i32>,
@@ -123,14 +153,44 @@ struct EmphasisFormatting {
     hidden: Vec<i32>,
 }
 
+impl MarkdownFormatting {
+    fn add_markers(&mut self, visible: bool, markers: impl IntoIterator<Item = Range<i32>>) {
+        let target = if visible {
+            &mut self.revealed
+        } else {
+            &mut self.hidden
+        };
+        for marker in markers {
+            target.extend([marker.start, marker.end]);
+        }
+    }
+}
+
 /// Format Qt's original source buffer in place, so displayed and source
 /// positions use the same UTF-16 coordinates even for hidden markers.
-fn emphasis_formatting(source: &str, start: i32, end: i32) -> EmphasisFormatting {
-    let selection = byte_offset(source, start).zip(byte_offset(source, end));
-    let mut ranges = EmphasisFormatting::default();
+fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting {
+    let selection = byte_offset(source, start)
+        .zip(byte_offset(source, end))
+        .map(|(start, end)| start..end);
+    let mut ranges = MarkdownFormatting::default();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
+    let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
+    let spans = document_spans(source);
 
-    for span in inline_spans(source) {
+    for heading in spans.headings {
+        let visible = selection
+            .as_ref()
+            .is_none_or(|selection| heading.is_active(selection));
+        let range = qt_range(heading.source);
+        ranges.headings.push(ffi::HeadingFormat {
+            start: range.start,
+            end: range.end,
+            level: heading.level,
+        });
+        ranges.add_markers(visible, heading.markers.into_iter().map(qt_range));
+    }
+
+    for span in spans.inlines {
         let style = match span.kind {
             InlineKind::Bold => &mut ranges.bold,
             InlineKind::Italic => &mut ranges.italic,
@@ -142,17 +202,10 @@ fn emphasis_formatting(source: &str, start: i32, end: i32) -> EmphasisFormatting
             continue;
         };
         style.extend([position(opening.end), position(closing.start)]);
-        let markers = if selection.is_some_and(|(start, end)| !span.is_active(&(start..end))) {
-            &mut ranges.hidden
-        } else {
-            &mut ranges.revealed
-        };
-        markers.extend([
-            position(opening.start),
-            position(opening.end),
-            position(closing.start),
-            position(closing.end),
-        ]);
+        let visible = selection
+            .as_ref()
+            .is_none_or(|selection| span.is_active(selection));
+        ranges.add_markers(visible, [opening, closing].into_iter().map(qt_range));
     }
     ranges
 }
@@ -170,7 +223,33 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{byte_offset, emphasis_formatting};
+    use super::{byte_offset, markdown_formatting};
+
+    #[test]
+    fn reveals_heading_and_inline_markers_independently() {
+        let source = "📝\n## A *title* ##\nBody";
+        let inactive = markdown_formatting(source, 0, 0);
+        assert_eq!(
+            inactive.headings,
+            [super::ffi::HeadingFormat {
+                start: 3,
+                end: 18,
+                level: 2
+            }]
+        );
+        assert_eq!(inactive.italic, [9, 14]);
+        assert_eq!(inactive.hidden, [3, 6, 15, 18, 8, 9, 14, 15]);
+
+        let heading_active = markdown_formatting(source, 7, 7);
+        assert_eq!(heading_active.revealed, [3, 6, 15, 18]);
+        assert_eq!(heading_active.hidden, [8, 9, 14, 15]);
+
+        let inline_selected = markdown_formatting(source, 10, 11);
+        assert_eq!(inline_selected.revealed, inactive.hidden);
+        assert!(inline_selected.hidden.is_empty());
+        assert_eq!(inline_selected.headings, inactive.headings);
+        assert_eq!(inline_selected.italic, inactive.italic);
+    }
 
     #[test]
     fn converts_utf16_positions_without_splitting_surrogates() {
@@ -187,39 +266,39 @@ mod tests {
     #[test]
     fn reveals_only_selected_bold_markers_and_keeps_the_content_bold() {
         let source = "📝 **one** and __two__";
-        let inactive = emphasis_formatting(source, 0, 0);
+        let inactive = markdown_formatting(source, 0, 0);
         assert_eq!(inactive.bold, [5, 8, 17, 20]);
         assert!(inactive.italic.is_empty());
         assert_eq!(inactive.hidden, [3, 5, 8, 10, 15, 17, 20, 22]);
-        let active = emphasis_formatting(source, 6, 6);
+        let active = markdown_formatting(source, 6, 6);
         assert_eq!(active.bold, inactive.bold);
         assert_eq!(active.revealed, [3, 5, 8, 10]);
         assert_eq!(active.hidden, [15, 17, 20, 22]);
-        assert!(emphasis_formatting(source, 6, 18).hidden.is_empty());
+        assert!(markdown_formatting(source, 6, 18).hidden.is_empty());
     }
 
     #[test]
     fn reveals_nested_emphasis_independently() {
         let source = "📝 ***one* two** and _three_";
-        let inactive = emphasis_formatting(source, 0, 0);
+        let inactive = markdown_formatting(source, 0, 0);
         assert_eq!(inactive.bold, [5, 14]);
         assert_eq!(inactive.italic, [6, 9, 22, 27]);
         assert!(inactive.revealed.is_empty());
         assert_eq!(inactive.hidden, [3, 5, 14, 16, 5, 6, 9, 10, 21, 22, 27, 28]);
         assert_eq!(
-            emphasis_formatting(source, 11, 11).hidden,
+            markdown_formatting(source, 11, 11).hidden,
             [5, 6, 9, 10, 21, 22, 27, 28]
         );
-        let nested_active = emphasis_formatting(source, 7, 7);
+        let nested_active = markdown_formatting(source, 7, 7);
         assert_eq!(nested_active.hidden, [21, 22, 27, 28]);
         assert_eq!(nested_active.revealed, [3, 5, 14, 16, 5, 6, 9, 10]);
-        assert!(emphasis_formatting(source, 7, 23).hidden.is_empty());
+        assert!(markdown_formatting(source, 7, 23).hidden.is_empty());
     }
 
     #[test]
     fn reveals_highlight_and_strikethrough_markers_without_removing_styles() {
         let source = "📝 ==one ~~two~~== and ~~three~~";
-        let inactive = emphasis_formatting(source, 0, 0);
+        let inactive = markdown_formatting(source, 0, 0);
         assert_eq!(inactive.highlight, [5, 16]);
         assert_eq!(inactive.strikethrough, [11, 14, 25, 30]);
         assert_eq!(
@@ -227,15 +306,15 @@ mod tests {
             [3, 5, 16, 18, 9, 11, 14, 16, 23, 25, 30, 32]
         );
 
-        let outer_active = emphasis_formatting(source, 6, 6);
+        let outer_active = markdown_formatting(source, 6, 6);
         assert_eq!(outer_active.hidden, [9, 11, 14, 16, 23, 25, 30, 32]);
         assert_eq!(outer_active.revealed, [3, 5, 16, 18]);
 
-        let nested_active = emphasis_formatting(source, 12, 12);
+        let nested_active = markdown_formatting(source, 12, 12);
         assert_eq!(nested_active.highlight, inactive.highlight);
         assert_eq!(nested_active.strikethrough, inactive.strikethrough);
         assert_eq!(nested_active.hidden, [23, 25, 30, 32]);
         assert_eq!(nested_active.revealed, [3, 5, 16, 18, 9, 11, 14, 16]);
-        assert!(emphasis_formatting(source, 12, 26).hidden.is_empty());
+        assert!(markdown_formatting(source, 12, 26).hidden.is_empty());
     }
 }
