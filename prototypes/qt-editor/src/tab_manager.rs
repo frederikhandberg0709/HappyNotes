@@ -22,6 +22,10 @@ mod ffi {
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
+
+        include!("editor_document.h");
+        #[cxx_name = "setClosedHandOverrideCursor"]
+        fn set_closed_hand_override_cursor(active: bool);
     }
 
     extern "RustQt" {
@@ -88,6 +92,10 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "moveTab"]
         fn move_tab(self: Pin<&mut TabManager>, from_index: i32, to_index: i32) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "setDragCursorActive"]
+        fn set_drag_cursor_active(self: Pin<&mut TabManager>, active: bool);
 
         #[qinvokable]
         #[cxx_name = "switchToShortcutIndex"]
@@ -174,6 +182,7 @@ pub struct TabManagerRust {
     tab_count: i32,
     has_modified_tabs: bool,
     revision: i32,
+    drag_cursor_active: bool,
     state: WindowTabs,
 }
 
@@ -185,7 +194,17 @@ impl Default for TabManagerRust {
             tab_count: 0,
             has_modified_tabs: false,
             revision: 0,
+            drag_cursor_active: false,
             state: WindowTabs::default(),
+        }
+    }
+}
+
+impl Drop for TabManagerRust {
+    fn drop(&mut self) {
+        if self.drag_cursor_active {
+            ffi::set_closed_hand_override_cursor(false);
+            self.drag_cursor_active = false;
         }
     }
 }
@@ -1059,6 +1078,15 @@ impl ffi::TabManager {
             self.sync_properties();
         }
         changed
+    }
+
+    fn set_drag_cursor_active(mut self: Pin<&mut Self>, active: bool) {
+        let mut rust = self.as_mut().rust_mut();
+        if rust.drag_cursor_active == active {
+            return;
+        }
+        rust.drag_cursor_active = active;
+        ffi::set_closed_hand_override_cursor(active);
     }
 
     fn switch_to_shortcut_index(mut self: Pin<&mut Self>, index: i32) {

@@ -426,6 +426,8 @@ Item {
         modelInitialized = true
     }
 
+    Component.onDestruction: cancelDrag(false)
+
     readonly property string revealMenuLabel: Qt.platform.os === "osx"
         ? qsTr("Reveal in Finder")
         : (Qt.platform.os === "windows" ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
@@ -602,7 +604,7 @@ Item {
                     width: 34
                     height: parent.height
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                     onClicked: root.homeSelected()
                 }
 
@@ -894,10 +896,10 @@ Item {
                         hoverEnabled: true
                         preventStealing: true
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-                        cursorShape: tabPill.isDragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                        cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                         onPressed: function(mouse) {
                             if (mouse.button === Qt.LeftButton) {
-                                if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.ControlModifier)) {
+                                if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.MetaModifier)) {
                                     mouse.accepted = false
                                     return
                                 }
@@ -1154,7 +1156,7 @@ Item {
                     width: 30
                     height: parent.height
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                     onClicked: root.newTabRequested()
                 }
 

@@ -15,6 +15,7 @@ QString writeNoteFile(const QString &path, const QByteArray &bytes);
 bool replaceDocumentRange(const QVariant &document, std::int32_t start,
                           std::int32_t end, const QString &replacement);
 void setClipboardText(const QString &text);
+void setClosedHandOverrideCursor(bool active);
 
 void initDocumentUndo(const QVariant &document);
 void resetDocumentUndo(const QVariant &document);

@@ -1431,6 +1431,7 @@ ApplicationWindow {
             onTabSelected: tabId => window.selectTabById(tabId)
             onTabCloseRequested: tabId => window.requestCloseTab(tabId)
             onTabMoveRequested: (fromIndex, toIndex) => tabManager.moveTab(fromIndex, toIndex)
+            onDragActiveChanged: tabManager.setDragCursorActive(tabBar.dragActive)
             onNewTabRequested: window.openEmptyTab()
             onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
             onCloseAllTabsRequested: window.requestCloseAllTabs()

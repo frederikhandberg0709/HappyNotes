@@ -3,6 +3,7 @@
 
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -993,4 +994,22 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
     }
     auto *highlighter = new MarkdownHighlighter(textDocument);
     highlighter->update(ranges, markerColor, linkColor);
+}
+
+void setClosedHandOverrideCursor(bool active)
+{
+    static bool overrideActive = false;
+    if (active == overrideActive)
+        return;
+    if (!QGuiApplication::instance()) {
+        overrideActive = active;
+        return;
+    }
+    if (active) {
+        QGuiApplication::setOverrideCursor(QCursor(Qt::ClosedHandCursor));
+        overrideActive = true;
+    } else {
+        QGuiApplication::restoreOverrideCursor();
+        overrideActive = false;
+    }
 }
