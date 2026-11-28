@@ -17,7 +17,6 @@ Pane {
 
     signal fileRequested(var entry)
     signal folderError(string heading, string message)
-    signal refreshRequested()
     signal watchedFoldersChanged(var urls)
 
     function watchedFolderUrls() {
@@ -288,33 +287,17 @@ Pane {
     contentItem: ColumnLayout {
         spacing: 8
 
-        RowLayout {
+        Label {
+            id: folderTitle
             Layout.fillWidth: true
-            spacing: 4
+            text: sidebar.folderName
+            textFormat: Text.PlainText
+            font.bold: true
+            elide: Text.ElideRight
+            ToolTip.visible: folderTitleHover.hovered && truncated
+            ToolTip.text: sidebar.folderName
 
-            Label {
-                id: folderTitle
-                Layout.fillWidth: true
-                text: sidebar.folderName
-                textFormat: Text.PlainText
-                font.bold: true
-                elide: Text.ElideRight
-                ToolTip.visible: folderTitleHover.hovered && truncated
-                ToolTip.text: sidebar.folderName
-
-                HoverHandler { id: folderTitleHover }
-            }
-
-            ToolButton {
-                text: "\u21BB"
-                visible: sidebar.folderUrl.length > 0
-                focusPolicy: Qt.NoFocus
-                padding: 4
-                Accessible.name: qsTr("Refresh files")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Refresh files")
-                onClicked: sidebar.refreshRequested()
-            }
+            HoverHandler { id: folderTitleHover }
         }
 
         Label {
