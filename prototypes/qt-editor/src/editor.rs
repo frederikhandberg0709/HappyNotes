@@ -9,9 +9,14 @@ mod ffi {
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
 
-        include!("bold_highlighter.h");
-        #[cxx_name = "applyBoldFormatting"]
-        fn apply_bold_formatting(document: &QVariant, bold: &[i32], hidden: &[i32]);
+        include!("emphasis_highlighter.h");
+        #[cxx_name = "applyEmphasisFormatting"]
+        fn apply_emphasis_formatting(
+            document: &QVariant,
+            bold: &[i32],
+            italic: &[i32],
+            hidden: &[i32],
+        );
     }
 
     extern "RustQt" {
@@ -24,8 +29,8 @@ mod ffi {
         fn active_spans(self: &SpanInspector, source: &QString, start: i32, end: i32) -> QString;
 
         #[qinvokable]
-        #[cxx_name = "updateBold"]
-        fn update_bold(
+        #[cxx_name = "updateEmphasis"]
+        fn update_emphasis(
             self: &SpanInspector,
             document: &QVariant,
             source: &QString,
@@ -39,10 +44,10 @@ mod ffi {
 pub struct SpanInspectorRust;
 
 impl ffi::SpanInspector {
-    fn update_bold(&self, document: &QVariant, source: &QString, start: i32, end: i32) {
+    fn update_emphasis(&self, document: &QVariant, source: &QString, start: i32, end: i32) {
         let source = String::from(source);
-        let (bold, hidden) = bold_formatting(&source, start, end);
-        ffi::apply_bold_formatting(document, &bold, &hidden);
+        let ranges = emphasis_formatting(&source, start, end);
+        ffi::apply_emphasis_formatting(document, &ranges.bold, &ranges.italic, &ranges.hidden);
     }
 
     fn active_spans(&self, source: &QString, start: i32, end: i32) -> QString {
@@ -71,21 +76,32 @@ impl ffi::SpanInspector {
     }
 }
 
+#[derive(Default)]
+struct EmphasisFormatting {
+    bold: Vec<i32>,
+    italic: Vec<i32>,
+    hidden: Vec<i32>,
+}
+
 /// Format Qt's original source buffer in place, so displayed and source
 /// positions use the same UTF-16 coordinates even for hidden markers.
-fn bold_formatting(source: &str, start: i32, end: i32) -> (Vec<i32>, Vec<i32>) {
+fn emphasis_formatting(source: &str, start: i32, end: i32) -> EmphasisFormatting {
     let selection = byte_offset(source, start).zip(byte_offset(source, end));
-    let mut bold = Vec::new();
-    let mut hidden = Vec::new();
+    let mut ranges = EmphasisFormatting::default();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
 
     for span in inline_spans(source) {
-        let Some([opening, closing]) = span.bold_markers() else {
+        let style = match span.kind {
+            InlineKind::Bold => &mut ranges.bold,
+            InlineKind::Italic => &mut ranges.italic,
+            InlineKind::Link => continue,
+        };
+        let Some([opening, closing]) = span.emphasis_markers() else {
             continue;
         };
-        bold.extend([position(opening.end), position(closing.start)]);
+        style.extend([position(opening.end), position(closing.start)]);
         if selection.is_some_and(|(start, end)| !span.is_active(&(start..end))) {
-            hidden.extend([
+            ranges.hidden.extend([
                 position(opening.start),
                 position(opening.end),
                 position(closing.start),
@@ -93,7 +109,7 @@ fn bold_formatting(source: &str, start: i32, end: i32) -> (Vec<i32>, Vec<i32>) {
             ]);
         }
     }
-    (bold, hidden)
+    ranges
 }
 
 fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
@@ -109,7 +125,7 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bold_formatting, byte_offset};
+    use super::{byte_offset, emphasis_formatting};
 
     #[test]
     fn converts_utf16_positions_without_splitting_surrogates() {
@@ -126,15 +142,28 @@ mod tests {
     #[test]
     fn reveals_only_selected_bold_markers_and_keeps_the_content_bold() {
         let source = "📝 **one** and __two__";
-        let bold = vec![5, 8, 17, 20];
+        let inactive = emphasis_formatting(source, 0, 0);
+        assert_eq!(inactive.bold, [5, 8, 17, 20]);
+        assert!(inactive.italic.is_empty());
+        assert_eq!(inactive.hidden, [3, 5, 8, 10, 15, 17, 20, 22]);
+        let active = emphasis_formatting(source, 6, 6);
+        assert_eq!(active.bold, inactive.bold);
+        assert_eq!(active.hidden, [15, 17, 20, 22]);
+        assert!(emphasis_formatting(source, 6, 18).hidden.is_empty());
+    }
+
+    #[test]
+    fn reveals_nested_emphasis_independently() {
+        let source = "📝 ***one* two** and _three_";
+        let inactive = emphasis_formatting(source, 0, 0);
+        assert_eq!(inactive.bold, [5, 14]);
+        assert_eq!(inactive.italic, [6, 9, 22, 27]);
+        assert_eq!(inactive.hidden, [3, 5, 14, 16, 5, 6, 9, 10, 21, 22, 27, 28]);
         assert_eq!(
-            bold_formatting(source, 0, 0),
-            (bold.clone(), vec![3, 5, 8, 10, 15, 17, 20, 22])
+            emphasis_formatting(source, 11, 11).hidden,
+            [5, 6, 9, 10, 21, 22, 27, 28]
         );
-        assert_eq!(
-            bold_formatting(source, 6, 6),
-            (bold.clone(), vec![15, 17, 20, 22])
-        );
-        assert_eq!(bold_formatting(source, 6, 18), (bold, vec![]));
+        assert_eq!(emphasis_formatting(source, 7, 7).hidden, [21, 22, 27, 28]);
+        assert!(emphasis_formatting(source, 7, 23).hidden.is_empty());
     }
 }

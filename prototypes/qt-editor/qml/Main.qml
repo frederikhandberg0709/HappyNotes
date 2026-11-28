@@ -34,17 +34,17 @@ ApplicationWindow {
                 wrapMode: TextEdit.Wrap
                 text: "📝 **Bold** and *italic* on the same line.\n\nTry ***collapse* headings** or a [link](https://example.com)."
 
-                function refreshBold() {
+                function refreshEmphasis() {
                     if (!inputMethodComposing)
-                        inspector.updateBold(textDocument, text, selectionStart, selectionEnd)
+                        inspector.updateEmphasis(textDocument, text, selectionStart, selectionEnd)
                 }
 
-                Component.onCompleted: Qt.callLater(refreshBold)
-                onTextChanged: Qt.callLater(refreshBold)
-                onCursorPositionChanged: Qt.callLater(refreshBold)
-                onSelectionStartChanged: Qt.callLater(refreshBold)
-                onSelectionEndChanged: Qt.callLater(refreshBold)
-                onInputMethodComposingChanged: Qt.callLater(refreshBold)
+                Component.onCompleted: Qt.callLater(refreshEmphasis)
+                onTextChanged: Qt.callLater(refreshEmphasis)
+                onCursorPositionChanged: Qt.callLater(refreshEmphasis)
+                onSelectionStartChanged: Qt.callLater(refreshEmphasis)
+                onSelectionEndChanged: Qt.callLater(refreshEmphasis)
+                onInputMethodComposingChanged: Qt.callLater(refreshEmphasis)
             }
         }
 

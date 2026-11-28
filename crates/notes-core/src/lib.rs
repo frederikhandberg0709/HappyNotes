@@ -17,14 +17,19 @@ pub struct InlineSpan {
 }
 
 impl InlineSpan {
-    /// Return the two delimiter ranges of a parser-confirmed bold span.
-    pub fn bold_markers(&self) -> Option<[Range<usize>; 2]> {
-        if self.kind != InlineKind::Bold || self.source.len() < 4 {
+    /// Return the two delimiter ranges of a parser-confirmed emphasis span.
+    pub fn emphasis_markers(&self) -> Option<[Range<usize>; 2]> {
+        let width = match self.kind {
+            InlineKind::Bold => 2,
+            InlineKind::Italic => 1,
+            InlineKind::Link => return None,
+        };
+        if self.source.len() < 2 * width {
             return None;
         }
         Some([
-            self.source.start..self.source.start + 2,
-            self.source.end - 2..self.source.end,
+            self.source.start..self.source.start + width,
+            self.source.end - width..self.source.end,
         ])
     }
 
@@ -95,12 +100,12 @@ mod tests {
     }
 
     #[test]
-    fn bold_markers_exclude_adjacent_italic_delimiters() {
-        let source = "***collapse* headings** and __bold__";
+    fn identifies_markers_for_nested_emphasis_and_underscores() {
+        let source = "***collapse* headings** and _italic_";
         let markers: Vec<_> = inline_spans(source)
-            .filter_map(|span| span.bold_markers())
+            .filter_map(|span| span.emphasis_markers())
             .collect();
-        assert_eq!(markers, [[0..2, 21..23], [28..30, 34..36]]);
+        assert_eq!(markers, [[0..2, 21..23], [2..3, 11..12], [28..29, 35..36]]);
     }
 
     #[test]
