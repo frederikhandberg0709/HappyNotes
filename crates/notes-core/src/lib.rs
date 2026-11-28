@@ -6,7 +6,7 @@ mod autolinks;
 mod editing;
 mod formatting;
 
-pub use editing::{insert_new_line, LineInsertPosition};
+pub use editing::{cut_paragraph, insert_new_line, CutEdit, LineInsertPosition};
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

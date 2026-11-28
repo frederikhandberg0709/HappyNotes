@@ -351,9 +351,19 @@ ApplicationWindow {
                     applyTextEdit(() => inspector.insertLineAbove(textDocument, selectionStart, selectionEnd))
                 }
 
+                function cutParagraph() {
+                    applyTextEdit(() => inspector.cutParagraph(textDocument, cursorPosition))
+                }
+
                 Keys.onPressed: function(event) {
                     if (readOnly || inputMethodComposing)
                         return
+
+                    if (event.matches(StandardKey.Cut) && selectionStart === selectionEnd) {
+                        event.accepted = true
+                        cutParagraph()
+                        return
+                    }
 
                     // Qt maps the macOS Command key to ControlModifier.
                     const modifiers = event.modifiers & ~Qt.KeypadModifier

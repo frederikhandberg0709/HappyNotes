@@ -1,6 +1,8 @@
 #include "editor_document.h"
 #include "notes-qt-editor/src/editor.cxxqt.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QSyntaxHighlighter>
@@ -197,6 +199,12 @@ bool replaceDocumentRange(const QVariant &document, std::int32_t start,
     cursor.insertText(replacement);
     cursor.endEditBlock();
     return true;
+}
+
+void setClipboardText(const QString &text)
+{
+    if (auto *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(text);
 }
 
 std::int32_t visualLineStart(const QVariant &document, std::int32_t position)

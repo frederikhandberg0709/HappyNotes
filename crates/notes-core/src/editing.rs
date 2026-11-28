@@ -8,6 +8,60 @@ pub enum LineInsertPosition {
     Below,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutEdit {
+    pub edit: TextEdit,
+    pub clipboard: String,
+}
+
+/// Cut the current paragraph (line) containing the caret and return both the
+/// document edit and the text to place on the clipboard.
+pub fn cut_paragraph(source: &str, pos: usize) -> Option<CutEdit> {
+    if source.is_empty() || pos > source.len() || !source.is_char_boundary(pos) {
+        return None;
+    }
+
+    let start = line_start(source, pos);
+    let end = line_end(source, pos);
+    let line_text = &source[start..end];
+
+    let trailing_break_len = line_break_len_at(source, end);
+    if trailing_break_len > 0 {
+        let remove_end = end + trailing_break_len;
+        return Some(CutEdit {
+            edit: TextEdit {
+                range: start..remove_end,
+                replacement: String::new(),
+                selection: start..start,
+            },
+            clipboard: source[start..remove_end].to_string(),
+        });
+    }
+
+    let preceding_break_len = line_break_len_before(source, start);
+    if preceding_break_len > 0 {
+        let remove_start = start - preceding_break_len;
+        let line_ending = &source[remove_start..start];
+        return Some(CutEdit {
+            edit: TextEdit {
+                range: remove_start..end,
+                replacement: String::new(),
+                selection: remove_start..remove_start,
+            },
+            clipboard: format!("{line_text}{line_ending}"),
+        });
+    }
+
+    Some(CutEdit {
+        edit: TextEdit {
+            range: start..end,
+            replacement: String::new(),
+            selection: start..start,
+        },
+        clipboard: line_text.to_string(),
+    })
+}
+
 /// Insert a new empty line above or below the current line(s) without modifying existing text,
 /// and place the caret at the start of the inserted line.
 pub fn insert_new_line(
@@ -94,6 +148,39 @@ fn line_end(source: &str, pos: usize) -> usize {
         index += 1;
     }
     bytes.len()
+}
+
+fn line_break_len_at(source: &str, pos: usize) -> usize {
+    let bytes = source.as_bytes();
+    match bytes.get(pos) {
+        Some(&b'\r') => {
+            if bytes.get(pos + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            }
+        }
+        Some(&b'\n') => 1,
+        _ => 0,
+    }
+}
+
+fn line_break_len_before(source: &str, pos: usize) -> usize {
+    let bytes = source.as_bytes();
+    if pos == 0 {
+        return 0;
+    }
+    match bytes[pos - 1] {
+        b'\n' => {
+            if pos >= 2 && bytes[pos - 2] == b'\r' {
+                2
+            } else {
+                1
+            }
+        }
+        b'\r' => 1,
+        _ => 0,
+    }
 }
 
 fn detect_line_ending(source: &str) -> &'static str {
@@ -315,5 +402,88 @@ mod tests {
         assert_eq!(insert_new_line(source, 0..100, LineInsertPosition::Below), None);
         assert_eq!(insert_new_line(source, 1..1, LineInsertPosition::Above), None);
         assert_eq!(insert_new_line(source, 0..2, LineInsertPosition::Below), None);
+    }
+
+    fn apply_cut(source: &str, pos: usize) -> (String, Range<usize>, String) {
+        let cut = cut_paragraph(source, pos).expect("expected cut edit");
+        (cut.edit.apply(source), cut.edit.selection, cut.clipboard)
+    }
+
+    #[test]
+    fn cuts_first_middle_and_last_paragraphs_at_caret() {
+        let source = "first\nsecond\nthird";
+
+        for pos in [0, 2, 5] {
+            assert_eq!(
+                apply_cut(source, pos),
+                ("second\nthird".into(), 0..0, "first\n".into())
+            );
+        }
+
+        for pos in [6, 9, 12] {
+            assert_eq!(
+                apply_cut(source, pos),
+                ("first\nthird".into(), 6..6, "second\n".into())
+            );
+        }
+
+        for pos in [13, 15, 18] {
+            assert_eq!(
+                apply_cut(source, pos),
+                ("first\nsecond".into(), 12..12, "third\n".into())
+            );
+        }
+    }
+
+    #[test]
+    fn cuts_single_line_and_empty_lines_and_ignores_empty_document() {
+        assert_eq!(cut_paragraph("", 0), None);
+
+        assert_eq!(
+            apply_cut("only line", 4),
+            (String::new(), 0..0, "only line".into())
+        );
+
+        assert_eq!(
+            apply_cut("first\n\nthird", 6),
+            ("first\nthird".into(), 6..6, "\n".into())
+        );
+
+        assert_eq!(
+            apply_cut("first\n", 6),
+            ("first".into(), 5..5, "\n".into())
+        );
+
+        assert_eq!(apply_cut("\n", 0), (String::new(), 0..0, "\n".into()));
+        assert_eq!(apply_cut("\n", 1), (String::new(), 0..0, "\n".into()));
+    }
+
+    #[test]
+    fn cuts_markdown_paragraph_with_multibyte_utf8_and_crlf() {
+        let source = "# 📝 **Heading**\nBody";
+        let inside = source.find("Heading").unwrap() + 2;
+        assert_eq!(
+            apply_cut(source, inside),
+            ("Body".into(), 0..0, "# 📝 **Heading**\n".into())
+        );
+
+        let crlf = "first\r\nsecond\r\nthird";
+        assert_eq!(
+            apply_cut(crlf, 9),
+            ("first\r\nthird".into(), 7..7, "second\r\n".into())
+        );
+        assert_eq!(
+            apply_cut(crlf, 17),
+            ("first\r\nsecond".into(), 13..13, "third\r\n".into())
+        );
+        // Caret between \r and \n targets the preceding line without splitting \r\n.
+        assert_eq!(
+            apply_cut(crlf, 6),
+            ("second\r\nthird".into(), 0..0, "first\r\n".into())
+        );
+
+        // Rejects out-of-bounds and non-char-boundary offsets.
+        assert_eq!(cut_paragraph("📝 hi", 1), None);
+        assert_eq!(cut_paragraph("📝 hi", 100), None);
     }
 }

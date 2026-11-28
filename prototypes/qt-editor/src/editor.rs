@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use cxx_qt_lib::{QColor, QMap, QMapPair_QString_QVariant, QString, QVariant};
 use notes_core::{
-    document_spans, insert_new_line, toggle_inline_format, InlineFormat, InlineKind,
+    cut_paragraph, document_spans, insert_new_line, toggle_inline_format, InlineFormat, InlineKind,
     LineInsertPosition, TextEdit,
 };
 
@@ -46,6 +46,8 @@ mod ffi {
             end: i32,
             replacement: &QString,
         ) -> bool;
+        #[cxx_name = "setClipboardText"]
+        fn set_clipboard_text(text: &QString);
         #[cxx_name = "visualLineStart"]
         fn visual_line_start(document: &QVariant, position: i32) -> i32;
 
@@ -118,6 +120,10 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "cutParagraph"]
+        fn cut_paragraph(self: &SpanInspector, document: &QVariant, position: i32) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: &SpanInspector,
@@ -161,6 +167,23 @@ impl ffi::SpanInspector {
         apply_text_edit(document, start, end, |source, selection| {
             insert_new_line(source, selection, LineInsertPosition::Above)
         })
+    }
+
+    fn cut_paragraph(&self, document: &QVariant, position: i32) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let Some((edit, clipboard)) = cut_paragraph_utf16(&source, position) else {
+            return QVariant::default();
+        };
+        if !ffi::replace_document_range(
+            document,
+            edit.start,
+            edit.end,
+            &QString::from(&edit.replacement),
+        ) {
+            return QVariant::default();
+        }
+        ffi::set_clipboard_text(&QString::from(&clipboard));
+        selection_variant(edit.selection_start, edit.selection_end)
     }
 
     fn heading_tap_position(
@@ -368,6 +391,13 @@ struct Utf16TextEdit {
     selection_end: i32,
 }
 
+fn selection_variant(start: i32, end: i32) -> QVariant {
+    let mut selection = VariantMap::default();
+    selection.insert(QString::from("start"), QVariant::from(&start));
+    selection.insert(QString::from("end"), QVariant::from(&end));
+    QVariant::from(&selection)
+}
+
 fn apply_text_edit(
     document: &QVariant,
     start: i32,
@@ -386,10 +416,19 @@ fn apply_text_edit(
     ) {
         return QVariant::default();
     }
-    let mut selection = VariantMap::default();
-    selection.insert(QString::from("start"), QVariant::from(&edit.selection_start));
-    selection.insert(QString::from("end"), QVariant::from(&edit.selection_end));
-    QVariant::from(&selection)
+    selection_variant(edit.selection_start, edit.selection_end)
+}
+
+fn utf16_edit_from_core(source: &str, edit: TextEdit) -> Utf16TextEdit {
+    let utf16_offset = |text: &str, byte: usize| text[..byte].encode_utf16().count() as i32;
+    let updated = edit.apply(source);
+    Utf16TextEdit {
+        start: utf16_offset(source, edit.range.start),
+        end: utf16_offset(source, edit.range.end),
+        replacement: edit.replacement,
+        selection_start: utf16_offset(&updated, edit.selection.start),
+        selection_end: utf16_offset(&updated, edit.selection.end),
+    }
 }
 
 fn text_edit_utf16(
@@ -406,15 +445,13 @@ fn text_edit_utf16(
     let byte_start = byte_offset(source, start)?;
     let byte_end = byte_offset(source, end)?;
     let edit = compute(source, byte_start..byte_end)?;
-    let utf16_offset = |text: &str, byte: usize| text[..byte].encode_utf16().count() as i32;
-    let updated = edit.apply(source);
-    Some(Utf16TextEdit {
-        start: utf16_offset(source, edit.range.start),
-        end: utf16_offset(source, edit.range.end),
-        replacement: edit.replacement,
-        selection_start: utf16_offset(&updated, edit.selection.start),
-        selection_end: utf16_offset(&updated, edit.selection.end),
-    })
+    Some(utf16_edit_from_core(source, edit))
+}
+
+fn cut_paragraph_utf16(source: &str, position: i32) -> Option<(Utf16TextEdit, String)> {
+    let byte_pos = byte_offset(source, position)?;
+    let cut = cut_paragraph(source, byte_pos)?;
+    Some((utf16_edit_from_core(source, cut.edit), cut.clipboard))
 }
 
 #[cfg(test)]
@@ -455,8 +492,8 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_offset, heading_tap_position, insert_line_utf16, markdown_formatting,
-        toggle_format_utf16, Utf16TextEdit,
+        byte_offset, cut_paragraph_utf16, heading_tap_position, insert_line_utf16,
+        markdown_formatting, toggle_format_utf16, Utf16TextEdit,
     };
     use notes_core::{InlineFormat, LineInsertPosition};
 
@@ -711,5 +748,60 @@ mod tests {
             insert_line_utf16(source, 17, 17, LineInsertPosition::Above),
             None
         );
+    }
+
+    #[test]
+    fn converts_cut_paragraph_edits_to_utf16_positions() {
+        // Line 1: "📝 cafe\u{301}" (0..8), '\n' at 8.
+        // Line 2: "second" (9..15), '\n' at 15.
+        // Line 3: "📝 end" (16..22).
+        let source = "📝 cafe\u{301}\nsecond\n📝 end";
+
+        assert_eq!(
+            cut_paragraph_utf16(source, 4),
+            Some((
+                Utf16TextEdit {
+                    start: 0,
+                    end: 9,
+                    replacement: String::new(),
+                    selection_start: 0,
+                    selection_end: 0,
+                },
+                "📝 cafe\u{301}\n".into(),
+            ))
+        );
+
+        assert_eq!(
+            cut_paragraph_utf16(source, 12),
+            Some((
+                Utf16TextEdit {
+                    start: 9,
+                    end: 16,
+                    replacement: String::new(),
+                    selection_start: 9,
+                    selection_end: 9,
+                },
+                "second\n".into(),
+            ))
+        );
+
+        assert_eq!(
+            cut_paragraph_utf16(source, 19),
+            Some((
+                Utf16TextEdit {
+                    start: 15,
+                    end: 22,
+                    replacement: String::new(),
+                    selection_start: 15,
+                    selection_end: 15,
+                },
+                "📝 end\n".into(),
+            ))
+        );
+
+        // Surrogate midpoint and empty document are rejected.
+        assert_eq!(cut_paragraph_utf16(source, 1), None);
+        assert_eq!(cut_paragraph_utf16(source, 17), None);
+        assert_eq!(cut_paragraph_utf16("", 0), None);
     }
 }
