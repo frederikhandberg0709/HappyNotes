@@ -58,6 +58,16 @@ mod ffi {
         fn visual_line_start(self: &SpanInspector, document: &QVariant, position: i32) -> i32;
 
         #[qinvokable]
+        #[cxx_name = "headingTapPosition"]
+        fn heading_tap_position(
+            self: &SpanInspector,
+            source: &QString,
+            position: i32,
+            previous_start: i32,
+            previous_end: i32,
+        ) -> i32;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: &SpanInspector,
@@ -77,6 +87,20 @@ pub struct SpanInspectorRust;
 impl ffi::SpanInspector {
     fn visual_line_start(&self, document: &QVariant, position: i32) -> i32 {
         ffi::visual_line_start(document, position)
+    }
+
+    fn heading_tap_position(
+        &self,
+        source: &QString,
+        position: i32,
+        previous_start: i32,
+        previous_end: i32,
+    ) -> i32 {
+        heading_tap_position(
+            &String::from(source),
+            position,
+            previous_start..previous_end,
+        )
     }
 
     fn update_markdown(
@@ -235,6 +259,32 @@ fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting
     ranges
 }
 
+fn heading_tap_position(source: &str, position: i32, previous: Range<i32>) -> i32 {
+    let Some(byte) = byte_offset(source, position) else {
+        return position;
+    };
+    let previous_selection = byte_offset(source, previous.start)
+        .zip(byte_offset(source, previous.end))
+        .map(|(start, end)| start..end);
+    for heading in document_spans(source).headings {
+        let [opening, closing @ ..] = heading.markers.as_slice() else {
+            continue;
+        };
+        let content_end = closing
+            .first()
+            .map_or(heading.source.end, |marker| marker.start);
+        if opening.contains(&byte)
+            && opening.end < content_end
+            && !previous_selection
+                .as_ref()
+                .is_some_and(|selection| heading.is_active(selection))
+        {
+            return source[..opening.end].encode_utf16().count() as i32;
+        }
+    }
+    position
+}
+
 fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
     let mut remaining = usize::try_from(utf16_offset).ok()?;
     for (byte, character) in text.char_indices() {
@@ -248,7 +298,7 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{byte_offset, markdown_formatting};
+    use super::{byte_offset, heading_tap_position, markdown_formatting};
 
     #[test]
     fn keeps_autolinks_styled_when_revealing_angle_brackets() {
@@ -306,6 +356,39 @@ mod tests {
         assert!(inline_selected.hidden.is_empty());
         assert_eq!(inline_selected.headings, inactive.headings);
         assert_eq!(inline_selected.italic, inactive.italic);
+    }
+
+    #[test]
+    fn taps_in_heading_prefix_land_at_the_start_of_the_title() {
+        let source = "# First\n📝\n##\tSecond ##\n# ###\n##\n#tag";
+        for (tap, expected) in [
+            (0, 2),
+            (1, 2),
+            (2, 2),
+            (5, 5),
+            (11, 14),
+            (13, 14),
+            (20, 20),
+            (24, 24),
+            (30, 30),
+            (33, 33),
+        ] {
+            assert_eq!(
+                heading_tap_position(source, tap, 8..8),
+                expected,
+                "tap at {tap}"
+            );
+        }
+    }
+
+    #[test]
+    fn taps_in_visible_heading_prefix_allow_editing_the_hashes() {
+        let source = "# First\n📝\n## Second";
+        assert_eq!(heading_tap_position(source, 0, 4..4), 0);
+        assert_eq!(heading_tap_position(source, 11, 15..15), 11);
+        assert_eq!(heading_tap_position(source, 12, 15..17), 12);
+        assert_eq!(heading_tap_position(source, 12, 4..4), 14);
+        assert_eq!(heading_tap_position(source, 0, 15..15), 2);
     }
 
     #[test]

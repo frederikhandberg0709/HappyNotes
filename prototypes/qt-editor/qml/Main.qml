@@ -264,6 +264,8 @@ ApplicationWindow {
                 // Fall back to the theme's muted text color when no preference is set.
                 property color markdownMarkerColor: placeholderTextColor
                 readonly property color markdownLinkColor: palette.link
+                property int formattedSelectionStart: -1
+                property int formattedSelectionEnd: -1
 
                 Accessible.name: qsTr("Markdown source")
                 focus: true
@@ -271,6 +273,25 @@ ApplicationWindow {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com."
+
+                TapHandler {
+                    id: editorTap
+                    acceptedModifiers: Qt.NoModifier
+                    onSingleTapped: Qt.callLater(editor.adjustHeadingTap, editor.formattedSelectionStart,
+                                                editor.formattedSelectionEnd)
+                    onPressedChanged: {
+                        if (!pressed)
+                            Qt.callLater(editor.refreshMarkdown)
+                    }
+                }
+
+                function adjustHeadingTap(previousStart, previousEnd) {
+                    if (activeFocus && !inputMethodComposing && selectionStart === selectionEnd) {
+                        const position = inspector.headingTapPosition(text, cursorPosition, previousStart, previousEnd)
+                        if (position !== cursorPosition)
+                            cursorPosition = position
+                    }
+                }
 
                 Keys.onPressed: function(event) {
                     // Qt maps the macOS Command key to ControlModifier.
@@ -290,9 +311,14 @@ ApplicationWindow {
                 }
 
                 function refreshMarkdown() {
-                    if (!inputMethodComposing)
-                        inspector.updateMarkdown(textDocument, text, selectionStart, selectionEnd,
-                                                 markdownMarkerColor, markdownLinkColor)
+                    // Keep the layout used for hit testing until the tap finishes.
+                    if (editorTap.pressed || inputMethodComposing)
+                        return
+
+                    formattedSelectionStart = selectionStart
+                    formattedSelectionEnd = selectionEnd
+                    inspector.updateMarkdown(textDocument, text, formattedSelectionStart, formattedSelectionEnd,
+                                             markdownMarkerColor, markdownLinkColor)
                 }
 
                 Component.onCompleted: Qt.callLater(refreshMarkdown)
