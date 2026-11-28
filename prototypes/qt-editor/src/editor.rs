@@ -18,6 +18,8 @@ mod ffi {
             document: &QVariant,
             bold: &[i32],
             italic: &[i32],
+            highlight: &[i32],
+            strikethrough: &[i32],
             hidden: &[i32],
         );
     }
@@ -58,7 +60,14 @@ impl ffi::SpanInspector {
     fn update_emphasis(&self, document: &QVariant, source: &QString, start: i32, end: i32) {
         let source = String::from(source);
         let ranges = emphasis_formatting(&source, start, end);
-        ffi::apply_emphasis_formatting(document, &ranges.bold, &ranges.italic, &ranges.hidden);
+        ffi::apply_emphasis_formatting(
+            document,
+            &ranges.bold,
+            &ranges.italic,
+            &ranges.highlight,
+            &ranges.strikethrough,
+            &ranges.hidden,
+        );
     }
 
     fn active_spans(&self, source: &QString, start: i32, end: i32) -> QString {
@@ -74,6 +83,8 @@ impl ffi::SpanInspector {
                 let kind = match span.kind {
                     InlineKind::Bold => "Bold",
                     InlineKind::Italic => "Italic",
+                    InlineKind::Highlight => "Highlight",
+                    InlineKind::Strikethrough => "Strikethrough",
                     InlineKind::Link => "Link",
                 };
                 format!("{kind} ({}–{})", span.source.start, span.source.end)
@@ -91,6 +102,8 @@ impl ffi::SpanInspector {
 struct EmphasisFormatting {
     bold: Vec<i32>,
     italic: Vec<i32>,
+    highlight: Vec<i32>,
+    strikethrough: Vec<i32>,
     hidden: Vec<i32>,
 }
 
@@ -105,6 +118,8 @@ fn emphasis_formatting(source: &str, start: i32, end: i32) -> EmphasisFormatting
         let style = match span.kind {
             InlineKind::Bold => &mut ranges.bold,
             InlineKind::Italic => &mut ranges.italic,
+            InlineKind::Highlight => &mut ranges.highlight,
+            InlineKind::Strikethrough => &mut ranges.strikethrough,
             InlineKind::Link => continue,
         };
         let Some([opening, closing]) = span.emphasis_markers() else {
@@ -176,5 +191,26 @@ mod tests {
         );
         assert_eq!(emphasis_formatting(source, 7, 7).hidden, [21, 22, 27, 28]);
         assert!(emphasis_formatting(source, 7, 23).hidden.is_empty());
+    }
+
+    #[test]
+    fn reveals_highlight_and_strikethrough_markers_without_removing_styles() {
+        let source = "📝 ==one ~~two~~== and ~~three~~";
+        let inactive = emphasis_formatting(source, 0, 0);
+        assert_eq!(inactive.highlight, [5, 16]);
+        assert_eq!(inactive.strikethrough, [11, 14, 25, 30]);
+        assert_eq!(
+            inactive.hidden,
+            [3, 5, 16, 18, 9, 11, 14, 16, 23, 25, 30, 32]
+        );
+
+        let outer_active = emphasis_formatting(source, 6, 6);
+        assert_eq!(outer_active.hidden, [9, 11, 14, 16, 23, 25, 30, 32]);
+
+        let nested_active = emphasis_formatting(source, 12, 12);
+        assert_eq!(nested_active.highlight, inactive.highlight);
+        assert_eq!(nested_active.strikethrough, inactive.strikethrough);
+        assert_eq!(nested_active.hidden, [23, 25, 30, 32]);
+        assert!(emphasis_formatting(source, 12, 26).hidden.is_empty());
     }
 }

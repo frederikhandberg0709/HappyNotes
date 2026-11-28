@@ -1,11 +1,13 @@
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineKind {
     Bold,
     Italic,
+    Highlight,
+    Strikethrough,
     Link,
 }
 
@@ -17,10 +19,10 @@ pub struct InlineSpan {
 }
 
 impl InlineSpan {
-    /// Return the two delimiter ranges of a parser-confirmed emphasis span.
+    /// Return the opening and closing delimiter ranges of an inline style.
     pub fn emphasis_markers(&self) -> Option<[Range<usize>; 2]> {
         let width = match self.kind {
-            InlineKind::Bold => 2,
+            InlineKind::Bold | InlineKind::Highlight | InlineKind::Strikethrough => 2,
             InlineKind::Italic => 1,
             InlineKind::Link => return None,
         };
@@ -46,20 +48,99 @@ impl InlineSpan {
 
 /// Discover the inline constructs used by the editor prototype, in source order.
 pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
-    Parser::new(source)
-        .into_offset_iter()
-        .filter_map(|(event, source)| {
-            let kind = match event {
-                Event::Start(Tag::Strong) => InlineKind::Bold,
-                Event::Start(Tag::Emphasis) => InlineKind::Italic,
-                Event::Start(Tag::Link {
-                    link_type: LinkType::Inline,
-                    ..
-                }) => InlineKind::Link,
-                _ => return None,
-            };
-            Some(InlineSpan { kind, source })
-        })
+    let mut spans = Vec::new();
+    let mut highlight_openings = Vec::new();
+    let mut in_code_block = false;
+    for (event, range) in Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+    {
+        match event {
+            Event::Start(tag) => {
+                // Pair highlight markers at the same nesting level so that they
+                // can wrap other inline spans without crossing their boundaries.
+                highlight_openings.push(None);
+                let kind = match tag {
+                    Tag::Strong => InlineKind::Bold,
+                    Tag::Emphasis => InlineKind::Italic,
+                    Tag::Strikethrough
+                        if source[range.clone()].starts_with("~~")
+                            && source[range.clone()].ends_with("~~") =>
+                    {
+                        InlineKind::Strikethrough
+                    }
+                    Tag::Link {
+                        link_type: LinkType::Inline,
+                        ..
+                    } => InlineKind::Link,
+                    Tag::CodeBlock(_) => {
+                        in_code_block = true;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                spans.push(InlineSpan {
+                    kind,
+                    source: range,
+                });
+            }
+            Event::End(tag) => {
+                highlight_openings.pop();
+                if tag == TagEnd::CodeBlock {
+                    in_code_block = false;
+                }
+            }
+            Event::Text(_) if !in_code_block => {
+                if let Some(opening) = highlight_openings.last_mut() {
+                    scan_highlights(source, range, opening, &mut spans);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => highlight_openings.fill(None),
+            _ => {}
+        }
+    }
+    spans.sort_by_key(|span| span.source.start);
+    spans.into_iter()
+}
+
+fn scan_highlights(
+    source: &str,
+    range: Range<usize>,
+    opening: &mut Option<usize>,
+    spans: &mut Vec<InlineSpan>,
+) {
+    // Only scan source bytes covered by Markdown text events. Inline code,
+    // link destinations, HTML tags, and encoded equals signs stay literal.
+    for (offset, _) in source[range.clone()].match_indices("==") {
+        let start = range.start + offset;
+        let end = start + 2;
+        let before = &source[..start];
+        if before.ends_with('=')
+            || before
+                .bytes()
+                .rev()
+                .take_while(|&byte| byte == b'\\')
+                .count()
+                % 2
+                != 0
+        {
+            continue;
+        }
+
+        if let Some(open) = *opening {
+            let content = &source[open + 2..start];
+            if content.ends_with(|ch: char| !ch.is_whitespace()) && !content.contains(['\r', '\n'])
+            {
+                spans.push(InlineSpan {
+                    kind: InlineKind::Highlight,
+                    source: open..end,
+                });
+                *opening = None;
+                continue;
+            }
+        }
+
+        let can_open = source[end..].starts_with(|ch: char| ch != '=' && !ch.is_whitespace());
+        *opening = can_open.then_some(start);
+    }
 }
 
 #[cfg(test)]
@@ -81,6 +162,43 @@ mod tests {
                 (InlineKind::Link, "[site](https://example.com/a(b))"),
             ]
         );
+    }
+
+    #[test]
+    fn parses_highlight_and_strikethrough_in_source_order() {
+        let source = "📝 ==~~**both**~~== and ~~==café==~~ plus ==`code`==";
+        let spans: Vec<_> = inline_spans(source)
+            .map(|span| {
+                let [open, close] = span.emphasis_markers().unwrap();
+                (
+                    span.kind,
+                    &source[span.source],
+                    &source[open],
+                    &source[close],
+                )
+            })
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (InlineKind::Highlight, "==~~**both**~~==", "==", "=="),
+                (InlineKind::Strikethrough, "~~**both**~~", "~~", "~~"),
+                (InlineKind::Bold, "**both**", "**", "**"),
+                (InlineKind::Strikethrough, "~~==café==~~", "~~", "~~"),
+                (InlineKind::Highlight, "==café==", "==", "=="),
+                (InlineKind::Highlight, "==`code`==", "==", "=="),
+            ]
+        );
+    }
+
+    #[test]
+    fn leaves_literal_and_unpaired_markers_visible() {
+        let source = "\\==escaped==, \\~~escaped~~, `==code== ~~code~~`, ~single~, ~~longer~~~\n\n\
+                      ==unclosed\nnext line==\n\n\
+                      ```\n==fenced== ~~fenced~~\n```\n\n\
+                      [link](https://example.com/==destination==) and &#61;&#61;encoded==";
+        let spans: Vec<_> = inline_spans(source).map(|span| span.kind).collect();
+        assert_eq!(spans, [InlineKind::Link]);
     }
 
     #[test]

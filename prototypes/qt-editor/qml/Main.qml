@@ -32,7 +32,7 @@ ApplicationWindow {
                 selectByMouse: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
-                text: "📝 **Bold** and *italic* on the same line.\n\nTry ***collapse* headings** or a [link](https://example.com)."
+                text: "📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry ***collapse* headings** or a [link](https://example.com)."
 
                 Keys.onPressed: function(event) {
                     // Qt maps the macOS Command key to ControlModifier.

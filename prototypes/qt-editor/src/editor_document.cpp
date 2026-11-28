@@ -1,5 +1,6 @@
 #include "editor_document.h"
 
+#include <QColor>
 #include <QQuickTextDocument>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -19,15 +20,22 @@ public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
 
     void update(rust::Slice<const std::int32_t> bold, rust::Slice<const std::int32_t> italic,
+                rust::Slice<const std::int32_t> highlight,
+                rust::Slice<const std::int32_t> strikethrough,
                 rust::Slice<const std::int32_t> hidden)
     {
         if (std::equal(bold.begin(), bold.end(), bold_.begin(), bold_.end())
             && std::equal(italic.begin(), italic.end(), italic_.begin(), italic_.end())
+            && std::equal(highlight.begin(), highlight.end(), highlight_.begin(), highlight_.end())
+            && std::equal(strikethrough.begin(), strikethrough.end(),
+                          strikethrough_.begin(), strikethrough_.end())
             && std::equal(hidden.begin(), hidden.end(), hidden_.begin(), hidden_.end()))
             return;
 
         bold_.assign(bold.begin(), bold.end());
         italic_.assign(italic.begin(), italic.end());
+        highlight_.assign(highlight.begin(), highlight.end());
+        strikethrough_.assign(strikethrough.begin(), strikethrough.end());
         hidden_.assign(hidden.begin(), hidden.end());
         rehighlight();
     }
@@ -40,13 +48,18 @@ protected:
         forEachRange(bold_, text.size(), [&](int start, int end) {
             setFormat(start, end - start, bold);
         });
-        forEachRange(italic_, text.size(), [&](int start, int end) {
-            for (int position = start; position < end; ++position) {
-                auto combined = format(position);
-                combined.setFontItalic(true);
-                setFormat(position, 1, combined);
-            }
-        });
+
+        QTextCharFormat italic;
+        italic.setFontItalic(true);
+        mergeStyle(italic_, text.size(), italic);
+
+        QTextCharFormat highlight;
+        highlight.setBackground(QColor(255, 196, 32, 102));
+        mergeStyle(highlight_, text.size(), highlight);
+
+        QTextCharFormat strikethrough;
+        strikethrough.setFontStrikeOut(true);
+        mergeStyle(strikethrough_, text.size(), strikethrough);
 
         QTextCharFormat hidden;
         hidden.setForeground(Qt::transparent);
@@ -62,6 +75,18 @@ protected:
     }
 
 private:
+    void mergeStyle(const std::vector<std::int32_t> &ranges, int length,
+                    const QTextCharFormat &style)
+    {
+        forEachRange(ranges, length, [&](int start, int end) {
+            for (int position = start; position < end; ++position) {
+                auto combined = format(position);
+                combined.merge(style);
+                setFormat(position, 1, combined);
+            }
+        });
+    }
+
     template <typename Apply>
     void forEachRange(const std::vector<std::int32_t> &ranges, int length, Apply apply)
     {
@@ -77,6 +102,8 @@ private:
 
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
+    std::vector<std::int32_t> highlight_;
+    std::vector<std::int32_t> strikethrough_;
     std::vector<std::int32_t> hidden_;
 };
 } // namespace
@@ -95,6 +122,8 @@ std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
 
 void applyEmphasisFormatting(const QVariant &document, rust::Slice<const std::int32_t> bold,
                              rust::Slice<const std::int32_t> italic,
+                             rust::Slice<const std::int32_t> highlight,
+                             rust::Slice<const std::int32_t> strikethrough,
                              rust::Slice<const std::int32_t> hidden)
 {
     auto *textDocument = editorDocument(document);
@@ -103,10 +132,10 @@ void applyEmphasisFormatting(const QVariant &document, rust::Slice<const std::in
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<EmphasisHighlighter *>(child)) {
-            highlighter->update(bold, italic, hidden);
+            highlighter->update(bold, italic, highlight, strikethrough, hidden);
             return;
         }
     }
     auto *highlighter = new EmphasisHighlighter(textDocument);
-    highlighter->update(bold, italic, hidden);
+    highlighter->update(bold, italic, highlight, strikethrough, hidden);
 }

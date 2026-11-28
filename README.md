@@ -2,7 +2,7 @@
 
 A local-first Markdown notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. The app will use a native UI and is designed for zero-spend development and distribution. The candidate stack is Rust and Qt Quick. The editor milestone includes a decision on Qt after hands-on testing on iOS and Android, with Makepad as the fallback.
 
-The editor prototype styles bold text on the editable surface and hides its `**` or `__` markers until the caret or selection touches the span. For example, move the caret into **Bold** in the sample and then back into the surrounding sentence. The markers reappear and disappear while the underlying Markdown remains editable. The diagnostic readout also reports active italic and inline-link ranges.
+The editor prototype styles bold, italic, `==highlight==`, and `~~strikethrough~~` on the editable surface. It hides emphasis markers until the caret enters the span or the selection overlaps it. In `***collapse* headings**`, moving into `headings` reveals the bold markers. Moving into `collapse` also reveals the italic markers, and the text keeps both styles. The diagnostic also reports active inline-link ranges.
 
 ## Run locally
 
@@ -16,6 +16,6 @@ cargo run --locked -p notes-qt-editor          # Launch the desktop prototype
 
 `crates/notes-core` exposes app-owned inline span types and activation rules. `prototypes/qt-editor` keeps the QML entry point, CXX-Qt bridge, and UTF-16 conversion at the app boundary.
 
-The prototype uses Qt's native text layout and undo history. Hidden bold markers retain their source positions for editing and clipboard operations. Milestone 1 still needs live display for italic and links, plus touch and IME validation on physical phones.
+The prototype uses Qt's native text layout and undo history. Hidden emphasis markers retain their source positions for editing and clipboard operations. Milestone 1 still needs live display for links, plus touch and IME validation on physical phones.
 
 See the [architecture](docs/architecture.md), [component boundaries](docs/responsibilities.md), and [milestones](docs/milestones.md) for the implementation and release criteria.
