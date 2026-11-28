@@ -1,12 +1,19 @@
-#include "emphasis_highlighter.h"
+#include "editor_document.h"
 
 #include <QQuickTextDocument>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
+#include <QTextCursor>
 #include <algorithm>
 #include <vector>
 
 namespace {
+QTextDocument *editorDocument(const QVariant &document)
+{
+    auto *quickDocument = document.value<QQuickTextDocument *>();
+    return quickDocument ? quickDocument->textDocument() : nullptr;
+}
+
 class EmphasisHighlighter : public QSyntaxHighlighter {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
@@ -74,15 +81,26 @@ private:
 };
 } // namespace
 
+std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
+{
+    auto *textDocument = editorDocument(document);
+    if (!textDocument || position < 0 || position >= textDocument->characterCount())
+        return position;
+
+    QTextCursor cursor(textDocument);
+    cursor.setPosition(position);
+    cursor.movePosition(QTextCursor::StartOfLine);
+    return cursor.position();
+}
+
 void applyEmphasisFormatting(const QVariant &document, rust::Slice<const std::int32_t> bold,
                              rust::Slice<const std::int32_t> italic,
                              rust::Slice<const std::int32_t> hidden)
 {
-    auto *quickDocument = document.value<QQuickTextDocument *>();
-    if (!quickDocument || !quickDocument->textDocument())
+    auto *textDocument = editorDocument(document);
+    if (!textDocument)
         return;
 
-    auto *textDocument = quickDocument->textDocument();
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<EmphasisHighlighter *>(child)) {
             highlighter->update(bold, italic, hidden);

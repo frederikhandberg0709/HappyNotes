@@ -9,7 +9,10 @@ mod ffi {
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
 
-        include!("emphasis_highlighter.h");
+        include!("editor_document.h");
+        #[cxx_name = "visualLineStart"]
+        fn visual_line_start(document: &QVariant, position: i32) -> i32;
+
         #[cxx_name = "applyEmphasisFormatting"]
         fn apply_emphasis_formatting(
             document: &QVariant,
@@ -29,6 +32,10 @@ mod ffi {
         fn active_spans(self: &SpanInspector, source: &QString, start: i32, end: i32) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "visualLineStart"]
+        fn visual_line_start(self: &SpanInspector, document: &QVariant, position: i32) -> i32;
+
+        #[qinvokable]
         #[cxx_name = "updateEmphasis"]
         fn update_emphasis(
             self: &SpanInspector,
@@ -44,6 +51,10 @@ mod ffi {
 pub struct SpanInspectorRust;
 
 impl ffi::SpanInspector {
+    fn visual_line_start(&self, document: &QVariant, position: i32) -> i32 {
+        ffi::visual_line_start(document, position)
+    }
+
     fn update_emphasis(&self, document: &QVariant, source: &QString, start: i32, end: i32) {
         let source = String::from(source);
         let ranges = emphasis_formatting(&source, start, end);

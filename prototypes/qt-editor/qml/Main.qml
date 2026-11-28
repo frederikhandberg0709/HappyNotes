@@ -34,6 +34,23 @@ ApplicationWindow {
                 wrapMode: TextEdit.Wrap
                 text: "📝 **Bold** and *italic* on the same line.\n\nTry ***collapse* headings** or a [link](https://example.com)."
 
+                Keys.onPressed: function(event) {
+                    // Qt maps the macOS Command key to ControlModifier.
+                    if (Qt.platform.os !== "osx" || event.key !== Qt.Key_Backspace
+                            || event.modifiers !== Qt.ControlModifier || readOnly || inputMethodComposing)
+                        return
+
+                    event.accepted = true
+                    if (selectionStart !== selectionEnd) {
+                        remove(selectionStart, selectionEnd)
+                        return
+                    }
+
+                    const start = inspector.visualLineStart(textDocument, cursorPosition)
+                    if (start < cursorPosition)
+                        remove(start, cursorPosition)
+                }
+
                 function refreshEmphasis() {
                     if (!inputMethodComposing)
                         inspector.updateEmphasis(textDocument, text, selectionStart, selectionEnd)
