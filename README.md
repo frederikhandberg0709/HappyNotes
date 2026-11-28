@@ -2,7 +2,7 @@
 
 A local-first Markdown notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. The app will use a native UI and is designed for zero-spend development and distribution. The candidate stack is Rust and Qt Quick. The editor milestone includes a decision on Qt after hands-on testing on iOS and Android, with Makepad as the fallback.
 
-The editor prototype styles `#` headings, bold, italic, `==highlight==`, `~~strikethrough~~`, and links on the editable surface. It hides syntax until the caret enters the span or the selection overlaps it. In `[example](https://example.com)`, the label stays visible and the destination appears for editing when the link is active. The editor also recognizes reference links, angle-bracket autolinks, and GitHub Flavored Markdown autolinks such as `www.example.com`.
+The editor prototype styles `#` headings, bold, italic, `==highlight==`, `~~strikethrough~~`, links, and GitHub Flavored Markdown tables on the editable surface. It hides syntax until the caret enters the span or the selection overlaps it. In `[example](https://example.com)`, the label stays visible and the destination appears for editing when the link is active. The editor also recognizes reference links, angle-bracket autolinks, and GitHub Flavored Markdown autolinks such as `www.example.com`. Tables stay rendered as interactive left-aligned grids (Obsidian-style) with in-cell live Markdown editing, arrow-key navigation into and out of cells, hover `+` buttons along the right and bottom edges to append columns and rows, and drag handles above each column to reorder columns.
 
 ## Run locally
 
@@ -18,7 +18,7 @@ Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdo
 
 Use **File → Open Folder** to list the folder's top-level `.md` and `.markdown` files in the sidebar. Select a note to open it in the editor. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
 
-Use **Format → Bold** (`Cmd+B` / `Ctrl+B`) and **Format → Italic** (`Cmd+I` / `Ctrl+I`) to toggle bold and italic Markdown markers around the selection or caret. Use `Cmd+Enter` / `Ctrl+Enter` to insert a new line below, `Cmd+Shift+Enter` / `Ctrl+Shift+Enter` to insert a new line above, and `Cmd+X` / `Ctrl+X` with no selection to cut the current paragraph.
+Use **Format → Bold** (`Cmd+B` / `Ctrl+B`) and **Format → Italic** (`Cmd+I` / `Ctrl+I`) to toggle bold and italic Markdown markers around the selection or caret. Use **Table → Insert Table** (`Cmd+Option+T` / `Ctrl+Alt+T`) to insert a table, arrow keys or `Tab` / `Shift+Tab` to move across cells (and enter/exit tables), `Enter` to move down or add a row, `Shift+Enter` for a line break inside a cell, hover `+` buttons on the right/bottom edges to add columns/rows, drag handles above columns to reorder them, and the **Table** menu for additional row/column actions. Use `Cmd+Enter` / `Ctrl+Enter` to insert a new line below, `Cmd+Shift+Enter` / `Ctrl+Shift+Enter` to insert a new line above, and `Cmd+X` / `Ctrl+X` with no selection to cut the current paragraph.
 
 `crates/notes-core` exposes app-owned Markdown span types and activation rules. `prototypes/qt-editor` contains the QML entry point, CXX-Qt bridge, UTF-16 conversion, and local file handling in `src/local_note.rs`.
 

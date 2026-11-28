@@ -60,7 +60,21 @@ Item {
 
     readonly property bool showRightAdd: (nearRightEdge || rightBtnMouse.containsMouse) && !isDraggingColumn
     readonly property bool showBottomAdd: (nearBottomEdge || bottomBtnMouse.containsMouse) && !isDraggingColumn
-    readonly property bool showColumnHandles: tableHover.hovered || isDraggingColumn
+    readonly property int hoveredCol: {
+        if (!tableHover.hovered)
+            return -1
+        const px = tableHover.point.position.x
+        const py = tableHover.point.position.y
+        if (px < 0 || px >= tableGrid.width || py < 0 || py > topAreaHeight + tableGrid.height)
+            return -1
+        for (let c = 0; c < columnCount; ++c) {
+            const left = colOffset(c) - 1
+            const right = colOffset(c) + colWidth(c)
+            if (px >= left && px <= right)
+                return c
+        }
+        return -1
+    }
 
     width: tableGrid.width + rightButtonWidth
     implicitWidth: width
@@ -247,13 +261,16 @@ Item {
 
                 readonly property bool isDragged: root.dragFromCol === index
                 readonly property bool activeHover: handleMouse.containsMouse || isDragged
+                readonly property bool showHandle: root.isDraggingColumn
+                                                   ? isDragged
+                                                   : (root.hoveredCol === index || handleMouse.containsMouse)
 
                 x: root.colOffset(index) + (root.colWidth(index) - width) / 2
                 y: 1
                 width: 26
                 height: 13
                 radius: 3
-                opacity: root.showColumnHandles ? 1.0 : 0.0
+                opacity: showHandle ? 1.0 : 0.0
                 visible: opacity > 0
                 color: isDragged
                        ? Qt.alpha(palette.highlight, 0.25)
