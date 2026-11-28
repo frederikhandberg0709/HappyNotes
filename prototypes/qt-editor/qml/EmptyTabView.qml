@@ -1,21 +1,29 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Notes.Editor
 
 Item {
     id: root
 
     property var recentFiles: []
     property real topInset: 0
+    property Item scrollBarOverlay: null
 
     signal openRecentRequested(var entry)
     signal openFileRequested()
     signal startBlankNoteRequested()
 
     ScrollView {
+        id: emptyScrollView
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
+        rightPadding: 0
+        bottomPadding: 0
+
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical: emptyScrollBar
 
         ColumnLayout {
             width: Math.min(parent.width - 64, 400)
@@ -120,6 +128,21 @@ Item {
             }
 
             Item { Layout.preferredHeight: 32 }
+        }
+    }
+
+    Item {
+        id: scrollBarHost
+        parent: root.scrollBarOverlay ? root.scrollBarOverlay : root
+        anchors.fill: parent
+        visible: root.visible
+
+        OverlayScrollBar {
+            id: emptyScrollBar
+            orientation: Qt.Vertical
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
         }
     }
 }

@@ -1376,6 +1376,7 @@ ApplicationWindow {
                 id: homeTabView
                 anchors.fill: parent
                 topInset: tabBar.height
+                scrollBarOverlay: editorScrollBarOverlay
                 visible: tabManager.isHomeSelected
                 workspaceName: window.workspace ? (window.workspace.name || "") : ""
                 hasWorkspace: window.workspace !== null
@@ -1391,6 +1392,7 @@ ApplicationWindow {
                 id: emptyTabView
                 anchors.fill: parent
                 topInset: tabBar.height
+                scrollBarOverlay: editorScrollBarOverlay
                 visible: window.activeTabIsEmpty
                 recentFiles: window.recentFilesList
                 onOpenRecentRequested: entry => window.requestOpenFile(entry)

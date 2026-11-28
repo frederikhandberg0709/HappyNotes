@@ -1243,7 +1243,7 @@ Item {
         anchors.fill: parent
         visible: root.visible
 
-        ScrollBar {
+        OverlayScrollBar {
             id: editorScrollBar
             orientation: Qt.Vertical
             anchors.top: parent.top

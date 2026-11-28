@@ -121,6 +121,7 @@ fn main() {
             .qml_file("qml/MediaViewer.qml")
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/NoteTabView.qml")
+            .qml_file("qml/OverlayScrollBar.qml")
             .qml_file("qml/ProgressiveBlurOverlay.qml")
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")

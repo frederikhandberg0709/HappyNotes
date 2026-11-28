@@ -519,7 +519,7 @@ Pane {
             clip: true
             model: sidebar.visibleItems
 
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: OverlayScrollBar {}
 
             ContextMenu.onRequested: function(position) {
                 sidebar.openRootContextMenu(fileList, position)

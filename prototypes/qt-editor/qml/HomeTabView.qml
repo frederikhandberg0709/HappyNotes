@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Notes.Editor
 
 Item {
     id: root
@@ -10,6 +11,7 @@ Item {
     property var recentFiles: []
     property int openTabCount: 0
     property real topInset: 0
+    property Item scrollBarOverlay: null
 
     signal openRecentRequested(var entry)
     signal openFolderRequested()
@@ -17,9 +19,15 @@ Item {
     signal newTabRequested()
 
     ScrollView {
+        id: homeScrollView
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
+        rightPadding: 0
+        bottomPadding: 0
+
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical: homeScrollBar
 
         ColumnLayout {
             width: Math.min(parent.width - 64, 440)
@@ -156,6 +164,21 @@ Item {
             }
 
             Item { Layout.preferredHeight: 28 }
+        }
+    }
+
+    Item {
+        id: scrollBarHost
+        parent: root.scrollBarOverlay ? root.scrollBarOverlay : root
+        anchors.fill: parent
+        visible: root.visible
+
+        OverlayScrollBar {
+            id: homeScrollBar
+            orientation: Qt.Vertical
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
         }
     }
 }
