@@ -1,9 +1,11 @@
-use cxx_qt_lib::{QString, QVariant};
+use cxx_qt_lib::{QColor, QString, QVariant};
 use notes_core::{inline_spans, InlineKind};
 
 #[cxx_qt::bridge]
 mod ffi {
     unsafe extern "C++" {
+        include!("cxx-qt-lib/qcolor.h");
+        type QColor = cxx_qt_lib::QColor;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qvariant.h");
@@ -14,13 +16,16 @@ mod ffi {
         fn visual_line_start(document: &QVariant, position: i32) -> i32;
 
         #[cxx_name = "applyEmphasisFormatting"]
+        #[allow(clippy::too_many_arguments)]
         fn apply_emphasis_formatting(
             document: &QVariant,
             bold: &[i32],
             italic: &[i32],
             highlight: &[i32],
             strikethrough: &[i32],
+            revealed: &[i32],
             hidden: &[i32],
+            marker_color: &QColor,
         );
     }
 
@@ -45,6 +50,7 @@ mod ffi {
             source: &QString,
             start: i32,
             end: i32,
+            marker_color: &QColor,
         );
     }
 }
@@ -57,7 +63,14 @@ impl ffi::SpanInspector {
         ffi::visual_line_start(document, position)
     }
 
-    fn update_emphasis(&self, document: &QVariant, source: &QString, start: i32, end: i32) {
+    fn update_emphasis(
+        &self,
+        document: &QVariant,
+        source: &QString,
+        start: i32,
+        end: i32,
+        marker_color: &QColor,
+    ) {
         let source = String::from(source);
         let ranges = emphasis_formatting(&source, start, end);
         ffi::apply_emphasis_formatting(
@@ -66,7 +79,9 @@ impl ffi::SpanInspector {
             &ranges.italic,
             &ranges.highlight,
             &ranges.strikethrough,
+            &ranges.revealed,
             &ranges.hidden,
+            marker_color,
         );
     }
 
@@ -104,6 +119,7 @@ struct EmphasisFormatting {
     italic: Vec<i32>,
     highlight: Vec<i32>,
     strikethrough: Vec<i32>,
+    revealed: Vec<i32>,
     hidden: Vec<i32>,
 }
 
@@ -126,14 +142,17 @@ fn emphasis_formatting(source: &str, start: i32, end: i32) -> EmphasisFormatting
             continue;
         };
         style.extend([position(opening.end), position(closing.start)]);
-        if selection.is_some_and(|(start, end)| !span.is_active(&(start..end))) {
-            ranges.hidden.extend([
-                position(opening.start),
-                position(opening.end),
-                position(closing.start),
-                position(closing.end),
-            ]);
-        }
+        let markers = if selection.is_some_and(|(start, end)| !span.is_active(&(start..end))) {
+            &mut ranges.hidden
+        } else {
+            &mut ranges.revealed
+        };
+        markers.extend([
+            position(opening.start),
+            position(opening.end),
+            position(closing.start),
+            position(closing.end),
+        ]);
     }
     ranges
 }
@@ -174,6 +193,7 @@ mod tests {
         assert_eq!(inactive.hidden, [3, 5, 8, 10, 15, 17, 20, 22]);
         let active = emphasis_formatting(source, 6, 6);
         assert_eq!(active.bold, inactive.bold);
+        assert_eq!(active.revealed, [3, 5, 8, 10]);
         assert_eq!(active.hidden, [15, 17, 20, 22]);
         assert!(emphasis_formatting(source, 6, 18).hidden.is_empty());
     }
@@ -184,12 +204,15 @@ mod tests {
         let inactive = emphasis_formatting(source, 0, 0);
         assert_eq!(inactive.bold, [5, 14]);
         assert_eq!(inactive.italic, [6, 9, 22, 27]);
+        assert!(inactive.revealed.is_empty());
         assert_eq!(inactive.hidden, [3, 5, 14, 16, 5, 6, 9, 10, 21, 22, 27, 28]);
         assert_eq!(
             emphasis_formatting(source, 11, 11).hidden,
             [5, 6, 9, 10, 21, 22, 27, 28]
         );
-        assert_eq!(emphasis_formatting(source, 7, 7).hidden, [21, 22, 27, 28]);
+        let nested_active = emphasis_formatting(source, 7, 7);
+        assert_eq!(nested_active.hidden, [21, 22, 27, 28]);
+        assert_eq!(nested_active.revealed, [3, 5, 14, 16, 5, 6, 9, 10]);
         assert!(emphasis_formatting(source, 7, 23).hidden.is_empty());
     }
 
@@ -206,11 +229,13 @@ mod tests {
 
         let outer_active = emphasis_formatting(source, 6, 6);
         assert_eq!(outer_active.hidden, [9, 11, 14, 16, 23, 25, 30, 32]);
+        assert_eq!(outer_active.revealed, [3, 5, 16, 18]);
 
         let nested_active = emphasis_formatting(source, 12, 12);
         assert_eq!(nested_active.highlight, inactive.highlight);
         assert_eq!(nested_active.strikethrough, inactive.strikethrough);
         assert_eq!(nested_active.hidden, [23, 25, 30, 32]);
+        assert_eq!(nested_active.revealed, [3, 5, 16, 18, 9, 11, 14, 16]);
         assert!(emphasis_formatting(source, 12, 26).hidden.is_empty());
     }
 }

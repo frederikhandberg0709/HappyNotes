@@ -27,6 +27,11 @@ ApplicationWindow {
 
             TextArea {
                 id: editor
+
+                // TODO: Use the user's Markdown delimiter color when editor settings are available.
+                // Fall back to the theme's muted text color when no preference is set.
+                property color markdownMarkerColor: placeholderTextColor
+
                 Accessible.name: qsTr("Markdown source")
                 focus: true
                 selectByMouse: true
@@ -53,7 +58,7 @@ ApplicationWindow {
 
                 function refreshEmphasis() {
                     if (!inputMethodComposing)
-                        inspector.updateEmphasis(textDocument, text, selectionStart, selectionEnd)
+                        inspector.updateEmphasis(textDocument, text, selectionStart, selectionEnd, markdownMarkerColor)
                 }
 
                 Component.onCompleted: Qt.callLater(refreshEmphasis)
@@ -61,6 +66,7 @@ ApplicationWindow {
                 onCursorPositionChanged: Qt.callLater(refreshEmphasis)
                 onSelectionStartChanged: Qt.callLater(refreshEmphasis)
                 onSelectionEndChanged: Qt.callLater(refreshEmphasis)
+                onMarkdownMarkerColorChanged: Qt.callLater(refreshEmphasis)
                 onInputMethodComposingChanged: Qt.callLater(refreshEmphasis)
             }
         }

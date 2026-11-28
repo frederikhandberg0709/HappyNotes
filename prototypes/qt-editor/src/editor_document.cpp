@@ -1,6 +1,5 @@
 #include "editor_document.h"
 
-#include <QColor>
 #include <QQuickTextDocument>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -22,21 +21,26 @@ public:
     void update(rust::Slice<const std::int32_t> bold, rust::Slice<const std::int32_t> italic,
                 rust::Slice<const std::int32_t> highlight,
                 rust::Slice<const std::int32_t> strikethrough,
-                rust::Slice<const std::int32_t> hidden)
+                rust::Slice<const std::int32_t> revealed,
+                rust::Slice<const std::int32_t> hidden, const QColor &markerColor)
     {
         if (std::equal(bold.begin(), bold.end(), bold_.begin(), bold_.end())
             && std::equal(italic.begin(), italic.end(), italic_.begin(), italic_.end())
             && std::equal(highlight.begin(), highlight.end(), highlight_.begin(), highlight_.end())
             && std::equal(strikethrough.begin(), strikethrough.end(),
                           strikethrough_.begin(), strikethrough_.end())
-            && std::equal(hidden.begin(), hidden.end(), hidden_.begin(), hidden_.end()))
+            && std::equal(revealed.begin(), revealed.end(), revealed_.begin(), revealed_.end())
+            && std::equal(hidden.begin(), hidden.end(), hidden_.begin(), hidden_.end())
+            && markerColor == markerColor_)
             return;
 
         bold_.assign(bold.begin(), bold.end());
         italic_.assign(italic.begin(), italic.end());
         highlight_.assign(highlight.begin(), highlight.end());
         strikethrough_.assign(strikethrough.begin(), strikethrough.end());
+        revealed_.assign(revealed.begin(), revealed.end());
         hidden_.assign(hidden.begin(), hidden.end());
+        markerColor_ = markerColor;
         rehighlight();
     }
 
@@ -60,6 +64,10 @@ protected:
         QTextCharFormat strikethrough;
         strikethrough.setFontStrikeOut(true);
         mergeStyle(strikethrough_, text.size(), strikethrough);
+
+        QTextCharFormat revealed;
+        revealed.setForeground(markerColor_);
+        mergeStyle(revealed_, text.size(), revealed);
 
         QTextCharFormat hidden;
         hidden.setForeground(Qt::transparent);
@@ -104,7 +112,9 @@ private:
     std::vector<std::int32_t> italic_;
     std::vector<std::int32_t> highlight_;
     std::vector<std::int32_t> strikethrough_;
+    std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
+    QColor markerColor_;
 };
 } // namespace
 
@@ -124,7 +134,8 @@ void applyEmphasisFormatting(const QVariant &document, rust::Slice<const std::in
                              rust::Slice<const std::int32_t> italic,
                              rust::Slice<const std::int32_t> highlight,
                              rust::Slice<const std::int32_t> strikethrough,
-                             rust::Slice<const std::int32_t> hidden)
+                             rust::Slice<const std::int32_t> revealed,
+                             rust::Slice<const std::int32_t> hidden, const QColor &markerColor)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
@@ -132,10 +143,10 @@ void applyEmphasisFormatting(const QVariant &document, rust::Slice<const std::in
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<EmphasisHighlighter *>(child)) {
-            highlighter->update(bold, italic, highlight, strikethrough, hidden);
+            highlighter->update(bold, italic, highlight, strikethrough, revealed, hidden, markerColor);
             return;
         }
     }
     auto *highlighter = new EmphasisHighlighter(textDocument);
-    highlighter->update(bold, italic, highlight, strikethrough, hidden);
+    highlighter->update(bold, italic, highlight, strikethrough, revealed, hidden, markerColor);
 }
