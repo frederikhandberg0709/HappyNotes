@@ -230,7 +230,7 @@ impl ffi::LocalNote {
     }
 }
 
-fn local_path(url: &QUrl) -> Result<PathBuf, String> {
+pub(crate) fn local_path(url: &QUrl) -> Result<PathBuf, String> {
     url.to_local_file()
         .map(|path| PathBuf::from(String::from(&path)))
         .ok_or_else(|| "Choose a local file or folder.".into())

@@ -1,5 +1,6 @@
 mod editor;
 mod local_note;
+mod window_manager;
 
 use std::{
     process::ExitCode,

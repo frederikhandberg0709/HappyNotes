@@ -8,6 +8,8 @@ fn main() {
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
             .qml_file("qml/EditorContextMenu.qml")
+            .qml_file("qml/EditorWindow.qml")
+            .qml_file("qml/LaunchWindow.qml")
             .qml_file("qml/Main.qml")
             .qml_file("qml/MediaViewer.qml")
             .qml_file("qml/NoteSidebar.qml")
@@ -18,7 +20,7 @@ fn main() {
     .qt_module("Quick")
     .include_dir("src")
     .cpp_files(["src/media_image.h", "src/media_image.cpp"])
-    .files(["src/editor.rs", "src/local_note.rs"]);
+    .files(["src/editor.rs", "src/local_note.rs", "src/window_manager.rs"]);
     // Compile the Qt document helpers with the same headers and flags as the bridge.
     unsafe {
         builder.cc_builder(|cc| {
