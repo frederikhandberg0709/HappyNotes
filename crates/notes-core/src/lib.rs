@@ -57,6 +57,40 @@ impl HeadingSpan {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct LinkSpan {
+    /// The full inline link in UTF-8 bytes.
+    pub source: Range<usize>,
+    /// The link label, including any nested inline syntax, in UTF-8 bytes.
+    pub label: Range<usize>,
+    /// The source URL in UTF-8 bytes, excluding wrappers and any link title.
+    pub destination: Range<usize>,
+}
+
+impl LinkSpan {
+    pub fn is_active(&self, selection: &Range<usize>) -> bool {
+        range_is_active(&self.source, selection)
+    }
+
+    /// The source that collapses when only the label is displayed.
+    pub fn markers(&self) -> [Range<usize>; 2] {
+        [
+            self.source.start..self.label.start,
+            self.label.end..self.source.end,
+        ]
+    }
+
+    /// The punctuation styled as syntax while the link is being edited.
+    pub fn delimiters(&self) -> [Range<usize>; 3] {
+        let [opening, suffix] = self.markers();
+        [
+            opening,
+            suffix.start..suffix.start + 2,
+            suffix.end - 1..suffix.end,
+        ]
+    }
+}
+
 fn range_is_active(source: &Range<usize>, selection: &Range<usize>) -> bool {
     if selection.is_empty() {
         (source.start..=source.end).contains(&selection.start)
@@ -69,6 +103,8 @@ fn range_is_active(source: &Range<usize>, selection: &Range<usize>) -> bool {
 pub struct DocumentSpans {
     pub headings: Vec<HeadingSpan>,
     pub inlines: Vec<InlineSpan>,
+    /// Label and marker ranges for inline links that can be rendered in place.
+    pub links: Vec<LinkSpan>,
 }
 
 /// Discover the inline constructs used by the editor prototype, in source order.
@@ -79,9 +115,30 @@ pub fn inline_spans(source: &str) -> impl Iterator<Item = InlineSpan> + '_ {
 pub fn document_spans(source: &str) -> DocumentSpans {
     let mut spans = DocumentSpans::default();
     let mut highlight_openings = Vec::new();
+    let mut pending_links: Vec<(Range<usize>, usize)> = Vec::new();
     let mut in_code_block = false;
     for (event, range) in Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
     {
+        if let Some((link, label_end)) = pending_links.last_mut() {
+            // The parser emits child ranges for the label only. Use them to
+            // skip any `](` sequences in nested brackets, escapes, or code.
+            if *link != range {
+                *label_end = (*label_end).max(range.end);
+            } else if matches!(event, Event::End(TagEnd::Link)) {
+                let (link, label_end) = pending_links.pop().unwrap();
+                let after_label = source[label_end..link.end].trim_start_matches([' ', '\t']);
+                let label = link.start + 1..link.end - after_label.len();
+                if let Some(destination) = link_destination(after_label, label.end)
+                    .filter(|_| !source[label.clone()].trim().is_empty())
+                {
+                    spans.links.push(LinkSpan {
+                        source: link,
+                        label,
+                        destination,
+                    });
+                }
+            }
+        }
         match event {
             Event::Start(tag) => {
                 // Pair highlight markers at the same nesting level so that they
@@ -104,8 +161,14 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     }
                     Tag::Link {
                         link_type: LinkType::Inline,
+                        dest_url,
                         ..
-                    } => InlineKind::Link,
+                    } => {
+                        if !dest_url.is_empty() && !source[range.clone()].contains(['\r', '\n']) {
+                            pending_links.push((range.clone(), range.start + 1));
+                        }
+                        InlineKind::Link
+                    }
                     Tag::CodeBlock(_) => {
                         in_code_block = true;
                         continue;
@@ -133,7 +196,32 @@ pub fn document_spans(source: &str) -> DocumentSpans {
         }
     }
     spans.inlines.sort_by_key(|span| span.source.start);
+    spans.links.sort_by_key(|span| span.source.start);
     spans
+}
+
+fn link_destination(suffix: &str, offset: usize) -> Option<Range<usize>> {
+    let inner = suffix.strip_prefix("](")?.strip_suffix(')')?;
+    let target = inner.trim_start_matches([' ', '\t', '\x0b', '\x0c']);
+    let start = offset + 2 + inner.len() - target.len();
+
+    // The parser has already validated the link, including balanced parentheses.
+    if let Some(wrapped) = target.strip_prefix('<') {
+        let mut chars = wrapped.char_indices();
+        while let Some((end, ch)) = chars.next() {
+            match ch {
+                '\\' => {
+                    chars.next();
+                }
+                '>' => return Some(start + 1..start + 1 + end),
+                _ => {}
+            }
+        }
+        return None;
+    }
+
+    let end = target.find(|ch| ch <= ' ').unwrap_or(target.len());
+    Some(start..start + end)
 }
 
 fn atx_heading(source: &str, range: Range<usize>, level: u8) -> Option<HeadingSpan> {
@@ -213,6 +301,57 @@ fn scan_highlights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_link_labels_without_scanning_inside_them_or_the_destination() {
+        let source = r#"📝 [**label** [brackets] and `](`](<https://example.com/a(b)> "a ]( title") [x\]y](a(b))"#;
+        let links = document_spans(source).links;
+        let label_and_markers: Vec<_> = links
+            .iter()
+            .map(|link| {
+                let [opening, closing] = link.markers();
+                (
+                    &source[link.label.clone()],
+                    &source[opening],
+                    &source[closing],
+                )
+            })
+            .collect();
+        assert_eq!(
+            label_and_markers,
+            [
+                (
+                    "**label** [brackets] and `](`",
+                    "[",
+                    r#"](<https://example.com/a(b)> "a ]( title")"#
+                ),
+                (r"x\]y", "[", "](a(b))"),
+            ]
+        );
+        assert_eq!(
+            &source[links[0].destination.clone()],
+            "https://example.com/a(b)"
+        );
+        assert_eq!(&source[links[1].destination.clone()], "a(b)");
+    }
+
+    #[test]
+    fn isolates_the_raw_destination_from_link_titles_and_wrappers() {
+        let source = r#"[one]( https\://example.com "title") [two](<a\>📝 b> 'title')"#;
+        let links = document_spans(source).links;
+        let destinations: Vec<_> = links
+            .into_iter()
+            .map(|link| &source[link.destination])
+            .collect();
+        assert_eq!(destinations, [r"https\://example.com", r"a\>📝 b"]);
+    }
+
+    #[test]
+    fn leaves_incomplete_or_non_inline_link_source_visible() {
+        let source = "[incomplete](url [reference][id] <https://example.com> ` [code](url) ` ![image](url)\n\n\
+                      [](url) [empty]() [line\nbreak](url)\n\n[id]: /url";
+        assert!(document_spans(source).links.is_empty());
+    }
 
     #[test]
     fn reports_heading_levels_and_marker_ranges() {

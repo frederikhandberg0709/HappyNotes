@@ -18,6 +18,7 @@ mod ffi {
         italic: &'a [i32],
         highlight: &'a [i32],
         strikethrough: &'a [i32],
+        links: &'a [i32],
         revealed: &'a [i32],
         hidden: &'a [i32],
     }
@@ -39,6 +40,7 @@ mod ffi {
             document: &QVariant,
             ranges: &FormattingRanges,
             marker_color: &QColor,
+            link_color: &QColor,
         );
     }
 
@@ -64,6 +66,7 @@ mod ffi {
             start: i32,
             end: i32,
             marker_color: &QColor,
+            link_color: &QColor,
         );
     }
 }
@@ -83,6 +86,7 @@ impl ffi::SpanInspector {
         start: i32,
         end: i32,
         marker_color: &QColor,
+        link_color: &QColor,
     ) {
         let source = String::from(source);
         let ranges = markdown_formatting(&source, start, end);
@@ -94,10 +98,12 @@ impl ffi::SpanInspector {
                 italic: &ranges.italic,
                 highlight: &ranges.highlight,
                 strikethrough: &ranges.strikethrough,
+                links: &ranges.links,
                 revealed: &ranges.revealed,
                 hidden: &ranges.hidden,
             },
             marker_color,
+            link_color,
         );
     }
 
@@ -149,6 +155,7 @@ struct MarkdownFormatting {
     italic: Vec<i32>,
     highlight: Vec<i32>,
     strikethrough: Vec<i32>,
+    links: Vec<i32>,
     revealed: Vec<i32>,
     hidden: Vec<i32>,
 }
@@ -207,6 +214,21 @@ fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting
             .is_none_or(|selection| span.is_active(selection));
         ranges.add_markers(visible, [opening, closing].into_iter().map(qt_range));
     }
+
+    for link in spans.links {
+        let visible = selection
+            .as_ref()
+            .is_none_or(|selection| link.is_active(selection));
+        let styled_range = if visible {
+            ranges.add_markers(true, link.delimiters().into_iter().map(qt_range));
+            link.destination
+        } else {
+            ranges.add_markers(false, link.markers().into_iter().map(qt_range));
+            link.label
+        };
+        let styled_range = qt_range(styled_range);
+        ranges.links.extend([styled_range.start, styled_range.end]);
+    }
     ranges
 }
 
@@ -224,6 +246,24 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{byte_offset, markdown_formatting};
+
+    #[test]
+    fn reveals_link_syntax_independently_of_inline_markers() {
+        let source = "📝 [*one*](a(b)) [two](b)";
+        let inactive = markdown_formatting(source, 0, 0);
+        assert_eq!(inactive.links, [4, 9, 18, 21]);
+        assert_eq!(inactive.hidden, [4, 5, 8, 9, 3, 4, 9, 16, 17, 18, 21, 25]);
+
+        let destination_active = markdown_formatting(source, 13, 13);
+        assert_eq!(destination_active.links, [11, 15, 18, 21]);
+        assert_eq!(destination_active.revealed, [3, 4, 9, 11, 15, 16]);
+        assert_eq!(destination_active.hidden, [4, 5, 8, 9, 17, 18, 21, 25]);
+
+        let label_selected = markdown_formatting(source, 6, 7);
+        assert_eq!(label_selected.revealed, [4, 5, 8, 9, 3, 4, 9, 11, 15, 16]);
+        assert_eq!(label_selected.links, [11, 15, 18, 21]);
+        assert_eq!(label_selected.italic, inactive.italic);
+    }
 
     #[test]
     fn reveals_heading_and_inline_markers_independently() {

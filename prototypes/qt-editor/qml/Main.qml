@@ -31,6 +31,7 @@ ApplicationWindow {
                 // TODO: Use the user's Markdown delimiter color when editor settings are available.
                 // Fall back to the theme's muted text color when no preference is set.
                 property color markdownMarkerColor: placeholderTextColor
+                readonly property color markdownLinkColor: palette.link
 
                 Accessible.name: qsTr("Markdown source")
                 focus: true
@@ -58,7 +59,8 @@ ApplicationWindow {
 
                 function refreshMarkdown() {
                     if (!inputMethodComposing)
-                        inspector.updateMarkdown(textDocument, text, selectionStart, selectionEnd, markdownMarkerColor)
+                        inspector.updateMarkdown(textDocument, text, selectionStart, selectionEnd,
+                                                 markdownMarkerColor, markdownLinkColor)
                 }
 
                 Component.onCompleted: Qt.callLater(refreshMarkdown)
@@ -67,6 +69,7 @@ ApplicationWindow {
                 onSelectionStartChanged: Qt.callLater(refreshMarkdown)
                 onSelectionEndChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
+                onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
                 onFontChanged: Qt.callLater(refreshMarkdown)
                 onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
             }

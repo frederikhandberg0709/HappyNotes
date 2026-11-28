@@ -20,14 +20,15 @@ class MarkdownHighlighter : public QSyntaxHighlighter {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
 
-    void update(const FormattingRanges &ranges, const QColor &markerColor)
+    void update(const FormattingRanges &ranges, const QColor &markerColor, const QColor &linkColor)
     {
         const auto baseFont = document()->defaultFont();
         if (matches(ranges.headings, headings_) && matches(ranges.bold, bold_)
             && matches(ranges.italic, italic_) && matches(ranges.highlight, highlight_)
             && matches(ranges.strikethrough, strikethrough_)
+            && matches(ranges.links, links_)
             && matches(ranges.revealed, revealed_) && matches(ranges.hidden, hidden_)
-            && markerColor == markerColor_ && baseFont == baseFont_)
+            && markerColor == markerColor_ && linkColor == linkColor_ && baseFont == baseFont_)
             return;
 
         headings_.assign(ranges.headings.begin(), ranges.headings.end());
@@ -35,9 +36,11 @@ public:
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
         highlight_.assign(ranges.highlight.begin(), ranges.highlight.end());
         strikethrough_.assign(ranges.strikethrough.begin(), ranges.strikethrough.end());
+        links_.assign(ranges.links.begin(), ranges.links.end());
         revealed_.assign(ranges.revealed.begin(), ranges.revealed.end());
         hidden_.assign(ranges.hidden.begin(), ranges.hidden.end());
         markerColor_ = markerColor;
+        linkColor_ = linkColor;
         baseFont_ = baseFont;
         rehighlight();
     }
@@ -62,6 +65,11 @@ protected:
         QTextCharFormat strikethrough;
         strikethrough.setFontStrikeOut(true);
         mergeStyle(strikethrough_, text.size(), strikethrough);
+
+        QTextCharFormat link;
+        link.setForeground(linkColor_);
+        link.setFontUnderline(true);
+        mergeStyle(links_, text.size(), link);
 
         QTextCharFormat revealed;
         revealed.setForeground(markerColor_);
@@ -141,9 +149,11 @@ private:
     std::vector<std::int32_t> italic_;
     std::vector<std::int32_t> highlight_;
     std::vector<std::int32_t> strikethrough_;
+    std::vector<std::int32_t> links_;
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
     QColor markerColor_;
+    QColor linkColor_;
     QFont baseFont_;
 };
 } // namespace
@@ -161,7 +171,7 @@ std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
 }
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
-                             const QColor &markerColor)
+                             const QColor &markerColor, const QColor &linkColor)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
@@ -169,10 +179,10 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {
-            highlighter->update(ranges, markerColor);
+            highlighter->update(ranges, markerColor, linkColor);
             return;
         }
     }
     auto *highlighter = new MarkdownHighlighter(textDocument);
-    highlighter->update(ranges, markerColor);
+    highlighter->update(ranges, markerColor, linkColor);
 }
