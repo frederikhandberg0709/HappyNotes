@@ -63,6 +63,14 @@ mod ffi {
         fn list_folder(self: Pin<&mut LocalNote>, url: &QUrl) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "listDirectory"]
+        fn list_directory(self: &LocalNote, url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "ancestorFolders"]
+        fn ancestor_folders(self: &LocalNote, url: &QUrl) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "openFile"]
         fn open_file(self: Pin<&mut LocalNote>, url: &QUrl) -> QVariant;
 
@@ -129,27 +137,7 @@ impl ffi::LocalNote {
 
     fn list_folder(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
         let result = local_path(url).and_then(|folder| {
-            let notes = markdown_files(&folder).map_err(|error| error.to_string())?;
-            let notes: QList<QVariant> = notes
-                .into_iter()
-                .filter_map(|(name, path)| {
-                    let url = path_url(&path)?;
-                    let mut note = VariantMap::default();
-                    note.insert(
-                        QString::from("name"),
-                        QVariant::from(&QString::from(name.as_str())),
-                    );
-                    note.insert(QString::from("url"), QVariant::from(&url));
-                    Some(QVariant::from(&note))
-                })
-                .collect();
-            let name = folder.file_name().unwrap_or(folder.as_os_str());
-            let mut response = VariantMap::default();
-            response.insert(
-                QString::from("name"),
-                QVariant::from(&QString::from(name.to_string_lossy().as_ref())),
-            );
-            response.insert(QString::from("notes"), QVariant::from(&notes));
+            let response = build_directory_response(&folder)?;
             Ok((folder, response))
         });
         match result {
@@ -159,6 +147,27 @@ impl ffi::LocalNote {
             }
             Err(error) => result_field("error", &QString::from(&error)),
         }
+    }
+
+    fn list_directory(&self, url: &QUrl) -> QVariant {
+        match local_path(url).and_then(|folder| build_directory_response(&folder)) {
+            Ok(response) => QVariant::from(&response),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn ancestor_folders(&self, url: &QUrl) -> QVariant {
+        let Some(workspace) = self.workspace_folder.as_ref() else {
+            return QVariant::from(&QList::<QVariant>::default());
+        };
+        let Ok(path) = local_path(url) else {
+            return QVariant::from(&QList::<QVariant>::default());
+        };
+        let ancestors: QList<QVariant> = ancestor_folder_paths(workspace, &path)
+            .into_iter()
+            .filter_map(|ancestor| path_url(&ancestor).map(|url| QVariant::from(&url)))
+            .collect();
+        QVariant::from(&ancestors)
     }
 
     fn open_file(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
@@ -398,25 +407,163 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn markdown_files(folder: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
-    let mut notes = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let path = entry.path();
-        let is_markdown = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
-            });
-        if is_markdown && path.is_file() {
-            if let Ok(name) = entry.file_name().into_string() {
-                notes.push((name, path));
-            }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryKind {
+    Folder,
+    Markdown,
+    Image,
+    File,
+}
+
+impl EntryKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Markdown => "markdown",
+            Self::Image => "image",
+            Self::File => "file",
         }
     }
-    notes.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
-    Ok(notes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DirectoryEntry {
+    name: String,
+    path: PathBuf,
+    is_dir: bool,
+    kind: EntryKind,
+}
+
+fn build_directory_response(folder: &Path) -> Result<VariantMap, String> {
+    let entries = directory_entries(folder).map_err(|error| error.to_string())?;
+    let entries: QList<QVariant> = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let url = path_url(&entry.path)?;
+            let mut item = VariantMap::default();
+            item.insert(
+                QString::from("name"),
+                QVariant::from(&QString::from(entry.name.as_str())),
+            );
+            item.insert(QString::from("url"), QVariant::from(&url));
+            item.insert(QString::from("isDir"), QVariant::from(&entry.is_dir));
+            item.insert(
+                QString::from("kind"),
+                QVariant::from(&QString::from(entry.kind.as_str())),
+            );
+            Some(QVariant::from(&item))
+        })
+        .collect();
+    let folder_url =
+        path_url(folder).ok_or_else(|| "The folder path is not valid Unicode.".to_string())?;
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    let mut response = VariantMap::default();
+    response.insert(
+        QString::from("name"),
+        QVariant::from(&QString::from(name.to_string_lossy().as_ref())),
+    );
+    response.insert(QString::from("url"), QVariant::from(&folder_url));
+    response.insert(QString::from("entries"), QVariant::from(&entries));
+    Ok(response)
+}
+
+fn directory_entries(folder: &Path) -> std::io::Result<Vec<DirectoryEntry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if is_hidden_entry(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        let is_dir = metadata.is_dir();
+        if !is_dir && !metadata.is_file() {
+            continue;
+        }
+        let kind = if is_dir {
+            EntryKind::Folder
+        } else {
+            classify_file_kind(&path)
+        };
+        entries.push(DirectoryEntry {
+            name,
+            path,
+            is_dir,
+            kind,
+        });
+    }
+    entries.sort_by_cached_key(|entry| {
+        (!entry.is_dir, entry.name.to_lowercase(), entry.name.clone())
+    });
+    Ok(entries)
+}
+
+fn is_hidden_entry(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+fn classify_file_kind(path: &Path) -> EntryKind {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return EntryKind::File;
+    };
+    if extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown") {
+        EntryKind::Markdown
+    } else if is_image_extension(extension) {
+        EntryKind::Image
+    } else {
+        EntryKind::File
+    }
+}
+
+fn is_image_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "tif"
+            | "tiff"
+            | "avif"
+            | "heic"
+            | "heif"
+    )
+}
+
+fn ancestor_folder_paths(workspace: &Path, target: &Path) -> Vec<PathBuf> {
+    let Some(parent) = target.parent() else {
+        return Vec::new();
+    };
+    let rel = if let Ok(rel) = parent.strip_prefix(workspace) {
+        Some(rel.to_path_buf())
+    } else if let (Ok(canon_workspace), Ok(canon_parent)) =
+        (fs::canonicalize(workspace), fs::canonicalize(parent))
+    {
+        canon_parent
+            .strip_prefix(&canon_workspace)
+            .ok()
+            .map(Path::to_path_buf)
+    } else {
+        None
+    };
+    let Some(rel) = rel else {
+        return Vec::new();
+    };
+    let mut current = workspace.to_path_buf();
+    let mut ancestors = Vec::new();
+    for component in rel.components() {
+        current.push(component);
+        ancestors.push(current.clone());
+    }
+    ancestors
 }
 
 fn result_field(key: &str, value: &QString) -> QVariant {
@@ -446,8 +593,11 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn decode_source(bytes: &[u8]) -> Result<&str, String> {
+    if bytes.contains(&0) {
+        return Err("This file is not UTF-8 text.".into());
+    }
     std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-        .map_err(|_| "This file is not UTF-8 Markdown.".into())
+        .map_err(|_| "This file is not UTF-8 text.".into())
 }
 
 fn encode_source(source: &str, original: Option<&[u8]>) -> Vec<u8> {
@@ -481,8 +631,9 @@ fn error_message(result: Result<(), String>) -> QString {
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_source, encode_source, file_freshness_key, local_path, path_url,
-        percent_decode_once, resolve_local_media_path,
+        ancestor_folder_paths, decode_source, directory_entries, encode_source,
+        file_freshness_key, local_path, path_url, percent_decode_once, resolve_local_media_path,
+        EntryKind,
     };
     use cxx_qt_lib::QUrl;
     use std::{
@@ -595,6 +746,92 @@ mod tests {
     }
 
     #[test]
+    fn lists_subfolders_and_all_files_sorted_folders_first_skipping_dotfiles() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_dir_listing_{stamp}"));
+        let sub_zebra = root.join("Zebra");
+        let sub_assets = root.join("assets");
+        let sub_nested = sub_assets.join("My #100% Sub");
+        let hidden_dir = root.join(".git");
+        fs::create_dir_all(&sub_zebra).unwrap();
+        fs::create_dir_all(&sub_nested).unwrap();
+        fs::create_dir_all(&hidden_dir).unwrap();
+
+        fs::write(root.join("README.md"), b"# Hello").unwrap();
+        fs::write(root.join("notes.markdown"), b"# Notes").unwrap();
+        fs::write(root.join("photo.PNG"), b"png").unwrap();
+        fs::write(root.join("data.json"), b"{}").unwrap();
+        fs::write(root.join("LICENSE"), b"MIT").unwrap();
+        fs::write(root.join(".DS_Store"), b"hidden").unwrap();
+        fs::write(sub_nested.join("child.txt"), b"nested").unwrap();
+
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(root.join("does-not-exist"), root.join("broken-link"));
+
+        let entries = directory_entries(&root).unwrap();
+        let summary: Vec<(&str, bool, EntryKind)> = entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.is_dir, entry.kind))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("assets", true, EntryKind::Folder),
+                ("Zebra", true, EntryKind::Folder),
+                ("data.json", false, EntryKind::File),
+                ("LICENSE", false, EntryKind::File),
+                ("notes.markdown", false, EntryKind::Markdown),
+                ("photo.PNG", false, EntryKind::Image),
+                ("README.md", false, EntryKind::Markdown),
+            ]
+        );
+
+        // Nested subfolder listing and URL round-tripping with reserved characters.
+        let sub_url = path_url(&sub_nested).unwrap();
+        let round_tripped = local_path(&QUrl::from(&sub_url)).unwrap();
+        let nested_entries = directory_entries(&round_tripped).unwrap();
+        assert_eq!(nested_entries.len(), 1);
+        assert_eq!(nested_entries[0].name, "child.txt");
+        assert!(!nested_entries[0].is_dir);
+        assert_eq!(nested_entries[0].kind, EntryKind::File);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_ancestor_folders_inside_workspace() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_ancestors_{stamp}"));
+        let workspace = root.join("workspace");
+        let deep = workspace.join("projects").join("2026");
+        let outside = root.join("other");
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let top_file = workspace.join("index.md");
+        let nested_file = deep.join("plan.txt");
+        let outside_file = outside.join("elsewhere.md");
+        fs::write(&top_file, b"").unwrap();
+        fs::write(&nested_file, b"").unwrap();
+        fs::write(&outside_file, b"").unwrap();
+
+        assert!(ancestor_folder_paths(&workspace, &top_file).is_empty());
+        assert_eq!(
+            ancestor_folder_paths(&workspace, &nested_file),
+            vec![workspace.join("projects"), deep.clone()]
+        );
+        assert!(ancestor_folder_paths(&workspace, &outside_file).is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn decodes_utf8_with_optional_bom_and_rejects_invalid_bytes() {
         assert_eq!(
             decode_source(b"\xef\xbb\xbf# Heading\r\n"),
@@ -602,6 +839,7 @@ mod tests {
         );
         assert_eq!(decode_source("📝".as_bytes()), Ok("📝"));
         assert!(decode_source(b"\xef\xbb\xbf\xff").is_err());
+        assert!(decode_source(b"binary\x00data").is_err());
     }
 
     #[test]

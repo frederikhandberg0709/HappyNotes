@@ -16,7 +16,7 @@ cargo run --locked -p notes-qt-editor          # Launch the desktop prototype
 
 Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdown files. Saving an unchanged note leaves the original file untouched. Save As makes a byte-for-byte copy of an unchanged note. Edited notes retain their UTF-8 BOM, if present, and use the first line ending found in the original file.
 
-Use **File → Open Folder** to list the folder's top-level `.md` and `.markdown` files in the sidebar. Select a note to open it in the editor. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
+Use **File → Open Folder** to browse the folder's subfolders and files in the sidebar. Expand or collapse subfolders, select a text or Markdown file to open it in the editor, or select an image file to preview it in the media viewer. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
 
 Use **Format → Bold** (`Cmd+B` / `Ctrl+B`) and **Format → Italic** (`Cmd+I` / `Ctrl+I`) to toggle bold and italic Markdown markers around the selection or caret. Use **Table → Insert Table** (`Cmd+Option+T` / `Ctrl+Alt+T`) to insert a table, arrow keys or `Tab` / `Shift+Tab` to move across cells (and enter/exit tables), `Enter` to move down or add a row, `Shift+Enter` for a line break inside a cell, hover `+` buttons on the right/bottom edges to add columns/rows, drag handles above columns to reorder them, and the **Table** menu for additional row/column actions. Use `Cmd+Enter` / `Ctrl+Enter` to insert a new line below, `Cmd+Shift+Enter` / `Ctrl+Shift+Enter` to insert a new line above, and `Cmd+X` / `Ctrl+X` with no selection to cut the current paragraph.
 

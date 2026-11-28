@@ -18,6 +18,7 @@ ApplicationWindow {
     property var workspace: null
     property bool modified: false
     property bool allowClose: false
+    property bool viewerOpenedFromSidebar: false
     property int noteGeneration: 1
 
     SpanInspector { id: inspector }
@@ -36,25 +37,37 @@ ApplicationWindow {
         modified = note.isModified(editor.textDocument)
     }
 
-    function refreshFolder(url) {
+    function refreshFolder(url, resetExpansion) {
         const result = note.listFolder(url)
         if (result.error) {
             showFileError(qsTr("Could not read folder"), result.error)
             return false
         }
         workspace = result
+        noteSidebar.setWorkspace(result, !!resetExpansion)
         return true
     }
 
     function openFolder(url) {
-        if (!refreshFolder(url))
+        if (!refreshFolder(url, true))
             return
 
         workspaceFolder = url
         openDialog.currentFolder = url
         saveDialog.currentFolder = url
-        noteSidebar.focusNotes()
+        noteSidebar.focusFiles()
         Qt.callLater(editor.refreshMarkdown)
+    }
+
+    function requestOpenFile(entry) {
+        if (!entry || !entry.url)
+            return
+        if (entry.kind === "image") {
+            viewerOpenedFromSidebar = true
+            mediaViewer.openMedia(entry.url, "", entry.name || "")
+            return
+        }
+        requestOpenNote(entry.url)
     }
 
     function requestOpenNote(url) {
@@ -68,7 +81,7 @@ ApplicationWindow {
     function openNote(url) {
         const result = note.openFile(url)
         if (result.error) {
-            showFileError(qsTr("Could not open note"), result.error)
+            showFileError(qsTr("Could not open file"), result.error)
             return false
         }
 
@@ -113,8 +126,10 @@ ApplicationWindow {
         noteName = note.fileName()
         noteUrl = note.fileUrl()
         updateModified()
-        if (url !== undefined && workspace)
-            refreshFolder(workspaceFolder)
+        if (url !== undefined && workspace) {
+            refreshFolder(workspaceFolder, false)
+            noteSidebar.revealFile(noteUrl, true)
+        }
         Qt.callLater(editor.refreshMarkdown)
         return true
     }
@@ -326,7 +341,14 @@ ApplicationWindow {
 
     MediaViewer {
         id: mediaViewer
-        onViewerClosed: editor.restoreSelectionAfterViewer()
+        onViewerClosed: {
+            if (window.viewerOpenedFromSidebar) {
+                window.viewerOpenedFromSidebar = false
+                noteSidebar.focusFiles()
+            } else {
+                editor.restoreSelectionAfterViewer()
+            }
+        }
     }
 
     NoteSidebar {
@@ -334,12 +356,16 @@ ApplicationWindow {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: visible ? Math.min(220, window.width * 0.36) : 0
+        width: visible ? Math.min(240, window.width * 0.36) : 0
         visible: window.workspace !== null
-        folderName: window.workspace ? window.workspace.name : ""
-        notes: window.workspace ? window.workspace.notes : []
-        activeNote: window.noteUrl
-        onNoteRequested: url => window.requestOpenNote(url)
+        localNote: note
+        activeFile: window.noteUrl
+        onFileRequested: entry => window.requestOpenFile(entry)
+        onFolderError: (heading, message) => window.showFileError(heading, message)
+        onRefreshRequested: {
+            if (window.workspaceFolder)
+                window.refreshFolder(window.workspaceFolder, false)
+        }
     }
 
     Rectangle {
@@ -453,6 +479,7 @@ ApplicationWindow {
                 }
 
                 function openMediaViewer(fileUrl, altText, fileName) {
+                    window.viewerOpenedFromSidebar = false
                     savedViewerSelectionStart = selectionStart
                     savedViewerSelectionEnd = selectionEnd
                     savedViewerCursorPosition = cursorPosition
