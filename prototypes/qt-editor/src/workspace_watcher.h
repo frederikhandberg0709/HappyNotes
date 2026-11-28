@@ -10,6 +10,9 @@
 
 void registerWorkspaceQmlTypes();
 QString watchedLocalPathFromUrl(const QString &urlOrPath);
+QString trashLocalPath(const QString &localPath);
+QString revealLocalPath(const QString &localPath);
+QString copyFileUrlToClipboard(const QString &localPath);
 
 class WorkspaceWatcher : public QObject {
     Q_OBJECT

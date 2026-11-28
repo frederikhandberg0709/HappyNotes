@@ -14,10 +14,199 @@ Pane {
     property var expandedFolders: ({})
     property var folderChildren: ({})
     property var visibleItems: []
+    property var contextMenuItem: null
+
+    readonly property string revealMenuLabel: Qt.platform.os === "osx"
+        ? qsTr("Reveal in Finder")
+        : (Qt.platform.os === "windows" ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
+    readonly property string revealFolderMenuLabel: Qt.platform.os === "osx"
+        ? qsTr("Reveal Folder in Finder")
+        : (Qt.platform.os === "windows" ? qsTr("Show Folder in File Explorer") : qsTr("Show Folder in File Manager"))
 
     signal fileRequested(var entry)
     signal folderError(string heading, string message)
     signal watchedFoldersChanged(var urls)
+    signal openFileInNewWindowRequested(var entry)
+    signal renameItemRequested(var entry)
+    signal copyFileRequested(var entry)
+    signal duplicateItemRequested(var entry)
+    signal revealItemRequested(string url)
+    signal trashItemRequested(var entry)
+    signal createMarkdownFileRequested(string folderUrl)
+    signal createFolderRequested(string parentUrl)
+    signal copyTextRequested(string text)
+    signal copyPathRequested(string url)
+
+    function openItemContextMenu(anchorItem, entry, position) {
+        if (!entry)
+            return
+        contextMenuItem = entry
+        const menu = entry.isDir ? folderContextMenu : fileContextMenu
+        if (position)
+            menu.popup(anchorItem, position.x, position.y)
+        else
+            menu.popup(anchorItem, 0, anchorItem.height)
+    }
+
+    function openRootContextMenu(anchorItem, position) {
+        if (!folderUrl)
+            return
+        contextMenuItem = null
+        if (position)
+            rootContextMenu.popup(anchorItem, position.x, position.y)
+        else
+            rootContextMenu.popup(anchorItem, 0, anchorItem.height)
+    }
+
+    function selectUrl(url) {
+        if (!url || !visibleItems.length)
+            return
+        const idx = visibleItems.findIndex(item => item.url === url)
+        if (idx >= 0)
+            fileList.currentIndex = idx
+    }
+
+    function relocateExpandedFolder(oldUrl, newUrl) {
+        if (!oldUrl || !newUrl || oldUrl === newUrl)
+            return
+        const prefix = oldUrl.endsWith("/") ? oldUrl : oldUrl + "/"
+        const nextExpanded = ({})
+        const keys = Object.keys(expandedFolders)
+        let changed = false
+        for (let i = 0; i < keys.length; ++i) {
+            const key = keys[i]
+            if (!expandedFolders[key])
+                continue
+            if (key === oldUrl) {
+                nextExpanded[newUrl] = true
+                changed = true
+            } else if (key.startsWith(prefix)) {
+                const suffix = key.slice(oldUrl.length)
+                nextExpanded[newUrl + suffix] = true
+                changed = true
+            } else {
+                nextExpanded[key] = true
+            }
+        }
+        if (changed)
+            expandedFolders = nextExpanded
+    }
+
+    Menu {
+        id: fileContextMenu
+        popupType: Popup.Native
+
+        MenuItem {
+            text: qsTr("Open in New Window")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.openFileInNewWindowRequested(sidebar.contextMenuItem)
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            text: qsTr("Rename")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.renameItemRequested(sidebar.contextMenuItem)
+        }
+        MenuItem {
+            text: qsTr("Copy")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.copyFileRequested(sidebar.contextMenuItem)
+        }
+        MenuItem {
+            text: qsTr("Duplicate")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.duplicateItemRequested(sidebar.contextMenuItem)
+        }
+        MenuItem {
+            text: sidebar.revealMenuLabel
+            onTriggered: if (sidebar.contextMenuItem) sidebar.revealItemRequested(sidebar.contextMenuItem.url)
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            text: qsTr("Move to Trash")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.trashItemRequested(sidebar.contextMenuItem)
+        }
+    }
+
+    Menu {
+        id: folderContextMenu
+        popupType: Popup.Native
+
+        Menu {
+            title: qsTr("New")
+
+            MenuItem {
+                text: qsTr("Markdown file")
+                onTriggered: if (sidebar.contextMenuItem) sidebar.createMarkdownFileRequested(sidebar.contextMenuItem.url)
+            }
+            MenuItem {
+                text: qsTr("Folder")
+                onTriggered: if (sidebar.contextMenuItem) sidebar.createFolderRequested(sidebar.contextMenuItem.url)
+            }
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            text: qsTr("Duplicate")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.duplicateItemRequested(sidebar.contextMenuItem)
+        }
+        MenuItem {
+            text: qsTr("Rename")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.renameItemRequested(sidebar.contextMenuItem)
+        }
+        MenuItem {
+            text: sidebar.revealMenuLabel
+            onTriggered: if (sidebar.contextMenuItem) sidebar.revealItemRequested(sidebar.contextMenuItem.url)
+        }
+
+        MenuSeparator {}
+
+        Menu {
+            title: qsTr("Copy")
+
+            MenuItem {
+                text: qsTr("Copy Name")
+                onTriggered: if (sidebar.contextMenuItem) sidebar.copyTextRequested(sidebar.contextMenuItem.name)
+            }
+            MenuItem {
+                text: qsTr("Copy Path")
+                onTriggered: if (sidebar.contextMenuItem) sidebar.copyPathRequested(sidebar.contextMenuItem.url)
+            }
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            text: qsTr("Move to Trash")
+            onTriggered: if (sidebar.contextMenuItem) sidebar.trashItemRequested(sidebar.contextMenuItem)
+        }
+    }
+
+    Menu {
+        id: rootContextMenu
+        popupType: Popup.Native
+
+        Menu {
+            title: qsTr("New")
+
+            MenuItem {
+                text: qsTr("Markdown file")
+                onTriggered: if (sidebar.folderUrl) sidebar.createMarkdownFileRequested(sidebar.folderUrl)
+            }
+            MenuItem {
+                text: qsTr("Folder")
+                onTriggered: if (sidebar.folderUrl) sidebar.createFolderRequested(sidebar.folderUrl)
+            }
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            text: sidebar.revealFolderMenuLabel
+            onTriggered: if (sidebar.folderUrl) sidebar.revealItemRequested(sidebar.folderUrl)
+        }
+    }
 
     function watchedFolderUrls() {
         if (!folderUrl)
@@ -298,13 +487,22 @@ Pane {
             ToolTip.text: sidebar.folderName
 
             HoverHandler { id: folderTitleHover }
+
+            ContextMenu.onRequested: function(position) {
+                sidebar.openRootContextMenu(folderTitle, position)
+            }
         }
 
         Label {
+            id: emptyFolderLabel
             Layout.fillWidth: true
             visible: !sidebar.visibleItems.length
             text: qsTr("This folder is empty.")
             wrapMode: Text.WordWrap
+
+            ContextMenu.onRequested: function(position) {
+                sidebar.openRootContextMenu(emptyFolderLabel, position)
+            }
         }
 
         ListView {
@@ -319,6 +517,10 @@ Pane {
 
             ScrollBar.vertical: ScrollBar {}
 
+            ContextMenu.onRequested: function(position) {
+                sidebar.openRootContextMenu(fileList, position)
+            }
+
             function activateCurrentItem() {
                 if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
                     return
@@ -332,6 +534,12 @@ Pane {
             Keys.onReturnPressed: activateCurrentItem()
             Keys.onEnterPressed: activateCurrentItem()
             Keys.onSpacePressed: activateCurrentItem()
+            Keys.onMenuPressed: function(event) {
+                if (currentIndex >= 0 && currentIndex < sidebar.visibleItems.length && currentItem) {
+                    sidebar.openItemContextMenu(currentItem, sidebar.visibleItems[currentIndex], null)
+                    event.accepted = true
+                }
+            }
 
             Keys.onRightPressed: function(event) {
                 if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
@@ -369,6 +577,10 @@ Pane {
                 required property int index
                 required property var modelData
                 readonly property bool opened: !modelData.isDir && modelData.url === sidebar.activeFile
+                readonly property bool contextMenuOpen:
+                    (fileContextMenu.visible || folderContextMenu.visible)
+                    && sidebar.contextMenuItem !== null
+                    && sidebar.contextMenuItem.url === modelData.url
 
                 width: ListView.view.width
                 leftPadding: 8 + modelData.depth * 14
@@ -384,6 +596,24 @@ Pane {
                 activeFocusOnTab: false
                 ToolTip.visible: hovered && nameLabel.truncated
                 ToolTip.text: modelData.name
+
+                ContextMenu.onRequested: function(position) {
+                    fileList.currentIndex = index
+                    sidebar.openItemContextMenu(delegateItem, modelData, position)
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: 5
+                    color: "transparent"
+                    border.width: 1.5
+                    border.color: delegateItem.highlighted
+                                  ? delegateItem.palette.highlightedText
+                                  : delegateItem.palette.highlight
+                    visible: delegateItem.contextMenuOpen
+                    z: 2
+                }
 
                 contentItem: RowLayout {
                     spacing: 5

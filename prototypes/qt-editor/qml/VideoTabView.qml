@@ -130,6 +130,8 @@ Item {
     onIsCurrentTabChanged: {
         if (!isCurrentTab)
             videoPlayer.pause()
+        else
+            Qt.callLater(centerPlayCanvas.requestPaint)
     }
 
     onModalBlockedChanged: {
@@ -278,10 +280,14 @@ Item {
                     }
 
                     Canvas {
+                        id: centerPlayCanvas
                         anchors.fill: parent
                         antialiasing: true
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
+                        onWidthChanged: if (width > 0 && height > 0) requestPaint()
+                        onHeightChanged: if (width > 0 && height > 0) requestPaint()
+                        onAvailableChanged: if (available && width > 0 && height > 0) requestPaint()
+                        onVisibleChanged: if (visible && width > 0 && height > 0) requestPaint()
+                        Component.onCompleted: if (width > 0 && height > 0) requestPaint()
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.clearRect(0, 0, width, height)

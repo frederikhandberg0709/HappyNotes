@@ -140,6 +140,31 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "recentFiles"]
         fn recent_files(self: &TabManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "relocateFile"]
+        fn relocate_file(
+            self: Pin<&mut TabManager>,
+            old_url: &QUrl,
+            new_url: &QUrl,
+            new_title: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "relocateFolder"]
+        fn relocate_folder(
+            self: Pin<&mut TabManager>,
+            old_folder_url: &QUrl,
+            new_folder_url: &QUrl,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "handleItemTrashed"]
+        fn handle_item_trashed(
+            self: Pin<&mut TabManager>,
+            target_url: &QUrl,
+            is_dir: bool,
+        ) -> QVariant;
     }
 }
 
@@ -656,10 +681,141 @@ impl WindowTabs {
             self.recent_files.truncate(MAX_RECENT_FILES);
         }
     }
+
+    fn relocate_file(
+        &mut self,
+        old_identity: &FileIdentity,
+        new_identity: FileIdentity,
+        new_title: &str,
+    ) -> Option<TabRecord> {
+        let trimmed = new_title.trim();
+        let resolved_title = if trimmed.is_empty() {
+            "Untitled".to_string()
+        } else {
+            trimmed.to_string()
+        };
+
+        for entry in &mut self.recent_files {
+            if entry.identity.matches(old_identity) {
+                entry.identity = new_identity.clone();
+                entry.name = resolved_title.clone();
+            }
+        }
+
+        let tab = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.file.as_ref().is_some_and(|f| f.matches(old_identity)))?;
+        tab.file = Some(new_identity);
+        tab.title = resolved_title;
+        Some(tab.clone())
+    }
+
+    fn relocate_folder(
+        &mut self,
+        old_folder_key: &Path,
+        new_folder: &Path,
+        new_folder_key: &Path,
+    ) -> Vec<TabRecord> {
+        let mut updated = Vec::new();
+
+        for entry in &mut self.recent_files {
+            if let Some(new_id) = relocate_identity_in_folder(
+                &entry.identity,
+                old_folder_key,
+                new_folder,
+                new_folder_key,
+            ) {
+                entry.identity = new_id;
+            }
+        }
+
+        for tab in &mut self.tabs {
+            let Some(ref current) = tab.file else {
+                continue;
+            };
+            if let Some(new_id) =
+                relocate_identity_in_folder(current, old_folder_key, new_folder, new_folder_key)
+            {
+                tab.file = Some(new_id);
+                updated.push(tab.clone());
+            }
+        }
+
+        updated
+    }
+
+    fn handle_item_trashed(
+        &mut self,
+        target_identity: &FileIdentity,
+        target_folder_key: Option<&Path>,
+        is_dir: bool,
+    ) -> Vec<i32> {
+        let matches_target = |identity: &FileIdentity| -> bool {
+            if !is_dir {
+                return identity.matches(target_identity);
+            }
+            let Some(folder_key) = target_folder_key else {
+                return false;
+            };
+            identity
+                .canonical_key
+                .as_ref()
+                .is_some_and(|key| key == folder_key || key.starts_with(folder_key))
+        };
+
+        self.recent_files
+            .retain(|entry| !matches_target(&entry.identity));
+
+        self.tabs
+            .iter()
+            .filter(|tab| tab.file.as_ref().is_some_and(&matches_target))
+            .map(|tab| tab.id)
+            .collect()
+    }
+}
+
+fn relocate_identity_in_folder(
+    identity: &FileIdentity,
+    old_folder_key: &Path,
+    new_folder: &Path,
+    new_folder_key: &Path,
+) -> Option<FileIdentity> {
+    let key = identity.canonical_key.as_ref()?;
+    let rel = key.strip_prefix(old_folder_key).ok()?;
+    let next_path = new_folder.join(rel);
+    let next_key = new_folder_key.join(rel);
+    let next_url = path_url(&next_path)
+        .map(|u| String::from(&u))
+        .unwrap_or_else(|| format!("file://{}", next_path.to_string_lossy()));
+    Some(FileIdentity {
+        url: next_url,
+        canonical_key: Some(next_key),
+    })
 }
 
 fn canonical_path_key(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    // Resolve the deepest existing ancestor so missing paths (e.g. just renamed or
+    // trashed) still normalize symlinks like /var -> /private/var on macOS.
+    let mut missing_components = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        missing_components.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if let Ok(mut resolved) = fs::canonicalize(parent) {
+            for component in missing_components.into_iter().rev() {
+                resolved.push(component);
+            }
+            return resolved;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
 }
 
 fn file_identity_from_url(url: &QUrl) -> Option<FileIdentity> {
@@ -977,6 +1133,76 @@ impl ffi::TabManager {
             .collect();
         QVariant::from(&list)
     }
+
+    fn relocate_file(
+        mut self: Pin<&mut Self>,
+        old_url: &QUrl,
+        new_url: &QUrl,
+        new_title: &QString,
+    ) -> QVariant {
+        let (Some(old_id), Some(new_id)) = (
+            file_identity_from_url(old_url),
+            file_identity_from_url(new_url),
+        ) else {
+            return QVariant::default();
+        };
+        let title_str = fallback_file_name(new_url, new_title);
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .relocate_file(&old_id, new_id, &title_str);
+        if updated.is_some() {
+            self.sync_properties();
+        }
+        updated.map(|tab| tab_to_variant(&tab)).unwrap_or_default()
+    }
+
+    fn relocate_folder(
+        mut self: Pin<&mut Self>,
+        old_folder_url: &QUrl,
+        new_folder_url: &QUrl,
+    ) -> QVariant {
+        let (Ok(old_path), Ok(new_path)) = (local_path(old_folder_url), local_path(new_folder_url))
+        else {
+            return QVariant::from(&QList::<QVariant>::default());
+        };
+        let old_key = canonical_path_key(&old_path);
+        let new_key = canonical_path_key(&new_path);
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .relocate_folder(&old_key, &new_path, &new_key);
+        if !updated.is_empty() {
+            self.sync_properties();
+        }
+        let list: QList<QVariant> = updated.iter().map(tab_to_variant).collect();
+        QVariant::from(&list)
+    }
+
+    fn handle_item_trashed(
+        mut self: Pin<&mut Self>,
+        target_url: &QUrl,
+        is_dir: bool,
+    ) -> QVariant {
+        let Some(identity) = file_identity_from_url(target_url) else {
+            return QVariant::from(&QList::<QVariant>::default());
+        };
+        let folder_key = if is_dir {
+            local_path(target_url).ok().map(|p| canonical_path_key(&p))
+        } else {
+            None
+        };
+        let affected = self.as_mut().rust_mut().state.handle_item_trashed(
+            &identity,
+            folder_key.as_deref(),
+            is_dir,
+        );
+        self.sync_properties();
+        let list: QList<QVariant> = affected.into_iter().map(|id| QVariant::from(&id)).collect();
+        QVariant::from(&list)
+    }
 }
 
 #[cfg(test)]
@@ -1216,5 +1442,62 @@ mod tests {
         assert_eq!(tabs.modified_tab_ids(), vec![t1, t2]);
         assert!(tabs.set_tab_modified(t1, false));
         assert_eq!(tabs.modified_tab_ids(), vec![t2]);
+    }
+
+    #[test]
+    fn relocates_and_trashes_tabs_and_recent_files_for_renamed_or_deleted_items() {
+        let mut tabs = WindowTabs::default();
+        let t1 = tabs
+            .open_file_tab(file("/notes/sub/a.md"), "a.md", TabKind::Note)
+            .tab_id;
+        let t2 = tabs
+            .open_file_tab(file("/notes/sub/nested/b.md"), "b.md", TabKind::Note)
+            .tab_id;
+        let t3 = tabs
+            .open_file_tab(file("/notes/other.md"), "other.md", TabKind::Note)
+            .tab_id;
+
+        // Rename single file updates tab title, identity, and recent list.
+        let updated = tabs
+            .relocate_file(&file("/notes/other.md"), file("/notes/renamed.md"), "renamed.md")
+            .unwrap();
+        assert_eq!(updated.id, t3);
+        assert_eq!(updated.title, "renamed.md");
+        assert_eq!(
+            tabs.find_tab_id_by_identity(&file("/notes/renamed.md")),
+            Some(t3)
+        );
+        assert_eq!(tabs.recent_files[0].name, "renamed.md");
+
+        // Rename folder relocates nested tabs and recents while leaving outside files untouched.
+        let relocated = tabs.relocate_folder(
+            std::path::Path::new("/notes/sub"),
+            std::path::Path::new("/notes/sub-renamed"),
+            std::path::Path::new("/notes/sub-renamed"),
+        );
+        assert_eq!(relocated.len(), 2);
+        assert_eq!(
+            tabs.find_tab_id_by_identity(&file("/notes/sub-renamed/a.md")),
+            Some(t1)
+        );
+        assert_eq!(
+            tabs.find_tab_id_by_identity(&file("/notes/sub-renamed/nested/b.md")),
+            Some(t2)
+        );
+
+        // Trashing folder identifies all descendant tabs and prunes recent files.
+        let trashed_folder_tabs = tabs.handle_item_trashed(
+            &file("/notes/sub-renamed"),
+            Some(std::path::Path::new("/notes/sub-renamed")),
+            true,
+        );
+        assert_eq!(trashed_folder_tabs, vec![t1, t2]);
+        assert_eq!(tabs.recent_files.len(), 1);
+        assert_eq!(tabs.recent_files[0].name, "renamed.md");
+
+        // Trashing a single file identifies that tab and prunes recent files.
+        let trashed_file_tabs = tabs.handle_item_trashed(&file("/notes/renamed.md"), None, false);
+        assert_eq!(trashed_file_tabs, vec![t3]);
+        assert!(tabs.recent_files.is_empty());
     }
 }

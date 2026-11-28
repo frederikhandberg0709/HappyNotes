@@ -27,6 +27,8 @@ mod ffi {
         fn note_text(document: &QVariant) -> QString;
         #[cxx_name = "writeNoteFile"]
         fn write_note_file(path: &QString, bytes: &QByteArray) -> QString;
+        #[cxx_name = "setClipboardText"]
+        fn set_clipboard_text(text: &QString);
 
         include!("workspace_watcher.h");
         #[cxx_name = "registerWorkspaceQmlTypes"]
@@ -34,6 +36,12 @@ mod ffi {
         #[allow(dead_code)]
         #[cxx_name = "watchedLocalPathFromUrl"]
         fn watched_local_path_from_url(url_or_path: &QString) -> QString;
+        #[cxx_name = "trashLocalPath"]
+        fn trash_local_path(local_path: &QString) -> QString;
+        #[cxx_name = "revealLocalPath"]
+        fn reveal_local_path(local_path: &QString) -> QString;
+        #[cxx_name = "copyFileUrlToClipboard"]
+        fn copy_file_url_to_clipboard(local_path: &QString) -> QString;
     }
 
     extern "RustQt" {
@@ -92,6 +100,50 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "saveFileAs"]
         fn save_file_as(self: Pin<&mut LocalNote>, url: &QUrl, document: &QVariant) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "rebindFilePath"]
+        fn rebind_file_path(self: Pin<&mut LocalNote>, new_url: &QUrl) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "createMarkdownFile"]
+        fn create_markdown_file(self: &LocalNote, folder_url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "createFolder"]
+        fn create_folder(self: &LocalNote, parent_url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "renameItem"]
+        fn rename_item(self: &LocalNote, url: &QUrl, new_name: &QString) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "duplicateItem"]
+        fn duplicate_item(self: &LocalNote, url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "trashItem"]
+        fn trash_item(self: &LocalNote, url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "revealInFileManager"]
+        fn reveal_in_file_manager(self: &LocalNote, url: &QUrl) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "copyFileToClipboard"]
+        fn copy_file_to_clipboard(self: &LocalNote, url: &QUrl) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "copyTextToClipboard"]
+        fn copy_text_to_clipboard(self: &LocalNote, text: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "localFilePath"]
+        fn local_file_path(self: &LocalNote, url: &QUrl) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "splitFileName"]
+        fn split_file_name(self: &LocalNote, name: &QString) -> QVariant;
     }
 }
 
@@ -252,6 +304,156 @@ impl ffi::LocalNote {
         note.saved_source = source;
         note.file = Some(DiskNote { path, bytes });
         Ok(())
+    }
+
+    fn rebind_file_path(mut self: Pin<&mut Self>, new_url: &QUrl) -> bool {
+        let Ok(new_path) = local_path(new_url) else {
+            return false;
+        };
+        let mut note = self.as_mut().rust_mut();
+        let Some(file) = note.file.as_mut() else {
+            return false;
+        };
+        file.path = new_path;
+        true
+    }
+
+    fn create_markdown_file(&self, folder_url: &QUrl) -> QVariant {
+        let result = local_path(folder_url).and_then(|folder| create_markdown_file_in(&folder));
+        match result {
+            Ok(entry) => directory_entry_variant(&entry),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn create_folder(&self, parent_url: &QUrl) -> QVariant {
+        let result = local_path(parent_url).and_then(|parent| create_folder_in(&parent));
+        match result {
+            Ok(entry) => directory_entry_variant(&entry),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn rename_item(&self, url: &QUrl, new_name: &QString) -> QVariant {
+        let new_name_str = String::from(new_name);
+        let result = local_path(url).and_then(|current| {
+            let old_url = path_url(&current)
+                .ok_or_else(|| "The item path is not valid Unicode.".to_string())?;
+            let (new_path, clean_name, is_dir, unchanged) =
+                rename_local_item(&current, &new_name_str)?;
+            let new_url = path_url(&new_path)
+                .ok_or_else(|| "The renamed path is not valid Unicode.".to_string())?;
+            let kind = if is_dir {
+                EntryKind::Folder
+            } else {
+                classify_file_kind(&new_path)
+            };
+            Ok((old_url, new_url, clean_name, is_dir, kind, unchanged))
+        });
+
+        match result {
+            Ok((old_url, new_url, name, is_dir, kind, unchanged)) => {
+                let mut map = VariantMap::default();
+                map.insert(QString::from("oldUrl"), QVariant::from(&old_url));
+                map.insert(QString::from("url"), QVariant::from(&new_url));
+                map.insert(
+                    QString::from("name"),
+                    QVariant::from(&QString::from(name.as_str())),
+                );
+                map.insert(QString::from("isDir"), QVariant::from(&is_dir));
+                map.insert(
+                    QString::from("kind"),
+                    QVariant::from(&QString::from(kind.as_str())),
+                );
+                map.insert(QString::from("unchanged"), QVariant::from(&unchanged));
+                QVariant::from(&map)
+            }
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn duplicate_item(&self, url: &QUrl) -> QVariant {
+        let result = local_path(url).and_then(|source| duplicate_local_item(&source));
+        match result {
+            Ok(entry) => directory_entry_variant(&entry),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn trash_item(&self, url: &QUrl) -> QVariant {
+        let result = local_path(url).and_then(|path| {
+            let encoded_url = path_url(&path)
+                .ok_or_else(|| "The item path is not valid Unicode.".to_string())?;
+            let is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| "The item path is not valid Unicode.".to_string())?;
+            let error = ffi::trash_local_path(&QString::from(path_str));
+            if !error.is_empty() {
+                return Err(String::from(&error));
+            }
+            Ok((encoded_url, is_dir))
+        });
+
+        match result {
+            Ok((encoded_url, is_dir)) => {
+                let mut map = VariantMap::default();
+                let ok = true;
+                map.insert(QString::from("ok"), QVariant::from(&ok));
+                map.insert(QString::from("url"), QVariant::from(&encoded_url));
+                map.insert(QString::from("isDir"), QVariant::from(&is_dir));
+                QVariant::from(&map)
+            }
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn reveal_in_file_manager(&self, url: &QUrl) -> QString {
+        let result = local_path(url).and_then(|path| {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| "The item path is not valid Unicode.".to_string())?;
+            let error = ffi::reveal_local_path(&QString::from(path_str));
+            if !error.is_empty() {
+                return Err(String::from(&error));
+            }
+            Ok(())
+        });
+        error_message(result)
+    }
+
+    fn copy_file_to_clipboard(&self, url: &QUrl) -> QString {
+        let result = local_path(url).and_then(|path| {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| "The item path is not valid Unicode.".to_string())?;
+            let error = ffi::copy_file_url_to_clipboard(&QString::from(path_str));
+            if !error.is_empty() {
+                return Err(String::from(&error));
+            }
+            Ok(())
+        });
+        error_message(result)
+    }
+
+    fn copy_text_to_clipboard(&self, text: &QString) {
+        ffi::set_clipboard_text(text);
+    }
+
+    fn local_file_path(&self, url: &QUrl) -> QString {
+        local_path(url)
+            .ok()
+            .and_then(|path| path.to_str().map(QString::from))
+            .unwrap_or_default()
+    }
+
+    fn split_file_name(&self, name: &QString) -> QVariant {
+        let name_str = String::from(name);
+        let (base, ext) = split_name_and_extension(&name_str);
+        let mut map = VariantMap::default();
+        map.insert(QString::from("baseName"), QVariant::from(&QString::from(base)));
+        map.insert(QString::from("extension"), QVariant::from(&QString::from(ext)));
+        QVariant::from(&map)
     }
 }
 
@@ -664,6 +866,263 @@ fn encode_source(source: &str, original: Option<&[u8]>) -> Vec<u8> {
     bytes
 }
 
+fn directory_entry_variant(entry: &DirectoryEntry) -> QVariant {
+    let Some(url) = path_url(&entry.path) else {
+        return result_field(
+            "error",
+            &QString::from("The item path is not valid Unicode."),
+        );
+    };
+    let mut item = VariantMap::default();
+    item.insert(
+        QString::from("name"),
+        QVariant::from(&QString::from(entry.name.as_str())),
+    );
+    item.insert(QString::from("url"), QVariant::from(&url));
+    item.insert(QString::from("isDir"), QVariant::from(&entry.is_dir));
+    item.insert(
+        QString::from("kind"),
+        QVariant::from(&QString::from(entry.kind.as_str())),
+    );
+    QVariant::from(&item)
+}
+
+fn validate_item_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Name cannot be empty.".into());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("Invalid name.".into());
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+        return Err("Name cannot contain path separators.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn split_name_and_extension(name: &str) -> (&str, &str) {
+    let Some(dot) = name.rfind('.') else {
+        return (name, "");
+    };
+    if dot == 0 || dot + 1 >= name.len() {
+        return (name, "");
+    }
+    (&name[..dot], &name[dot + 1..])
+}
+
+fn strip_copy_suffix(base: &str) -> &str {
+    if let Some(prefix) = base.strip_suffix(" Copy") {
+        return prefix;
+    }
+    if let Some(pos) = base.rfind(" Copy ") {
+        let digits = &base[pos + " Copy ".len()..];
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            return &base[..pos];
+        }
+    }
+    base
+}
+
+fn create_markdown_file_in(folder: &Path) -> Result<DirectoryEntry, String> {
+    if !folder.is_dir() {
+        return Err("The target location is not a folder.".into());
+    }
+    let mut counter: u32 = 1;
+    loop {
+        let name = if counter == 1 {
+            "New File.md".to_string()
+        } else {
+            format!("New File {counter}.md")
+        };
+        let candidate = folder.join(&name);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => {
+                return Ok(DirectoryEntry {
+                    name,
+                    path: candidate,
+                    is_dir: false,
+                    kind: EntryKind::Markdown,
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                counter = counter
+                    .checked_add(1)
+                    .ok_or_else(|| "Could not choose a unique file name.".to_string())?;
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+}
+
+fn create_folder_in(parent: &Path) -> Result<DirectoryEntry, String> {
+    if !parent.is_dir() {
+        return Err("The target location is not a folder.".into());
+    }
+    let mut counter: u32 = 1;
+    loop {
+        let name = if counter == 1 {
+            "New Folder".to_string()
+        } else {
+            format!("New Folder {counter}")
+        };
+        let candidate = parent.join(&name);
+        match fs::create_dir(&candidate) {
+            Ok(()) => {
+                return Ok(DirectoryEntry {
+                    name,
+                    path: candidate,
+                    is_dir: true,
+                    kind: EntryKind::Folder,
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                counter = counter
+                    .checked_add(1)
+                    .ok_or_else(|| "Could not choose a unique folder name.".to_string())?;
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+}
+
+fn rename_local_item(
+    current: &Path,
+    new_name: &str,
+) -> Result<(PathBuf, String, bool, bool), String> {
+    let metadata = fs::symlink_metadata(current).map_err(|err| err.to_string())?;
+    let is_dir = metadata.is_dir();
+    let clean_name = validate_item_name(new_name)?;
+
+    if current.file_name().and_then(|n| n.to_str()) == Some(clean_name.as_str()) {
+        return Ok((current.to_path_buf(), clean_name, is_dir, true));
+    }
+
+    let parent = current
+        .parent()
+        .ok_or_else(|| "Cannot rename a root path.".to_string())?;
+    let target = parent.join(&clean_name);
+
+    if target.exists() {
+        if same_path(current, &target) {
+            // Capitalization-only rename on a case-insensitive filesystem:
+            // move via a temporary sibling so the new casing is applied.
+            let mut step: u32 = 0;
+            let temp = loop {
+                let candidate = parent.join(format!(
+                    ".notes_rename_{}_{}",
+                    std::process::id(),
+                    step
+                ));
+                if !candidate.exists() {
+                    break candidate;
+                }
+                step += 1;
+            };
+            fs::rename(current, &temp).map_err(|err| err.to_string())?;
+            if let Err(err) = fs::rename(&temp, &target) {
+                let _ = fs::rename(&temp, current);
+                return Err(err.to_string());
+            }
+            return Ok((target, clean_name, is_dir, false));
+        }
+        return Err(format!("An item named “{clean_name}” already exists."));
+    }
+
+    fs::rename(current, &target).map_err(|err| err.to_string())?;
+    Ok((target, clean_name, is_dir, false))
+}
+
+fn duplicate_local_item(source: &Path) -> Result<DirectoryEntry, String> {
+    let metadata = fs::metadata(source).map_err(|err| err.to_string())?;
+    let is_dir = metadata.is_dir();
+    if !is_dir && !metadata.is_file() {
+        return Err("Only regular files and folders can be duplicated.".into());
+    }
+
+    let parent = source
+        .parent()
+        .ok_or_else(|| "Cannot duplicate a root path.".to_string())?;
+    let name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "The item name is not valid Unicode.".to_string())?;
+
+    let (base, ext) = if is_dir {
+        (strip_copy_suffix(name), "")
+    } else {
+        let (raw_base, ext) = split_name_and_extension(name);
+        (strip_copy_suffix(raw_base), ext)
+    };
+
+    let mut counter: u32 = 1;
+    let (dest_name, dest_path) = loop {
+        let stem = if counter == 1 {
+            format!("{base} Copy")
+        } else {
+            format!("{base} Copy {counter}")
+        };
+        let candidate_name = if ext.is_empty() {
+            stem
+        } else {
+            format!("{stem}.{ext}")
+        };
+        let candidate_path = parent.join(&candidate_name);
+        if !candidate_path.exists() {
+            break (candidate_name, candidate_path);
+        }
+        counter = counter
+            .checked_add(1)
+            .ok_or_else(|| "Could not choose a unique copy name.".to_string())?;
+    };
+
+    if is_dir {
+        copy_dir_recursive(source, &dest_path).map_err(|err| err.to_string())?;
+        Ok(DirectoryEntry {
+            name: dest_name,
+            path: dest_path,
+            is_dir: true,
+            kind: EntryKind::Folder,
+        })
+    } else {
+        fs::copy(source, &dest_path).map_err(|err| err.to_string())?;
+        let kind = classify_file_kind(&dest_path);
+        Ok(DirectoryEntry {
+            name: dest_name,
+            path: dest_path,
+            is_dir: false,
+            kind,
+        })
+    }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path)?;
+        } else if file_type.is_symlink() {
+            // Copy symlink targets safely when pointing to regular files.
+            if let Ok(meta) = fs::metadata(&src_path) {
+                if meta.is_file() {
+                    fs::copy(&src_path, &dst_path)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn error_message(result: Result<(), String>) -> QString {
     result
         .err()
@@ -908,5 +1367,111 @@ mod tests {
             "# Edited\r\u{a0}📝\r".as_bytes()
         );
         assert_eq!(encode_source(source, None), source.as_bytes());
+    }
+
+    #[test]
+    fn creates_unique_markdown_files_and_folders() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_create_items_{stamp}"));
+        fs::create_dir_all(&root).unwrap();
+
+        let f1 = super::create_markdown_file_in(&root).unwrap();
+        let f2 = super::create_markdown_file_in(&root).unwrap();
+        assert_eq!(f1.name, "New File.md");
+        assert_eq!(f2.name, "New File 2.md");
+        assert_eq!(f1.kind, EntryKind::Markdown);
+        assert!(f1.path.is_file() && f2.path.is_file());
+
+        let d1 = super::create_folder_in(&root).unwrap();
+        let d2 = super::create_folder_in(&root).unwrap();
+        assert_eq!(d1.name, "New Folder");
+        assert_eq!(d2.name, "New Folder 2");
+        assert!(d1.is_dir && d2.is_dir);
+        assert!(d1.path.is_dir() && d2.path.is_dir());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn duplicates_files_and_folders_with_copy_numbering() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_duplicate_items_{stamp}"));
+        fs::create_dir_all(&root).unwrap();
+
+        let note = root.join("Meeting.md");
+        fs::write(&note, b"# Notes").unwrap();
+        let copy1 = super::duplicate_local_item(&note).unwrap();
+        let copy2 = super::duplicate_local_item(&note).unwrap();
+        let copy_of_copy = super::duplicate_local_item(&copy1.path).unwrap();
+        assert_eq!(copy1.name, "Meeting Copy.md");
+        assert_eq!(copy2.name, "Meeting Copy 2.md");
+        assert_eq!(copy_of_copy.name, "Meeting Copy 3.md");
+        assert_eq!(fs::read(&copy1.path).unwrap(), b"# Notes");
+
+        let folder = root.join("Projects");
+        fs::create_dir_all(folder.join("Sub")).unwrap();
+        fs::write(folder.join("Sub").join("todo.md"), b"- item").unwrap();
+        let folder_copy = super::duplicate_local_item(&folder).unwrap();
+        assert_eq!(folder_copy.name, "Projects Copy");
+        assert!(folder_copy.is_dir);
+        assert_eq!(
+            fs::read(folder_copy.path.join("Sub").join("todo.md")).unwrap(),
+            b"- item"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn renames_items_validates_names_and_handles_case_changes() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_rename_items_{stamp}"));
+        fs::create_dir_all(&root).unwrap();
+
+        let file_a = root.join("alpha.md");
+        let file_b = root.join("beta.md");
+        fs::write(&file_a, b"A").unwrap();
+        fs::write(&file_b, b"B").unwrap();
+
+        assert!(super::rename_local_item(&file_a, "   ").is_err());
+        assert!(super::rename_local_item(&file_a, "a/b.md").is_err());
+        assert!(super::rename_local_item(&file_a, "..").is_err());
+        assert!(super::rename_local_item(&file_a, "beta.md").is_err());
+
+        // Same name is a clean no-op.
+        let (_, _, _, unchanged) = super::rename_local_item(&file_a, "alpha.md").unwrap();
+        assert!(unchanged);
+
+        // Capitalization-only rename works even on case-insensitive filesystems.
+        let (cased_path, cased_name, is_dir, unchanged) =
+            super::rename_local_item(&file_a, "Alpha.md").unwrap();
+        assert!(!is_dir);
+        assert!(!unchanged);
+        assert_eq!(cased_name, "Alpha.md");
+        assert_eq!(fs::read(&cased_path).unwrap(), b"A");
+
+        // Regular rename.
+        let (renamed_path, renamed_name, _, _) =
+            super::rename_local_item(&cased_path, "gamma.md").unwrap();
+        assert_eq!(renamed_name, "gamma.md");
+        assert!(renamed_path.is_file());
+        assert_eq!(fs::read(&renamed_path).unwrap(), b"A");
+
+        // File name splitting preserves extensions and dotfiles.
+        assert_eq!(super::split_name_and_extension("Notes.md"), ("Notes", "md"));
+        assert_eq!(super::split_name_and_extension("archive.tar.gz"), ("archive.tar", "gz"));
+        assert_eq!(super::split_name_and_extension("README"), ("README", ""));
+        assert_eq!(super::split_name_and_extension(".gitignore"), (".gitignore", ""));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

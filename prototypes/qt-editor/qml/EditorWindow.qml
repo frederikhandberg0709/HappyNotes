@@ -39,10 +39,14 @@ ApplicationWindow {
     readonly property bool activeTabIsEmpty:
         !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
     readonly property bool modalBlocked:
-        mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened || errorDialog.visible
+        mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened
+        || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
 
     signal newWindowRequested(int sourceWindowId)
     signal launchWindowRequested()
+    signal openFileInNewWindowRequested(int sourceWindowId, var entry)
+    signal itemRenamedGlobally(int sourceWindowId, string oldUrl, string newUrl, string newName, bool isDir)
+    signal itemTrashedGlobally(int sourceWindowId, string targetUrl, bool isDir)
     signal windowActivated(int windowId)
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
@@ -445,6 +449,192 @@ ApplicationWindow {
     function requestCloseAllTabs() {
         const ids = tabManager.allTabIds() || []
         requestCloseTabsSequence(ids, 0)
+    }
+
+    function requestOpenTabInNewWindow(tabId) {
+        const info = tabManager.tabById(tabId)
+        if (!info || !info.fileUrl || info.fileUrl.length === 0)
+            return
+
+        const finishMoveToNewWindow = function() {
+            const latest = tabManager.tabById(tabId)
+            if (!latest || !latest.fileUrl || latest.fileUrl.length === 0)
+                return
+            window.openFileInNewWindowRequested(window.windowId, {
+                url: latest.fileUrl,
+                name: latest.title || "",
+                kind: latest.kind || "note"
+            })
+            performCloseTab(tabId)
+        }
+
+        const view = tabViews[tabId]
+        if (view && view.isNoteTab) {
+            view.updateModified()
+            tabManager.setTabModified(tabId, view.modified)
+            if (view.modified) {
+                tabManager.selectTab(tabId)
+                unsavedDialog.targetTabId = tabId
+                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
+                unsavedDialog.onProceed = finishMoveToNewWindow
+                unsavedDialog.open()
+                return
+            }
+        }
+
+        finishMoveToNewWindow()
+    }
+
+    function revealTabInFileManager(tabId) {
+        const info = tabManager.tabById(tabId)
+        if (!info || !info.fileUrl || info.fileUrl.length === 0)
+            return
+        revealUrlInFileManager(info.fileUrl)
+    }
+
+    function revealUrlInFileManager(url) {
+        if (!url || url.toString().length === 0)
+            return
+        const err = workspaceNote.revealInFileManager(url)
+        if (err && err.length > 0)
+            showFileError(qsTr("Could not reveal item"), err)
+    }
+
+    function copyFileToClipboard(entry) {
+        if (!entry || !entry.url)
+            return
+        const err = workspaceNote.copyFileToClipboard(entry.url)
+        if (err && err.length > 0)
+            showFileError(qsTr("Could not copy file"), err)
+    }
+
+    function copyPathToClipboard(url) {
+        if (!url)
+            return
+        const path = workspaceNote.localFilePath(url)
+        if (path && path.length > 0)
+            workspaceNote.copyTextToClipboard(path)
+    }
+
+    function createMarkdownFileInFolder(folderUrl) {
+        if (!folderUrl)
+            return
+        const result = workspaceNote.createMarkdownFile(folderUrl)
+        if (!result || result.error) {
+            showFileError(qsTr("Could not create file"), (result && result.error) || qsTr("An error occurred."))
+            return
+        }
+        if (noteSidebar.folderUrl.length > 0 && folderUrl !== noteSidebar.folderUrl)
+            noteSidebar.expandFolder(folderUrl, false)
+        if (workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true)
+        openNoteInTab(result.url)
+        noteSidebar.selectUrl(result.url)
+        openRenameDialog(result)
+    }
+
+    function createFolderInFolder(parentUrl) {
+        if (!parentUrl)
+            return
+        const result = workspaceNote.createFolder(parentUrl)
+        if (!result || result.error) {
+            showFileError(qsTr("Could not create folder"), (result && result.error) || qsTr("An error occurred."))
+            return
+        }
+        if (noteSidebar.folderUrl.length > 0 && parentUrl !== noteSidebar.folderUrl)
+            noteSidebar.expandFolder(parentUrl, false)
+        if (workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true)
+        noteSidebar.selectUrl(result.url)
+        openRenameDialog(result)
+    }
+
+    function duplicateSidebarItem(entry) {
+        if (!entry || !entry.url)
+            return
+        const result = workspaceNote.duplicateItem(entry.url)
+        if (!result || result.error) {
+            showFileError(qsTr("Could not duplicate"), (result && result.error) || qsTr("An error occurred."))
+            return
+        }
+        if (workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true)
+        noteSidebar.selectUrl(result.url)
+    }
+
+    function openRenameDialog(entry) {
+        if (!entry || !entry.url)
+            return
+        renameDialog.openForItem(entry)
+    }
+
+    function openTrashConfirmDialog(entry) {
+        if (!entry || !entry.url)
+            return
+        trashConfirmDialog.targetUrl = entry.url
+        trashConfirmDialog.targetName = entry.name || ""
+        trashConfirmDialog.isDir = !!entry.isDir
+        trashConfirmDialog.open()
+    }
+
+    function performTrashItem(targetUrl, isDir) {
+        if (!targetUrl)
+            return
+        const result = workspaceNote.trashItem(targetUrl)
+        if (!result || result.error) {
+            showFileError(qsTr("Could not move to Trash"), (result && result.error) || qsTr("An error occurred."))
+            return
+        }
+        const resolvedUrl = result.url || targetUrl
+        const resolvedIsDir = result.isDir !== undefined ? !!result.isDir : !!isDir
+        applyItemTrashed(resolvedUrl, resolvedIsDir)
+        itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir)
+    }
+
+    function applyItemRenamed(oldUrl, newUrl, newName, isDir) {
+        if (!oldUrl || !newUrl)
+            return
+        if (isDir) {
+            noteSidebar.relocateExpandedFolder(oldUrl, newUrl)
+            const relocated = tabManager.relocateFolder(oldUrl, newUrl) || []
+            for (let i = 0; i < relocated.length; ++i) {
+                const tab = relocated[i]
+                const view = tabViews[tab.id]
+                if (!view)
+                    continue
+                if (view.isNoteTab) {
+                    view.relocateFile(tab.fileUrl)
+                } else {
+                    view.fileUrl = tab.fileUrl
+                    view.fileName = tab.title
+                }
+            }
+        } else {
+            const relocated = tabManager.relocateFile(oldUrl, newUrl, newName)
+            if (relocated && relocated.id) {
+                const view = tabViews[relocated.id]
+                if (view) {
+                    if (view.isNoteTab) {
+                        view.relocateFile(relocated.fileUrl)
+                    } else {
+                        view.fileUrl = relocated.fileUrl
+                        view.fileName = relocated.title
+                    }
+                }
+            }
+        }
+        if (workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true)
+    }
+
+    function applyItemTrashed(targetUrl, isDir) {
+        if (!targetUrl)
+            return
+        const affectedTabIds = tabManager.handleItemTrashed(targetUrl, !!isDir) || []
+        for (let i = 0; i < affectedTabIds.length; ++i)
+            performCloseTab(affectedTabIds[i])
+        if (workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true)
     }
 
     function requestSaveForTab(tabId, afterSave) {
@@ -920,6 +1110,152 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: renameDialog
+        property string targetUrl: ""
+        property bool isDir: false
+        property string originalName: ""
+        property string extensionSuffix: ""
+        property string errorMessage: ""
+
+        anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(400, Math.max(300, window.width - 64))
+        title: isDir ? qsTr("Rename Folder") : qsTr("Rename File")
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+
+        function openForItem(entry) {
+            targetUrl = entry.url || ""
+            isDir = !!entry.isDir
+            originalName = entry.name || ""
+            errorMessage = ""
+            if (isDir) {
+                extensionSuffix = ""
+                renameField.text = originalName
+            } else {
+                const parts = workspaceNote.splitFileName(originalName)
+                extensionSuffix = (parts && parts.extension) ? parts.extension : ""
+                renameField.text = (parts && parts.baseName !== undefined) ? parts.baseName : originalName
+            }
+            open()
+            Qt.callLater(function() {
+                renameField.forceActiveFocus()
+                renameField.selectAll()
+            })
+        }
+
+        function attemptCommit() {
+            const trimmed = renameField.text.trim()
+            if (trimmed.length === 0)
+                return
+            const fullName = (!isDir && extensionSuffix.length > 0)
+                ? (trimmed + "." + extensionSuffix)
+                : trimmed
+            const result = workspaceNote.renameItem(targetUrl, fullName)
+            if (!result || result.error) {
+                errorMessage = (result && result.error) || qsTr("Could not rename item.")
+                return
+            }
+            const oldUrl = result.oldUrl || targetUrl
+            const newUrl = result.url || targetUrl
+            const newName = result.name || fullName
+            const itemIsDir = result.isDir !== undefined ? !!result.isDir : isDir
+            const unchanged = !!result.unchanged
+            accept()
+            if (!unchanged) {
+                window.applyItemRenamed(oldUrl, newUrl, newName, itemIsDir)
+                window.itemRenamedGlobally(window.windowId, oldUrl, newUrl, newName, itemIsDir)
+                noteSidebar.selectUrl(newUrl)
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                TextField {
+                    id: renameField
+                    Layout.fillWidth: true
+                    selectByMouse: true
+                    onTextEdited: renameDialog.errorMessage = ""
+                    onAccepted: renameDialog.attemptCommit()
+                }
+
+                Label {
+                    visible: !renameDialog.isDir && renameDialog.extensionSuffix.length > 0
+                    text: "." + renameDialog.extensionSuffix
+                    textFormat: Text.PlainText
+                    color: Qt.alpha(window.palette.windowText, 0.6)
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: renameDialog.errorMessage.length > 0
+                text: renameDialog.errorMessage
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: "#ef4444"
+                font.pixelSize: 12
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: renameDialog.reject()
+            }
+            Button {
+                text: qsTr("Rename")
+                highlighted: true
+                enabled: renameField.text.trim().length > 0
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: renameDialog.attemptCommit()
+            }
+        }
+    }
+
+    Dialog {
+        id: trashConfirmDialog
+        property string targetUrl: ""
+        property string targetName: ""
+        property bool isDir: false
+
+        anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(420, Math.max(300, window.width - 64))
+        title: qsTr("Move to Trash")
+        modal: true
+        focus: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        closePolicy: Popup.CloseOnEscape
+
+        Component.onCompleted: {
+            const okButton = standardButton(Dialog.Ok)
+            if (okButton)
+                okButton.text = qsTr("Move to Trash")
+        }
+
+        Label {
+            width: parent.width
+            text: trashConfirmDialog.isDir
+                ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(trashConfirmDialog.targetName)
+                : qsTr("Are you sure you want to move “%1” to the Trash?").arg(trashConfirmDialog.targetName)
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
+
+        onAccepted: {
+            const url = targetUrl
+            const dir = isDir
+            Qt.callLater(window.performTrashItem, url, dir)
+        }
+    }
+
     NativeDialogs.MessageDialog {
         id: errorDialog
         buttons: NativeDialogs.MessageDialog.Ok
@@ -945,6 +1281,16 @@ ApplicationWindow {
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
+        onOpenFileInNewWindowRequested: entry => window.openFileInNewWindowRequested(window.windowId, entry)
+        onRenameItemRequested: entry => window.openRenameDialog(entry)
+        onCopyFileRequested: entry => window.copyFileToClipboard(entry)
+        onDuplicateItemRequested: entry => window.duplicateSidebarItem(entry)
+        onRevealItemRequested: url => window.revealUrlInFileManager(url)
+        onTrashItemRequested: entry => window.openTrashConfirmDialog(entry)
+        onCreateMarkdownFileRequested: folderUrl => window.createMarkdownFileInFolder(folderUrl)
+        onCreateFolderRequested: parentUrl => window.createFolderInFolder(parentUrl)
+        onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
+        onCopyPathRequested: url => window.copyPathToClipboard(url)
     }
 
     Rectangle {
@@ -1031,6 +1377,8 @@ ApplicationWindow {
             onNewTabRequested: window.openEmptyTab()
             onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
             onCloseAllTabsRequested: window.requestCloseAllTabs()
+            onOpenTabInNewWindowRequested: tabId => window.requestOpenTabInNewWindow(tabId)
+            onRevealTabInFileManagerRequested: tabId => window.revealTabInFileManager(tabId)
         }
     }
 }

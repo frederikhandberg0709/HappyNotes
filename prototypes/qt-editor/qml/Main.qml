@@ -72,6 +72,25 @@ QtObject {
         win.launchWindowRequested.connect(function() {
             app.openLaunchWindow()
         })
+        win.openFileInNewWindowRequested.connect(function(sourceId, entry) {
+            app.openFileInNewWindow(sourceId, entry)
+        })
+        win.itemRenamedGlobally.connect(function(sourceId, oldUrl, newUrl, newName, isDir) {
+            const ids = Object.keys(editorWindows)
+            for (let i = 0; i < ids.length; ++i) {
+                const other = editorWindows[ids[i]]
+                if (other && other.windowId !== sourceId)
+                    other.applyItemRenamed(oldUrl, newUrl, newName, isDir)
+            }
+        })
+        win.itemTrashedGlobally.connect(function(sourceId, targetUrl, isDir) {
+            const ids = Object.keys(editorWindows)
+            for (let i = 0; i < ids.length; ++i) {
+                const other = editorWindows[ids[i]]
+                if (other && other.windowId !== sourceId)
+                    other.applyItemTrashed(targetUrl, isDir)
+            }
+        })
         win.windowActivated.connect(function(id) {
             windowManager.setActiveWindow(id)
         })
@@ -91,6 +110,9 @@ QtObject {
                 windowManager.setWindowFolder(windowId, "")
         }
 
+        if (opts.initialFile && opts.initialFile.url)
+            win.requestOpenFile(opts.initialFile)
+
         win.show()
         win.raise()
         win.requestActivate()
@@ -107,6 +129,22 @@ QtObject {
         openEditorWindow(folderUrl, {
             useSampleText: false,
             sourceWindow: sourceWindow
+        })
+    }
+
+    function openFileInNewWindow(sourceWindowId, entry) {
+        if (!entry || !entry.url)
+            return
+        const sourceWindow = (sourceWindowId > 0 && editorWindows[sourceWindowId])
+            ? editorWindows[sourceWindowId]
+            : activeEditorWindow()
+        const folderUrl = sourceWindowId > 0
+            ? windowManager.folderForWindow(sourceWindowId)
+            : windowManager.activeWindowFolder()
+        openEditorWindow(folderUrl, {
+            useSampleText: false,
+            sourceWindow: sourceWindow,
+            initialFile: entry
         })
     }
 

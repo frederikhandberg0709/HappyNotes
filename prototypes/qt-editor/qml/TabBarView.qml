@@ -8,6 +8,11 @@ Item {
     property var tabs: []
     property bool isHomeSelected: true
     property int selectedTabId: 0
+    property int contextMenuTabId: 0
+
+    readonly property string revealMenuLabel: Qt.platform.os === "osx"
+        ? qsTr("Reveal in Finder")
+        : (Qt.platform.os === "windows" ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
 
     signal homeSelected()
     signal tabSelected(int tabId)
@@ -15,8 +20,70 @@ Item {
     signal newTabRequested()
     signal closeOtherTabsRequested(int tabId)
     signal closeAllTabsRequested()
+    signal openTabInNewWindowRequested(int tabId)
+    signal revealTabInFileManagerRequested(int tabId)
 
     implicitHeight: 40
+
+    function openTabContextMenu(anchorItem, tabId, fileUrl, position) {
+        contextMenuTabId = tabId
+        const menu = (fileUrl && fileUrl.length > 0) ? fileTabContextMenu : plainTabContextMenu
+        if (position)
+            menu.popup(anchorItem, position.x, position.y)
+        else
+            menu.popup(anchorItem, 0, anchorItem.height)
+    }
+
+    Menu {
+        id: fileTabContextMenu
+        popupType: Popup.Native
+
+        MenuItem {
+            text: qsTr("Open in New Window")
+            onTriggered: root.openTabInNewWindowRequested(root.contextMenuTabId)
+        }
+        MenuItem {
+            text: root.revealMenuLabel
+            onTriggered: root.revealTabInFileManagerRequested(root.contextMenuTabId)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Close Tab")
+            onTriggered: root.tabCloseRequested(root.contextMenuTabId)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Close Other Tabs")
+            enabled: root.tabs.length > 1
+            onTriggered: root.closeOtherTabsRequested(root.contextMenuTabId)
+        }
+        MenuItem {
+            text: qsTr("Close All Tabs")
+            enabled: root.tabs.length > 0
+            onTriggered: root.closeAllTabsRequested()
+        }
+    }
+
+    Menu {
+        id: plainTabContextMenu
+        popupType: Popup.Native
+
+        MenuItem {
+            text: qsTr("Close Tab")
+            onTriggered: root.tabCloseRequested(root.contextMenuTabId)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Close Other Tabs")
+            enabled: root.tabs.length > 1
+            onTriggered: root.closeOtherTabsRequested(root.contextMenuTabId)
+        }
+        MenuItem {
+            text: qsTr("Close All Tabs")
+            enabled: root.tabs.length > 0
+            onTriggered: root.closeAllTabsRequested()
+        }
+    }
 
     function revealSelectedTab() {
         const viewportW = tabFlickable.width
@@ -171,8 +238,12 @@ Item {
                     readonly property int tabId: modelData.id
                     readonly property string tabKind: modelData.kind || "note"
                     readonly property string tabTitle: modelData.title || qsTr("Untitled")
+                    readonly property string tabFileUrl: modelData.fileUrl || ""
                     readonly property bool tabModified: !!modelData.modified
                     readonly property bool selected: !root.isHomeSelected && root.selectedTabId === tabId
+                    readonly property bool contextMenuOpen:
+                        (fileTabContextMenu.visible || plainTabContextMenu.visible)
+                        && root.contextMenuTabId === tabId
                     readonly property bool hovered: tabMouse.containsMouse || closeMouse.containsMouse
                     readonly property bool showCloseButton: hovered || (selected && !tabModified)
 
@@ -183,6 +254,10 @@ Item {
                     Accessible.role: Accessible.PageTab
                     Accessible.name: tabTitle
                     Accessible.selected: selected
+
+                    ContextMenu.onRequested: function(position) {
+                        root.openTabContextMenu(tabPill, tabPill.tabId, tabPill.tabFileUrl, position)
+                    }
 
                     TextMetrics {
                         id: titleMetrics
@@ -196,22 +271,22 @@ Item {
                         color: tabPill.selected
                                ? Qt.alpha(root.palette.windowText, 0.12)
                                : (tabPill.hovered ? Qt.alpha(root.palette.windowText, 0.06) : "transparent")
-                        border.width: tabPill.selected ? 1 : 0
-                        border.color: Qt.alpha(root.palette.windowText, 0.14)
+                        border.width: tabPill.contextMenuOpen ? 1.5 : (tabPill.selected ? 1 : 0)
+                        border.color: tabPill.contextMenuOpen
+                                      ? root.palette.highlight
+                                      : Qt.alpha(root.palette.windowText, 0.14)
                     }
 
-                    // Main click / middle-click / right-click area.
+                    // Main click / middle-click area (right-click & Ctrl+click use ContextMenu.onRequested).
                     MouseArea {
                         id: tabMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: function(mouse) {
                             if (mouse.button === Qt.MiddleButton) {
                                 root.tabCloseRequested(tabPill.tabId)
-                            } else if (mouse.button === Qt.RightButton) {
-                                tabContextMenu.popup()
                             } else {
                                 root.tabSelected(tabPill.tabId)
                             }
@@ -369,26 +444,6 @@ Item {
                         color: tabPill.selected
                                ? root.palette.windowText
                                : Qt.alpha(root.palette.windowText, 0.7)
-                    }
-
-                    Menu {
-                        id: tabContextMenu
-                        popupType: Popup.Native
-
-                        MenuItem {
-                            text: qsTr("Close Tab")
-                            onTriggered: root.tabCloseRequested(tabPill.tabId)
-                        }
-                        MenuItem {
-                            text: qsTr("Close Other Tabs")
-                            enabled: root.tabs.length > 1
-                            onTriggered: root.closeOtherTabsRequested(tabPill.tabId)
-                        }
-                        MenuItem {
-                            text: qsTr("Close All Tabs")
-                            enabled: root.tabs.length > 0
-                            onTriggered: root.closeAllTabsRequested()
-                        }
                     }
 
                     ToolTip.visible: tabMouse.containsMouse && !closeMouse.containsMouse

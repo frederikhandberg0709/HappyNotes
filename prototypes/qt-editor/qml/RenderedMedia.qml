@@ -135,8 +135,16 @@ Item {
     onVisibleChanged: {
         if (!visible)
             cancelInteraction()
-        else
+        else {
             reevaluatePointerState()
+            if (isVideo)
+                Qt.callLater(playGlyphCanvas.requestPaint)
+        }
+    }
+
+    onIsVideoChanged: {
+        if (visible && isVideo)
+            Qt.callLater(playGlyphCanvas.requestPaint)
     }
 
     onOccurrenceIdChanged: {
@@ -251,10 +259,14 @@ Item {
             }
 
             Canvas {
+                id: playGlyphCanvas
                 anchors.fill: parent
                 antialiasing: true
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
+                onWidthChanged: if (width > 0 && height > 0) requestPaint()
+                onHeightChanged: if (width > 0 && height > 0) requestPaint()
+                onAvailableChanged: if (available && width > 0 && height > 0) requestPaint()
+                onVisibleChanged: if (visible && width > 0 && height > 0) requestPaint()
+                Component.onCompleted: if (width > 0 && height > 0) requestPaint()
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)

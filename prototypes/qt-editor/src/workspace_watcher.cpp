@@ -1,7 +1,15 @@
 #include "workspace_watcher.h"
 
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QMimeData>
+#if QT_CONFIG(process)
+#include <QProcess>
+#endif
 #include <QUrl>
 #include <QtQml/qqml.h>
 
@@ -23,6 +31,82 @@ QString watchedLocalPathFromUrl(const QString &urlOrPath)
     if (localPath.isEmpty())
         return {};
     return QDir::cleanPath(localPath);
+}
+
+QString trashLocalPath(const QString &localPath)
+{
+    if (localPath.isEmpty())
+        return QStringLiteral("Invalid file or folder path.");
+
+    QFileInfo info(localPath);
+    if (!info.exists() && !info.isSymLink())
+        return QStringLiteral("The item no longer exists.");
+
+    QFile file(localPath);
+    if (file.moveToTrash())
+        return {};
+
+    const QString error = file.errorString();
+    return error.isEmpty() ? QStringLiteral("Could not move item to Trash.") : error;
+}
+
+QString revealLocalPath(const QString &localPath)
+{
+    if (localPath.isEmpty())
+        return QStringLiteral("Invalid file or folder path.");
+
+    QFileInfo info(localPath);
+    if (!info.exists() && !info.isSymLink())
+        return QStringLiteral("The item no longer exists.");
+
+    const QString absPath = info.absoluteFilePath();
+
+#if defined(Q_OS_MACOS) && QT_CONFIG(process)
+    if (QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), absPath}))
+        return {};
+    return QStringLiteral("Could not reveal item in Finder.");
+#elif defined(Q_OS_WIN) && QT_CONFIG(process)
+    const QString nativePath = QDir::toNativeSeparators(absPath);
+    if (QProcess::startDetached(QStringLiteral("explorer.exe"),
+                                {QStringLiteral("/select,") + nativePath})) {
+        return {};
+    }
+    return QStringLiteral("Could not show item in File Explorer.");
+#else
+#if QT_CONFIG(process)
+    const QString fileUri = QUrl::fromLocalFile(absPath).toString();
+    if (QProcess::startDetached(
+            QStringLiteral("dbus-send"),
+            {QStringLiteral("--session"),
+             QStringLiteral("--dest=org.freedesktop.FileManager1"),
+             QStringLiteral("--type=method_call"),
+             QStringLiteral("/org/freedesktop/FileManager1"),
+             QStringLiteral("org.freedesktop.FileManager1.ShowItems"),
+             QStringLiteral("array:string:") + fileUri,
+             QStringLiteral("string:")})) {
+        return {};
+    }
+#endif
+    const QString fallbackDir = info.isDir() ? absPath : info.absolutePath();
+    if (QDesktopServices::openUrl(QUrl::fromLocalFile(fallbackDir)))
+        return {};
+    return QStringLiteral("Could not show item in File Manager.");
+#endif
+}
+
+QString copyFileUrlToClipboard(const QString &localPath)
+{
+    if (localPath.isEmpty())
+        return QStringLiteral("Invalid file path.");
+
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return QStringLiteral("System clipboard is unavailable.");
+
+    auto *mimeData = new QMimeData;
+    mimeData->setUrls({QUrl::fromLocalFile(localPath)});
+    clipboard->setMimeData(mimeData);
+    return {};
 }
 
 WorkspaceWatcher::WorkspaceWatcher(QObject *parent)

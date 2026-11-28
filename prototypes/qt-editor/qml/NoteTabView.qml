@@ -105,6 +105,16 @@ Item {
         return true
     }
 
+    function relocateFile(newUrl) {
+        if (!note.rebindFilePath(newUrl))
+            return false
+        noteName = note.fileName()
+        noteUrl = note.fileUrl()
+        notifyMetadata()
+        Qt.callLater(editor.refreshMarkdown)
+        return true
+    }
+
     function focusEditor() {
         editor.forceActiveFocus()
     }
