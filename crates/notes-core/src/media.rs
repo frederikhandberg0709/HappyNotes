@@ -1,0 +1,330 @@
+use std::ops::Range;
+
+use crate::range_is_active;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaSyntax {
+    /// Standard Markdown image (`![alt](dest)`, reference-style `![alt][id]`, `![id][]`, `![id]`).
+    Markdown,
+    /// Wiki embed (`![[name]]`, `![[name|width]]`, `![[name|UUID|width]]`, `![[name|UUID]]`).
+    Wiki,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaSpan {
+    pub syntax: MediaSyntax,
+    /// Complete media construct in UTF-8 bytes.
+    pub source: Range<usize>,
+    /// Containing top-level paragraph range, excluding trailing `\r` / `\n`, in UTF-8 bytes.
+    pub paragraph: Range<usize>,
+    /// Decoded Markdown destination or wiki embed target name.
+    pub reference: String,
+    /// Markdown alt text (empty for wiki embeds).
+    pub alt: String,
+    /// Optional wiki attachment UUID preserved for future indexing.
+    pub uuid: Option<String>,
+    /// Optional finite positive requested width in logical units.
+    pub requested_width: Option<f64>,
+}
+
+impl MediaSpan {
+    /// A caret inside the media paragraph (including boundaries) or any overlapping selection
+    /// reveals the source above the preview.
+    pub fn is_active(&self, selection: &Range<usize>) -> bool {
+        range_is_active(&self.paragraph, selection)
+    }
+}
+
+pub(crate) fn trim_line_breaks(source: &str, range: Range<usize>) -> Range<usize> {
+    let bytes = source.as_bytes();
+    let mut start = range.start;
+    while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
+        start -= 1;
+    }
+    let text = &source[start..range.end];
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    start..start + trimmed.len()
+}
+
+pub(crate) fn trim_whitespace_range(source: &str, range: Range<usize>) -> Range<usize> {
+    let text = &source[range.clone()];
+    let leading = text.len() - text.trim_start().len();
+    let trimmed = text[leading..].trim_end();
+    let start = range.start + leading;
+    start..start + trimmed.len()
+}
+
+/// Parse a standalone wiki embed when `trimmed` is the sole non-whitespace content
+/// of a top-level paragraph and contains no inline code or raw HTML.
+pub(crate) fn parse_wiki_embed(
+    source: &str,
+    trimmed: Range<usize>,
+    paragraph: Range<usize>,
+) -> Option<MediaSpan> {
+    let raw = &source[trimmed.clone()];
+    if raw.len() < 5 || !raw.starts_with("![[") || !raw.ends_with("]]") {
+        return None;
+    }
+    if raw.contains(['\r', '\n']) {
+        return None;
+    }
+    let inner = &raw[3..raw.len() - 2];
+    if inner.contains("[[") || inner.contains("]]") {
+        return None;
+    }
+    // Reject escaped closing delimiter like `![[foo\]]`.
+    if inner
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'\\')
+        .count()
+        % 2
+        != 0
+    {
+        return None;
+    }
+
+    let parts: Vec<&str> = inner.split('|').collect();
+    let (reference, uuid, requested_width) = match parts.as_slice() {
+        [name] => {
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            (name.to_string(), None, None)
+        }
+        [name, second] => {
+            let name = name.trim();
+            let second = second.trim();
+            if name.is_empty() || second.is_empty() {
+                return None;
+            }
+            if let Some(width) = parse_positive_width(second) {
+                (name.to_string(), None, Some(width))
+            } else if is_uuid(second) {
+                (name.to_string(), Some(second.to_string()), None)
+            } else {
+                return None;
+            }
+        }
+        [name, uuid_part, width_part] => {
+            let name = name.trim();
+            let uuid_part = uuid_part.trim();
+            let width_part = width_part.trim();
+            if name.is_empty() || uuid_part.is_empty() {
+                return None;
+            }
+            let width = parse_positive_width(width_part)?;
+            (name.to_string(), Some(uuid_part.to_string()), Some(width))
+        }
+        _ => return None,
+    };
+
+    Some(MediaSpan {
+        syntax: MediaSyntax::Wiki,
+        source: trimmed,
+        paragraph,
+        reference,
+        alt: String::new(),
+        uuid,
+        requested_width,
+    })
+}
+
+fn parse_positive_width(value: &str) -> Option<f64> {
+    let parsed = value.parse::<f64>().ok()?;
+    (parsed.is_finite() && parsed > 0.0).then_some(parsed)
+}
+
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(idx, &byte)| match idx {
+        8 | 13 | 18 | 23 => byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{document_spans, MediaSyntax};
+
+    #[test]
+    fn parses_standalone_markdown_images_including_reference_styles() {
+        let source = "📝 Intro\n\n\
+            ![A **caption**](images/my%20photo.png)\n\n\
+            ![](<folder/space name.jpg> \"title\")\n\n\
+            ![Ref caption][pic]\n\n\
+            ![pic][]\n\n\
+            ![pic]\n\n\
+            [pic]: ./assets/ref.webp";
+        let spans = document_spans(source);
+        assert_eq!(spans.media.len(), 5);
+
+        assert_eq!(spans.media[0].syntax, MediaSyntax::Markdown);
+        assert_eq!(
+            &source[spans.media[0].source.clone()],
+            "![A **caption**](images/my%20photo.png)"
+        );
+        assert_eq!(spans.media[0].reference, "images/my%20photo.png");
+        assert_eq!(spans.media[0].alt, "A caption");
+        assert_eq!(spans.media[0].uuid, None);
+        assert_eq!(spans.media[0].requested_width, None);
+
+        assert_eq!(spans.media[1].reference, "folder/space name.jpg");
+        assert_eq!(spans.media[1].alt, "");
+
+        assert_eq!(
+            &source[spans.media[2].source.clone()],
+            "![Ref caption][pic]"
+        );
+        assert_eq!(spans.media[2].reference, "./assets/ref.webp");
+        assert_eq!(spans.media[2].alt, "Ref caption");
+
+        assert_eq!(&source[spans.media[3].source.clone()], "![pic][]");
+        assert_eq!(spans.media[3].reference, "./assets/ref.webp");
+        assert_eq!(spans.media[3].alt, "pic");
+
+        assert_eq!(&source[spans.media[4].source.clone()], "![pic]");
+        assert_eq!(spans.media[4].reference, "./assets/ref.webp");
+        assert_eq!(spans.media[4].alt, "pic");
+    }
+
+    #[test]
+    fn parses_wiki_embeds_with_optional_uuid_and_width() {
+        let source = "📝\n\n\
+            ![[my_photo_1.png]]\n\n  \
+            ![[folder/shot.jpg|320]]  \n\n\
+            ![[clip.png|550e8400-e29b-41d4-a716-446655440000|240.5]]\n\n\
+            ![[only_uuid.png|550e8400-e29b-41d4-a716-446655440000]]";
+        let spans = document_spans(source);
+        assert_eq!(spans.media.len(), 4);
+        // Underscores inside wiki embed filenames must not create spurious emphasis spans.
+        assert!(spans.inlines.is_empty());
+
+        assert_eq!(spans.media[0].syntax, MediaSyntax::Wiki);
+        assert_eq!(spans.media[0].reference, "my_photo_1.png");
+        assert_eq!(spans.media[0].uuid, None);
+        assert_eq!(spans.media[0].requested_width, None);
+
+        assert_eq!(
+            &source[spans.media[1].source.clone()],
+            "![[folder/shot.jpg|320]]"
+        );
+        assert_eq!(
+            &source[spans.media[1].paragraph.clone()],
+            "  ![[folder/shot.jpg|320]]  "
+        );
+        assert_eq!(spans.media[1].reference, "folder/shot.jpg");
+        assert_eq!(spans.media[1].requested_width, Some(320.0));
+
+        assert_eq!(spans.media[2].reference, "clip.png");
+        assert_eq!(
+            spans.media[2].uuid.as_deref(),
+            Some("550e8400-e29b-41d4-a716-446655440000")
+        );
+        assert_eq!(spans.media[2].requested_width, Some(240.5));
+
+        assert_eq!(spans.media[3].reference, "only_uuid.png");
+        assert_eq!(
+            spans.media[3].uuid.as_deref(),
+            Some("550e8400-e29b-41d4-a716-446655440000")
+        );
+        assert_eq!(spans.media[3].requested_width, None);
+    }
+
+    #[test]
+    fn excludes_inline_nested_escaped_code_and_malformed_media() {
+        let source = "\
+Inline ![alt](a.png) text
+
+![[a.png]] and more
+
+> ![quoted](a.png)
+
+> ![[quoted.png]]
+
+- ![listed](a.png)
+
+- ![[listed.png]]
+
+| Col |
+| --- |
+| ![in table](a.png) |
+
+| Col |
+| --- |
+| ![[in-table.png]] |
+
+\\![escaped](a.png)
+
+\\![[escaped.png]]
+
+`![inline code](a.png)`
+
+`![[inline-code.png]]`
+
+![[`code.png`]]
+
+```
+![fenced](a.png)
+![[fenced.png]]
+```
+
+    ![indented](a.png)
+    ![[indented.png]]
+
+![empty]()
+
+![[]]
+
+![[a.png|0]]
+
+![[a.png|-50]]
+
+![[a.png|NaN]]
+
+![[a.png|inf]]
+
+![[a.png|not-a-width]]
+
+![[a.png|uuid|bad]]
+
+![[a.png|uuid|100|extra]]
+
+![[a.png]] ![[b.png]]
+
+![[unclosed.png
+
+![[escaped-end.png\\]]";
+        let spans = document_spans(source);
+        assert!(
+            spans.media.is_empty(),
+            "unexpected media spans: {:?}",
+            spans.media
+        );
+    }
+
+    #[test]
+    fn activates_media_by_caret_and_selection_rules() {
+        let source = "Before\n\n![alt](photo.png)\n\nAfter";
+        let spans = document_spans(source);
+        assert_eq!(spans.media.len(), 1);
+        let media = &spans.media[0];
+
+        assert!(!media.is_active(&(0..0)));
+        assert!(!media.is_active(&(media.paragraph.start - 1..media.paragraph.start - 1)));
+        assert!(media.is_active(&(media.paragraph.start..media.paragraph.start)));
+        assert!(media.is_active(&(media.paragraph.start + 5..media.paragraph.start + 5)));
+        assert!(media.is_active(&(media.paragraph.end..media.paragraph.end)));
+        assert!(!media.is_active(&(media.paragraph.end + 1..media.paragraph.end + 1)));
+
+        // Nonempty selection overlapping vs non-overlapping
+        assert!(!media.is_active(&(0..media.paragraph.start)));
+        assert!(media.is_active(&(0..media.paragraph.start + 1)));
+        assert!(media.is_active(&(media.paragraph.end - 1..source.len())));
+        assert!(!media.is_active(&(media.paragraph.end..source.len())));
+    }
+}

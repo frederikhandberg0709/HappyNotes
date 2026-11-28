@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     pin::Pin,
+    time::UNIX_EPOCH,
 };
 
 use cxx_qt::CxxQtType;
@@ -50,8 +51,16 @@ mod ffi {
         fn file_url(self: &LocalNote) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "noteDirectory"]
+        fn note_directory(self: &LocalNote) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "workspaceDirectory"]
+        fn workspace_directory(self: &LocalNote) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "listFolder"]
-        fn list_folder(self: &LocalNote, url: &QUrl) -> QVariant;
+        fn list_folder(self: Pin<&mut LocalNote>, url: &QUrl) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "openFile"]
@@ -71,6 +80,7 @@ mod ffi {
 pub struct LocalNoteRust {
     saved_source: QString,
     file: Option<DiskNote>,
+    workspace_folder: Option<PathBuf>,
 }
 
 struct DiskNote {
@@ -102,7 +112,22 @@ impl ffi::LocalNote {
             .unwrap_or_default()
     }
 
-    fn list_folder(&self, url: &QUrl) -> QVariant {
+    fn note_directory(&self) -> QString {
+        self.file
+            .as_ref()
+            .and_then(|file| file.path.parent())
+            .and_then(|dir| dir.to_str())
+            .map_or_else(QString::default, QString::from)
+    }
+
+    fn workspace_directory(&self) -> QString {
+        self.workspace_folder
+            .as_ref()
+            .and_then(|dir| dir.to_str())
+            .map_or_else(QString::default, QString::from)
+    }
+
+    fn list_folder(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
         let result = local_path(url).and_then(|folder| {
             let notes = markdown_files(&folder).map_err(|error| error.to_string())?;
             let notes: QList<QVariant> = notes
@@ -125,10 +150,13 @@ impl ffi::LocalNote {
                 QVariant::from(&QString::from(name.to_string_lossy().as_ref())),
             );
             response.insert(QString::from("notes"), QVariant::from(&notes));
-            Ok(response)
+            Ok((folder, response))
         });
         match result {
-            Ok(response) => QVariant::from(&response),
+            Ok((folder, response)) => {
+                self.as_mut().rust_mut().workspace_folder = Some(folder);
+                QVariant::from(&response)
+            }
             Err(error) => result_field("error", &QString::from(&error)),
         }
     }
@@ -199,10 +227,175 @@ fn local_path(url: &QUrl) -> Result<PathBuf, String> {
         .ok_or_else(|| "Choose a local file or folder.".into())
 }
 
-fn path_url(path: &Path) -> Option<QString> {
+pub(crate) fn path_url(path: &Path) -> Option<QString> {
     let url = QUrl::from_local_file(&QString::from(path.to_str()?));
     // Provide one encoded form for both the list and the open note's identity in QML.
     Some(QString::from(url.to_encoded().to_string()))
+}
+
+/// Resolve a Markdown or wiki media reference to an existing local regular file.
+///
+/// - Standard Markdown relative destinations resolve against `note_dir`.
+/// - Wiki names resolve against `workspace_dir`, falling back to `note_dir` when no workspace is open.
+/// - Absolute local paths and `file:` URLs are supported for both syntaxes.
+/// - URL path escapes are decoded at most once while keeping literal filename characters intact.
+pub(crate) fn resolve_local_media_path(
+    reference: &str,
+    is_wiki: bool,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let trimmed = reference.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Some(scheme) = url_scheme(trimmed) {
+        if scheme.eq_ignore_ascii_case("file") {
+            let path = parse_file_url(trimmed)?;
+            return is_regular_file(&path).then_some(path);
+        }
+        return None;
+    }
+
+    let base_dir = if is_wiki {
+        workspace_dir.or(note_dir)
+    } else {
+        note_dir
+    };
+
+    if is_wiki {
+        let candidate = resolve_candidate(trimmed, base_dir)?;
+        return is_regular_file(&candidate).then_some(candidate);
+    }
+
+    // Standard Markdown: decode URL percent-escapes once first, then fall back to the
+    // literal filename if a file on disk literally contains `%XX`.
+    let decoded = percent_decode_once(trimmed);
+    if let Some(candidate) = resolve_candidate(&decoded, base_dir) {
+        if is_regular_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    if decoded != trimmed {
+        if let Some(candidate) = resolve_candidate(trimmed, base_dir) {
+            if is_regular_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Return a freshness key combining canonical path, file size, and modification time.
+pub(crate) fn file_freshness_key(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let modified_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Some(format!(
+        "{}|{}|{}",
+        canonical.to_string_lossy(),
+        meta.len(),
+        modified_ns
+    ))
+}
+
+fn resolve_candidate(raw_path: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+    let path = Path::new(raw_path);
+    if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        base_dir.map(|base| base.join(path))
+    }
+}
+
+fn is_regular_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// Return a URL scheme if `value` begins with `<scheme>:` (length >= 2 so Windows drive
+/// letters like `C:\foo` are not mistaken for URL schemes).
+fn url_scheme(value: &str) -> Option<&str> {
+    let colon = value.find(':')?;
+    if colon < 2 {
+        return None;
+    }
+    let scheme = &value[..colon];
+    let mut bytes = scheme.bytes();
+    if !bytes.next()?.is_ascii_alphabetic() {
+        return None;
+    }
+    if bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) {
+        Some(scheme)
+    } else {
+        None
+    }
+}
+
+fn parse_file_url(url: &str) -> Option<PathBuf> {
+    let rest = url.get(5..)?; // after `file:`
+    let raw_path = if let Some(after_slashes) = rest.strip_prefix("//") {
+        let slash = after_slashes.find('/')?;
+        let authority = &after_slashes[..slash];
+        if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+            return None;
+        }
+        &after_slashes[slash..]
+    } else if rest.starts_with('/') {
+        rest
+    } else {
+        return None;
+    };
+
+    let mut decoded = percent_decode_once(raw_path);
+    if cfg!(windows) {
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            decoded.remove(0);
+        }
+    }
+    if decoded.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(decoded))
+}
+
+fn percent_decode_once(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn markdown_files(folder: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
@@ -287,9 +480,16 @@ fn error_message(result: Result<(), String>) -> QString {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_source, encode_source, local_path, path_url};
+    use super::{
+        decode_source, encode_source, file_freshness_key, local_path, path_url,
+        percent_decode_once, resolve_local_media_path,
+    };
     use cxx_qt_lib::QUrl;
-    use std::path::Path;
+    use std::{
+        fs,
+        path::Path,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     #[test]
     fn workspace_note_url_round_trips_a_filename_with_reserved_characters() {
@@ -301,6 +501,97 @@ mod tests {
         let url = path_url(path).unwrap();
         assert!(String::from(&url).ends_with("/My%20%23100%25%20%F0%9F%93%93.md"));
         assert_eq!(local_path(&QUrl::from(&url)).unwrap(), path);
+    }
+
+    #[test]
+    fn decodes_percent_escapes_once_and_keeps_literal_characters() {
+        assert_eq!(percent_decode_once("My%20%23100%25.png"), "My #100%.png");
+        assert_eq!(percent_decode_once("file%2520name.png"), "file%20name.png");
+        assert_eq!(percent_decode_once("100% ok #1.png"), "100% ok #1.png");
+    }
+
+    #[test]
+    fn resolves_markdown_and_wiki_local_media_paths() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_media_resolve_{stamp}"));
+        let note_dir = root.join("notes");
+        let workspace_dir = root.join("workspace");
+        fs::create_dir_all(note_dir.join("sub")).unwrap();
+        fs::create_dir_all(&workspace_dir).unwrap();
+
+        let md_file = note_dir.join("sub").join("My #100% photo.png");
+        let literal_pct = note_dir.join("file%20name.png");
+        let ws_file = workspace_dir.join("shot.png");
+        let note_only_wiki = note_dir.join("local-only.png");
+        fs::write(&md_file, b"png").unwrap();
+        fs::write(&literal_pct, b"png").unwrap();
+        fs::write(&ws_file, b"png").unwrap();
+        fs::write(&note_only_wiki, b"png").unwrap();
+
+        // Standard Markdown resolves relative to note_dir, decoding URL escapes once.
+        assert_eq!(
+            resolve_local_media_path(
+                "sub/My%20%23100%25%20photo.png",
+                false,
+                Some(&note_dir),
+                Some(&workspace_dir)
+            ),
+            Some(md_file.clone())
+        );
+        // Literal `#` and `%` in Markdown destinations stay intact.
+        assert_eq!(
+            resolve_local_media_path(
+                "sub/My #100% photo.png",
+                false,
+                Some(&note_dir),
+                Some(&workspace_dir)
+            ),
+            Some(md_file.clone())
+        );
+        // `%2520` decodes once to `%20`, matching a literal `file%20name.png`.
+        assert_eq!(
+            resolve_local_media_path("file%2520name.png", false, Some(&note_dir), None),
+            Some(literal_pct.clone())
+        );
+        // Wiki resolves against workspace_dir when open.
+        assert_eq!(
+            resolve_local_media_path("shot.png", true, Some(&note_dir), Some(&workspace_dir)),
+            Some(ws_file.clone())
+        );
+        // Wiki falls back to note_dir when no workspace is open.
+        assert_eq!(
+            resolve_local_media_path("local-only.png", true, Some(&note_dir), None),
+            Some(note_only_wiki.clone())
+        );
+        // Absolute path and file: URL work for both syntaxes.
+        assert_eq!(
+            resolve_local_media_path(ws_file.to_str().unwrap(), false, None, None),
+            Some(ws_file.clone())
+        );
+        let file_url = String::from(&path_url(&md_file).unwrap());
+        assert_eq!(
+            resolve_local_media_path(&file_url, true, None, None),
+            Some(md_file.clone())
+        );
+        // Unsupported schemes, missing files, and directories return None.
+        assert_eq!(
+            resolve_local_media_path("https://example.com/a.png", false, Some(&note_dir), None),
+            None
+        );
+        assert_eq!(
+            resolve_local_media_path("missing.png", false, Some(&note_dir), Some(&workspace_dir)),
+            None
+        );
+        assert_eq!(
+            resolve_local_media_path("sub", false, Some(&note_dir), None),
+            None
+        );
+        assert!(file_freshness_key(&md_file).is_some());
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1,5 +1,6 @@
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, path::Path, pin::Pin};
 
+use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
 use notes_core::{
     context_menu_selection, cut_paragraph, delete_table, document_spans, format_table,
@@ -8,8 +9,10 @@ use notes_core::{
     table_arrow_entry, table_delete_column, table_delete_row, table_enter, table_insert_line_break,
     table_move_column, table_set_cell, table_tab, toggle_inline_format, unescape_cell_text,
     ArrowDirection, ColumnSide, ContextMenuTarget, DocumentSpans, InlineFormat, InlineKind,
-    LineInsertPosition, TableLocation, TableNavigation, TextEdit,
+    LineInsertPosition, MediaSpan, MediaSyntax, TableLocation, TableNavigation, TextEdit,
 };
+
+use crate::local_note::{file_freshness_key, path_url, resolve_local_media_path};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -35,6 +38,14 @@ mod ffi {
     }
 
     #[derive(Debug, PartialEq, Eq)]
+    struct MediaBlockFormat {
+        start: i32,
+        end: i32,
+        active: bool,
+        reserved_height: i32,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
     struct ContextMenuHit {
         on_text: bool,
         position: i32,
@@ -43,6 +54,7 @@ mod ffi {
     struct FormattingRanges<'a> {
         headings: &'a [HeadingFormat],
         tables: &'a [TableBlockFormat],
+        media: &'a [MediaBlockFormat],
         table_pipes: &'a [i32],
         bold: &'a [i32],
         italic: &'a [i32],
@@ -61,6 +73,10 @@ mod ffi {
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
 
+        include!("media_image.h");
+        #[cxx_name = "registerMediaQmlTypes"]
+        pub fn register_media_qml_types();
+
         include!("editor_document.h");
         #[cxx_name = "noteText"]
         fn note_text(document: &QVariant) -> QString;
@@ -73,12 +89,26 @@ mod ffi {
         ) -> bool;
         #[cxx_name = "setClipboardText"]
         fn set_clipboard_text(text: &QString);
+        #[cxx_name = "initDocumentUndo"]
+        fn init_document_undo(document: &QVariant);
+        #[cxx_name = "resetDocumentUndo"]
+        fn reset_document_undo(document: &QVariant);
+        #[cxx_name = "canUndoDocument"]
+        fn can_undo_document(document: &QVariant) -> bool;
+        #[cxx_name = "canRedoDocument"]
+        fn can_redo_document(document: &QVariant) -> bool;
+        #[cxx_name = "undoDocument"]
+        fn undo_document(document: &QVariant) -> i32;
+        #[cxx_name = "redoDocument"]
+        fn redo_document(document: &QVariant) -> i32;
         #[cxx_name = "visualLineStart"]
         fn visual_line_start(document: &QVariant, position: i32) -> i32;
         #[cxx_name = "isOnFirstVisualLine"]
         fn is_on_first_visual_line(document: &QVariant, position: i32) -> bool;
         #[cxx_name = "isOnLastVisualLine"]
         fn is_on_last_visual_line(document: &QVariant, position: i32) -> bool;
+        #[cxx_name = "mediaSourceHeight"]
+        fn media_source_height(document: &QVariant, position: i32) -> f64;
         #[cxx_name = "hitTestDocument"]
         fn hit_test_document(
             document: &QVariant,
@@ -379,9 +409,41 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "mediaSourceHeight"]
+        fn media_source_height(self: &SpanInspector, document: &QVariant, position: i32) -> f64;
+
+        #[qinvokable]
+        #[cxx_name = "initDocumentUndo"]
+        fn init_document_undo(self: &SpanInspector, document: &QVariant);
+
+        #[qinvokable]
+        #[cxx_name = "resetDocumentUndo"]
+        fn reset_document_undo(self: &SpanInspector, document: &QVariant);
+
+        #[qinvokable]
+        #[cxx_name = "canUndoDocument"]
+        fn can_undo_document(self: &SpanInspector, document: &QVariant) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "canRedoDocument"]
+        fn can_redo_document(self: &SpanInspector, document: &QVariant) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "undoDocument"]
+        fn undo_document(self: &SpanInspector, document: &QVariant) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "redoDocument"]
+        fn redo_document(self: &SpanInspector, document: &QVariant) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "resetMediaState"]
+        fn reset_media_state(self: Pin<&mut SpanInspector>);
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
-            self: &SpanInspector,
+            self: Pin<&mut SpanInspector>,
             document: &QVariant,
             source: &QString,
             start: i32,
@@ -389,12 +451,181 @@ mod ffi {
             marker_color: &QColor,
             link_color: &QColor,
             table_heights: &QString,
+            media_heights: &QString,
+            note_dir: &QString,
+            workspace_dir: &QString,
         ) -> QVariant;
     }
 }
 
+pub fn register_media_qml_types() {
+    ffi::register_media_qml_types();
+}
+
+#[derive(Clone, Debug)]
+struct TrackedMediaOccurrence {
+    id: String,
+    start: usize,
+    end: usize,
+    reference: String,
+}
+
 #[derive(Default)]
-pub struct SpanInspectorRust;
+struct OccurrenceTracker {
+    next_id: u64,
+    previous_source: String,
+    previous: Vec<TrackedMediaOccurrence>,
+}
+
+impl OccurrenceTracker {
+    fn reset(&mut self) {
+        self.previous_source.clear();
+        self.previous.clear();
+    }
+
+    /// Assign stable occurrence IDs to `spans`, matching existing occurrences by
+    /// edit-adjusted byte range and reference so identical adjacent embeds keep
+    /// independent input state.
+    fn assign_ids(&mut self, source: &str, spans: &[MediaSpan]) -> Vec<String> {
+        let adjusted = adjust_previous_ranges(&self.previous_source, source, &self.previous);
+        let mut used = vec![false; adjusted.len()];
+        let mut ids = vec![String::new(); spans.len()];
+
+        // Pass 1: exact adjusted range and identical reference.
+        for (i, span) in spans.iter().enumerate() {
+            if let Some(prev_idx) = adjusted.iter().enumerate().position(|(idx, prev)| {
+                !used[idx]
+                    && prev.start == span.source.start
+                    && prev.end == span.source.end
+                    && prev.reference == span.reference
+            }) {
+                used[prev_idx] = true;
+                ids[i] = adjusted[prev_idx].id.clone();
+            }
+        }
+
+        // Pass 2: same adjusted start and same reference (e.g. width or alt edit).
+        for (i, span) in spans.iter().enumerate() {
+            if !ids[i].is_empty() {
+                continue;
+            }
+            if let Some(prev_idx) = adjusted.iter().enumerate().position(|(idx, prev)| {
+                !used[idx] && prev.start == span.source.start && prev.reference == span.reference
+            }) {
+                used[prev_idx] = true;
+                ids[i] = adjusted[prev_idx].id.clone();
+            }
+        }
+
+        // Pass 3: overlapping adjusted range and same reference.
+        for (i, span) in spans.iter().enumerate() {
+            if !ids[i].is_empty() {
+                continue;
+            }
+            if let Some(prev_idx) = adjusted.iter().enumerate().position(|(idx, prev)| {
+                !used[idx]
+                    && prev.reference == span.reference
+                    && prev.start < span.source.end
+                    && span.source.start < prev.end
+            }) {
+                used[prev_idx] = true;
+                ids[i] = adjusted[prev_idx].id.clone();
+            }
+        }
+
+        // Pass 4: overlapping adjusted range (user edited the destination/alt inside one embed).
+        for (i, span) in spans.iter().enumerate() {
+            if !ids[i].is_empty() {
+                continue;
+            }
+            if let Some(prev_idx) = adjusted.iter().enumerate().position(|(idx, prev)| {
+                !used[idx] && prev.start < span.source.end && span.source.start < prev.end
+            }) {
+                used[prev_idx] = true;
+                ids[i] = adjusted[prev_idx].id.clone();
+            }
+        }
+
+        // Assign fresh IDs to unmatched occurrences.
+        for id in &mut ids {
+            if id.is_empty() {
+                self.next_id += 1;
+                *id = format!("m{}", self.next_id);
+            }
+        }
+
+        self.previous_source.clear();
+        self.previous_source.push_str(source);
+        self.previous = spans
+            .iter()
+            .zip(ids.iter())
+            .map(|(span, id)| TrackedMediaOccurrence {
+                id: id.clone(),
+                start: span.source.start,
+                end: span.source.end,
+                reference: span.reference.clone(),
+            })
+            .collect();
+
+        ids
+    }
+}
+
+fn adjust_previous_ranges(
+    old_source: &str,
+    new_source: &str,
+    previous: &[TrackedMediaOccurrence],
+) -> Vec<TrackedMediaOccurrence> {
+    if previous.is_empty() || old_source == new_source {
+        return previous.to_vec();
+    }
+    let old_bytes = old_source.as_bytes();
+    let new_bytes = new_source.as_bytes();
+    let min_len = old_bytes.len().min(new_bytes.len());
+    let mut prefix = 0usize;
+    while prefix < min_len && old_bytes[prefix] == new_bytes[prefix] {
+        prefix += 1;
+    }
+    let mut old_end = old_bytes.len();
+    let mut new_end = new_bytes.len();
+    while old_end > prefix && new_end > prefix && old_bytes[old_end - 1] == new_bytes[new_end - 1] {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    let delta = new_end as isize - old_end as isize;
+    previous
+        .iter()
+        .map(|occ| {
+            let (start, end) = if occ.end <= prefix {
+                (occ.start, occ.end)
+            } else if occ.start >= old_end {
+                (
+                    (occ.start as isize + delta).max(0) as usize,
+                    (occ.end as isize + delta).max(0) as usize,
+                )
+            } else {
+                let adj_start = occ.start.min(prefix);
+                let adj_end = if occ.end >= old_end {
+                    (occ.end as isize + delta).max(adj_start as isize) as usize
+                } else {
+                    new_end.max(adj_start)
+                };
+                (adj_start, adj_end)
+            };
+            TrackedMediaOccurrence {
+                id: occ.id.clone(),
+                start,
+                end,
+                reference: occ.reference.clone(),
+            }
+        })
+        .collect()
+}
+
+#[derive(Default)]
+pub struct SpanInspectorRust {
+    media_tracker: OccurrenceTracker,
+}
 
 impl ffi::SpanInspector {
     fn visual_line_start(&self, document: &QVariant, position: i32) -> i32 {
@@ -407,6 +638,38 @@ impl ffi::SpanInspector {
 
     fn is_on_last_visual_line(&self, document: &QVariant, position: i32) -> bool {
         ffi::is_on_last_visual_line(document, position)
+    }
+
+    fn media_source_height(&self, document: &QVariant, position: i32) -> f64 {
+        ffi::media_source_height(document, position)
+    }
+
+    fn init_document_undo(&self, document: &QVariant) {
+        ffi::init_document_undo(document);
+    }
+
+    fn reset_document_undo(&self, document: &QVariant) {
+        ffi::reset_document_undo(document);
+    }
+
+    fn can_undo_document(&self, document: &QVariant) -> bool {
+        ffi::can_undo_document(document)
+    }
+
+    fn can_redo_document(&self, document: &QVariant) -> bool {
+        ffi::can_redo_document(document)
+    }
+
+    fn undo_document(&self, document: &QVariant) -> i32 {
+        ffi::undo_document(document)
+    }
+
+    fn redo_document(&self, document: &QVariant) -> i32 {
+        ffi::redo_document(document)
+    }
+
+    fn reset_media_state(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().media_tracker.reset();
     }
 
     fn is_in_table(&self, source: &QString, start: i32, end: i32) -> bool {
@@ -805,7 +1068,7 @@ impl ffi::SpanInspector {
 
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
-        &self,
+        mut self: Pin<&mut Self>,
         document: &QVariant,
         source: &QString,
         start: i32,
@@ -813,22 +1076,44 @@ impl ffi::SpanInspector {
         marker_color: &QColor,
         link_color: &QColor,
         table_heights: &QString,
+        media_heights: &QString,
+        note_dir: &QString,
+        workspace_dir: &QString,
     ) -> QVariant {
         let source = String::from(source);
-        let heights = parse_table_heights(&String::from(table_heights));
+        let heights = parse_keyed_heights(&String::from(table_heights));
+        let media_h = parse_keyed_heights(&String::from(media_heights));
+        let note_dir_str = String::from(note_dir);
+        let workspace_dir_str = String::from(workspace_dir);
+        let note_dir_path = (!note_dir_str.is_empty()).then(|| Path::new(note_dir_str.as_str()));
+        let workspace_dir_path =
+            (!workspace_dir_str.is_empty()).then(|| Path::new(workspace_dir_str.as_str()));
         let link_hex = format!(
             "#{:02x}{:02x}{:02x}",
             link_color.red().clamp(0, 255),
             link_color.green().clamp(0, 255),
             link_color.blue().clamp(0, 255)
         );
-        let (ranges, rendered_tables) =
-            markdown_formatting_with_tables(&source, start, end, &heights, &link_hex);
+        let (ranges, rendered_tables, rendered_media) = {
+            let mut rust = self.as_mut().rust_mut();
+            markdown_formatting_with_overlays(
+                &source,
+                start,
+                end,
+                &heights,
+                &media_h,
+                &link_hex,
+                note_dir_path,
+                workspace_dir_path,
+                &mut rust.media_tracker,
+            )
+        };
         ffi::apply_markdown_formatting(
             document,
             &ffi::FormattingRanges {
                 headings: &ranges.headings,
                 tables: &ranges.tables,
+                media: &ranges.media,
                 table_pipes: &ranges.table_pipes,
                 bold: &ranges.bold,
                 italic: &ranges.italic,
@@ -841,7 +1126,16 @@ impl ffi::SpanInspector {
             marker_color,
             link_color,
         );
-        rendered_tables_variant(&rendered_tables)
+        let mut response = VariantMap::default();
+        response.insert(
+            QString::from("tables"),
+            rendered_tables_variant(&rendered_tables),
+        );
+        response.insert(
+            QString::from("media"),
+            rendered_media_variant(&rendered_media),
+        );
+        QVariant::from(&response)
     }
 
     fn active_spans(&self, source: &QString, start: i32, end: i32) -> QString {
@@ -862,6 +1156,11 @@ impl ffi::SpanInspector {
                 .is_active(&selection)
                 .then(|| (table.source, String::from("Table")))
         });
+        let media = spans.media.into_iter().filter_map(|media| {
+            media
+                .is_active(&selection)
+                .then(|| (media.source, String::from("Media")))
+        });
         let inlines = spans
             .inlines
             .into_iter()
@@ -876,7 +1175,7 @@ impl ffi::SpanInspector {
                 };
                 (span.source, kind.into())
             });
-        let mut active: Vec<_> = headings.chain(tables).chain(inlines).collect();
+        let mut active: Vec<_> = headings.chain(tables).chain(media).chain(inlines).collect();
         if active.is_empty() {
             QString::from("No active spans")
         } else {
@@ -894,6 +1193,7 @@ impl ffi::SpanInspector {
 struct MarkdownFormatting {
     headings: Vec<ffi::HeadingFormat>,
     tables: Vec<ffi::TableBlockFormat>,
+    media: Vec<ffi::MediaBlockFormat>,
     table_pipes: Vec<i32>,
     bold: Vec<i32>,
     italic: Vec<i32>,
@@ -940,7 +1240,26 @@ struct RenderedTable {
     cells: Vec<RenderedCell>,
 }
 
-fn parse_table_heights(encoded: &str) -> HashMap<String, i32> {
+#[derive(Debug, PartialEq)]
+struct RenderedMedia {
+    occurrence_id: String,
+    start: i32,
+    end: i32,
+    paragraph_start: i32,
+    paragraph_end: i32,
+    active: bool,
+    is_wiki: bool,
+    reference: String,
+    file_url: String,
+    file_name: String,
+    freshness_key: String,
+    alt: String,
+    uuid: String,
+    requested_width: f64,
+    reserved_height: i32,
+}
+
+fn parse_keyed_heights(encoded: &str) -> HashMap<String, i32> {
     let mut map = HashMap::new();
     for entry in encoded.split(';') {
         if let Some((key, val)) = entry.split_once('=') {
@@ -954,6 +1273,63 @@ fn parse_table_heights(encoded: &str) -> HashMap<String, i32> {
         }
     }
     map
+}
+
+fn rendered_media_variant(items: &[RenderedMedia]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for item in items {
+        let mut map = VariantMap::default();
+        map.insert(
+            QString::from("occurrenceId"),
+            QVariant::from(&QString::from(item.occurrence_id.as_str())),
+        );
+        map.insert(QString::from("start"), QVariant::from(&item.start));
+        map.insert(QString::from("end"), QVariant::from(&item.end));
+        map.insert(
+            QString::from("paragraphStart"),
+            QVariant::from(&item.paragraph_start),
+        );
+        map.insert(
+            QString::from("paragraphEnd"),
+            QVariant::from(&item.paragraph_end),
+        );
+        map.insert(QString::from("active"), QVariant::from(&item.active));
+        map.insert(QString::from("isWiki"), QVariant::from(&item.is_wiki));
+        map.insert(
+            QString::from("reference"),
+            QVariant::from(&QString::from(item.reference.as_str())),
+        );
+        map.insert(
+            QString::from("fileUrl"),
+            QVariant::from(&QString::from(item.file_url.as_str())),
+        );
+        map.insert(
+            QString::from("fileName"),
+            QVariant::from(&QString::from(item.file_name.as_str())),
+        );
+        map.insert(
+            QString::from("freshnessKey"),
+            QVariant::from(&QString::from(item.freshness_key.as_str())),
+        );
+        map.insert(
+            QString::from("alt"),
+            QVariant::from(&QString::from(item.alt.as_str())),
+        );
+        map.insert(
+            QString::from("uuid"),
+            QVariant::from(&QString::from(item.uuid.as_str())),
+        );
+        map.insert(
+            QString::from("requestedWidth"),
+            QVariant::from(&item.requested_width),
+        );
+        map.insert(
+            QString::from("reservedHeight"),
+            QVariant::from(&item.reserved_height),
+        );
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
 }
 
 fn rendered_tables_variant(tables: &[RenderedTable]) -> QVariant {
@@ -1000,12 +1376,22 @@ fn rendered_tables_variant(tables: &[RenderedTable]) -> QVariant {
 
 #[cfg(test)]
 fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting {
-    markdown_formatting_with_tables(source, start, end, &HashMap::new(), "#1a73e8").0
+    let mut tracker = OccurrenceTracker::default();
+    markdown_formatting_with_overlays(
+        source,
+        start,
+        end,
+        &HashMap::new(),
+        &HashMap::new(),
+        "#1a73e8",
+        None,
+        None,
+        &mut tracker,
+    )
+    .0
 }
 
-/// Format Qt's original source buffer in place, so displayed and source
-/// positions use the same UTF-16 coordinates even for hidden markers.
-/// Tables always remain rendered as interactive visual grids (Obsidian-style).
+#[cfg(test)]
 fn markdown_formatting_with_tables(
     source: &str,
     start: i32,
@@ -1013,11 +1399,47 @@ fn markdown_formatting_with_tables(
     table_heights: &HashMap<String, i32>,
     link_color_hex: &str,
 ) -> (MarkdownFormatting, Vec<RenderedTable>) {
+    let mut tracker = OccurrenceTracker::default();
+    let (fmt, tables, _) = markdown_formatting_with_overlays(
+        source,
+        start,
+        end,
+        table_heights,
+        &HashMap::new(),
+        link_color_hex,
+        None,
+        None,
+        &mut tracker,
+    );
+    (fmt, tables)
+}
+
+const MEDIA_PARAGRAPH_SPACING: i32 = 8;
+const MEDIA_REVEALED_GAP: i32 = 8;
+
+/// Format Qt's original source buffer in place, so displayed and source
+/// positions use the same UTF-16 coordinates even for hidden markers.
+/// Tables always remain rendered as interactive visual grids (Obsidian-style).
+/// Standalone media paragraphs collapse to their preview when inactive and show
+/// editable source above the same preview when active.
+#[allow(clippy::too_many_arguments)]
+fn markdown_formatting_with_overlays(
+    source: &str,
+    start: i32,
+    end: i32,
+    table_heights: &HashMap<String, i32>,
+    media_heights: &HashMap<String, i32>,
+    link_color_hex: &str,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+    tracker: &mut OccurrenceTracker,
+) -> (MarkdownFormatting, Vec<RenderedTable>, Vec<RenderedMedia>) {
     let selection = byte_offset(source, start)
         .zip(byte_offset(source, end))
         .map(|(start, end)| start..end);
     let mut ranges = MarkdownFormatting::default();
     let mut rendered_tables = Vec::new();
+    let mut rendered_media = Vec::new();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
     let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
     let spans = document_spans(source);
@@ -1050,6 +1472,69 @@ fn markdown_formatting_with_tables(
             link_color_hex,
             &position,
         ));
+    }
+
+    let occurrence_ids = tracker.assign_ids(source, &spans.media);
+    for (media, occurrence_id) in spans.media.iter().zip(occurrence_ids) {
+        let is_wiki = media.syntax == MediaSyntax::Wiki;
+        let Some(resolved_path) =
+            resolve_local_media_path(&media.reference, is_wiki, note_dir, workspace_dir)
+        else {
+            continue;
+        };
+        let Some(freshness_key) = file_freshness_key(&resolved_path) else {
+            continue;
+        };
+        let Some(file_url) = path_url(&resolved_path).map(|u| String::from(&u)) else {
+            continue;
+        };
+        let file_name = resolved_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let active = selection
+            .as_ref()
+            .is_none_or(|selection| media.is_active(selection));
+        let src_range = qt_range(media.source.clone());
+        let para_range = qt_range(media.paragraph.clone());
+        let preview_total_height = media_heights.get(&occurrence_id).copied().unwrap_or(0);
+        let reserved_height = if preview_total_height > 0 {
+            if active {
+                MEDIA_REVEALED_GAP + preview_total_height + MEDIA_PARAGRAPH_SPACING
+            } else {
+                preview_total_height + MEDIA_PARAGRAPH_SPACING
+            }
+        } else {
+            0
+        };
+
+        if reserved_height > 0 {
+            ranges.media.push(ffi::MediaBlockFormat {
+                start: para_range.start,
+                end: para_range.end,
+                active,
+                reserved_height,
+            });
+        }
+
+        rendered_media.push(RenderedMedia {
+            occurrence_id,
+            start: src_range.start,
+            end: src_range.end,
+            paragraph_start: para_range.start,
+            paragraph_end: para_range.end,
+            active,
+            is_wiki,
+            reference: media.reference.clone(),
+            file_url,
+            file_name,
+            freshness_key,
+            alt: media.alt.clone(),
+            uuid: media.uuid.clone().unwrap_or_default(),
+            requested_width: media.requested_width.unwrap_or(0.0),
+            reserved_height,
+        });
     }
 
     for heading in &spans.headings {
@@ -1098,7 +1583,7 @@ fn markdown_formatting_with_tables(
             ranges.links.extend([styled_range.start, styled_range.end]);
         }
     }
-    (ranges, rendered_tables)
+    (ranges, rendered_tables, rendered_media)
 }
 
 fn build_rendered_table(
@@ -1310,8 +1795,9 @@ mod tests {
 
     use super::{
         byte_offset, context_menu_selection_utf16, cut_paragraph_utf16, heading_tap_position,
-        insert_line_utf16, markdown_formatting, markdown_formatting_with_tables,
-        parse_table_heights, text_edit_utf16, toggle_format_utf16, Utf16TextEdit,
+        insert_line_utf16, markdown_formatting, markdown_formatting_with_overlays,
+        markdown_formatting_with_tables, parse_keyed_heights, text_edit_utf16, toggle_format_utf16,
+        OccurrenceTracker, Utf16TextEdit,
     };
     use notes_core::{format_table, insert_table, InlineFormat, LineInsertPosition};
 
@@ -1377,7 +1863,7 @@ mod tests {
     fn keeps_tables_rendered_as_interactive_grids_with_utf16_offsets() {
         let source = "📝 Intro\n\n| Name | Role |\n| --- | --- |\n| **Ada** | Eng |\n\nAfter";
         let table_start_utf16 = source[..source.find('|').unwrap()].encode_utf16().count() as i32;
-        let heights = parse_table_heights("t0=104");
+        let heights = parse_keyed_heights("t0=104");
 
         let (fmt, rendered) = markdown_formatting_with_tables(source, 0, 0, &heights, "#0066cc");
         assert_eq!(fmt.tables.len(), 1);
@@ -1719,5 +2205,80 @@ mod tests {
             context_menu_selection_utf16(source, 0, 0, 0, 0, true, 1),
             None
         );
+    }
+
+    #[test]
+    fn tracks_stable_media_occurrence_ids_and_utf16_ranges_across_edits() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_media_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let img = dir.join("photo.png");
+        fs::write(&img, b"fake").unwrap();
+
+        let mut tracker = OccurrenceTracker::default();
+        let source1 = "📝 Intro\n\n![[photo.png]]\n\n![[photo.png]]\n\nAfter";
+        let (_, _, media1) = markdown_formatting_with_overlays(
+            source1,
+            0,
+            0,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(media1.len(), 2);
+        assert_ne!(media1[0].occurrence_id, media1[1].occurrence_id);
+        let first_id = media1[0].occurrence_id.clone();
+        let second_id = media1[1].occurrence_id.clone();
+        assert!(!media1[0].active);
+        assert!(!media1[1].active);
+        let expected_start = source1[..source1.find("![[").unwrap()]
+            .encode_utf16()
+            .count() as i32;
+        assert_eq!(media1[0].start, expected_start);
+
+        // Insert text before both identical embeds; each must keep its own occurrence ID.
+        let source2 = "📝 Longer intro line\n\n![[photo.png]]\n\n![[photo.png]]\n\nAfter";
+        let mut heights = HashMap::new();
+        heights.insert(first_id.clone(), 200);
+        heights.insert(second_id.clone(), 200);
+
+        let first_embed_utf16 = source2[..source2.find("![[").unwrap()]
+            .encode_utf16()
+            .count() as i32;
+        let (fmt2, _, media2) = markdown_formatting_with_overlays(
+            source2,
+            first_embed_utf16 + 3,
+            first_embed_utf16 + 3,
+            &HashMap::new(),
+            &heights,
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(media2.len(), 2);
+        assert_eq!(media2[0].occurrence_id, first_id);
+        assert_eq!(media2[1].occurrence_id, second_id);
+        // First is active (revealed: 8 + 200 + 8 = 216), second is collapsed (200 + 8 = 208).
+        assert!(media2[0].active);
+        assert!(!media2[1].active);
+        assert_eq!(fmt2.media.len(), 2);
+        assert!(fmt2.media[0].active);
+        assert_eq!(fmt2.media[0].reserved_height, 216);
+        assert!(!fmt2.media[1].active);
+        assert_eq!(fmt2.media[1].reserved_height, 208);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

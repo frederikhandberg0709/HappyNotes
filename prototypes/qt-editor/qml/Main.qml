@@ -18,9 +18,19 @@ ApplicationWindow {
     property var workspace: null
     property bool modified: false
     property bool allowClose: false
+    property int noteGeneration: 1
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
+    MediaImageStore {
+        id: mediaStore
+        onMediaUpdated: function(generation, freshnessKey) {
+            if (generation !== window.noteGeneration)
+                return
+            editor.mediaCacheRevision += 1
+            Qt.callLater(editor.refreshMarkdown)
+        }
+    }
 
     function updateModified() {
         modified = note.isModified(editor.textDocument)
@@ -44,6 +54,7 @@ ApplicationWindow {
         openDialog.currentFolder = url
         saveDialog.currentFolder = url
         noteSidebar.focusNotes()
+        Qt.callLater(editor.refreshMarkdown)
     }
 
     function requestOpenNote(url) {
@@ -61,13 +72,26 @@ ApplicationWindow {
             return false
         }
 
+        if (mediaViewer.opened)
+            mediaViewer.close()
+
+        noteGeneration += 1
+        mediaStore.setNoteGeneration(noteGeneration)
+        inspector.resetMediaState()
+
         // Assigning identical text is a no-op and would keep the previous note's undo history.
         editor.clearActiveTableCell()
         editor.tableHeights = ({})
         editor.renderedTables = []
+        editor.mediaHeights = ({})
+        editor.mediaMetrics = ({})
+        editor.renderedMedia = []
         if (editor.text === result.source)
             editor.text = result.source.length ? "" : "\n"
         editor.text = result.source
+        editor.lastSyncedText = editor.text
+        inspector.resetDocumentUndo(editor.textDocument)
+        editor.syncUndoState()
         note.rememberSource(editor.textDocument)
         noteName = note.fileName()
         noteUrl = note.fileUrl()
@@ -75,6 +99,7 @@ ApplicationWindow {
         editor.deselect()
         editor.forceActiveFocus()
         updateModified()
+        Qt.callLater(editor.refreshMarkdown)
         return true
     }
 
@@ -90,6 +115,7 @@ ApplicationWindow {
         updateModified()
         if (url !== undefined && workspace)
             refreshFolder(workspaceFolder)
+        Qt.callLater(editor.refreshMarkdown)
         return true
     }
 
@@ -120,10 +146,13 @@ ApplicationWindow {
 
     function canFormatEditor() {
         return !editor.readOnly && !editor.inputMethodComposing
-               && !unsavedDialog.opened && !noteSidebar.activeFocus
+               && !unsavedDialog.opened && !mediaViewer.opened && !noteSidebar.activeFocus
     }
 
-    Component.onCompleted: note.rememberSource(editor.textDocument)
+    Component.onCompleted: {
+        mediaStore.setNoteGeneration(noteGeneration)
+        note.rememberSource(editor.textDocument)
+    }
 
     onClosing: function(event) {
         updateModified()
@@ -295,6 +324,11 @@ ApplicationWindow {
         buttons: NativeDialogs.MessageDialog.Ok
     }
 
+    MediaViewer {
+        id: mediaViewer
+        onViewerClosed: editor.restoreSelectionAfterViewer()
+    }
+
     NoteSidebar {
         id: noteSidebar
         anchors.left: parent.left
@@ -331,8 +365,16 @@ ApplicationWindow {
         }
 
         ScrollView {
+            id: editorScrollView
             Layout.fillWidth: true
             Layout.fillHeight: true
+
+            Connections {
+                target: editorScrollView.contentItem
+                ignoreUnknownSignals: true
+                function onContentYChanged() { editor.mediaScrollVersion += 1 }
+                function onContentXChanged() { editor.mediaScrollVersion += 1 }
+            }
 
             TextArea {
                 id: editor
@@ -346,12 +388,26 @@ ApplicationWindow {
                 property var renderedTables: []
                 property var tableHeights: ({})
                 property int tableLayoutVersion: 0
+                property var renderedMedia: []
+                property var mediaHeights: ({})
+                property var mediaMetrics: ({})
+                property int mediaCacheRevision: 0
+                property int mediaLayoutVersion: 0
+                property int mediaScrollVersion: 0
+                property int savedViewerSelectionStart: 0
+                property int savedViewerSelectionEnd: 0
+                property int savedViewerCursorPosition: 0
+                property string lastSyncedText: ""
+                property bool customCanUndo: false
+                property bool customCanRedo: false
                 property int activeTableIndex: -1
                 property int activeTableRow: -1
                 property int activeTableCol: -1
                 property int tableSyncToken: 0
                 property bool syncingFromTableCell: false
                 readonly property bool inTable: activeTableIndex >= 0
+                readonly property bool mediaInteractionAllowed:
+                    window.active && !mediaViewer.opened && !unsavedDialog.opened && !errorDialog.visible
 
                 Accessible.name: qsTr("Markdown source")
                 focus: true
@@ -360,6 +416,79 @@ ApplicationWindow {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
+
+                function syncUndoState() {
+                    customCanUndo = inspector.canUndoDocument(textDocument)
+                    customCanRedo = inspector.canRedoDocument(textDocument)
+                }
+
+                function performUndo() {
+                    if (readOnly || inputMethodComposing)
+                        return
+                    const nextPos = inspector.undoDocument(textDocument)
+                    if (nextPos < 0)
+                        return
+                    lastSyncedText = text
+                    syncUndoState()
+                    deselect()
+                    cursorPosition = Math.max(0, Math.min(nextPos, length))
+                    tableSyncToken += 1
+                    Qt.callLater(refreshMarkdown)
+                    Qt.callLater(window.updateModified)
+                }
+
+                function performRedo() {
+                    if (readOnly || inputMethodComposing)
+                        return
+                    const nextPos = inspector.redoDocument(textDocument)
+                    if (nextPos < 0)
+                        return
+                    lastSyncedText = text
+                    syncUndoState()
+                    deselect()
+                    cursorPosition = Math.max(0, Math.min(nextPos, length))
+                    tableSyncToken += 1
+                    Qt.callLater(refreshMarkdown)
+                    Qt.callLater(window.updateModified)
+                }
+
+                function openMediaViewer(fileUrl, altText, fileName) {
+                    savedViewerSelectionStart = selectionStart
+                    savedViewerSelectionEnd = selectionEnd
+                    savedViewerCursorPosition = cursorPosition
+                    mediaViewer.openMedia(fileUrl, altText, fileName)
+                }
+
+                function restoreSelectionAfterViewer() {
+                    forceActiveFocus()
+                    const clampedStart = Math.max(0, Math.min(savedViewerSelectionStart, length))
+                    const clampedEnd = Math.max(0, Math.min(savedViewerSelectionEnd, length))
+                    const clampedCursor = Math.max(0, Math.min(savedViewerCursorPosition, length))
+                    if (clampedStart !== clampedEnd) {
+                        if (clampedCursor === clampedStart)
+                            select(clampedEnd, clampedStart)
+                        else
+                            select(clampedStart, clampedEnd)
+                    } else {
+                        deselect()
+                        cursorPosition = clampedCursor
+                    }
+                    Qt.callLater(refreshMarkdown)
+                }
+
+                function activateCurrentMedia() {
+                    for (let i = 0; i < renderedMedia.length; ++i) {
+                        const item = renderedMedia[i]
+                        if (item && item.active) {
+                            const metrics = mediaMetrics[item.occurrenceId]
+                            if (metrics && metrics.status === "ready") {
+                                openMediaViewer(item.fileUrl, item.alt, item.fileName)
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
 
                 function clearActiveTableCell() {
                     activeTableIndex = -1
@@ -456,8 +585,8 @@ ApplicationWindow {
                             activeRow: editor.activeTableIndex === index ? editor.activeTableRow : -1
                             activeCol: editor.activeTableIndex === index ? editor.activeTableCol : -1
                             syncToken: editor.tableSyncToken
-                            canUndo: editor.canUndo
-                            canRedo: editor.canRedo
+                            canUndo: editor.customCanUndo
+                            canRedo: editor.customCanRedo
                             x: editor.leftPadding
                             y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
                                 && currentTable && currentTable.start <= editor.length)
@@ -525,17 +654,9 @@ ApplicationWindow {
                             onExitAboveRequested: editor.exitTableAbove(index)
                             onExitBelowRequested: editor.exitTableBelow(index)
 
-                            onUndoRequested: {
-                                editor.undo()
-                                editor.tableSyncToken += 1
-                                Qt.callLater(editor.refreshMarkdown)
-                            }
+                            onUndoRequested: editor.performUndo()
 
-                            onRedoRequested: {
-                                editor.redo()
-                                editor.tableSyncToken += 1
-                                Qt.callLater(editor.refreshMarkdown)
-                            }
+                            onRedoRequested: editor.performRedo()
 
                             onTableActionRequested: function(action) {
                                 if (action === "addRowAbove")
@@ -567,6 +688,59 @@ ApplicationWindow {
                     }
                 }
 
+                Item {
+                    id: mediaOverlayLayer
+                    anchors.fill: parent
+                    z: 2
+
+                    Repeater {
+                        id: mediaRepeater
+                        model: editor.renderedMedia.length
+
+                        RenderedMedia {
+                            readonly property var currentMedia: editor.renderedMedia[index] || null
+                            readonly property var currentMetrics:
+                                currentMedia ? (editor.mediaMetrics[currentMedia.occurrenceId] || null) : null
+
+                            occurrenceId: currentMedia ? currentMedia.occurrenceId : ""
+                            imageStore: mediaStore
+                            cacheKey: currentMetrics ? (currentMetrics.cacheKey || "") : ""
+                            cacheRevision: editor.mediaCacheRevision
+                            fileUrl: currentMedia ? currentMedia.fileUrl : ""
+                            fileName: currentMedia ? currentMedia.fileName : ""
+                            altText: currentMedia ? currentMedia.alt : ""
+                            isReady: currentMetrics !== null && currentMetrics.status === "ready"
+                            isVideo: false
+                            mediaWidth: currentMetrics ? (currentMetrics.mediaWidth || 0) : 0
+                            mediaHeight: currentMetrics ? (currentMetrics.mediaHeight || 0) : 0
+                            captionHeight: currentMetrics ? (currentMetrics.captionHeight || 0) : 0
+                            captionFontSize: currentMetrics ? (currentMetrics.captionFontSize || 13) : 13
+                            totalHeight: currentMetrics ? (currentMetrics.totalHeight || 0) : 0
+                            baseFont: editor.font
+                            captionColor: editor.markdownMarkerColor
+                            viewportItem: editorScrollView
+                            interactionAllowed: editor.mediaInteractionAllowed
+                            geometryVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
+                            x: editor.leftPadding
+                            y: {
+                                if (editor.mediaLayoutVersion < 0 || editor.contentHeight < 0
+                                        || !currentMedia || currentMedia.paragraphStart > editor.length)
+                                    return 0
+                                const topY = editor.positionToRectangle(currentMedia.paragraphStart).y
+                                if (!currentMedia.active)
+                                    return topY
+                                const srcHeight = inspector.mediaSourceHeight(
+                                    editor.textDocument, currentMedia.paragraphStart)
+                                return topY + srcHeight + 8
+                            }
+
+                            onActivateRequested: function(_occId, url, alt, name) {
+                                editor.openMediaViewer(url, alt, name)
+                            }
+                        }
+                    }
+                }
+
                 TapHandler {
                     id: editorTap
                     acceptedModifiers: Qt.NoModifier
@@ -583,16 +757,10 @@ ApplicationWindow {
                 EditorContextMenu {
                     id: editorContextMenu
                     target: editor
-                    onUndoTriggered: {
-                        editor.undo()
-                        editor.tableSyncToken += 1
-                        Qt.callLater(editor.refreshMarkdown)
-                    }
-                    onRedoTriggered: {
-                        editor.redo()
-                        editor.tableSyncToken += 1
-                        Qt.callLater(editor.refreshMarkdown)
-                    }
+                    canUndo: editor.customCanUndo
+                    canRedo: editor.customCanRedo
+                    onUndoTriggered: editor.performUndo()
+                    onRedoTriggered: editor.performRedo()
                     onBoldTriggered: editor.toggleBold()
                     onItalicTriggered: editor.toggleItalic()
                 }
@@ -789,6 +957,13 @@ ApplicationWindow {
                         }
                     }
 
+                    if (event.key === Qt.Key_Space && modifiers === Qt.AltModifier) {
+                        if (activateCurrentMedia()) {
+                            event.accepted = true
+                            return
+                        }
+                    }
+
                     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                         if (modifiers === Qt.ControlModifier) {
                             event.accepted = true
@@ -817,10 +992,10 @@ ApplicationWindow {
                         remove(start, cursorPosition)
                 }
 
-                function serializedTableHeights() {
+                function serializedKeyedHeights(heightMap) {
                     const pairs = []
-                    for (const key in tableHeights) {
-                        const value = tableHeights[key]
+                    for (const key in heightMap) {
+                        const value = heightMap[key]
                         if (value > 0)
                             pairs.push(key + "=" + Math.ceil(value))
                     }
@@ -834,9 +1009,58 @@ ApplicationWindow {
 
                     formattedSelectionStart = selectionStart
                     formattedSelectionEnd = selectionEnd
-                    renderedTables = inspector.updateMarkdown(
+                    const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                        markdownMarkerColor, markdownLinkColor, serializedTableHeights())
+                        markdownMarkerColor, markdownLinkColor,
+                        serializedKeyedHeights(tableHeights),
+                        serializedKeyedHeights(mediaHeights),
+                        note.noteDirectory(),
+                        note.workspaceDirectory())
+                    renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
+                    const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
+
+                    const availableMediaWidth = Math.max(50, editor.width - editor.leftPadding - editor.rightPadding)
+                    const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
+                    const nextMetrics = ({})
+                    const activeOccIds = ({})
+                    let heightsChanged = false
+
+                    for (let i = 0; i < mediaList.length; ++i) {
+                        const item = mediaList[i]
+                        activeOccIds[item.occurrenceId] = true
+                        const res = mediaStore.requestMedia(
+                            item.fileUrl,
+                            item.freshnessKey,
+                            window.noteGeneration,
+                            availableMediaWidth,
+                            item.requestedWidth,
+                            item.isWiki,
+                            item.alt.length > 0,
+                            dpr)
+                        nextMetrics[item.occurrenceId] = res
+                        const nextH = (res && res.status === "ready" && res.totalHeight > 0)
+                                      ? Math.ceil(res.totalHeight)
+                                      : 0
+                        const prevH = mediaHeights[item.occurrenceId] || 0
+                        if (Math.abs(nextH - prevH) > 0) {
+                            if (nextH > 0)
+                                mediaHeights[item.occurrenceId] = nextH
+                            else
+                                delete mediaHeights[item.occurrenceId]
+                            heightsChanged = true
+                        }
+                    }
+
+                    for (const oldKey in mediaHeights) {
+                        if (!activeOccIds[oldKey]) {
+                            delete mediaHeights[oldKey]
+                            heightsChanged = true
+                        }
+                    }
+
+                    mediaMetrics = nextMetrics
+                    renderedMedia = mediaList
+
                     if (activeTableIndex >= renderedTables.length) {
                         clearActiveTableCell()
                     } else if (activeTableIndex >= 0) {
@@ -846,7 +1070,12 @@ ApplicationWindow {
                         if (activeTableCol >= tbl.columns)
                             activeTableCol = Math.max(0, tbl.columns - 1)
                     }
-                    Qt.callLater(function() { editor.tableLayoutVersion += 1 })
+                    Qt.callLater(function() {
+                        editor.tableLayoutVersion += 1
+                        editor.mediaLayoutVersion += 1
+                    })
+                    if (heightsChanged)
+                        Qt.callLater(refreshMarkdown)
                 }
 
                 onActiveFocusChanged: {
@@ -862,6 +1091,9 @@ ApplicationWindow {
                 }
 
                 Component.onCompleted: {
+                    lastSyncedText = text
+                    inspector.initDocumentUndo(textDocument)
+                    syncUndoState()
                     inspector.installContextMenuFilter(editor)
                     Qt.callLater(refreshMarkdown)
                 }
@@ -870,6 +1102,11 @@ ApplicationWindow {
                     Qt.callLater(refreshMarkdown)
                 }
                 onTextChanged: {
+                    // Ignore format-only QTextDocument notifications (e.g. block bottomMargin updates).
+                    if (text === lastSyncedText)
+                        return
+                    lastSyncedText = text
+                    syncUndoState()
                     if (!syncingFromTableCell) {
                         tableSyncToken += 1
                         Qt.callLater(refreshMarkdown)

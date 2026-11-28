@@ -3,8 +3,11 @@
 
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPointer>
@@ -14,10 +17,12 @@
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextFrame>
 #include <QTextLayout>
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -27,19 +32,228 @@ QTextDocument *editorDocument(const QVariant &document)
     return quickDocument ? quickDocument->textDocument() : nullptr;
 }
 
+QString rawDocumentText(QTextDocument *doc)
+{
+    if (!doc)
+        return {};
+    auto source = doc->toRawText();
+    return source.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+}
+
+// Owns a text-only undo/redo history so presentation-only QTextBlockFormat /
+// QTextFrameFormat margin updates never pollute the user's edit history.
+class DocumentUndoController : public QObject {
+public:
+    explicit DocumentUndoController(QTextDocument *doc)
+        : QObject(doc)
+        , doc_(doc)
+    {
+        doc_->setUndoRedoEnabled(false);
+        lastText_ = rawDocumentText(doc_);
+        connect(doc_, &QTextDocument::contentsChange, this, &DocumentUndoController::onContentsChange);
+    }
+
+    struct ScopedSuppress {
+        DocumentUndoController *controller;
+        bool prev;
+        explicit ScopedSuppress(DocumentUndoController *c)
+            : controller(c)
+            , prev(c ? c->suppressDepth_ > 0 : false)
+        {
+            if (controller)
+                controller->suppressDepth_ += 1;
+        }
+        ~ScopedSuppress()
+        {
+            if (controller && controller->suppressDepth_ > 0)
+                controller->suppressDepth_ -= 1;
+        }
+    };
+
+    ScopedSuppress suppress() { return ScopedSuppress(this); }
+
+    void markBoundary() { forceBoundary_ = true; }
+
+    void reset()
+    {
+        undoStack_.clear();
+        redoStack_.clear();
+        lastText_ = rawDocumentText(doc_);
+        forceBoundary_ = true;
+    }
+
+    bool canUndo() const { return !undoStack_.empty(); }
+    bool canRedo() const { return !redoStack_.empty(); }
+
+    std::int32_t undo()
+    {
+        if (!doc_ || undoStack_.empty())
+            return -1;
+
+        const UndoEntry entry = std::move(undoStack_.back());
+        undoStack_.pop_back();
+
+        {
+            auto guard = suppress();
+            QTextCursor cursor(doc_);
+            const int endPos = std::min<int>(
+                entry.pos + entry.added.size(),
+                static_cast<int>(doc_->toRawText().size()));
+            const int startPos = std::clamp(entry.pos, 0, endPos);
+            cursor.setPosition(startPos);
+            cursor.setPosition(endPos, QTextCursor::KeepAnchor);
+            cursor.insertText(entry.removed);
+        }
+
+        lastText_ = rawDocumentText(doc_);
+        const int caret = entry.pos + entry.removed.size();
+        redoStack_.push_back(entry);
+        forceBoundary_ = true;
+        return caret;
+    }
+
+    std::int32_t redo()
+    {
+        if (!doc_ || redoStack_.empty())
+            return -1;
+
+        const UndoEntry entry = std::move(redoStack_.back());
+        redoStack_.pop_back();
+
+        {
+            auto guard = suppress();
+            QTextCursor cursor(doc_);
+            const int endPos = std::min<int>(
+                entry.pos + entry.removed.size(),
+                static_cast<int>(doc_->toRawText().size()));
+            const int startPos = std::clamp(entry.pos, 0, endPos);
+            cursor.setPosition(startPos);
+            cursor.setPosition(endPos, QTextCursor::KeepAnchor);
+            cursor.insertText(entry.added);
+        }
+
+        lastText_ = rawDocumentText(doc_);
+        const int caret = entry.pos + entry.added.size();
+        undoStack_.push_back(entry);
+        forceBoundary_ = true;
+        return caret;
+    }
+
+private:
+    struct UndoEntry {
+        int pos = 0;
+        QString removed;
+        QString added;
+    };
+
+    static constexpr std::size_t kMaxHistory = 500;
+    static constexpr qint64 kCoalesceWindowMs = 750;
+
+    void onContentsChange(int /*position*/, int /*charsRemoved*/, int /*charsAdded*/)
+    {
+        if (!doc_ || suppressDepth_ > 0)
+            return;
+
+        const QString current = rawDocumentText(doc_);
+        if (current == lastText_)
+            return;
+
+        // Compute minimal changed slice between lastText_ and current.
+        const qsizetype oldLen = lastText_.size();
+        const qsizetype newLen = current.size();
+        qsizetype prefix = 0;
+        const qsizetype minLen = std::min(oldLen, newLen);
+        while (prefix < minLen && lastText_[prefix] == current[prefix])
+            ++prefix;
+
+        qsizetype oldEnd = oldLen;
+        qsizetype newEnd = newLen;
+        while (oldEnd > prefix && newEnd > prefix && lastText_[oldEnd - 1] == current[newEnd - 1]) {
+            --oldEnd;
+            --newEnd;
+        }
+
+        const int diffPos = static_cast<int>(prefix);
+        const QString removed = lastText_.mid(prefix, oldEnd - prefix);
+        const QString added = current.mid(prefix, newEnd - prefix);
+
+        const bool withinWindow = !forceBoundary_ && timer_.isValid()
+                                  && timer_.elapsed() <= kCoalesceWindowMs
+                                  && !undoStack_.empty();
+        bool coalesced = false;
+        if (withinWindow) {
+            auto &prev = undoStack_.back();
+            // Coalesce contiguous single-character non-whitespace typing.
+            if (removed.isEmpty() && added.size() == 1 && !added[0].isSpace()
+                && prev.removed.isEmpty() && prev.pos + prev.added.size() == diffPos) {
+                prev.added.append(added);
+                coalesced = true;
+            } else if (added.isEmpty() && removed.size() == 1
+                       && prev.added.isEmpty() && diffPos + 1 == prev.pos) {
+                // Coalesce contiguous single-character backspaces.
+                prev.removed.prepend(removed);
+                prev.pos = diffPos;
+                coalesced = true;
+            }
+        }
+
+        if (!coalesced) {
+            if (undoStack_.size() >= kMaxHistory)
+                undoStack_.erase(undoStack_.begin());
+            undoStack_.push_back(UndoEntry{diffPos, removed, added});
+        }
+        redoStack_.clear();
+        lastText_ = current;
+        forceBoundary_ = false;
+        timer_.restart();
+    }
+
+    QPointer<QTextDocument> doc_;
+    QString lastText_;
+    std::vector<UndoEntry> undoStack_;
+    std::vector<UndoEntry> redoStack_;
+    QElapsedTimer timer_;
+    int suppressDepth_ = 0;
+    bool forceBoundary_ = true;
+};
+
+DocumentUndoController *ensureUndoController(QTextDocument *doc)
+{
+    if (!doc)
+        return nullptr;
+    for (auto *child : doc->children()) {
+        if (auto *controller = dynamic_cast<DocumentUndoController *>(child))
+            return controller;
+    }
+    return new DocumentUndoController(doc);
+}
+
 class MarkdownHighlighter : public QSyntaxHighlighter {
 public:
-    using QSyntaxHighlighter::QSyntaxHighlighter;
+    explicit MarkdownHighlighter(QTextDocument *doc)
+        : QSyntaxHighlighter(doc)
+        , defaultDocMargin_(doc ? doc->documentMargin() : 4.0)
+    {
+    }
 
     void update(const FormattingRanges &ranges, const QColor &markerColor, const QColor &linkColor)
     {
         const auto baseFont = document()->defaultFont();
-        if (matches(ranges.headings, headings_) && matches(ranges.tables, tables_)
-            && matches(ranges.table_pipes, tablePipes_) && matches(ranges.bold, bold_)
-            && matches(ranges.italic, italic_) && matches(ranges.highlight, highlight_)
-            && matches(ranges.strikethrough, strikethrough_) && matches(ranges.links, links_)
-            && matches(ranges.revealed, revealed_) && matches(ranges.hidden, hidden_)
-            && markerColor == markerColor_ && linkColor == linkColor_ && baseFont == baseFont_)
+        const bool sameData = matches(ranges.headings, headings_)
+                              && matches(ranges.tables, tables_)
+                              && matches(ranges.media, media_)
+                              && matches(ranges.table_pipes, tablePipes_)
+                              && matches(ranges.bold, bold_)
+                              && matches(ranges.italic, italic_)
+                              && matches(ranges.highlight, highlight_)
+                              && matches(ranges.strikethrough, strikethrough_)
+                              && matches(ranges.links, links_)
+                              && matches(ranges.revealed, revealed_)
+                              && matches(ranges.hidden, hidden_)
+                              && markerColor == markerColor_
+                              && linkColor == linkColor_
+                              && baseFont == baseFont_;
+        if (sameData)
             return;
 
         if (baseFont != baseFont_)
@@ -47,6 +261,7 @@ public:
 
         headings_.assign(ranges.headings.begin(), ranges.headings.end());
         tables_.assign(ranges.tables.begin(), ranges.tables.end());
+        media_.assign(ranges.media.begin(), ranges.media.end());
         tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
         bold_.assign(ranges.bold.begin(), ranges.bold.end());
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
@@ -58,6 +273,8 @@ public:
         markerColor_ = markerColor;
         linkColor_ = linkColor;
         baseFont_ = baseFont;
+
+        applyMediaBlockMargins();
         rehighlight();
     }
 
@@ -70,6 +287,11 @@ protected:
         // Inactive tables are covered by the rendered table overlay; keep their
         // underlying blocks transparent and sized to the overlay's exact height.
         if (formatInactiveTableBlock(blockStart, length))
+            return;
+
+        // Collapsed media blocks reserve the preview height + paragraph spacing via
+        // a transparent spacer glyph, matching the table overlay mechanism.
+        if (formatCollapsedMediaBlock(blockStart, length))
             return;
 
         formatHeadings(length);
@@ -114,6 +336,60 @@ private:
         return std::equal(incoming.begin(), incoming.end(), stored.begin(), stored.end());
     }
 
+    void applyMediaBlockMargins()
+    {
+        auto *doc = document();
+        if (!doc)
+            return;
+
+        auto *undoController = ensureUndoController(doc);
+        auto guard = undoController->suppress();
+
+        const int lastBlockNumber = doc->lastBlock().blockNumber();
+        std::unordered_map<int, qreal> desiredMargins;
+        qreal tailMargin = 0.0;
+
+        for (const auto &item : media_) {
+            if (!item.active || item.reserved_height <= 0)
+                continue;
+            const QTextBlock block = doc->findBlock(item.start);
+            if (!block.isValid())
+                continue;
+            const int blockNum = block.blockNumber();
+            const qreal margin = static_cast<qreal>(item.reserved_height);
+            if (blockNum == lastBlockNumber) {
+                tailMargin = std::max(tailMargin, margin);
+            } else {
+                desiredMargins[blockNum] = std::max(desiredMargins[blockNum], margin);
+            }
+        }
+
+        // Scan blocks so margins always stay synchronized even after lines are
+        // inserted or deleted above a previously revealed media paragraph.
+        for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+            const int blockNum = block.blockNumber();
+            const auto it = desiredMargins.find(blockNum);
+            const qreal target = (it != desiredMargins.end()) ? it->second : 0.0;
+            if (!qFuzzyCompare(block.blockFormat().bottomMargin() + 1.0, target + 1.0)) {
+                QTextCursor cursor(block);
+                QTextBlockFormat fmt = block.blockFormat();
+                fmt.setBottomMargin(target);
+                cursor.setBlockFormat(fmt);
+            }
+        }
+
+        // QTextDocumentLayout does not include the last block's bottomMargin in
+        // documentSize().height(), so reserve tail revealed-media height on rootFrame.
+        const qreal desiredRootBottom = defaultDocMargin_ + tailMargin;
+        if (auto *root = doc->rootFrame()) {
+            QTextFrameFormat rf = root->frameFormat();
+            if (!qFuzzyCompare(rf.bottomMargin() + 1.0, desiredRootBottom + 1.0)) {
+                rf.setBottomMargin(desiredRootBottom);
+                root->setFrameFormat(rf);
+            }
+        }
+    }
+
     QTextCharFormat hiddenCharFormat() const
     {
         QTextCharFormat hidden;
@@ -155,6 +431,7 @@ private:
 
         QFont font = baseFont_;
         font.setLetterSpacing(QFont::PercentageSpacing, 1);
+        font.setStretch(1);
         if (targetPx <= 1) {
             font.setPixelSize(1);
             spacerFontCache_.emplace(targetPx, font);
@@ -184,6 +461,41 @@ private:
         font.setPixelSize(bestSize);
         spacerFontCache_.emplace(targetPx, font);
         return font;
+    }
+
+    bool formatCollapsedMediaBlock(int blockStart, int length)
+    {
+        const int blockEnd = blockStart + length;
+        for (const auto &item : media_) {
+            if (item.active || item.reserved_height <= 0)
+                continue;
+            if (blockEnd < item.start || blockStart > item.end)
+                continue;
+
+            const QTextBlock firstBlock = document()->findBlock(item.start);
+            const QTextBlock lastBlock = document()->findBlock(std::max(item.start, item.end - 1));
+            if (!firstBlock.isValid() || !lastBlock.isValid())
+                continue;
+
+            const int currentNumber = currentBlock().blockNumber();
+            if (currentNumber < firstBlock.blockNumber() || currentNumber > lastBlock.blockNumber())
+                continue;
+
+            if (length > 0) {
+                if (currentNumber == firstBlock.blockNumber()) {
+                    QTextCharFormat spacer;
+                    spacer.setForeground(Qt::transparent);
+                    spacer.setFont(spacerFontForHeight(item.reserved_height));
+                    setFormat(0, 1, spacer);
+                    if (length > 1)
+                        setFormat(1, length - 1, hiddenCharFormat());
+                } else {
+                    setFormat(0, length, hiddenCharFormat());
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     bool formatInactiveTableBlock(int blockStart, int length)
@@ -314,6 +626,7 @@ private:
 
     std::vector<HeadingFormat> headings_;
     std::vector<TableBlockFormat> tables_;
+    std::vector<MediaBlockFormat> media_;
     std::vector<std::int32_t> tablePipes_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
@@ -326,18 +639,13 @@ private:
     QColor markerColor_;
     QColor linkColor_;
     QFont baseFont_;
+    qreal defaultDocMargin_ = 4.0;
 };
 } // namespace
 
 QString noteText(const QVariant &document)
 {
-    auto *textDocument = editorDocument(document);
-    if (!textDocument)
-        return {};
-
-    // Qt's plain-text conversion also replaces nonbreaking spaces.
-    auto source = textDocument->toRawText();
-    return source.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    return rawDocumentText(editorDocument(document));
 }
 
 QString writeNoteFile(const QString &path, const QByteArray &bytes)
@@ -360,6 +668,9 @@ bool replaceDocumentRange(const QVariant &document, std::int32_t start,
     if (start < 0 || end < start || end > length)
         return false;
 
+    if (auto *undo = ensureUndoController(textDocument))
+        undo->markBoundary();
+
     QTextCursor cursor(textDocument);
     cursor.beginEditBlock();
     cursor.setPosition(start);
@@ -373,6 +684,41 @@ void setClipboardText(const QString &text)
 {
     if (auto *clipboard = QGuiApplication::clipboard())
         clipboard->setText(text);
+}
+
+void initDocumentUndo(const QVariant &document)
+{
+    ensureUndoController(editorDocument(document));
+}
+
+void resetDocumentUndo(const QVariant &document)
+{
+    if (auto *undo = ensureUndoController(editorDocument(document)))
+        undo->reset();
+}
+
+bool canUndoDocument(const QVariant &document)
+{
+    auto *undo = ensureUndoController(editorDocument(document));
+    return undo && undo->canUndo();
+}
+
+bool canRedoDocument(const QVariant &document)
+{
+    auto *undo = ensureUndoController(editorDocument(document));
+    return undo && undo->canRedo();
+}
+
+std::int32_t undoDocument(const QVariant &document)
+{
+    auto *undo = ensureUndoController(editorDocument(document));
+    return undo ? undo->undo() : -1;
+}
+
+std::int32_t redoDocument(const QVariant &document)
+{
+    auto *undo = ensureUndoController(editorDocument(document));
+    return undo ? undo->redo() : -1;
 }
 
 std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
@@ -411,6 +757,24 @@ bool isOnLastVisualLine(const QVariant &document, std::int32_t position)
         return true;
     const QTextLine line = block.layout()->lineForTextPosition(position - block.position());
     return !line.isValid() || line.lineNumber() + 1 >= block.layout()->lineCount();
+}
+
+double mediaSourceHeight(const QVariant &document, std::int32_t position)
+{
+    auto *textDocument = editorDocument(document);
+    if (!textDocument || position < 0 || position >= textDocument->characterCount())
+        return 0.0;
+
+    const QTextBlock block = textDocument->findBlock(position);
+    if (!block.isValid() || !block.layout() || block.layout()->lineCount() <= 0)
+        return 0.0;
+
+    const QTextLayout *layout = block.layout();
+    const QTextLine first = layout->lineAt(0);
+    const QTextLine last = layout->lineAt(layout->lineCount() - 1);
+    if (!first.isValid() || !last.isValid())
+        return 0.0;
+    return std::max<double>(0.0, (last.y() + last.height()) - first.y());
 }
 
 ContextMenuHit hitTestDocument(const QVariant &document, std::int32_t caretPosition,
@@ -467,6 +831,21 @@ protected:
     {
         if (watched != item_ || !item_)
             return false;
+
+        if (event->type() == QEvent::KeyPress) {
+            auto *keyEvent = static_cast<QKeyEvent *>(event);
+            if (keyEvent->matches(QKeySequence::Undo)) {
+                if (QMetaObject::invokeMethod(item_, "performUndo", Qt::DirectConnection)) {
+                    keyEvent->accept();
+                    return true;
+                }
+            } else if (keyEvent->matches(QKeySequence::Redo)) {
+                if (QMetaObject::invokeMethod(item_, "performRedo", Qt::DirectConnection)) {
+                    keyEvent->accept();
+                    return true;
+                }
+            }
+        }
 
 #ifdef Q_OS_MACOS
         // Prevent macOS Ctrl+Click (which Qt delivers as LeftButton + MetaModifier)
@@ -533,6 +912,8 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
     auto *textDocument = editorDocument(document);
     if (!textDocument)
         return;
+
+    ensureUndoController(textDocument);
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {

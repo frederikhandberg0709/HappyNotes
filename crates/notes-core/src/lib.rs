@@ -5,6 +5,7 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 mod autolinks;
 mod editing;
 mod formatting;
+mod media;
 mod tables;
 
 pub use editing::{
@@ -12,6 +13,7 @@ pub use editing::{
     LineInsertPosition,
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
+pub use media::{MediaSpan, MediaSyntax};
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,
     position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
@@ -147,6 +149,21 @@ pub struct DocumentSpans {
     pub links: Vec<LinkSpan>,
     /// GFM tables in source order.
     pub tables: Vec<TableSpan>,
+    /// Standalone top-level media references in source order.
+    pub media: Vec<MediaSpan>,
+}
+
+struct ParagraphTracker {
+    range: Range<usize>,
+    has_code_or_html: bool,
+    images: Vec<(Range<usize>, String, String)>,
+}
+
+struct PendingImage {
+    source: Range<usize>,
+    reference: String,
+    alt: String,
+    depth: usize,
 }
 
 /// Discover the inline constructs used by the editor prototype, in source order.
@@ -161,7 +178,11 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut prose: Vec<Range<usize>> = Vec::new();
     let mut link_or_image_depth = 0;
     let mut blockquote_depth = 0usize;
+    let mut list_depth = 0usize;
+    let mut table_depth = 0usize;
     let mut in_code_block = false;
+    let mut current_paragraph: Option<ParagraphTracker> = None;
+    let mut pending_image: Option<PendingImage> = None;
     for (event, mut range) in Parser::new_ext(
         source,
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES,
@@ -186,6 +207,20 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                 // can wrap other inline spans without crossing their boundaries.
                 highlight_openings.push(None);
                 let kind = match tag {
+                    Tag::Paragraph => {
+                        if blockquote_depth == 0
+                            && list_depth == 0
+                            && table_depth == 0
+                            && !in_code_block
+                        {
+                            current_paragraph = Some(ParagraphTracker {
+                                range: media::trim_line_breaks(source, range),
+                                has_code_or_html: false,
+                                images: Vec::new(),
+                            });
+                        }
+                        continue;
+                    }
                     Tag::Heading { level, .. } => {
                         if let Some(heading) = atx_heading(source, range, level as u8) {
                             spans.headings.push(heading);
@@ -196,7 +231,12 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         blockquote_depth += 1;
                         continue;
                     }
+                    Tag::List(_) => {
+                        list_depth += 1;
+                        continue;
+                    }
                     Tag::Table(alignments) => {
+                        table_depth += 1;
                         if blockquote_depth == 0 {
                             let alignments = alignments
                                 .into_iter()
@@ -243,8 +283,23 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         range = with_collapsed_suffix(source, range, link_type);
                         InlineKind::Link
                     }
-                    Tag::Image { .. } => {
+                    Tag::Image {
+                        link_type,
+                        dest_url,
+                        ..
+                    } => {
                         link_or_image_depth += 1;
+                        if let Some(img) = pending_image.as_mut() {
+                            img.depth += 1;
+                        } else if current_paragraph.is_some() {
+                            let full_range = with_collapsed_suffix(source, range, link_type);
+                            pending_image = Some(PendingImage {
+                                source: full_range,
+                                reference: dest_url.into_string(),
+                                alt: String::new(),
+                                depth: 1,
+                            });
+                        }
                         continue;
                     }
                     Tag::CodeBlock(_) => {
@@ -260,17 +315,62 @@ pub fn document_spans(source: &str) -> DocumentSpans {
             }
             Event::End(tag) => {
                 highlight_openings.pop();
+                if tag == TagEnd::Paragraph {
+                    if let Some(para) = current_paragraph.take() {
+                        let trimmed = media::trim_whitespace_range(source, para.range.clone());
+                        if para.images.len() == 1 && para.images[0].0 == trimmed {
+                            let (img_range, reference, alt) = para.images.into_iter().next().unwrap();
+                            if !reference.is_empty() {
+                                spans.media.push(MediaSpan {
+                                    syntax: MediaSyntax::Markdown,
+                                    source: img_range,
+                                    paragraph: para.range,
+                                    reference,
+                                    alt,
+                                    uuid: None,
+                                    requested_width: None,
+                                });
+                            }
+                        } else if para.images.is_empty() && !para.has_code_or_html {
+                            if let Some(wiki) = media::parse_wiki_embed(source, trimmed, para.range)
+                            {
+                                spans.media.push(wiki);
+                            }
+                        }
+                    }
+                }
                 if matches!(tag, TagEnd::BlockQuote(_)) {
                     blockquote_depth = blockquote_depth.saturating_sub(1);
                 }
+                if matches!(tag, TagEnd::List(_)) {
+                    list_depth = list_depth.saturating_sub(1);
+                }
+                if tag == TagEnd::Table {
+                    table_depth = table_depth.saturating_sub(1);
+                }
                 if tag == TagEnd::CodeBlock {
                     in_code_block = false;
+                }
+                if tag == TagEnd::Image {
+                    if let Some(mut img) = pending_image.take() {
+                        img.depth -= 1;
+                        if img.depth == 0 {
+                            if let Some(para) = current_paragraph.as_mut() {
+                                para.images.push((img.source, img.reference, img.alt));
+                            }
+                        } else {
+                            pending_image = Some(img);
+                        }
+                    }
                 }
                 if matches!(tag, TagEnd::Link | TagEnd::Image) {
                     link_or_image_depth -= 1;
                 }
             }
-            Event::Text(_) if !in_code_block => {
+            Event::Text(text) if !in_code_block => {
+                if let Some(img) = pending_image.as_mut() {
+                    img.alt.push_str(&text);
+                }
                 if let Some(opening) = highlight_openings.last_mut() {
                     scan_highlights(source, range.clone(), opening, &mut spans.inlines);
                 }
@@ -282,7 +382,24 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     }
                 }
             }
-            Event::SoftBreak | Event::HardBreak => highlight_openings.fill(None),
+            Event::Code(code) => {
+                if let Some(img) = pending_image.as_mut() {
+                    img.alt.push_str(&code);
+                } else if let Some(para) = current_paragraph.as_mut() {
+                    para.has_code_or_html = true;
+                }
+            }
+            Event::Html(_) | Event::InlineHtml(_) => {
+                if let Some(para) = current_paragraph.as_mut() {
+                    para.has_code_or_html = true;
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(img) = pending_image.as_mut() {
+                    img.alt.push(' ');
+                }
+                highlight_openings.fill(None);
+            }
             _ => {}
         }
     }
@@ -299,8 +416,19 @@ pub fn document_spans(source: &str) -> DocumentSpans {
             });
         }
     }
+    if !spans.media.is_empty() {
+        let inside_media = |range: &Range<usize>| {
+            spans
+                .media
+                .iter()
+                .any(|m| m.source.start <= range.start && range.end <= m.source.end)
+        };
+        spans.inlines.retain(|span| !inside_media(&span.source));
+        spans.links.retain(|link| !inside_media(&link.source));
+    }
     spans.inlines.sort_by_key(|span| span.source.start);
     spans.links.sort_by_key(|span| span.source.start);
+    spans.media.sort_by_key(|span| span.source.start);
     spans
 }
 

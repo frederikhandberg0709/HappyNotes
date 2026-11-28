@@ -1,0 +1,149 @@
+#ifndef NOTES_QT_EDITOR_MEDIA_IMAGE_H
+#define NOTES_QT_EDITOR_MEDIA_IMAGE_H
+
+#include <QHash>
+#include <QImage>
+#include <QObject>
+#include <QPointer>
+#include <QQuickPaintedItem>
+#include <QSet>
+#include <QSize>
+#include <QString>
+#include <QThreadPool>
+#include <QVariantMap>
+#include <list>
+#include <unordered_map>
+
+void registerMediaQmlTypes();
+
+struct MediaLayoutMetrics {
+    qreal naturalWidth = 0.0;
+    qreal naturalHeight = 0.0;
+    qreal mediaWidth = 0.0;
+    qreal mediaHeight = 0.0;
+    qreal captionHeight = 0.0;
+    qreal captionFontSize = 0.0;
+    qreal totalHeight = 0.0;
+};
+
+MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
+                                      qreal availableWidth, qreal requestedWidth,
+                                      bool isWiki, bool hasCaption);
+
+class MediaImageStore : public QObject {
+    Q_OBJECT
+
+public:
+    explicit MediaImageStore(QObject *parent = nullptr);
+    ~MediaImageStore() override;
+
+    Q_INVOKABLE void setNoteGeneration(int generation);
+
+    Q_INVOKABLE QVariantMap requestMedia(const QString &fileUrl,
+                                         const QString &freshnessKey,
+                                         int noteGeneration,
+                                         qreal availableWidth,
+                                         qreal requestedWidth,
+                                         bool isWiki,
+                                         bool hasCaption,
+                                         qreal devicePixelRatio);
+
+    QImage cachedImage(const QString &cacheKey) const;
+
+    void onDecodeFinished(int noteGeneration,
+                          const QString &freshnessKey,
+                          const QString &requestedCacheKey,
+                          const QString &finalCacheKey,
+                          bool valid,
+                          int naturalWidth,
+                          int naturalHeight,
+                          const QImage &image);
+
+signals:
+    void mediaUpdated(int noteGeneration, const QString &freshnessKey);
+
+private:
+    struct MetaEntry {
+        bool valid = false;
+        int naturalWidth = 0;
+        int naturalHeight = 0;
+    };
+
+    struct ImageEntry {
+        QString key;
+        QImage image;
+        qsizetype bytes = 0;
+    };
+
+    void enqueueDecode(const QString &localPath,
+                       const QString &freshnessKey,
+                       const QString &cacheKey,
+                       int noteGeneration,
+                       int decodeWidth,
+                       int decodeHeight,
+                       qreal dpr,
+                       bool metadataOnly,
+                       qreal availableWidth,
+                       qreal requestedWidth,
+                       bool isWiki,
+                       bool hasCaption);
+
+    void storeMetadata(const QString &freshnessKey, const MetaEntry &entry);
+    void storeImage(const QString &freshnessKey, const QString &cacheKey, const QImage &image);
+    void touchImage(const QString &cacheKey) const;
+    void evictIfNeeded();
+
+    static constexpr int kMaxMetaEntries = 256;
+    static constexpr int kMaxImageEntries = 64;
+    static constexpr qsizetype kMaxCacheBytes = 64 * 1024 * 1024;
+
+    int currentNoteGeneration_ = 0;
+    QThreadPool pool_;
+    QHash<QString, MetaEntry> metaCache_;
+    QHash<QString, QString> latestImageKey_;
+    QSet<QString> inFlight_;
+
+    mutable std::list<ImageEntry> lruList_;
+    mutable std::unordered_map<QString, std::list<ImageEntry>::iterator> lruIndex_;
+    qsizetype cachedBytes_ = 0;
+};
+
+class RoundedMediaImage : public QQuickPaintedItem {
+    Q_OBJECT
+
+    Q_PROPERTY(QObject *store READ store WRITE setStore NOTIFY storeChanged)
+    Q_PROPERTY(QString cacheKey READ cacheKey WRITE setCacheKey NOTIFY cacheKeyChanged)
+    Q_PROPERTY(qreal cornerRadius READ cornerRadius WRITE setCornerRadius NOTIFY cornerRadiusChanged)
+    Q_PROPERTY(int revision READ revision WRITE setRevision NOTIFY revisionChanged)
+
+public:
+    explicit RoundedMediaImage(QQuickItem *parent = nullptr);
+
+    QObject *store() const { return store_.data(); }
+    void setStore(QObject *store);
+
+    QString cacheKey() const { return cacheKey_; }
+    void setCacheKey(const QString &key);
+
+    qreal cornerRadius() const { return cornerRadius_; }
+    void setCornerRadius(qreal radius);
+
+    int revision() const { return revision_; }
+    void setRevision(int rev);
+
+    void paint(QPainter *painter) override;
+
+signals:
+    void storeChanged();
+    void cacheKeyChanged();
+    void cornerRadiusChanged();
+    void revisionChanged();
+
+private:
+    QPointer<MediaImageStore> store_;
+    QString cacheKey_;
+    qreal cornerRadius_ = 10.0;
+    int revision_ = 0;
+};
+
+#endif // NOTES_QT_EDITOR_MEDIA_IMAGE_H

@@ -13,6 +13,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
 fn main() -> ExitCode {
     let mut app = QGuiApplication::new();
+    editor::register_media_qml_types();
     let mut engine = QQmlApplicationEngine::new();
     let failed = Arc::new(AtomicBool::new(false));
     let _connection = engine.pin_mut().on_object_creation_failed({
