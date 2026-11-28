@@ -972,6 +972,14 @@ ApplicationWindow {
             anchors.fill: parent
             z: 0
 
+            // Opaque backdrop ensures ShaderEffectSource never captures transparent pixels
+            // on non-editor tabs (Home, Empty, Image, Video).
+            Rectangle {
+                anchors.fill: parent
+                color: window.palette.window
+                z: -1
+            }
+
             HomeTabView {
                 id: homeTabView
                 anchors.fill: parent
@@ -997,6 +1005,18 @@ ApplicationWindow {
                 onOpenFileRequested: openDialog.open()
                 onStartBlankNoteRequested: window.startBlankNoteInCurrentEmptyTab()
             }
+        }
+
+        ProgressiveBlurOverlay {
+            id: navBlur
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: tabBar.height + 28
+            z: 5
+            sourceItem: tabContentContainer
+            devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
+            tintColor: window.activeNoteView !== null ? window.palette.base : window.palette.window
         }
 
         TabBarView {

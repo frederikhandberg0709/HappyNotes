@@ -1,12 +1,113 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
 use cxx_qt_build::{CxxQtBuilder, QmlModule};
 
+fn find_qsb() -> PathBuf {
+    if let Ok(qsb) = env::var("QSB") {
+        let path = PathBuf::from(qsb);
+        if path.is_file() {
+            return path;
+        }
+    }
+
+    let qsb_name = if cfg!(windows) { "qsb.exe" } else { "qsb" };
+    let qmake_candidates = [
+        env::var("QMAKE").ok(),
+        Some("qmake6".to_string()),
+        Some("qmake".to_string()),
+    ];
+
+    for qmake in qmake_candidates.into_iter().flatten() {
+        for prop in ["QT_INSTALL_BINS", "QT_INSTALL_LIBEXECS"] {
+            if let Ok(output) = Command::new(&qmake).args(["-query", prop]).output() {
+                if output.status.success() {
+                    let dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if !dir.is_empty() {
+                        let candidate = Path::new(&dir).join(qsb_name);
+                        if candidate.is_file() {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    PathBuf::from(qsb_name)
+}
+
+fn compile_shaders(out_dir: &Path) -> PathBuf {
+    let qsb = find_qsb();
+    let shader_out_dir = out_dir.join("shaders");
+    fs::create_dir_all(&shader_out_dir).expect("failed to create shader output directory");
+
+    let shaders = ["shaders/kawase_blur.frag", "shaders/progressive_blur.frag"];
+    let mut qrc_entries = String::new();
+
+    for shader_rel in shaders {
+        println!("cargo:rerun-if-changed={shader_rel}");
+        let src_path = Path::new(shader_rel);
+        let file_name = src_path
+            .file_name()
+            .expect("shader path missing filename")
+            .to_string_lossy();
+        let qsb_name = format!("{file_name}.qsb");
+        let out_path = shader_out_dir.join(&qsb_name);
+
+        let status = Command::new(&qsb)
+            .args(["--qt6", "-o"])
+            .arg(&out_path)
+            .arg(src_path)
+            .status()
+            .unwrap_or_else(|err| {
+                panic!(
+                    "failed to execute Qt shader baker `{}` for `{shader_rel}`: {err}",
+                    qsb.display()
+                )
+            });
+
+        assert!(
+            status.success(),
+            "qsb failed while compiling `{shader_rel}` (exit status: {status})"
+        );
+
+        let canonical_out = fs::canonicalize(&out_path).unwrap_or(out_path);
+        qrc_entries.push_str(&format!(
+            "    <file alias=\"{qsb_name}\">{}</file>\n",
+            canonical_out.display()
+        ));
+    }
+
+    let qrc_content = format!(
+        "<RCC>\n  <qresource prefix=\"/qt/qml/Notes/Editor/shaders\">\n{qrc_entries}  </qresource>\n</RCC>\n"
+    );
+    let qrc_path = out_dir.join("shaders.qrc");
+    let needs_write = fs::read_to_string(&qrc_path)
+        .map(|existing| existing != qrc_content)
+        .unwrap_or(true);
+    if needs_write {
+        fs::write(&qrc_path, qrc_content).expect("failed to write shaders.qrc");
+    }
+    qrc_path
+}
+
 fn main() {
+    println!("cargo:rerun-if-env-changed=QSB");
+    println!("cargo:rerun-if-env-changed=QMAKE");
     println!("cargo:rerun-if-changed=src/editor_document.h");
     println!("cargo:rerun-if-changed=src/editor_document.cpp");
     println!("cargo:rerun-if-changed=src/media_image.h");
     println!("cargo:rerun-if-changed=src/media_image.cpp");
     println!("cargo:rerun-if-changed=src/workspace_watcher.h");
     println!("cargo:rerun-if-changed=src/workspace_watcher.cpp");
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
+    let shaders_qrc = compile_shaders(&out_dir);
+
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
             .qml_file("qml/EditorContextMenu.qml")
@@ -19,11 +120,13 @@ fn main() {
             .qml_file("qml/MediaViewer.qml")
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/NoteTabView.qml")
+            .qml_file("qml/ProgressiveBlurOverlay.qml")
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
             .qml_file("qml/TabBarView.qml")
             .qml_file("qml/VideoTabView.qml"),
     )
+    .qrc(shaders_qrc)
     .qt_module("Multimedia")
     .qt_module("Network")
     .qt_module("Quick")
