@@ -400,6 +400,8 @@ Popup {
                         Item {
                             id: scrubberFocus
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 60
+                            Layout.preferredWidth: 220
                             Layout.preferredHeight: 24
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Slider
@@ -492,7 +494,10 @@ Popup {
 
                         // Volume mute toggle + capsule slider (AppKit VideoVolumeControl parity)
                         RowLayout {
+                            Layout.fillWidth: false
+                            Layout.minimumWidth: 96
                             Layout.preferredWidth: 96
+                            Layout.maximumWidth: 96
                             Layout.preferredHeight: 26
                             spacing: 6
 
