@@ -11,8 +11,293 @@ Item {
     property int contextMenuTabId: 0
     property bool modelInitialized: false
 
+    // Click-and-drag tab reorder state.
+    property int dragPressedTabId: 0
+    property bool dragActive: false
+    property bool dragAnimationsEnabled: false
+    property int dragTabId: 0
+    property int dragStartIndex: -1
+    property int dragTargetIndex: -1
+    property real dragPressViewportX: 0
+    property real dragPointerViewportX: 0
+    property real dragGrabOffsetX: 0
+    property real dragVisualX: 0
+    property real dragSlotWidth: 0
+    property var dragOrderIds: []
+
+    readonly property real dragThreshold: 6
+    readonly property real autoScrollEdgeZone: 36
+    readonly property real autoScrollSpeed: {
+        if (!dragActive)
+            return 0
+        const maxScroll = Math.max(0, tabFlickable.contentWidth - tabFlickable.width)
+        if (maxScroll <= 0)
+            return 0
+        if (dragPointerViewportX < autoScrollEdgeZone && tabFlickable.contentX > 0) {
+            const ratio = Math.min(1.0, Math.max(0.15, (autoScrollEdgeZone - dragPointerViewportX) / autoScrollEdgeZone))
+            return -ratio * 8
+        }
+        if (dragPointerViewportX > tabFlickable.width - autoScrollEdgeZone && tabFlickable.contentX < maxScroll) {
+            const ratio = Math.min(1.0, Math.max(0.15, (dragPointerViewportX - (tabFlickable.width - autoScrollEdgeZone)) / autoScrollEdgeZone))
+            return ratio * 8
+        }
+        return 0
+    }
+
     ListModel {
         id: tabModel
+    }
+
+    function nonClosingTabItems() {
+        const items = []
+        for (let i = 0; i < tabRepeater.count; ++i) {
+            const item = tabRepeater.itemAt(i)
+            if (item && !item.closing)
+                items.push(item)
+        }
+        return items
+    }
+
+    function modelIndexOfTab(tabId) {
+        for (let i = 0; i < tabModel.count; ++i) {
+            const entry = tabModel.get(i)
+            if (!entry.closing && entry.tabId === tabId)
+                return i
+        }
+        return -1
+    }
+
+    function modelIndexForLogicalIndex(logicalIdx) {
+        let seen = 0
+        for (let i = 0; i < tabModel.count; ++i) {
+            const entry = tabModel.get(i)
+            if (entry.closing)
+                continue
+            if (seen === logicalIdx)
+                return i
+            seen += 1
+        }
+        return -1
+    }
+
+    function reorderShiftForTab(tabId) {
+        if (!dragActive || tabId === dragTabId || dragStartIndex < 0 || dragTargetIndex < 0)
+            return 0
+        const idx = dragOrderIds.indexOf(tabId)
+        if (idx < 0)
+            return 0
+        if (dragStartIndex < dragTargetIndex && idx > dragStartIndex && idx <= dragTargetIndex)
+            return -dragSlotWidth
+        if (dragStartIndex > dragTargetIndex && idx >= dragTargetIndex && idx < dragStartIndex)
+            return dragSlotWidth
+        return 0
+    }
+
+    function beginTabPress(tabItem, mouse) {
+        if (!tabItem || tabItem.closing)
+            return
+        if (dragActive)
+            cancelDrag(false)
+
+        const pt = tabItem.mapToItem(tabFlickable, mouse.x + tabItem.mouseAreaX, mouse.y)
+        const rowPointerX = pt.x + tabFlickable.contentX - tabRow.x
+        dragPressedTabId = tabItem.tabId
+        dragPressViewportX = pt.x
+        dragPointerViewportX = pt.x
+        dragGrabOffsetX = rowPointerX - (tabItem.x + tabItem.visualOffsetX)
+
+        if (!tabItem.selected)
+            root.tabSelected(tabItem.tabId)
+    }
+
+    function startTabDrag(tabItem) {
+        if (!tabItem || tabItem.closing || tabItem.slotProgress < 0.99)
+            return false
+
+        const items = nonClosingTabItems()
+        if (items.length <= 1)
+            return false
+
+        const ids = []
+        let startIdx = -1
+        for (let i = 0; i < items.length; ++i) {
+            items[i].clearSettle()
+            ids.push(items[i].tabId)
+            if (items[i].tabId === tabItem.tabId)
+                startIdx = i
+        }
+        if (startIdx < 0)
+            return false
+
+        dragOrderIds = ids
+        dragStartIndex = startIdx
+        dragTargetIndex = startIdx
+        dragTabId = tabItem.tabId
+        dragSlotWidth = tabItem.width
+        dragVisualX = tabItem.x
+        dragActive = true
+        dragAnimationsEnabled = true
+        updateTabDragPosition()
+        return true
+    }
+
+    function updateTabDragPosition() {
+        if (!dragActive || dragTabId <= 0)
+            return
+
+        const items = nonClosingTabItems()
+        if (items.length <= 1)
+            return
+
+        let totalWidth = 0
+        let draggedWidth = dragSlotWidth
+        for (let i = 0; i < items.length; ++i) {
+            totalWidth += items[i].width
+            if (items[i].tabId === dragTabId)
+                draggedWidth = items[i].width
+        }
+
+        const firstX = items[0].x
+        const minX = firstX
+        const maxX = Math.max(minX, firstX + totalWidth - draggedWidth)
+        const rowPointerX = dragPointerViewportX + tabFlickable.contentX - tabRow.x
+        const clampedX = Math.max(minX, Math.min(maxX, rowPointerX - dragGrabOffsetX))
+        dragVisualX = clampedX
+
+        let cursor = firstX
+        let target = 0
+        for (let i = 0; i < items.length; ++i) {
+            const item = items[i]
+            if (item.tabId === dragTabId)
+                continue
+            const w = item.width
+            if (clampedX > cursor + w * 0.5)
+                target += 1
+            cursor += w
+        }
+        dragTargetIndex = target
+    }
+
+    function handleTabPressMove(tabItem, mouse) {
+        if (!tabItem || tabItem.closing || dragPressedTabId !== tabItem.tabId)
+            return
+
+        const pt = tabItem.mapToItem(tabFlickable, mouse.x + tabItem.mouseAreaX, mouse.y)
+        dragPointerViewportX = pt.x
+
+        if (!dragActive) {
+            if (Math.abs(pt.x - dragPressViewportX) < dragThreshold)
+                return
+            if (!startTabDrag(tabItem))
+                return
+            return
+        }
+
+        updateTabDragPosition()
+    }
+
+    function resetDragState() {
+        dragAnimationsEnabled = false
+        dragActive = false
+        dragPressedTabId = 0
+        dragTabId = 0
+        dragStartIndex = -1
+        dragTargetIndex = -1
+        dragSlotWidth = 0
+        dragVisualX = 0
+        dragOrderIds = []
+    }
+
+    function applySettleFromSnapshot(prevVisualXById) {
+        tabRow.forceLayout()
+        const items = nonClosingTabItems()
+        for (let i = 0; i < items.length; ++i) {
+            const item = items[i]
+            const prevX = prevVisualXById[item.tabId]
+            if (prevX === undefined)
+                continue
+            const delta = prevX - item.x
+            if (Math.abs(delta) > 0.5)
+                item.startSettle(delta)
+        }
+    }
+
+    function finishTabPress() {
+        if (dragPressedTabId === 0 && !dragActive)
+            return
+
+        if (!dragActive) {
+            dragPressedTabId = 0
+            Qt.callLater(revealSelectedTab)
+            return
+        }
+
+        const fromIndex = dragStartIndex
+        const toIndex = dragTargetIndex
+        const movedTabId = dragTabId
+
+        const prevVisualXById = {}
+        const items = nonClosingTabItems()
+        for (let i = 0; i < items.length; ++i)
+            prevVisualXById[items[i].tabId] = items[i].x + items[i].visualOffsetX
+
+        resetDragState()
+
+        let moved = false
+        if (fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex) {
+            const fromModelIdx = modelIndexOfTab(movedTabId)
+            const toModelIdx = modelIndexForLogicalIndex(toIndex)
+            if (fromModelIdx >= 0 && toModelIdx >= 0 && fromModelIdx !== toModelIdx) {
+                tabModel.move(fromModelIdx, toModelIdx, 1)
+                moved = true
+            }
+        }
+
+        applySettleFromSnapshot(prevVisualXById)
+
+        if (moved)
+            root.tabMoveRequested(fromIndex, toIndex)
+
+        Qt.callLater(revealSelectedTab)
+    }
+
+    function cancelDrag(animateSettle) {
+        if (dragPressedTabId === 0 && !dragActive)
+            return
+
+        if (!dragActive) {
+            dragPressedTabId = 0
+            return
+        }
+
+        const prevVisualXById = {}
+        if (animateSettle) {
+            const items = nonClosingTabItems()
+            for (let i = 0; i < items.length; ++i)
+                prevVisualXById[items[i].tabId] = items[i].x + items[i].visualOffsetX
+        }
+
+        resetDragState()
+
+        if (animateSettle)
+            applySettleFromSnapshot(prevVisualXById)
+    }
+
+    Timer {
+        id: autoScrollTimer
+        interval: 16
+        repeat: true
+        running: root.dragActive && root.autoScrollSpeed !== 0
+        onTriggered: {
+            const maxScroll = Math.max(0, tabFlickable.contentWidth - tabFlickable.width)
+            if (maxScroll <= 0)
+                return
+            const nextX = Math.max(0, Math.min(maxScroll, tabFlickable.contentX + root.autoScrollSpeed))
+            if (nextX !== tabFlickable.contentX) {
+                tabFlickable.contentX = nextX
+                root.updateTabDragPosition()
+            }
+        }
     }
 
     function finishRemovingTab(tabId) {
@@ -30,6 +315,25 @@ Item {
         const incomingById = {}
         for (let i = 0; i < incoming.length; ++i) {
             incomingById[incoming[i].id] = incoming[i]
+        }
+
+        if (root.dragActive || root.dragPressedTabId > 0) {
+            const activeId = root.dragActive ? root.dragTabId : root.dragPressedTabId
+            let orderChanged = !incomingById[activeId]
+            if (!orderChanged && root.dragActive) {
+                if (incoming.length !== root.dragOrderIds.length) {
+                    orderChanged = true
+                } else {
+                    for (let i = 0; i < incoming.length; ++i) {
+                        if (incoming[i].id !== root.dragOrderIds[i]) {
+                            orderChanged = true
+                            break
+                        }
+                    }
+                }
+            }
+            if (orderChanged)
+                root.cancelDrag(false)
         }
 
         const presentIds = {}
@@ -129,6 +433,7 @@ Item {
     signal homeSelected()
     signal tabSelected(int tabId)
     signal tabCloseRequested(int tabId)
+    signal tabMoveRequested(int fromIndex, int toIndex)
     signal newTabRequested()
     signal closeOtherTabsRequested(int tabId)
     signal closeAllTabsRequested()
@@ -198,6 +503,8 @@ Item {
     }
 
     function revealSelectedTab() {
+        if (root.dragActive || root.dragPressedTabId > 0)
+            return
         const viewportW = tabFlickable.width
         const contentW = tabRow.width
         if (viewportW <= 0 || contentW <= viewportW) {
@@ -241,6 +548,7 @@ Item {
         anchors.topMargin: 0
         anchors.bottomMargin: 0
         clip: true
+        interactive: !root.dragActive && root.dragPressedTabId === 0
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: Math.max(width, tabRow.width)
@@ -363,7 +671,7 @@ Item {
                     }
                 }
 
-                ToolTip.visible: homeMouse.containsMouse
+                ToolTip.visible: !root.dragActive && homeMouse.containsMouse
                 ToolTip.delay: 450
                 ToolTip.text: qsTr("Home")
             }
@@ -394,23 +702,72 @@ Item {
                     readonly property string tabFileUrl: fileUrl
                     readonly property bool tabModified: modified
                     readonly property bool selected: !closing && !root.isHomeSelected && root.selectedTabId === tabId
+                    readonly property bool isDragged: !closing && root.dragActive && root.dragTabId === tabId
                     readonly property bool contextMenuOpen:
                         !closing
                         && (fileTabContextMenu.visible || plainTabContextMenu.visible)
                         && root.contextMenuTabId === tabId
-                    readonly property bool hovered: !closing && (tabMouse.containsMouse || closeMouse.containsMouse)
-                    readonly property bool pressed: !closing && tabMouse.containsPress
+                    readonly property bool hovered: !closing && (isDragged || (!root.dragActive && (tabMouse.containsMouse || closeMouse.containsMouse)))
+                    readonly property bool pressed: !closing && !isDragged && tabMouse.containsPress
                     readonly property bool showCloseButton: hovered || (selected && !tabModified)
-                    readonly property real bgAlpha: selected
-                        ? (pressed ? 0.20 : (hovered ? 0.16 : 0.12))
-                        : (pressed ? 0.10 : (hovered ? 0.06 : 0.0))
+                    readonly property real bgAlpha: isDragged
+                        ? (selected ? 0.18 : 0.12)
+                        : (selected
+                            ? (pressed ? 0.20 : (hovered ? 0.16 : 0.12))
+                            : (pressed ? 0.10 : (hovered ? 0.06 : 0.0)))
                     readonly property real targetWidth: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
+                    readonly property real mouseAreaX: Math.round((width - targetWidth) / 2)
 
                     property real slotProgress: animateEnter ? 0.0 : 1.0
+                    property real animatedShiftX: root.reorderShiftForTab(tabId)
+                    property real settleOffsetX: 0
+                    readonly property real visualOffsetX: isDragged
+                        ? (root.dragVisualX - x)
+                        : (animatedShiftX + settleOffsetX)
+
+                    function startSettle(offset) {
+                        settleAnim.stop()
+                        settleOffsetX = offset
+                        settleAnim.start()
+                    }
+
+                    function clearSettle() {
+                        settleAnim.stop()
+                        settleOffsetX = 0
+                    }
+
+                    Behavior on animatedShiftX {
+                        id: shiftBehavior
+                        enabled: root.dragAnimationsEnabled && !tabPill.isDragged
+                        onEnabledChanged: {
+                            if (!enabled && shiftAnim.running)
+                                shiftAnim.stop()
+                        }
+                        NumberAnimation {
+                            id: shiftAnim
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+
+                    NumberAnimation {
+                        id: settleAnim
+                        target: tabPill
+                        property: "settleOffsetX"
+                        to: 0
+                        duration: 150
+                        easing.type: Easing.OutCubic
+                    }
 
                     width: (targetWidth + 4) * slotProgress
                     height: 29
-                    z: closing ? -1 : (selected ? 2 : (hovered ? 1 : 0))
+                    z: closing
+                       ? -1
+                       : (isDragged
+                          ? 100
+                          : (settleAnim.running
+                             ? 50
+                             : (selected ? 2 : (hovered ? 1 : 0))))
                     enabled: !closing
                     anchors.verticalCenter: parent.verticalCenter
 
@@ -425,6 +782,9 @@ Item {
 
                     onClosingChanged: {
                         if (closing) {
+                            if (root.dragTabId === tabId || root.dragPressedTabId === tabId)
+                                root.cancelDrag(false)
+                            clearSettle()
                             enterAnimation.stop()
                             exitAnimation.start()
                         } else if (exitAnimation.running || slotProgress < 1.0) {
@@ -515,7 +875,7 @@ Item {
                     }
 
                     ContextMenu.onRequested: function(position) {
-                        if (!tabPill.closing)
+                        if (!tabPill.closing && !root.dragActive)
                             root.openTabContextMenu(tabPill, tabPill.tabId, tabPill.tabFileUrl, position)
                     }
 
@@ -524,28 +884,47 @@ Item {
                         font: tabTitleLabel.font
                     }
 
-                    // Main click / middle-click area (right-click & Ctrl+click use ContextMenu.onRequested).
+                    // Main click / drag-to-reorder / middle-click area (right-click & Ctrl+click use ContextMenu.onRequested).
                     MouseArea {
                         id: tabMouse
-                        x: Math.round((parent.width - tabPill.targetWidth) / 2)
+                        x: tabPill.mouseAreaX
                         width: tabPill.targetWidth
                         height: parent.height
                         enabled: !tabPill.closing
                         hoverEnabled: true
+                        preventStealing: true
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: function(mouse) {
-                            if (mouse.button === Qt.MiddleButton) {
-                                root.tabCloseRequested(tabPill.tabId)
-                            } else {
-                                root.tabSelected(tabPill.tabId)
+                        cursorShape: tabPill.isDragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                        onPressed: function(mouse) {
+                            if (mouse.button === Qt.LeftButton) {
+                                if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.ControlModifier)) {
+                                    mouse.accepted = false
+                                    return
+                                }
+                                root.beginTabPress(tabPill, mouse)
                             }
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (pressed && (mouse.buttons & Qt.LeftButton))
+                                root.handleTabPressMove(tabPill, mouse)
+                        }
+                        onReleased: function(mouse) {
+                            if (mouse.button === Qt.LeftButton)
+                                root.finishTabPress()
+                        }
+                        onCanceled: {
+                            if (root.dragTabId === tabPill.tabId || root.dragPressedTabId === tabPill.tabId)
+                                root.cancelDrag(true)
+                        }
+                        onClicked: function(mouse) {
+                            if (mouse.button === Qt.MiddleButton)
+                                root.tabCloseRequested(tabPill.tabId)
                         }
                     }
 
                     Item {
                         id: tabMotion
-                        x: Math.round((parent.width - tabPill.targetWidth) / 2)
+                        x: tabPill.mouseAreaX + tabPill.visualOffsetX
                         y: tabPill.animateEnter ? -10 : 0
                         width: tabPill.targetWidth
                         height: parent.height
@@ -569,10 +948,10 @@ Item {
                             anchors.fill: parent
                             radius: height / 2
                             color: Qt.alpha(root.palette.windowText, tabPill.bgAlpha)
-                            border.width: tabPill.contextMenuOpen ? 1.5 : (tabPill.selected ? 1 : 0)
+                            border.width: tabPill.contextMenuOpen ? 1.5 : ((tabPill.selected || tabPill.isDragged) ? 1 : 0)
                             border.color: tabPill.contextMenuOpen
                                           ? root.palette.highlight
-                                          : Qt.alpha(root.palette.windowText, 0.14)
+                                          : Qt.alpha(root.palette.windowText, tabPill.isDragged ? 0.22 : 0.14)
 
                             Behavior on color {
                                 ColorAnimation {
@@ -718,6 +1097,7 @@ Item {
                                 MouseArea {
                                     id: closeMouse
                                     anchors.fill: parent
+                                    enabled: !tabPill.closing && !root.dragActive
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: function(mouse) {
@@ -747,7 +1127,7 @@ Item {
                         }
                     }
 
-                    ToolTip.visible: !tabPill.closing && tabMouse.containsMouse && !closeMouse.containsMouse
+                    ToolTip.visible: !tabPill.closing && !root.dragActive && tabMouse.containsMouse && !closeMouse.containsMouse
                     ToolTip.delay: 550
                     ToolTip.text: tabPill.tabKind === "empty"
                                   ? qsTr("New empty tab")
@@ -826,7 +1206,7 @@ Item {
                     }
                 }
 
-                ToolTip.visible: addMouse.containsMouse
+                ToolTip.visible: !root.dragActive && addMouse.containsMouse
                 ToolTip.delay: 450
                 ToolTip.text: qsTr("New Tab")
             }

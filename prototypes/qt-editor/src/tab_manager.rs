@@ -1448,6 +1448,75 @@ mod tests {
     }
 
     #[test]
+    fn move_tab_reorders_tabs_preserves_selection_and_updates_navigation_order() {
+        let mut tabs = WindowTabs::default();
+        let t1 = tabs
+            .open_file_tab(file("/notes/a.md"), "a.md", TabKind::Note)
+            .tab_id;
+        let t2 = tabs
+            .open_file_tab(file("/notes/b.md"), "b.md", TabKind::Note)
+            .tab_id;
+        let t3 = tabs
+            .open_file_tab(file("/notes/c.md"), "c.md", TabKind::Note)
+            .tab_id;
+        let t4 = tabs
+            .open_file_tab(file("/notes/d.md"), "d.md", TabKind::Note)
+            .tab_id;
+
+        // Invalid and no-op moves are rejected without changing state.
+        assert!(!tabs.move_tab(1, 1));
+        assert!(!tabs.move_tab(4, 0));
+        assert!(!tabs.move_tab(0, 4));
+        assert_eq!(tabs.selected_tab_id, t4);
+
+        // Move first tab to the end while another tab is selected.
+        assert!(tabs.select_tab(t2));
+        assert!(tabs.move_tab(0, 3));
+        assert_eq!(
+            tabs.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![t2, t3, t4, t1]
+        );
+        assert_eq!(tabs.selected_tab_id, t2);
+        assert!(!tabs.is_home_selected);
+
+        // Move a tab backward to an adjacent slot while selected.
+        assert!(tabs.select_tab(t4));
+        assert!(tabs.move_tab(2, 1));
+        assert_eq!(
+            tabs.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![t2, t4, t3, t1]
+        );
+        assert_eq!(tabs.selected_tab_id, t4);
+
+        // Shortcuts and next/previous navigation reflect the updated order.
+        tabs.switch_to_shortcut_index(2);
+        assert_eq!(tabs.selected_tab_id, t4);
+        tabs.switch_to_next_tab();
+        assert_eq!(tabs.selected_tab_id, t3);
+        tabs.switch_to_previous_tab();
+        assert_eq!(tabs.selected_tab_id, t4);
+
+        // Closing the moved tab selects its new left neighbor.
+        let closed = tabs.close_tab(t4);
+        assert!(closed.closed);
+        assert_eq!(closed.selected_tab_id, t2);
+        assert_eq!(
+            tabs.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![t2, t3, t1]
+        );
+
+        // Reordering while Home is selected keeps Home selected.
+        tabs.select_home();
+        assert!(tabs.move_tab(2, 0));
+        assert!(tabs.is_home_selected);
+        assert_eq!(tabs.selected_tab_id, 0);
+        assert_eq!(
+            tabs.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![t1, t2, t3]
+        );
+    }
+
+    #[test]
     fn tracks_modified_tabs_and_recent_files_newest_first() {
         let mut tabs = WindowTabs::default();
         let t1 = tabs
