@@ -118,15 +118,37 @@ T.ScrollBar {
         color: control.highContrast
             ? Qt.alpha(control.palette.windowText, 0.12)
             : Qt.alpha(control.palette.windowText, 0.05)
-        opacity: control.expanded ? 1.0 : 0.0
+        opacity: 0.0
         visible: opacity > 0.005
 
-        Behavior on opacity {
-            NumberAnimation {
-                duration: control.expanded ? 120 : 200
-                easing.type: control.expanded ? Easing.OutCubic : Easing.InOutQuad
+        states: State {
+            name: "expanded"
+            when: control.expanded
+            PropertyChanges {
+                track.opacity: 1.0
             }
         }
+
+        transitions: [
+            Transition {
+                to: "expanded"
+                NumberAnimation {
+                    target: track
+                    property: "opacity"
+                    duration: 140
+                    easing.type: Easing.OutCubic
+                }
+            },
+            Transition {
+                from: "expanded"
+                NumberAnimation {
+                    target: track
+                    property: "opacity"
+                    duration: 350
+                    easing.type: Easing.InOutCubic
+                }
+            }
+        ]
 
         Rectangle {
             visible: control.verticalOrientation
@@ -152,9 +174,7 @@ T.ScrollBar {
             id: thumb
 
             property real thickness: control.expanded ? 8 : 6
-            readonly property real targetOpacity: {
-                if (!control.shown)
-                    return 0.0
+            readonly property real fillAlpha: {
                 if (control.highContrast)
                     return control.pressed ? 0.92 : (control.hovered ? 0.84 : 0.72)
                 return control.pressed ? 0.65 : (control.hovered ? 0.52 : 0.38)
@@ -169,23 +189,52 @@ T.ScrollBar {
             width: control.verticalOrientation ? thickness : parent.width
             height: control.verticalOrientation ? parent.height : thickness
             radius: Math.min(width, height) / 2
-            color: control.palette.windowText
-            opacity: targetOpacity
+            color: Qt.alpha(control.palette.windowText, fillAlpha)
+            opacity: 0.0
             visible: opacity > 0.005
 
             Behavior on thickness {
                 NumberAnimation {
-                    duration: 120
+                    duration: 140
                     easing.type: Easing.OutCubic
                 }
             }
 
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: control.shown ? 100 : 250
-                    easing.type: control.shown ? Easing.OutCubic : Easing.InOutQuad
+            Behavior on color {
+                ColorAnimation {
+                    duration: 140
+                    easing.type: Easing.OutCubic
                 }
             }
+
+            states: State {
+                name: "shown"
+                when: control.shown
+                PropertyChanges {
+                    thumb.opacity: 1.0
+                }
+            }
+
+            transitions: [
+                Transition {
+                    to: "shown"
+                    NumberAnimation {
+                        target: thumb
+                        property: "opacity"
+                        duration: 120
+                        easing.type: Easing.OutCubic
+                    }
+                },
+                Transition {
+                    from: "shown"
+                    NumberAnimation {
+                        target: thumb
+                        property: "opacity"
+                        duration: 500
+                        easing.type: Easing.InOutCubic
+                    }
+                }
+            ]
         }
     }
 }
