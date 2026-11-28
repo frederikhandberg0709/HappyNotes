@@ -18,7 +18,7 @@ Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdo
 
 Use **File → Open Folder** to list the folder's top-level `.md` and `.markdown` files in the sidebar. Select a note to open it in the editor. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.
 
-Use **Format → Bold** (`Cmd+B` / `Ctrl+B`) and **Format → Italic** (`Cmd+I` / `Ctrl+I`) to toggle bold and italic Markdown markers around the selection or caret.
+Use **Format → Bold** (`Cmd+B` / `Ctrl+B`) and **Format → Italic** (`Cmd+I` / `Ctrl+I`) to toggle bold and italic Markdown markers around the selection or caret. Use `Cmd+Enter` / `Ctrl+Enter` to insert a new line below and `Cmd+Shift+Enter` / `Ctrl+Shift+Enter` to insert a new line above.
 
 `crates/notes-core` exposes app-owned Markdown span types and activation rules. `prototypes/qt-editor` contains the QML entry point, CXX-Qt bridge, UTF-16 conversion, and local file handling in `src/local_note.rs`.
 

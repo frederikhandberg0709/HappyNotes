@@ -314,7 +314,7 @@ ApplicationWindow {
                     }
                 }
 
-                function applyInlineFormat(run) {
+                function applyTextEdit(run) {
                     if (readOnly || inputMethodComposing)
                         return
 
@@ -336,17 +336,42 @@ ApplicationWindow {
                 }
 
                 function toggleBold() {
-                    applyInlineFormat(() => inspector.toggleBold(textDocument, selectionStart, selectionEnd))
+                    applyTextEdit(() => inspector.toggleBold(textDocument, selectionStart, selectionEnd))
                 }
 
                 function toggleItalic() {
-                    applyInlineFormat(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
+                    applyTextEdit(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
+                }
+
+                function insertLineBelow() {
+                    applyTextEdit(() => inspector.insertLineBelow(textDocument, selectionStart, selectionEnd))
+                }
+
+                function insertLineAbove() {
+                    applyTextEdit(() => inspector.insertLineAbove(textDocument, selectionStart, selectionEnd))
                 }
 
                 Keys.onPressed: function(event) {
+                    if (readOnly || inputMethodComposing)
+                        return
+
                     // Qt maps the macOS Command key to ControlModifier.
+                    const modifiers = event.modifiers & ~Qt.KeypadModifier
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        if (modifiers === Qt.ControlModifier) {
+                            event.accepted = true
+                            insertLineBelow()
+                            return
+                        }
+                        if (modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                            event.accepted = true
+                            insertLineAbove()
+                            return
+                        }
+                    }
+
                     if (Qt.platform.os !== "osx" || event.key !== Qt.Key_Backspace
-                            || event.modifiers !== Qt.ControlModifier || readOnly || inputMethodComposing)
+                            || event.modifiers !== Qt.ControlModifier)
                         return
 
                     event.accepted = true

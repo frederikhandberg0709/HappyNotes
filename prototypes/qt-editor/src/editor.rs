@@ -1,7 +1,10 @@
 use std::ops::Range;
 
 use cxx_qt_lib::{QColor, QMap, QMapPair_QString_QVariant, QString, QVariant};
-use notes_core::{document_spans, toggle_inline_format, InlineFormat, InlineKind};
+use notes_core::{
+    document_spans, insert_new_line, toggle_inline_format, InlineFormat, InlineKind,
+    LineInsertPosition, TextEdit,
+};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -97,6 +100,24 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "insertLineBelow"]
+        fn insert_line_below(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "insertLineAbove"]
+        fn insert_line_above(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: &SpanInspector,
@@ -119,11 +140,27 @@ impl ffi::SpanInspector {
     }
 
     fn toggle_bold(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
-        apply_inline_format(document, start, end, InlineFormat::Bold)
+        apply_text_edit(document, start, end, |source, selection| {
+            toggle_inline_format(source, selection, InlineFormat::Bold)
+        })
     }
 
     fn toggle_italic(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
-        apply_inline_format(document, start, end, InlineFormat::Italic)
+        apply_text_edit(document, start, end, |source, selection| {
+            toggle_inline_format(source, selection, InlineFormat::Italic)
+        })
+    }
+
+    fn insert_line_below(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            insert_new_line(source, selection, LineInsertPosition::Below)
+        })
+    }
+
+    fn insert_line_above(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            insert_new_line(source, selection, LineInsertPosition::Above)
+        })
     }
 
     fn heading_tap_position(
@@ -331,14 +368,14 @@ struct Utf16TextEdit {
     selection_end: i32,
 }
 
-fn apply_inline_format(
+fn apply_text_edit(
     document: &QVariant,
     start: i32,
     end: i32,
-    format: InlineFormat,
+    compute: impl FnOnce(&str, Range<usize>) -> Option<TextEdit>,
 ) -> QVariant {
     let source = String::from(&ffi::note_text(document));
-    let Some(edit) = toggle_format_utf16(&source, start, end, format) else {
+    let Some(edit) = text_edit_utf16(&source, start, end, compute) else {
         return QVariant::default();
     };
     if !ffi::replace_document_range(
@@ -355,11 +392,11 @@ fn apply_inline_format(
     QVariant::from(&selection)
 }
 
-fn toggle_format_utf16(
+fn text_edit_utf16(
     source: &str,
     start: i32,
     end: i32,
-    format: InlineFormat,
+    compute: impl FnOnce(&str, Range<usize>) -> Option<TextEdit>,
 ) -> Option<Utf16TextEdit> {
     let (start, end) = if start <= end {
         (start, end)
@@ -368,7 +405,7 @@ fn toggle_format_utf16(
     };
     let byte_start = byte_offset(source, start)?;
     let byte_end = byte_offset(source, end)?;
-    let edit = toggle_inline_format(source, byte_start..byte_end, format)?;
+    let edit = compute(source, byte_start..byte_end)?;
     let utf16_offset = |text: &str, byte: usize| text[..byte].encode_utf16().count() as i32;
     let updated = edit.apply(source);
     Some(Utf16TextEdit {
@@ -377,6 +414,30 @@ fn toggle_format_utf16(
         replacement: edit.replacement,
         selection_start: utf16_offset(&updated, edit.selection.start),
         selection_end: utf16_offset(&updated, edit.selection.end),
+    })
+}
+
+#[cfg(test)]
+fn toggle_format_utf16(
+    source: &str,
+    start: i32,
+    end: i32,
+    format: InlineFormat,
+) -> Option<Utf16TextEdit> {
+    text_edit_utf16(source, start, end, |s, selection| {
+        toggle_inline_format(s, selection, format)
+    })
+}
+
+#[cfg(test)]
+fn insert_line_utf16(
+    source: &str,
+    start: i32,
+    end: i32,
+    position: LineInsertPosition,
+) -> Option<Utf16TextEdit> {
+    text_edit_utf16(source, start, end, |s, selection| {
+        insert_new_line(s, selection, position)
     })
 }
 
@@ -394,9 +455,10 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_offset, heading_tap_position, markdown_formatting, toggle_format_utf16, Utf16TextEdit,
+        byte_offset, heading_tap_position, insert_line_utf16, markdown_formatting,
+        toggle_format_utf16, Utf16TextEdit,
     };
-    use notes_core::InlineFormat;
+    use notes_core::{InlineFormat, LineInsertPosition};
 
     #[test]
     fn keeps_autolinks_styled_when_revealing_angle_brackets() {
@@ -588,5 +650,66 @@ mod tests {
 
         // Surrogate midpoint is rejected.
         assert_eq!(toggle_format_utf16(source, 1, 1, InlineFormat::Bold), None);
+    }
+
+    #[test]
+    fn converts_insert_line_edits_to_utf16_positions() {
+        // Line 1: "📝 cafe\u{301}" (8 UTF-16 code units: 2 + 1 + 5), '\n' at 8.
+        // Line 2: "second" (9..15), '\n' at 15.
+        // Line 3: "📝 end" (16..22).
+        let source = "📝 cafe\u{301}\nsecond\n📝 end";
+
+        assert_eq!(
+            insert_line_utf16(source, 4, 4, LineInsertPosition::Below),
+            Some(Utf16TextEdit {
+                start: 8,
+                end: 8,
+                replacement: "\n".into(),
+                selection_start: 9,
+                selection_end: 9,
+            })
+        );
+        assert_eq!(
+            insert_line_utf16(source, 4, 4, LineInsertPosition::Above),
+            Some(Utf16TextEdit {
+                start: 0,
+                end: 0,
+                replacement: "\n".into(),
+                selection_start: 0,
+                selection_end: 0,
+            })
+        );
+
+        // Reversed multi-line selection normalizes and places caret on the inserted line.
+        assert_eq!(
+            insert_line_utf16(source, 19, 10, LineInsertPosition::Below),
+            Some(Utf16TextEdit {
+                start: 22,
+                end: 22,
+                replacement: "\n".into(),
+                selection_start: 23,
+                selection_end: 23,
+            })
+        );
+        assert_eq!(
+            insert_line_utf16(source, 19, 10, LineInsertPosition::Above),
+            Some(Utf16TextEdit {
+                start: 9,
+                end: 9,
+                replacement: "\n".into(),
+                selection_start: 9,
+                selection_end: 9,
+            })
+        );
+
+        // Surrogate midpoint is rejected.
+        assert_eq!(
+            insert_line_utf16(source, 1, 1, LineInsertPosition::Below),
+            None
+        );
+        assert_eq!(
+            insert_line_utf16(source, 17, 17, LineInsertPosition::Above),
+            None
+        );
     }
 }

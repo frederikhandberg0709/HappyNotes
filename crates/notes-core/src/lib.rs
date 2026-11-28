@@ -3,8 +3,10 @@ use std::ops::Range;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 mod autolinks;
+mod editing;
 mod formatting;
 
+pub use editing::{insert_new_line, LineInsertPosition};
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
