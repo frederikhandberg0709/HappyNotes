@@ -1,0 +1,29 @@
+mod editor;
+
+use std::{
+    process::ExitCode,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+
+fn main() -> ExitCode {
+    let mut app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    let failed = Arc::new(AtomicBool::new(false));
+    let _connection = engine.pin_mut().on_object_creation_failed({
+        let failed = Arc::clone(&failed);
+        move |_, _| failed.store(true, Ordering::Relaxed)
+    });
+
+    engine
+        .pin_mut()
+        .load(&QUrl::from("qrc:/qt/qml/Notes/Editor/qml/Main.qml"));
+    if failed.load(Ordering::Relaxed) || app.pin_mut().exec() != 0 {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
