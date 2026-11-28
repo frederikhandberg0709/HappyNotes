@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::{document_spans, range_is_active, TextEdit};
+use crate::{document_spans, range_is_active, LineInsertPosition, TextEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BulletMarker {
@@ -360,7 +360,9 @@ pub(crate) fn augment_empty_list_items(
                 let placement = resolve_empty_item_placement(
                     source,
                     &items[..insert_idx],
+                    items.get(insert_idx),
                     l_start,
+                    l_end,
                     indent_columns,
                     kind,
                     next_list_id,
@@ -456,14 +458,37 @@ fn parse_empty_list_line(line: &str) -> Option<(usize, usize, ListKind)> {
     Some((indent_len, marker_len, kind))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_empty_item_placement(
     source: &str,
     preceding: &[ListItemSpan],
+    following: Option<&ListItemSpan>,
     line_start_pos: usize,
+    line_end_pos: usize,
     indent_columns: usize,
     kind: ListKind,
     next_list_id: &mut usize,
 ) -> Option<(u8, usize, Option<usize>)> {
+    let same_kind = |other: ListKind| match (other, kind) {
+        (ListKind::Bullet { marker: a }, ListKind::Bullet { marker: b }) => a == b,
+        (ListKind::Ordered { delimiter: a, .. }, ListKind::Ordered { delimiter: b, .. }) => a == b,
+        _ => false,
+    };
+
+    let matching_following_list_id = |depth: u8, parent_index: Option<usize>| -> Option<usize> {
+        let next = following?;
+        if next.depth == depth
+            && next.parent_index == parent_index
+            && next.indent_columns == indent_columns
+            && same_kind(next.kind)
+            && gap_is_blank_lines(source, line_end_pos, next.line.start)
+        {
+            Some(next.list_id)
+        } else {
+            None
+        }
+    };
+
     if let Some((last_idx, last)) = preceding.iter().enumerate().last() {
         if lines_are_contiguous_to_offset(source, last, line_start_pos) {
             // Walk back across contiguous items in this list block to find either a matching
@@ -476,19 +501,12 @@ fn resolve_empty_item_placement(
                     break;
                 }
                 if candidate.indent_columns == indent_columns {
-                    let same_list_kind = match (candidate.kind, kind) {
-                        (
-                            ListKind::Bullet { marker: a },
-                            ListKind::Bullet { marker: b },
-                        ) => a == b,
-                        (
-                            ListKind::Ordered { delimiter: a, .. },
-                            ListKind::Ordered { delimiter: b, .. },
-                        ) => a == b,
-                        _ => false,
-                    };
-                    let list_id = if same_list_kind {
+                    let list_id = if same_kind(candidate.kind) {
                         candidate.list_id
+                    } else if let Some(id) =
+                        matching_following_list_id(candidate.depth, candidate.parent_index)
+                    {
+                        id
                     } else {
                         let id = *next_list_id;
                         *next_list_id += 1;
@@ -497,9 +515,13 @@ fn resolve_empty_item_placement(
                     return Some((candidate.depth, list_id, candidate.parent_index));
                 }
                 if candidate.content_column() <= indent_columns {
-                    let id = *next_list_id;
-                    *next_list_id += 1;
-                    return Some((candidate.depth.saturating_add(1), id, Some(idx)));
+                    let depth = candidate.depth.saturating_add(1);
+                    let list_id = matching_following_list_id(depth, Some(idx)).unwrap_or_else(|| {
+                        let id = *next_list_id;
+                        *next_list_id += 1;
+                        id
+                    });
+                    return Some((depth, list_id, Some(idx)));
                 }
             }
         }
@@ -510,9 +532,16 @@ fn resolve_empty_item_placement(
         return None;
     }
 
-    let id = *next_list_id;
-    *next_list_id += 1;
-    Some((0, id, None))
+    let list_id = matching_following_list_id(0, None).unwrap_or_else(|| {
+        let id = *next_list_id;
+        *next_list_id += 1;
+        id
+    });
+    Some((0, list_id, None))
+}
+
+fn gap_is_blank_lines(source: &str, start: usize, end: usize) -> bool {
+    start <= end && source[start..end].trim().is_empty()
 }
 
 fn lines_are_contiguous_to_offset(
@@ -545,6 +574,93 @@ fn lines_are_contiguous_to_offset(
         }
     }
     true
+}
+
+/// Insert a new sibling list item above or below the list item containing `selection`
+/// (without modifying existing item text) and place the caret after the new item's marker.
+/// Returns `None` if the anchor line is not inside a list item.
+pub(crate) fn insert_list_item_line(
+    source: &str,
+    selection: Range<usize>,
+    position: LineInsertPosition,
+) -> Option<TextEdit> {
+    if !valid_selection(source, &selection) {
+        return None;
+    }
+
+    let spans = document_spans(source);
+    if spans.list_items.is_empty() {
+        return None;
+    }
+
+    let anchor = match position {
+        LineInsertPosition::Above => selection.start,
+        LineInsertPosition::Below => {
+            if selection.is_empty() {
+                selection.end
+            } else {
+                let selected = &source[selection.clone()];
+                if selected.ends_with("\r\n") {
+                    selection.end - 2
+                } else if selected.ends_with('\n') || selected.ends_with('\r') {
+                    selection.end - 1
+                } else {
+                    selection.end
+                }
+            }
+        }
+    };
+
+    let anchor_line_start = line_start(source, anchor);
+    let anchor_line_end = line_end(source, anchor);
+    let item = spans.list_items.iter().find(|item| {
+        item.line.start == anchor_line_start
+            || item
+                .continuation_lines
+                .iter()
+                .any(|c| c.line.start == anchor_line_start)
+    })?;
+
+    let line_ending = detect_line_ending(source);
+    let indent_str = &source[item.indent.clone()];
+
+    match position {
+        LineInsertPosition::Above => {
+            let offset = item.line.start;
+            let new_prefix = match item.kind {
+                ListKind::Bullet { marker } => format!("{indent_str}{} ", marker.as_char()),
+                ListKind::Ordered { number, delimiter } => {
+                    format!("{indent_str}{number}{} ", delimiter.as_char())
+                }
+            };
+            let inserted = format!("{new_prefix}{line_ending}");
+            let mut draft = replace_slice(source, offset..offset, &inserted);
+            let caret = offset + new_prefix.len();
+            let mut sel = caret..caret;
+            if item.is_ordered() {
+                renumber_ordered_at_line(&mut draft, offset, None, &mut sel);
+            }
+            Some(text_edit_from_diff(source, draft, sel))
+        }
+        LineInsertPosition::Below => {
+            let offset = anchor_line_end;
+            let new_prefix = match item.kind {
+                ListKind::Bullet { marker } => format!("{indent_str}{} ", marker.as_char()),
+                ListKind::Ordered { number, delimiter } => {
+                    format!("{indent_str}{}{} ", number + 1, delimiter.as_char())
+                }
+            };
+            let inserted = format!("{line_ending}{new_prefix}");
+            let mut draft = replace_slice(source, offset..offset, &inserted);
+            let new_line_start = offset + line_ending.len();
+            let caret = new_line_start + new_prefix.len();
+            let mut sel = caret..caret;
+            if item.is_ordered() {
+                renumber_ordered_at_line(&mut draft, new_line_start, None, &mut sel);
+            }
+            Some(text_edit_from_diff(source, draft, sel))
+        }
+    }
 }
 
 /// Handle `Enter` inside a list item:
@@ -1880,5 +1996,79 @@ mod tests {
         assert!(document_spans("    - ").list_items.is_empty());
         assert!(document_spans("```\n- \n```").list_items.is_empty());
         assert!(document_spans("> - ").list_items.is_empty());
+    }
+
+    #[test]
+    fn insert_new_line_above_and_below_inserts_list_items_and_renumbers() {
+        use crate::insert_new_line;
+
+        let apply_nl = |source: &str, sel: Range<usize>, pos: LineInsertPosition| {
+            let edit = insert_new_line(source, sel, pos).expect("expected edit");
+            (edit.apply(source), edit.selection)
+        };
+
+        // Bullet list: Above and Below from middle of item without splitting text.
+        assert_eq!(
+            apply_nl("- First\n- Second", 4..4, LineInsertPosition::Below),
+            ("- First\n- \n- Second".into(), 10..10)
+        );
+        assert_eq!(
+            apply_nl("- First\n- Second", 4..4, LineInsertPosition::Above),
+            ("- \n- First\n- Second".into(), 2..2)
+        );
+
+        // Nested bullet list preserves indentation and marker character (`*`).
+        assert_eq!(
+            apply_nl("- Parent\n  * Child", 15..15, LineInsertPosition::Below),
+            ("- Parent\n  * Child\n  * ".into(), 23..23)
+        );
+        assert_eq!(
+            apply_nl("- Parent\n  * Child", 15..15, LineInsertPosition::Above),
+            ("- Parent\n  * \n  * Child".into(), 13..13)
+        );
+
+        // Ordered list: Below inserts next number and renumbers following items.
+        assert_eq!(
+            apply_nl("1. First\n2. Second", 4..4, LineInsertPosition::Below),
+            ("1. First\n2. \n3. Second".into(), 12..12)
+        );
+
+        // Ordered list: Above inserts at current item's number and renumbers current + following.
+        assert_eq!(
+            apply_nl("1. First\n2. Second", 4..4, LineInsertPosition::Above),
+            ("1. \n2. First\n3. Second".into(), 3..3)
+        );
+        assert_eq!(
+            apply_nl("1. First\n2. Second\n3. Third", 13..13, LineInsertPosition::Above),
+            ("1. First\n2. \n3. Second\n4. Third".into(), 12..12)
+        );
+
+        // Nested ordered list: Above on first nested item renumbers nested sublist cleanly.
+        assert_eq!(
+            apply_nl("1. Parent\n   1. Sub A\n   2. Sub B", 18..18, LineInsertPosition::Above),
+            ("1. Parent\n   1. \n   2. Sub A\n   3. Sub B".into(), 16..16)
+        );
+
+        // Ordered list directly below paragraph without blank line: Above still renumbers cleanly.
+        assert_eq!(
+            apply_nl("Intro\n1. First\n2. Second", 10..10, LineInsertPosition::Above),
+            ("Intro\n1. \n2. First\n3. Second".into(), 9..9)
+        );
+
+        // Continuation line: Below inserts after continuation line; Above inserts before the item.
+        assert_eq!(
+            apply_nl("- First\n  continued", 14..14, LineInsertPosition::Below),
+            ("- First\n  continued\n- ".into(), 22..22)
+        );
+        assert_eq!(
+            apply_nl("- First\n  continued", 14..14, LineInsertPosition::Above),
+            ("- \n- First\n  continued".into(), 2..2)
+        );
+
+        // CRLF line endings preserved.
+        assert_eq!(
+            apply_nl("1. First\r\n2. Second", 4..4, LineInsertPosition::Below),
+            ("1. First\r\n2. \r\n3. Second".into(), 13..13)
+        );
     }
 }

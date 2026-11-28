@@ -502,6 +502,10 @@ pub fn insert_new_line(
         return None;
     }
 
+    if let Some(edit) = crate::lists::insert_list_item_line(source, selection.clone(), position) {
+        return Some(edit);
+    }
+
     let line_ending = detect_line_ending(source);
     match position {
         LineInsertPosition::Above => {
