@@ -17,6 +17,8 @@ pub struct MediaSpan {
     pub source: Range<usize>,
     /// Containing top-level paragraph range, excluding trailing `\r` / `\n`, in UTF-8 bytes.
     pub paragraph: Range<usize>,
+    /// Target path/name range inside a wiki embed (`![[target]]`), in UTF-8 bytes.
+    pub target: Option<Range<usize>>,
     /// Decoded Markdown destination or wiki embed target name.
     pub reference: String,
     /// Markdown alt text (empty for wiki embeds).
@@ -32,6 +34,26 @@ impl MediaSpan {
     /// reveals the source above the preview.
     pub fn is_active(&self, selection: &Range<usize>) -> bool {
         range_is_active(&self.paragraph, selection)
+    }
+
+    /// The target path range styled as a link when a wiki embed's source is visible.
+    pub fn editable_target(&self) -> Option<Range<usize>> {
+        (self.syntax == MediaSyntax::Wiki)
+            .then(|| self.target.clone())
+            .flatten()
+    }
+
+    /// The syntax delimiters (`![[` and `]]`, including optional `|UUID|width` suffixes)
+    /// styled as faded syntax markers when a wiki embed's source is visible.
+    pub fn delimiters(&self) -> [Range<usize>; 2] {
+        if let Some(target) = self.editable_target() {
+            [self.source.start..target.start, target.end..self.source.end]
+        } else {
+            [
+                self.source.start..self.source.start,
+                self.source.end..self.source.end,
+            ]
+        }
     }
 }
 
@@ -149,10 +171,16 @@ pub(crate) fn parse_wiki_embed(
         _ => return None,
     };
 
+    let name_part = parts[0];
+    let leading_ws = name_part.len() - name_part.trim_start().len();
+    let target_start = trimmed.start + 3 + leading_ws;
+    let target_end = target_start + reference.len();
+
     Some(MediaSpan {
         syntax: MediaSyntax::Wiki,
         source: trimmed,
         paragraph,
+        target: Some(target_start..target_end),
         reference,
         alt: String::new(),
         uuid,
@@ -235,6 +263,13 @@ mod tests {
 
         assert_eq!(spans.media[0].syntax, MediaSyntax::Wiki);
         assert_eq!(spans.media[0].reference, "my_photo_1.png");
+        assert_eq!(
+            &source[spans.media[0].editable_target().unwrap()],
+            "my_photo_1.png"
+        );
+        let [open0, close0] = spans.media[0].delimiters();
+        assert_eq!(&source[open0], "![[");
+        assert_eq!(&source[close0], "]]");
         assert_eq!(spans.media[0].uuid, None);
         assert_eq!(spans.media[0].requested_width, None);
 
@@ -242,6 +277,13 @@ mod tests {
             &source[spans.media[1].source.clone()],
             "![[folder/shot.jpg|320]]"
         );
+        assert_eq!(
+            &source[spans.media[1].editable_target().unwrap()],
+            "folder/shot.jpg"
+        );
+        let [open1, close1] = spans.media[1].delimiters();
+        assert_eq!(&source[open1], "![[");
+        assert_eq!(&source[close1], "|320]]");
         assert_eq!(
             &source[spans.media[1].paragraph.clone()],
             "  ![[folder/shot.jpg|320]]  "

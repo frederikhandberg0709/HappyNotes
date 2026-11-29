@@ -1839,9 +1839,20 @@ fn markdown_formatting_with_overlays(
     let occurrence_ids = tracker.assign_ids(source, &spans.media);
     for (media, occurrence_id) in spans.media.iter().zip(occurrence_ids) {
         let is_wiki = media.syntax == MediaSyntax::Wiki;
-        let Some(resolved_path) =
-            resolve_local_media_path(&media.reference, is_wiki, note_dir, workspace_dir)
-        else {
+        let active = selection
+            .as_ref()
+            .is_some_and(|selection| media.is_active(selection));
+        let resolved_path =
+            resolve_local_media_path(&media.reference, is_wiki, note_dir, workspace_dir);
+
+        if is_wiki && (active || resolved_path.is_none()) {
+            if let Some(target) = media.editable_target().map(&qt_range) {
+                ranges.links.extend([target.start, target.end]);
+            }
+            ranges.add_markers(true, media.delimiters().into_iter().map(&qt_range));
+        }
+
+        let Some(resolved_path) = resolved_path else {
             continue;
         };
         let Some(freshness_key) = file_freshness_key(&resolved_path) else {
@@ -1855,9 +1866,6 @@ fn markdown_formatting_with_overlays(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
 
-        let active = selection
-            .as_ref()
-            .is_some_and(|selection| media.is_active(selection));
         let src_range = qt_range(media.source.clone());
         let para_range = qt_range(media.paragraph.clone());
         let preview_total_height = media_heights.get(&occurrence_id).copied().unwrap_or(0);
@@ -3154,5 +3162,89 @@ mod tests {
         assert_eq!(edit.replacement, "x");
         assert_eq!(edit.selection_start, 8);
         assert_eq!(edit.selection_end, 8);
+    }
+
+    #[test]
+    fn styles_wiki_media_embed_path_as_link_and_delimiters_as_faded_markers() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_wiki_style_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("clip.mp4"), b"data").unwrap();
+
+        let source = "Intro\n![[clip.mp4|320]]\n![[missing.mp4]]";
+        let clip_embed_start = source.find("![[clip.mp4").unwrap() as i32;
+        let missing_embed_start = source.find("![[missing.mp4").unwrap() as i32;
+        let mut tracker = OccurrenceTracker::default();
+
+        // Caret on resolved wiki embed styles path as link and `![[` / `|320]]` as revealed markers.
+        let (fmt_active, _, _, _) = markdown_formatting_with_overlays(
+            source,
+            clip_embed_start + 4,
+            clip_embed_start + 4,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(
+            fmt_active.links,
+            [
+                clip_embed_start + 3,
+                clip_embed_start + 11,
+                missing_embed_start + 3,
+                missing_embed_start + 14,
+            ]
+        );
+        assert_eq!(
+            fmt_active.revealed,
+            [
+                clip_embed_start,
+                clip_embed_start + 3,
+                clip_embed_start + 11,
+                clip_embed_start + 17,
+                missing_embed_start,
+                missing_embed_start + 3,
+                missing_embed_start + 14,
+                missing_embed_start + 16,
+            ]
+        );
+
+        // Caret outside resolved wiki embed leaves only the unresolved wiki embed styled.
+        let (fmt_inactive, _, _, _) = markdown_formatting_with_overlays(
+            source,
+            0,
+            0,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(
+            fmt_inactive.links,
+            [missing_embed_start + 3, missing_embed_start + 14]
+        );
+        assert_eq!(
+            fmt_inactive.revealed,
+            [
+                missing_embed_start,
+                missing_embed_start + 3,
+                missing_embed_start + 14,
+                missing_embed_start + 16,
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
