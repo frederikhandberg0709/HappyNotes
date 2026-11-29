@@ -44,6 +44,7 @@ ApplicationWindow {
     readonly property bool modalBlocked:
         mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened
         || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
+        || helpDialogs.anyOpened
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
     property var pendingPreview: null
@@ -1111,7 +1112,7 @@ ApplicationWindow {
         if (Qt.platform.os !== "osx") {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)
-                appMenuBar.addMenu(menu)
+                appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 1), menu)
         }
         syncTabState()
         if (useSampleText)
@@ -1426,6 +1427,18 @@ ApplicationWindow {
                 onTriggered: window.requestEditorLayoutMode("page")
             }
         }
+        HelpMenu {
+            targetWindow: window
+            modalBlocked: window.modalBlocked
+            onKeyboardShortcutsRequested: helpDialogs.openKeyboardShortcuts()
+            onMarkdownReferenceRequested: helpDialogs.openMarkdownReference()
+            onAboutRequested: helpDialogs.openAbout()
+        }
+    }
+
+    HelpDialogs {
+        id: helpDialogs
+        parentWindow: window
     }
 
     Component {

@@ -56,6 +56,21 @@ void ensureNativeWindowMenuCreated()
     gWindowMenuItem = topItem;
 }
 
+NSMenu *findHelpSubmenu(NSMenu *mainMenu)
+{
+    const NSInteger count = [mainMenu numberOfItems];
+    for (NSInteger i = 0; i < count; ++i) {
+        NSMenuItem *item = [mainMenu itemAtIndex:i];
+        if (item == gWindowMenuItem)
+            continue;
+        NSMenu *sub = [item submenu];
+        NSString *title = sub ? [sub title] : [item title];
+        if ([title isEqualToString:@"Help"])
+            return sub;
+    }
+    return nil;
+}
+
 NSInteger targetInsertIndex(NSMenu *mainMenu)
 {
     const NSInteger count = [mainMenu numberOfItems];
@@ -110,6 +125,10 @@ void syncNativeMacOSWindowMenu()
 
             if ([NSApp windowsMenu] != gWindowsMenu)
                 [NSApp setWindowsMenu:gWindowsMenu];
+
+            NSMenu *helpMenu = findHelpSubmenu(mainMenu);
+            if (helpMenu != nil && [NSApp helpMenu] != helpMenu)
+                [NSApp setHelpMenu:helpMenu];
         }
     }
     gSyncing = false;

@@ -46,11 +46,13 @@ ApplicationWindow {
         errorDialog.open()
     }
 
+    readonly property bool modalBlocked: errorDialog.visible || helpDialogs.anyOpened
+
     Component.onCompleted: {
         if (Qt.platform.os !== "osx") {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)
-                appMenuBar.addMenu(menu)
+                appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 1), menu)
         }
     }
 
@@ -74,14 +76,14 @@ ApplicationWindow {
             Action {
                 text: qsTr("Open &Launch Window…")
                 shortcut: "Ctrl+Shift+N"
-                enabled: window.active
+                enabled: window.active && !window.modalBlocked
                 onTriggered: window.raiseAndActivate()
             }
             MenuSeparator {}
             Action {
                 text: qsTr("Open &Folder…")
                 shortcut: "Ctrl+Shift+O"
-                enabled: window.active
+                enabled: window.active && !window.modalBlocked
                 onTriggered: folderDialog.open()
             }
             MenuSeparator {}
@@ -92,13 +94,25 @@ ApplicationWindow {
                 onTriggered: window.close()
             }
         }
+        HelpMenu {
+            targetWindow: window
+            modalBlocked: window.modalBlocked
+            onKeyboardShortcutsRequested: helpDialogs.openKeyboardShortcuts()
+            onMarkdownReferenceRequested: helpDialogs.openMarkdownReference()
+            onAboutRequested: helpDialogs.openAbout()
+        }
+    }
+
+    HelpDialogs {
+        id: helpDialogs
+        parentWindow: window
     }
 
     Component {
         id: windowMenuComponent
         WindowMenu {
             targetWindow: window
-            modalBlocked: errorDialog.visible
+            modalBlocked: window.modalBlocked
             windowList: window.windowMenuEntries
             onBringAllToFrontRequested: window.bringAllToFrontRequested()
             onActivateWindowRequested: function(targetId, isLaunch) {
