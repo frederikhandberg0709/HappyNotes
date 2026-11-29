@@ -1371,6 +1371,7 @@ Item {
                         if (activeFocus) {
                             event.accepted = true
                             focus = false
+                            deselect()
                         }
                         return
                     }
