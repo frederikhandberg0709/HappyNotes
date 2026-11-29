@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     pin::Pin,
@@ -6,7 +7,9 @@ use std::{
 };
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QByteArray, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
+use cxx_qt_lib::{
+    QByteArray, QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant,
+};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -17,6 +20,8 @@ mod ffi {
         type QByteArray = cxx_qt_lib::QByteArray;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qurl.h");
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
@@ -82,6 +87,10 @@ mod ffi {
         fn list_directory(self: &LocalNote, url: &QUrl) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "folderStats"]
+        fn folder_stats(self: &LocalNote, url: &QUrl) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "ancestorFolders"]
         fn ancestor_folders(self: &LocalNote, url: &QUrl) -> QVariant;
 
@@ -116,6 +125,14 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "renameItem"]
         fn rename_item(self: &LocalNote, url: &QUrl, new_name: &QString) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "moveItems"]
+        fn move_items(
+            self: &LocalNote,
+            source_urls: &QStringList,
+            destination_folder_url: &QUrl,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "duplicateItem"]
@@ -219,6 +236,23 @@ impl ffi::LocalNote {
     fn list_directory(&self, url: &QUrl) -> QVariant {
         match local_path(url).and_then(|folder| build_directory_response(&folder)) {
             Ok(response) => QVariant::from(&response),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn folder_stats(&self, url: &QUrl) -> QVariant {
+        let result = local_path(url).and_then(|folder| {
+            count_folder_contents(&folder).map_err(|error| error.to_string())
+        });
+        match result {
+            Ok(stats) => {
+                let mut map = VariantMap::default();
+                let file_count = stats.file_count.min(i32::MAX as usize) as i32;
+                let folder_count = stats.folder_count.min(i32::MAX as usize) as i32;
+                map.insert(QString::from("fileCount"), QVariant::from(&file_count));
+                map.insert(QString::from("folderCount"), QVariant::from(&folder_count));
+                QVariant::from(&map)
+            }
             Err(error) => result_field("error", &QString::from(&error)),
         }
     }
@@ -371,6 +405,67 @@ impl ffi::LocalNote {
             }
             Err(error) => result_field("error", &QString::from(&error)),
         }
+    }
+
+    fn move_items(
+        &self,
+        source_urls: &QStringList,
+        destination_folder_url: &QUrl,
+    ) -> QVariant {
+        let dest_path = match local_path(destination_folder_url) {
+            Ok(path) => path,
+            Err(error) => return result_field("error", &QString::from(&error)),
+        };
+
+        let mut sources = Vec::new();
+        for url_str in source_urls.iter() {
+            let raw = String::from(url_str);
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let qurl = QUrl::from(url_str);
+            match local_path(&qurl) {
+                Ok(path) => sources.push(path),
+                Err(error) => return result_field("error", &QString::from(&error)),
+            }
+        }
+
+        let outcome = move_local_items(&sources, &dest_path);
+        let moved_list: QList<QVariant> = outcome
+            .moved
+            .iter()
+            .filter_map(|item| {
+                let old_url = path_url(&item.old_path)?;
+                let new_url = path_url(&item.new_path)?;
+                let mut map = VariantMap::default();
+                map.insert(QString::from("oldUrl"), QVariant::from(&old_url));
+                map.insert(QString::from("url"), QVariant::from(&new_url));
+                map.insert(
+                    QString::from("name"),
+                    QVariant::from(&QString::from(item.name.as_str())),
+                );
+                insert_display_name_fields(&mut map, &item.name, item.is_dir);
+                map.insert(QString::from("isDir"), QVariant::from(&item.is_dir));
+                map.insert(
+                    QString::from("kind"),
+                    QVariant::from(&QString::from(item.kind.as_str())),
+                );
+                Some(QVariant::from(&map))
+            })
+            .collect();
+
+        let mut response = VariantMap::default();
+        response.insert(QString::from("moved"), QVariant::from(&moved_list));
+        if let Some(dest_url) = path_url(&dest_path) {
+            response.insert(QString::from("destinationUrl"), QVariant::from(&dest_url));
+        }
+        if let Some(error) = outcome.error {
+            response.insert(
+                QString::from("error"),
+                QVariant::from(&QString::from(&error)),
+            );
+        }
+        QVariant::from(&response)
     }
 
     fn duplicate_item(&self, url: &QUrl) -> QVariant {
@@ -836,6 +931,65 @@ fn directory_entries(folder: &Path) -> std::io::Result<Vec<DirectoryEntry>> {
     Ok(entries)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FolderStats {
+    pub file_count: usize,
+    pub folder_count: usize,
+}
+
+/// Recursively count visible (non-hidden) regular files and subfolders inside `folder`,
+/// matching the sidebar's visibility rules while guarding against circular directory symlinks.
+fn count_folder_contents(folder: &Path) -> std::io::Result<FolderStats> {
+    let root_meta = fs::metadata(folder)?;
+    if !root_meta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Path is not a folder.",
+        ));
+    }
+
+    let mut stats = FolderStats::default();
+    let mut visited = HashSet::new();
+    let root_canonical = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    visited.insert(root_canonical);
+
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let read_dir = match fs::read_dir(&dir) {
+            Ok(iter) => iter,
+            Err(err) if dir == folder => return Err(err),
+            Err(_) => continue,
+        };
+
+        for entry in read_dir {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if is_hidden_entry(&name) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if visited.insert(canonical) {
+                    stats.folder_count += 1;
+                    stack.push(path);
+                }
+            } else if metadata.is_file() {
+                stats.file_count += 1;
+            }
+        }
+    }
+
+    Ok(stats)
+}
+
 fn is_hidden_entry(name: &str) -> bool {
     name.starts_with('.')
 }
@@ -1135,6 +1289,215 @@ fn rename_local_item(
 
     fs::rename(current, &target).map_err(|err| err.to_string())?;
     Ok((target, clean_name, is_dir, false))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MovedItem {
+    old_path: PathBuf,
+    new_path: PathBuf,
+    name: String,
+    is_dir: bool,
+    kind: EntryKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MoveItemsOutcome {
+    moved: Vec<MovedItem>,
+    error: Option<String>,
+}
+
+fn normalize_existing_path(path: &Path) -> PathBuf {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                if let Ok(canon_parent) = fs::canonicalize(parent) {
+                    return canon_parent.join(name);
+                }
+            }
+            return path.to_path_buf();
+        }
+    }
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn target_name_key(name: &str) -> String {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        name.to_lowercase()
+    } else {
+        name.to_string()
+    }
+}
+
+fn move_local_items(sources: &[PathBuf], destination_dir: &Path) -> MoveItemsOutcome {
+    let dest_meta = match fs::metadata(destination_dir) {
+        Ok(meta) => meta,
+        Err(err) => {
+            return MoveItemsOutcome {
+                moved: Vec::new(),
+                error: Some(err.to_string()),
+            };
+        }
+    };
+    if !dest_meta.is_dir() {
+        return MoveItemsOutcome {
+            moved: Vec::new(),
+            error: Some("The destination is not a folder.".into()),
+        };
+    }
+
+    if sources.is_empty() {
+        return MoveItemsOutcome {
+            moved: Vec::new(),
+            error: None,
+        };
+    }
+
+    let dest_canon = normalize_existing_path(destination_dir);
+    let dest_display_name = destination_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("the destination folder");
+
+    struct ResolvedSource {
+        path: PathBuf,
+        canon: PathBuf,
+        parent_canon: Option<PathBuf>,
+        name: String,
+        is_dir: bool,
+    }
+
+    let mut seen_canons = HashSet::new();
+    let mut resolved = Vec::with_capacity(sources.len());
+    for src in sources {
+        let meta = match fs::symlink_metadata(src) {
+            Ok(meta) => meta,
+            Err(_) => {
+                let name = src
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("item");
+                return MoveItemsOutcome {
+                    moved: Vec::new(),
+                    error: Some(format!("“{name}” no longer exists.")),
+                };
+            }
+        };
+        let Some(name) = src.file_name().and_then(|n| n.to_str()) else {
+            return MoveItemsOutcome {
+                moved: Vec::new(),
+                error: Some("The item name is not valid Unicode.".into()),
+            };
+        };
+        let canon = normalize_existing_path(src);
+        if !seen_canons.insert(canon.clone()) {
+            continue;
+        }
+        let parent_canon = src.parent().map(normalize_existing_path);
+        resolved.push(ResolvedSource {
+            path: src.clone(),
+            canon,
+            parent_canon,
+            name: name.to_string(),
+            is_dir: meta.is_dir(),
+        });
+    }
+
+    // If a folder and any of its descendants are both selected, move only the
+    // outer folder so the inner hierarchy stays intact.
+    let dir_canons: Vec<PathBuf> = resolved
+        .iter()
+        .filter(|item| item.is_dir)
+        .map(|item| item.canon.clone())
+        .collect();
+    let effective: Vec<ResolvedSource> = resolved
+        .into_iter()
+        .filter(|item| {
+            !dir_canons
+                .iter()
+                .any(|dir| item.canon != *dir && item.canon.starts_with(dir))
+        })
+        .collect();
+
+    // Pre-validate all planned moves before touching the filesystem.
+    struct PlannedMove {
+        src_path: PathBuf,
+        target_path: PathBuf,
+        name: String,
+        is_dir: bool,
+    }
+
+    let mut planned = Vec::with_capacity(effective.len());
+    let mut planned_target_keys = HashSet::new();
+
+    for item in effective {
+        if item.is_dir && (dest_canon == item.canon || dest_canon.starts_with(&item.canon)) {
+            return MoveItemsOutcome {
+                moved: Vec::new(),
+                error: Some(format!(
+                    "Cannot move “{}” into itself or one of its subfolders.",
+                    item.name
+                )),
+            };
+        }
+
+        if item.parent_canon.as_deref() == Some(dest_canon.as_path()) {
+            continue;
+        }
+
+        let target_path = destination_dir.join(&item.name);
+        if target_path.exists() || fs::symlink_metadata(&target_path).is_ok() {
+            return MoveItemsOutcome {
+                moved: Vec::new(),
+                error: Some(format!(
+                    "An item named “{}” already exists in “{}”.",
+                    item.name, dest_display_name
+                )),
+            };
+        }
+
+        let name_key = target_name_key(&item.name);
+        if !planned_target_keys.insert(name_key) {
+            return MoveItemsOutcome {
+                moved: Vec::new(),
+                error: Some(format!(
+                    "Multiple selected items are named “{}”.",
+                    item.name
+                )),
+            };
+        }
+
+        planned.push(PlannedMove {
+            src_path: item.path,
+            target_path,
+            name: item.name,
+            is_dir: item.is_dir,
+        });
+    }
+
+    let mut moved = Vec::with_capacity(planned.len());
+    for step in planned {
+        if let Err(err) = fs::rename(&step.src_path, &step.target_path) {
+            return MoveItemsOutcome {
+                moved,
+                error: Some(format!("Could not move “{}”: {err}", step.name)),
+            };
+        }
+        let kind = if step.is_dir {
+            EntryKind::Folder
+        } else {
+            classify_file_kind(&step.target_path)
+        };
+        moved.push(MovedItem {
+            old_path: step.src_path,
+            new_path: step.target_path,
+            name: step.name,
+            is_dir: step.is_dir,
+            kind,
+        });
+    }
+
+    MoveItemsOutcome { moved, error: None }
 }
 
 fn duplicate_local_item(source: &Path) -> Result<DirectoryEntry, String> {
@@ -1642,5 +2005,224 @@ mod tests {
         assert_eq!(trailing_dot.base_name, "draft.");
         assert_eq!(trailing_dot.full_extension, "");
         assert_eq!(trailing_dot.visible_extension, "");
+    }
+
+    #[test]
+    fn moves_single_and_multiple_files_and_folders_into_destination() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_move_items_{stamp}"));
+        let dest = root.join("Archive");
+        let src_dir = root.join("Projects");
+        let nested_dir = src_dir.join("2026");
+        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir_all(&nested_dir).unwrap();
+
+        let file_special = root.join("My #100% 📓.md");
+        let nested_file = nested_dir.join("plan.md");
+        fs::write(&file_special, b"# Special").unwrap();
+        fs::write(&nested_file, b"# Plan").unwrap();
+
+        // Moving a file and a folder together moves both cleanly and preserves URL round-tripping.
+        let outcome = super::move_local_items(&[file_special.clone(), src_dir.clone()], &dest);
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.moved.len(), 2);
+        assert_eq!(outcome.moved[0].name, "My #100% 📓.md");
+        assert!(!outcome.moved[0].is_dir);
+        assert_eq!(outcome.moved[0].kind, EntryKind::Markdown);
+        assert_eq!(outcome.moved[1].name, "Projects");
+        assert!(outcome.moved[1].is_dir);
+        assert_eq!(outcome.moved[1].kind, EntryKind::Folder);
+
+        let moved_file = dest.join("My #100% 📓.md");
+        let moved_nested = dest.join("Projects").join("2026").join("plan.md");
+        assert!(!file_special.exists());
+        assert!(!src_dir.exists());
+        assert_eq!(fs::read(&moved_file).unwrap(), b"# Special");
+        assert_eq!(fs::read(&moved_nested).unwrap(), b"# Plan");
+
+        let moved_url = path_url(&moved_file).unwrap();
+        assert_eq!(local_path(&QUrl::from(&moved_url)).unwrap(), moved_file);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deduplicates_nested_descendants_when_parent_folder_is_also_moved() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_move_nested_{stamp}"));
+        let folder_a = root.join("FolderA");
+        let folder_sub = folder_a.join("Sub");
+        let dest = root.join("Dest");
+        fs::create_dir_all(&folder_sub).unwrap();
+        fs::create_dir_all(&dest).unwrap();
+
+        let child_file = folder_sub.join("note.md");
+        fs::write(&child_file, b"hello").unwrap();
+
+        // Both FolderA and its descendants are passed; only FolderA should be moved
+        // so the internal hierarchy stays intact.
+        let outcome = super::move_local_items(
+            &[
+                child_file.clone(),
+                folder_a.clone(),
+                folder_sub.clone(),
+                folder_a.clone(),
+            ],
+            &dest,
+        );
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.moved.len(), 1);
+        assert_eq!(outcome.moved[0].name, "FolderA");
+        assert!(dest.join("FolderA").join("Sub").join("note.md").is_file());
+        assert!(!dest.join("note.md").exists());
+        assert!(!dest.join("Sub").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_invalid_destinations_cycles_and_collisions_without_partial_moves() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_move_errors_{stamp}"));
+        let folder_a = root.join("FolderA");
+        let sub_a = folder_a.join("SubA");
+        let folder_b = root.join("FolderB");
+        let folder_c = root.join("FolderC");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&folder_b).unwrap();
+        fs::create_dir_all(&folder_c).unwrap();
+
+        let file_a = folder_a.join("shared.md");
+        let file_b = folder_b.join("shared.md");
+        let file_unique = folder_a.join("unique.md");
+        let existing_in_c = folder_c.join("taken.md");
+        let colliding = folder_a.join("taken.md");
+        fs::write(&file_a, b"A").unwrap();
+        fs::write(&file_b, b"B").unwrap();
+        fs::write(&file_unique, b"U").unwrap();
+        fs::write(&existing_in_c, b"C").unwrap();
+        fs::write(&colliding, b"X").unwrap();
+
+        // Cannot move into a file.
+        let file_dest = super::move_local_items(&[file_unique.clone()], &existing_in_c);
+        assert!(file_dest.error.is_some());
+        assert!(file_dest.moved.is_empty());
+
+        // Cannot move a folder into itself or a descendant subfolder.
+        let into_self = super::move_local_items(&[folder_a.clone()], &folder_a);
+        assert!(into_self.error.is_some());
+        assert!(into_self.moved.is_empty());
+
+        let into_child = super::move_local_items(&[folder_a.clone()], &sub_a);
+        assert!(into_child.error.is_some());
+        assert!(into_child.moved.is_empty());
+
+        // Collision with existing file in destination aborts before moving earlier items.
+        let collision =
+            super::move_local_items(&[file_unique.clone(), colliding.clone()], &folder_c);
+        assert!(collision.error.is_some());
+        assert!(collision.moved.is_empty());
+        assert!(file_unique.is_file());
+        assert!(colliding.is_file());
+
+        // Duplicate filename across two selected sources aborts before moving either.
+        let dup_sources = super::move_local_items(&[file_a.clone(), file_b.clone()], &folder_c);
+        assert!(dup_sources.error.is_some());
+        assert!(dup_sources.moved.is_empty());
+        assert!(file_a.is_file());
+        assert!(file_b.is_file());
+
+        // Moving an item already in destination alongside one from another folder skips the no-op.
+        let mixed = super::move_local_items(&[existing_in_c.clone(), file_unique.clone()], &folder_c);
+        assert_eq!(mixed.error, None);
+        assert_eq!(mixed.moved.len(), 1);
+        assert_eq!(mixed.moved[0].name, "unique.md");
+        assert!(folder_c.join("unique.md").is_file());
+        assert!(existing_in_c.is_file());
+
+        // Moving only items already in the destination is a clean no-op.
+        let noop = super::move_local_items(&[existing_in_c.clone()], &folder_c);
+        assert_eq!(noop.error, None);
+        assert!(noop.moved.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn counts_visible_files_and_subfolders_recursively_skipping_hidden_and_cycles() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_folder_stats_{stamp}"));
+        let empty = root.join("Empty");
+        let fashion = root.join("Fashion Design");
+        let sub_a = fashion.join("Lookbooks");
+        let sub_b = sub_a.join("2026");
+        let sub_c = fashion.join("Fabrics");
+        let hidden_dir = fashion.join(".obsidian");
+
+        fs::create_dir_all(&empty).unwrap();
+        fs::create_dir_all(&sub_b).unwrap();
+        fs::create_dir_all(&sub_c).unwrap();
+        fs::create_dir_all(&hidden_dir).unwrap();
+
+        // Visible files across root and nested subfolders.
+        fs::write(fashion.join("intro.md"), b"intro").unwrap();
+        fs::write(fashion.join("cover.png"), b"img").unwrap();
+        fs::write(sub_a.join("spring.md"), b"spring").unwrap();
+        fs::write(sub_b.join("runway.md"), b"runway").unwrap();
+        fs::write(sub_c.join("linen.md"), b"linen").unwrap();
+
+        // Hidden files and files inside hidden directories must be excluded.
+        fs::write(fashion.join(".DS_Store"), b"ds").unwrap();
+        fs::write(sub_a.join(".hidden.md"), b"hidden").unwrap();
+        fs::write(hidden_dir.join("workspace.json"), b"{}").unwrap();
+
+        // Empty folder reports 0 files, 0 folders.
+        assert_eq!(
+            super::count_folder_contents(&empty).unwrap(),
+            super::FolderStats {
+                file_count: 0,
+                folder_count: 0,
+            }
+        );
+
+        // Recursive counts for "Fashion Design": 5 visible files, 3 visible subfolders.
+        assert_eq!(
+            super::count_folder_contents(&fashion).unwrap(),
+            super::FolderStats {
+                file_count: 5,
+                folder_count: 3,
+            }
+        );
+
+        // Non-directory path returns an error.
+        assert!(super::count_folder_contents(&fashion.join("intro.md")).is_err());
+        assert!(super::count_folder_contents(&root.join("DoesNotExist")).is_err());
+
+        // Circular symlink back to ancestor does not loop infinitely or double-count.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&fashion, sub_c.join("loop")).unwrap();
+            assert_eq!(
+                super::count_folder_contents(&fashion).unwrap(),
+                super::FolderStats {
+                    file_count: 5,
+                    folder_count: 3,
+                }
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -19,11 +19,125 @@ Pane {
     readonly property int folderAnimDuration: 200
     // CoreAnimation CAMediaTimingFunction(.easeInEaseOut): cubic-bezier(0.42, 0, 0.58, 1)
     readonly property var folderAnimBezier: [0.42, 0.0, 0.58, 1.0, 1.0, 1.0]
+    readonly property bool isMobilePlatform:
+        Qt.platform.os === "ios" || Qt.platform.os === "android"
     readonly property bool contextMenuOpen:
         fileContextMenu.visible || folderContextMenu.visible || rootContextMenu.visible
 
+    // Multi-selection state (files and/or folders).
+    property var selectedUrls: ({})
+    property int selectedCount: 0
+    property string selectionAnchorUrl: ""
+    property bool mobileSelectionMode: false
+
+    // Drag-and-drop state (desktop: immediate click-drag; mobile/touch: long-press-drag).
+    property bool dragPending: false
+    property bool dragActive: false
+    property bool dragUseLongPress: false
+    property bool dragWasMultiSelection: false
+    property string pressedItemUrl: ""
+    property int pressedItemIndex: -1
+    property real pressListX: 0
+    property real pressListY: 0
+    property int pressModifiers: Qt.NoModifier
+    property real pointerListX: 0
+    property real pointerListY: 0
+    property real pointerSidebarX: 0
+    property real pointerSidebarY: 0
+    property var dragItems: []
+    property var dragUrlSet: ({})
+    property string dropTargetUrl: ""
+    property string dropTargetName: ""
+    property bool dropTargetIsRoot: false
+    property bool dropTargetValid: false
+    property bool dropTargetForbidden: false
+    property string springExpandCandidateUrl: ""
+
+    readonly property real desktopDragThreshold: 6
+    readonly property real touchMoveCancelThreshold: 10
+    readonly property int mobileLongPressMs: 380
+    readonly property int springExpandDelayMs: 600
+    readonly property real dragAutoScrollEdgeZone: 36
+    readonly property real dragAutoScrollSpeed: {
+        if (!dragActive || fileList.height <= 0)
+            return 0
+        const minY = fileList.originY
+        const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+        if (maxY <= minY)
+            return 0
+        if (pointerSidebarX < -16 || pointerSidebarX > sidebarRoot.width + 16)
+            return 0
+        if (pointerListY >= -8 && pointerListY < dragAutoScrollEdgeZone && fileList.contentY > minY) {
+            const clampedY = Math.max(0, pointerListY)
+            const ratio = Math.min(1.0, Math.max(0.18, (dragAutoScrollEdgeZone - clampedY) / dragAutoScrollEdgeZone))
+            return -ratio * 7
+        }
+        if (pointerListY > fileList.height - dragAutoScrollEdgeZone
+                && pointerListY <= fileList.height + 16
+                && fileList.contentY < maxY) {
+            const clampedY = Math.min(fileList.height, pointerListY)
+            const ratio = Math.min(
+                1.0,
+                Math.max(0.18, (clampedY - (fileList.height - dragAutoScrollEdgeZone)) / dragAutoScrollEdgeZone)
+            )
+            return ratio * 7
+        }
+        return 0
+    }
+
     ListModel {
         id: visibleItemsModel
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.WindowShortcut
+        enabled: sidebar.visible && sidebar.dragActive
+        onActivated: sidebar.cancelDrag()
+    }
+
+    Timer {
+        id: longPressDragTimer
+        interval: sidebar.mobileLongPressMs
+        repeat: false
+        onTriggered: {
+            if (sidebar.dragPending && sidebar.dragUseLongPress && !sidebar.dragActive)
+                sidebar.startDragFromPressed()
+        }
+    }
+
+    Timer {
+        id: springExpandTimer
+        interval: sidebar.springExpandDelayMs
+        repeat: false
+        onTriggered: {
+            if (!sidebar.dragActive || !sidebar.springExpandCandidateUrl)
+                return
+            const candidate = sidebar.springExpandCandidateUrl
+            sidebar.springExpandCandidateUrl = ""
+            if (!sidebar.expandedFolders[candidate] && sidebar.canDropOn(candidate).valid) {
+                sidebar.expandFolder(candidate, true, true)
+                Qt.callLater(sidebar.updateDropTarget)
+            }
+        }
+    }
+
+    Timer {
+        id: dragAutoScrollTimer
+        interval: 16
+        repeat: true
+        running: sidebar.dragActive && sidebar.dragAutoScrollSpeed !== 0
+        onTriggered: {
+            const minY = fileList.originY
+            const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+            if (maxY <= minY)
+                return
+            const nextY = Math.max(minY, Math.min(maxY, fileList.contentY + sidebar.dragAutoScrollSpeed))
+            if (Math.abs(nextY - fileList.contentY) > 0.01) {
+                fileList.contentY = nextY
+                sidebar.updateDropTarget()
+            }
+        }
     }
 
     Timer {
@@ -74,6 +188,507 @@ Pane {
     signal rowHoverEntered(var entry, var rowItem)
     signal rowHoverExited(string url)
     signal hoverPreviewDismissRequested(bool immediate, bool recordAcceleration)
+    signal moveItemsRequested(var sourceUrls, string destinationFolderUrl, bool wasMultiSelection)
+
+    Component.onDestruction: cancelDrag()
+
+    function isUrlSelected(url) {
+        return !!(url && selectedUrls[url])
+    }
+
+    function setSelectedMap(nextMap) {
+        const clean = ({})
+        const keys = Object.keys(nextMap || ({}))
+        let count = 0
+        for (let i = 0; i < keys.length; ++i) {
+            const key = keys[i]
+            if (nextMap[key]) {
+                clean[key] = true
+                count += 1
+            }
+        }
+        selectedUrls = clean
+        selectedCount = count
+    }
+
+    function setSelectedUrls(urls) {
+        const next = ({})
+        if (urls && urls.length) {
+            for (let i = 0; i < urls.length; ++i) {
+                if (urls[i])
+                    next[urls[i]] = true
+            }
+        }
+        setSelectedMap(next)
+        if (urls && urls.length)
+            selectionAnchorUrl = urls[urls.length - 1]
+    }
+
+    function clearSelection() {
+        if (selectedCount > 0)
+            setSelectedMap({})
+    }
+
+    function exitMobileSelectionMode() {
+        mobileSelectionMode = false
+        clearSelection()
+    }
+
+    function toggleUrlSelection(url) {
+        if (!url)
+            return
+        const next = Object.assign({}, selectedUrls)
+        if (next[url])
+            delete next[url]
+        else
+            next[url] = true
+        setSelectedMap(next)
+        selectionAnchorUrl = url
+    }
+
+    function selectRangeToIndex(targetIdx, additive) {
+        if (targetIdx < 0 || targetIdx >= visibleItems.length)
+            return
+        let anchorIdx = -1
+        if (selectionAnchorUrl.length > 0)
+            anchorIdx = visibleItems.findIndex(item => item.url === selectionAnchorUrl)
+        if (anchorIdx < 0 && activeFile.length > 0)
+            anchorIdx = visibleItems.findIndex(item => item.url === activeFile)
+        if (anchorIdx < 0 && fileList.currentIndex >= 0 && fileList.currentIndex < visibleItems.length)
+            anchorIdx = fileList.currentIndex
+        if (anchorIdx < 0)
+            anchorIdx = targetIdx
+
+        const startIdx = Math.min(anchorIdx, targetIdx)
+        const endIdx = Math.max(anchorIdx, targetIdx)
+        const next = additive ? Object.assign({}, selectedUrls) : ({})
+        for (let i = startIdx; i <= endIdx; ++i)
+            next[visibleItems[i].url] = true
+        setSelectedMap(next)
+        if (selectionAnchorUrl.length === 0)
+            selectionAnchorUrl = visibleItems[anchorIdx].url
+    }
+
+    function selectAllVisible() {
+        if (!visibleItems.length)
+            return
+        const next = ({})
+        for (let i = 0; i < visibleItems.length; ++i)
+            next[visibleItems[i].url] = true
+        setSelectedMap(next)
+        if (selectionAnchorUrl.length === 0)
+            selectionAnchorUrl = visibleItems[0].url
+    }
+
+    function selectedEntriesInOrder() {
+        const out = []
+        for (let i = 0; i < visibleItems.length; ++i) {
+            if (selectedUrls[visibleItems[i].url])
+                out.push(visibleItems[i])
+        }
+        return out
+    }
+
+    function pruneHiddenSelections() {
+        if (selectedCount === 0)
+            return
+        const visibleSet = ({})
+        for (let i = 0; i < visibleItems.length; ++i)
+            visibleSet[visibleItems[i].url] = true
+        const next = ({})
+        const keys = Object.keys(selectedUrls)
+        let changed = false
+        for (let i = 0; i < keys.length; ++i) {
+            const key = keys[i]
+            if (selectedUrls[key] && visibleSet[key])
+                next[key] = true
+            else if (selectedUrls[key])
+                changed = true
+        }
+        if (changed)
+            setSelectedMap(next)
+    }
+
+    function isSameOrDescendant(ancestorUrl, candidateUrl) {
+        if (!ancestorUrl || !candidateUrl)
+            return false
+        if (ancestorUrl === candidateUrl)
+            return true
+        const prefix = ancestorUrl.endsWith("/") ? ancestorUrl : ancestorUrl + "/"
+        return candidateUrl.startsWith(prefix)
+    }
+
+    function effectiveDragItemsFrom(entries) {
+        if (!entries || !entries.length)
+            return []
+        const dirUrls = []
+        for (let i = 0; i < entries.length; ++i) {
+            if (entries[i] && entries[i].isDir && entries[i].url)
+                dirUrls.push(entries[i].url)
+        }
+        const out = []
+        const seen = ({})
+        for (let i = 0; i < entries.length; ++i) {
+            const entry = entries[i]
+            if (!entry || !entry.url || seen[entry.url])
+                continue
+            let coveredByAncestor = false
+            for (let j = 0; j < dirUrls.length; ++j) {
+                if (dirUrls[j] !== entry.url && isSameOrDescendant(dirUrls[j], entry.url)) {
+                    coveredByAncestor = true
+                    break
+                }
+            }
+            if (!coveredByAncestor) {
+                seen[entry.url] = true
+                out.push(entry)
+            }
+        }
+        return out
+    }
+
+    function canDropOn(targetUrl) {
+        if (!targetUrl || !dragItems.length)
+            return { valid: false, forbidden: false }
+        let anyWouldMove = false
+        for (let i = 0; i < dragItems.length; ++i) {
+            const item = dragItems[i]
+            if (item.isDir && isSameOrDescendant(item.url, targetUrl))
+                return { valid: false, forbidden: true }
+            if (item.parentUrl !== targetUrl)
+                anyWouldMove = true
+        }
+        return { valid: anyWouldMove, forbidden: false }
+    }
+
+    function folderNameForUrl(url) {
+        if (!url)
+            return ""
+        if (url === folderUrl)
+            return folderName
+        for (let i = 0; i < visibleItems.length; ++i) {
+            if (visibleItems[i].isDir && visibleItems[i].url === url)
+                return visibleItems[i].name
+        }
+        const trimmed = url.endsWith("/") ? url.slice(0, -1) : url
+        const slash = trimmed.lastIndexOf("/")
+        if (slash >= 0) {
+            try {
+                return decodeURIComponent(trimmed.slice(slash + 1))
+            } catch (e) {
+                return trimmed.slice(slash + 1)
+            }
+        }
+        return ""
+    }
+
+    function rowIndexAtPoint(listX, listY) {
+        if (listX < 0 || listX > fileList.width || listY < 0 || listY > fileList.height)
+            return -1
+        if (!visibleItems.length)
+            return -1
+        const contentYPos = listY + fileList.contentY
+        const contentTop = fileList.originY
+        const contentBottom = contentTop + fileList.contentHeight
+        if (contentYPos < contentTop || contentYPos > contentBottom)
+            return -1
+
+        let idx = fileList.indexAt(listX, contentYPos)
+        if (idx < 0) {
+            // Avoid flickering across the 2px row spacing between adjacent items.
+            idx = fileList.indexAt(listX, contentYPos - fileList.spacing)
+            if (idx < 0)
+                idx = fileList.indexAt(listX, contentYPos + fileList.spacing)
+        }
+        if (idx < 0 || idx >= visibleItems.length)
+            return -1
+        const item = fileList.itemAtIndex(idx)
+        if (item && item.collapsing)
+            return -1
+        return idx
+    }
+
+    function clearDropTarget() {
+        dropTargetUrl = ""
+        dropTargetName = ""
+        dropTargetIsRoot = false
+        dropTargetValid = false
+        dropTargetForbidden = false
+        springExpandCandidateUrl = ""
+        springExpandTimer.stop()
+    }
+
+    function updateDropTarget() {
+        if (!dragActive || !folderUrl) {
+            clearDropTarget()
+            return
+        }
+
+        const withinHoriz = pointerSidebarX >= -16 && pointerSidebarX <= sidebarRoot.width + 16
+        const withinVert = pointerSidebarY >= -16 && pointerSidebarY <= sidebarRoot.height + 16
+        if (!withinHoriz || !withinVert) {
+            clearDropTarget()
+            return
+        }
+
+        let candidateUrl = ""
+        let candidateName = ""
+        let candidateIsRoot = false
+        let hoveredCollapsedFolder = ""
+
+        if (pointerListY < 0) {
+            // Dragging over the folder title / header drops into the workspace root.
+            candidateUrl = folderUrl
+            candidateName = folderName
+            candidateIsRoot = true
+        } else {
+            const clampedX = Math.max(0, Math.min(Math.max(0, fileList.width - 1), pointerListX))
+            const idx = rowIndexAtPoint(clampedX, pointerListY)
+            if (idx >= 0 && idx < visibleItems.length) {
+                const row = visibleItems[idx]
+                if (row.isDir) {
+                    candidateUrl = row.url
+                    candidateName = row.name
+                    candidateIsRoot = false
+                    if (!row.expanded)
+                        hoveredCollapsedFolder = row.url
+                } else if (row.parentUrl && row.parentUrl !== folderUrl) {
+                    candidateUrl = row.parentUrl
+                    candidateName = folderNameForUrl(row.parentUrl)
+                    candidateIsRoot = false
+                } else {
+                    candidateUrl = folderUrl
+                    candidateName = folderName
+                    candidateIsRoot = true
+                }
+            } else {
+                candidateUrl = folderUrl
+                candidateName = folderName
+                candidateIsRoot = true
+            }
+        }
+
+        const check = canDropOn(candidateUrl)
+        dropTargetUrl = candidateUrl
+        dropTargetName = candidateName
+        dropTargetIsRoot = candidateIsRoot
+        dropTargetValid = check.valid
+        dropTargetForbidden = check.forbidden
+
+        if (hoveredCollapsedFolder.length > 0 && check.valid) {
+            if (springExpandCandidateUrl !== hoveredCollapsedFolder) {
+                springExpandCandidateUrl = hoveredCollapsedFolder
+                springExpandTimer.restart()
+            }
+        } else {
+            springExpandCandidateUrl = ""
+            springExpandTimer.stop()
+        }
+    }
+
+    function updatePointerCoordinates(listX, listY) {
+        pointerListX = listX
+        pointerListY = listY
+        const pt = fileList.mapToItem(sidebarRoot, listX, listY)
+        pointerSidebarX = pt.x
+        pointerSidebarY = pt.y
+    }
+
+    function beginPointerPress(mouse) {
+        if (!mouse || mouse.button !== Qt.LeftButton)
+            return
+        if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.MetaModifier)) {
+            mouse.accepted = false
+            return
+        }
+
+        hoverPreviewDismissRequested(true, false)
+        fileList.keyboardNavigationActive = false
+        if (dragActive)
+            cancelDrag()
+
+        longPressDragTimer.stop()
+        updatePointerCoordinates(mouse.x, mouse.y)
+        pressListX = mouse.x
+        pressListY = mouse.y
+        pressModifiers = mouse.modifiers
+
+        const idx = rowIndexAtPoint(mouse.x, mouse.y)
+        if (idx < 0 || idx >= visibleItems.length) {
+            dragPending = false
+            pressedItemIndex = -1
+            pressedItemUrl = ""
+            return
+        }
+
+        const entry = visibleItems[idx]
+        pressedItemIndex = idx
+        pressedItemUrl = entry.url
+        dragUseLongPress = isMobilePlatform || mouse.source !== Qt.MouseEventNotSynthesized
+        dragPending = true
+
+        if (dragUseLongPress)
+            longPressDragTimer.restart()
+    }
+
+    function startDragFromPressed() {
+        if (!dragPending || pressedItemIndex < 0 || pressedItemIndex >= visibleItems.length)
+            return false
+
+        const pressedEntry = visibleItems[pressedItemIndex]
+        if (!pressedEntry || !pressedEntry.url)
+            return false
+
+        let rawEntries = []
+        let usedMulti = false
+        if (selectedCount > 0 && isUrlSelected(pressedEntry.url)) {
+            rawEntries = selectedEntriesInOrder()
+            usedMulti = rawEntries.length > 1 || mobileSelectionMode
+        } else {
+            if (!mobileSelectionMode && selectedCount > 0)
+                clearSelection()
+            rawEntries = [pressedEntry]
+            usedMulti = false
+        }
+
+        const effective = effectiveDragItemsFrom(rawEntries)
+        if (!effective.length)
+            return false
+
+        const urlSet = ({})
+        for (let i = 0; i < rawEntries.length; ++i)
+            urlSet[rawEntries[i].url] = true
+        for (let i = 0; i < effective.length; ++i)
+            urlSet[effective[i].url] = true
+
+        longPressDragTimer.stop()
+        hoverPreviewDismissRequested(true, false)
+        scrollBoundsAnim.stop()
+        dragPending = false
+        dragWasMultiSelection = usedMulti
+        dragItems = effective
+        dragUrlSet = urlSet
+        dragActive = true
+        updateDropTarget()
+        return true
+    }
+
+    function handlePointerMove(mouse) {
+        updatePointerCoordinates(mouse.x, mouse.y)
+
+        if (dragActive) {
+            updateDropTarget()
+            return
+        }
+
+        if (!dragPending)
+            return
+
+        const dx = mouse.x - pressListX
+        const dy = mouse.y - pressListY
+        const dist = Math.hypot(dx, dy)
+
+        if (dragUseLongPress) {
+            // Moving before long-press fires cancels drag so mobile swipe scrolls freely.
+            if (dist >= touchMoveCancelThreshold) {
+                longPressDragTimer.stop()
+                dragPending = false
+                pressedItemUrl = ""
+                pressedItemIndex = -1
+            }
+            return
+        }
+
+        // Desktop: do not initiate drag during modifier-selection gestures.
+        if (pressModifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+            return
+
+        if (dist >= desktopDragThreshold)
+            startDragFromPressed()
+    }
+
+    function finishPointerRelease(mouse) {
+        longPressDragTimer.stop()
+        if (mouse)
+            updatePointerCoordinates(mouse.x, mouse.y)
+
+        if (dragActive) {
+            updateDropTarget()
+            const shouldMove = dropTargetValid && dropTargetUrl.length > 0 && dragItems.length > 0
+            const destUrl = dropTargetUrl
+            const wasMulti = dragWasMultiSelection
+            const sourceUrls = []
+            if (shouldMove) {
+                for (let i = 0; i < dragItems.length; ++i)
+                    sourceUrls.push(dragItems[i].url)
+            }
+            cancelDrag()
+            if (shouldMove && sourceUrls.length > 0)
+                moveItemsRequested(sourceUrls, destUrl, wasMulti)
+            return
+        }
+
+        const idx = pressedItemIndex
+        const releasedUrl = pressedItemUrl
+        const mods = mouse ? mouse.modifiers : pressModifiers
+        const clickX = mouse ? mouse.x : pressListX
+        dragPending = false
+        pressedItemIndex = -1
+        pressedItemUrl = ""
+
+        if (idx < 0 || idx >= visibleItems.length || visibleItems[idx].url !== releasedUrl) {
+            if (!mobileSelectionMode && selectedCount > 0)
+                clearSelection()
+            return
+        }
+
+        const entry = visibleItems[idx]
+        fileList.currentIndex = idx
+
+        if (mobileSelectionMode) {
+            // In mobile selection mode, tapping the chevron expands/collapses folders
+            // while tapping the row selects or deselects it.
+            const chevronRightEdge = 8 + entry.depth * 14 + 26
+            if (entry.isDir && clickX <= chevronRightEdge)
+                toggleFolder(entry.url)
+            else
+                toggleUrlSelection(entry.url)
+            return
+        }
+
+        if (!isMobilePlatform && (mods & Qt.ShiftModifier)) {
+            fileList.forceActiveFocus()
+            selectRangeToIndex(idx, !!(mods & Qt.ControlModifier))
+            return
+        }
+
+        if (!isMobilePlatform && (mods & Qt.ControlModifier)) {
+            fileList.forceActiveFocus()
+            toggleUrlSelection(entry.url)
+            return
+        }
+
+        clearSelection()
+        selectionAnchorUrl = entry.url
+        if (entry.isDir)
+            toggleFolder(entry.url)
+        else
+            fileRequested(entry)
+    }
+
+    function cancelDrag() {
+        longPressDragTimer.stop()
+        springExpandTimer.stop()
+        dragPending = false
+        dragActive = false
+        dragUseLongPress = false
+        dragWasMultiSelection = false
+        pressedItemUrl = ""
+        pressedItemIndex = -1
+        dragItems = []
+        dragUrlSet = ({})
+        clearDropTarget()
+    }
 
     function rowVisibleInList(rowItem) {
         if (!rowItem || !fileList.visible || fileList.height <= 0)
@@ -601,6 +1216,22 @@ Pane {
                     && visibleItems.findIndex(item => item.url === activePreviewUrl) < 0) {
                 hoverPreviewDismissRequested(true, false)
             }
+
+            pruneHiddenSelections()
+            if (dragActive) {
+                // Cancel drag if any dragged item vanished externally while dragging.
+                let missing = false
+                for (let i = 0; i < dragItems.length; ++i) {
+                    if (visibleItems.findIndex(item => item.url === dragItems[i].url) < 0) {
+                        missing = true
+                        break
+                    }
+                }
+                if (missing)
+                    cancelDrag()
+                else
+                    Qt.callLater(updateDropTarget)
+            }
         } else if (preferredUrl !== undefined && visibleItems.length) {
             const idx = visibleItems.findIndex(item => item.url === preferredUrl)
             if (idx >= 0)
@@ -638,6 +1269,9 @@ Pane {
 
     function setWorkspace(workspaceData, resetState) {
         if (!workspaceData) {
+            cancelDrag()
+            exitMobileSelectionMode()
+            selectionAnchorUrl = ""
             hoverPreviewDismissRequested(true, false)
             folderName = ""
             folderUrl = ""
@@ -652,8 +1286,12 @@ Pane {
 
         const nextUrl = workspaceData.url || ""
         const sameWorkspace = !resetState && folderUrl === nextUrl
-        if (!sameWorkspace)
+        if (!sameWorkspace) {
+            cancelDrag()
+            exitMobileSelectionMode()
+            selectionAnchorUrl = ""
             hoverPreviewDismissRequested(true, false)
+        }
         folderName = workspaceData.name || ""
         folderUrl = nextUrl
         rootEntries = workspaceData.entries || []
@@ -752,413 +1390,784 @@ Pane {
         Qt.callLater(syncCurrentIndex)
     }
 
-    contentItem: ColumnLayout {
-        spacing: 8
+    contentItem: Item {
+        id: sidebarRoot
+        implicitWidth: sidebarLayout.implicitWidth
+        implicitHeight: sidebarLayout.implicitHeight
 
-        FileDisplayNameLabel {
-            id: folderTitle
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            baseName: sidebar.folderName
-            visibleExtension: ""
-            font.bold: true
-            elideMode: Text.ElideMiddle
-            slideActive: folderTitleHover.hovered && !sidebar.contextMenuOpen
-            Accessible.name: sidebar.folderName
+        ColumnLayout {
+            id: sidebarLayout
+            anchors.fill: parent
+            spacing: 8
 
-            HoverHandler { id: folderTitleHover }
+            Rectangle {
+                id: rootHeaderBox
+                Layout.fillWidth: true
+                implicitHeight: headerRow.implicitHeight + 6
+                radius: 6
+                readonly property bool isRootDropTarget:
+                    sidebar.dragActive && sidebar.dropTargetValid && sidebar.dropTargetIsRoot
+                color: isRootDropTarget
+                    ? Qt.alpha(sidebar.palette.highlight, 0.22)
+                    : "transparent"
+                border.width: isRootDropTarget ? 1.5 : 0
+                border.color: sidebar.palette.highlight
 
-            ContextMenu.onRequested: function(position) {
-                sidebar.openRootContextMenu(folderTitle, position)
-            }
-        }
-
-        Label {
-            id: emptyFolderLabel
-            Layout.fillWidth: true
-            visible: !sidebar.visibleItems.length
-            text: qsTr("This folder is empty.")
-            wrapMode: Text.WordWrap
-
-            ContextMenu.onRequested: function(position) {
-                sidebar.openRootContextMenu(emptyFolderLabel, position)
-            }
-        }
-
-        ListView {
-            id: fileList
-            property real lastScrollY: 0
-            property bool animateFolderTransition: false
-            property string animatingFolderUrl: ""
-            property bool keyboardNavigationActive: false
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            activeFocusOnTab: sidebar.visibleItems.length > 0
-            keyNavigationEnabled: true
-            Accessible.name: qsTr("Files")
-            clip: true
-            spacing: 2
-            model: visibleItemsModel
-
-            onActiveFocusChanged: {
-                if (!activeFocus)
-                    keyboardNavigationActive = false
-            }
-
-            add: Transition {
-                id: addTransition
-                SequentialAnimation {
-                    PropertyAction {
-                        property: "expandingIn"
-                        value: addTransition.ViewTransition.item
-                               && addTransition.ViewTransition.item.animateInsert
+                Behavior on color {
+                    ColorAnimation {
+                        duration: 120
+                        easing.type: Easing.OutCubic
                     }
+                }
+
+                RowLayout {
+                    id: headerRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 4
+                    anchors.topMargin: 3
+                    anchors.bottomMargin: 3
+                    spacing: 6
+
+                    FileDisplayNameLabel {
+                        id: folderTitle
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        baseName: sidebar.folderName
+                        visibleExtension: ""
+                        font.bold: true
+                        elideMode: Text.ElideMiddle
+                        slideActive: folderTitleHover.hovered && !sidebar.contextMenuOpen && !sidebar.dragActive
+                        Accessible.name: sidebar.folderName
+
+                        HoverHandler { id: folderTitleHover }
+
+                        ContextMenu.onRequested: function(position) {
+                            sidebar.openRootContextMenu(folderTitle, position)
+                        }
+                    }
+
+                    Rectangle {
+                        id: mobileSelectToggle
+                        visible: sidebar.isMobilePlatform && sidebar.visibleItems.length > 0
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: mobileSelectLabel.implicitWidth + 14
+                        implicitHeight: mobileSelectLabel.implicitHeight + 6
+                        radius: height / 2
+                        color: sidebar.mobileSelectionMode
+                            ? Qt.alpha(sidebar.palette.highlight, 0.22)
+                            : Qt.alpha(sidebar.palette.windowText, mobileSelectMouse.containsPress ? 0.14 : 0.08)
+
+                        Label {
+                            id: mobileSelectLabel
+                            anchors.centerIn: parent
+                            text: sidebar.mobileSelectionMode ? qsTr("Done") : qsTr("Select")
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            color: sidebar.mobileSelectionMode
+                                ? sidebar.palette.highlight
+                                : sidebar.palette.windowText
+                        }
+
+                        MouseArea {
+                            id: mobileSelectMouse
+                            anchors.fill: parent
+                            onClicked: {
+                                if (sidebar.mobileSelectionMode)
+                                    sidebar.exitMobileSelectionMode()
+                                else
+                                    sidebar.mobileSelectionMode = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: selectionBar
+                visible: sidebar.selectedCount > 0 || sidebar.mobileSelectionMode
+                Layout.fillWidth: true
+                implicitHeight: selectionBarRow.implicitHeight + 8
+                radius: 6
+                color: Qt.alpha(sidebar.palette.highlight, 0.12)
+                border.width: 1
+                border.color: Qt.alpha(sidebar.palette.highlight, 0.28)
+
+                RowLayout {
+                    id: selectionBarRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    anchors.topMargin: 4
+                    anchors.bottomMargin: 4
+                    spacing: 6
+
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
+                        font.pixelSize: 11
+                        color: sidebar.palette.windowText
+                        text: sidebar.selectedCount > 0
+                            ? qsTr("%1 selected").arg(sidebar.selectedCount)
+                            : qsTr("Tap to select · Hold to drag")
+                    }
+
+                    Label {
+                        id: clearSelectionButton
+                        visible: sidebar.selectedCount > 0
+                        text: qsTr("Clear")
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        color: clearSelectionMouse.containsMouse
+                            ? sidebar.palette.highlight
+                            : Qt.alpha(sidebar.palette.windowText, 0.72)
+
+                        MouseArea {
+                            id: clearSelectionMouse
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: sidebar.clearSelection()
+                        }
+                    }
+                }
+            }
+
+            Label {
+                id: emptyFolderLabel
+                Layout.fillWidth: true
+                visible: !sidebar.visibleItems.length
+                text: qsTr("This folder is empty.")
+                wrapMode: Text.WordWrap
+
+                ContextMenu.onRequested: function(position) {
+                    sidebar.openRootContextMenu(emptyFolderLabel, position)
+                }
+            }
+
+            ListView {
+                id: fileList
+                property real lastScrollY: 0
+                property bool animateFolderTransition: false
+                property string animatingFolderUrl: ""
+                property bool keyboardNavigationActive: false
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                activeFocusOnTab: sidebar.visibleItems.length > 0
+                keyNavigationEnabled: true
+                // Desktop disables click-and-drag flicking so dragging files never scrolls like a swipe;
+                // mobile keeps native touch swipe scrolling unless a long-press drag is active.
+                interactive: sidebar.isMobilePlatform && !sidebar.dragActive
+                Accessible.name: qsTr("Files")
+                clip: true
+                spacing: 2
+                model: visibleItemsModel
+
+                onActiveFocusChanged: {
+                    if (!activeFocus)
+                        keyboardNavigationActive = false
+                }
+
+                // Desktop mouse-wheel and two-finger trackpad scrolling (works with interactive: false).
+                WheelHandler {
+                    id: listWheelHandler
+                    enabled: !sidebar.isMobilePlatform
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        const delta = event.pixelDelta.y !== 0
+                            ? event.pixelDelta.y
+                            : event.angleDelta.y * 0.4
+                        if (delta === 0)
+                            return
+                        const minY = fileList.originY
+                        const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+                        if (maxY <= minY)
+                            return
+                        scrollBoundsAnim.stop()
+                        const nextY = Math.max(minY, Math.min(maxY, fileList.contentY - delta))
+                        if (nextY !== fileList.contentY) {
+                            fileList.contentY = nextY
+                            if (sidebar.dragActive)
+                                sidebar.updateDropTarget()
+                        }
+                        event.accepted = true
+                    }
+                }
+
+                // Subtle root drop-zone outline when dragging items onto the workspace root.
+                Rectangle {
+                    anchors.fill: parent
+                    z: 4
+                    radius: 6
+                    visible: sidebar.dragActive && sidebar.dropTargetValid && sidebar.dropTargetIsRoot
+                    color: Qt.alpha(sidebar.palette.highlight, 0.06)
+                    border.width: 1.5
+                    border.color: Qt.alpha(sidebar.palette.highlight, 0.65)
+                }
+
+                // Container-level pointer area keeps drag grab alive even if the origin row
+                // scrolls out of the ListView viewport during auto-scroll.
+                MouseArea {
+                    id: listPointerArea
+                    anchors.fill: parent
+                    z: 5
+                    acceptedButtons: Qt.LeftButton
+                    hoverEnabled: false
+                    preventStealing: !sidebar.isMobilePlatform || sidebar.dragActive
+                    cursorShape: sidebar.dragActive && !sidebar.isMobilePlatform
+                        ? (sidebar.dropTargetForbidden ? Qt.ForbiddenCursor : Qt.ClosedHandCursor)
+                        : Qt.ArrowCursor
+
+                    onPressed: function(mouse) {
+                        sidebar.beginPointerPress(mouse)
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (pressed && (mouse.buttons & Qt.LeftButton))
+                            sidebar.handlePointerMove(mouse)
+                    }
+                    onReleased: function(mouse) {
+                        if (mouse.button === Qt.LeftButton)
+                            sidebar.finishPointerRelease(mouse)
+                    }
+                    onCanceled: {
+                        sidebar.cancelDrag()
+                    }
+
+                    ContextMenu.onRequested: function(position) {
+                        if (sidebar.dragActive)
+                            return
+                        const idx = sidebar.rowIndexAtPoint(position.x, position.y)
+                        if (idx >= 0 && idx < sidebar.visibleItems.length) {
+                            const rowItem = fileList.itemAtIndex(idx)
+                            fileList.currentIndex = idx
+                            const localPos = rowItem
+                                ? listPointerArea.mapToItem(rowItem, position.x, position.y)
+                                : position
+                            sidebar.openItemContextMenu(rowItem || fileList, sidebar.visibleItems[idx], localPos)
+                        } else {
+                            sidebar.openRootContextMenu(fileList, position)
+                        }
+                    }
+                }
+
+                add: Transition {
+                    id: addTransition
+                    SequentialAnimation {
+                        PropertyAction {
+                            property: "expandingIn"
+                            value: addTransition.ViewTransition.item
+                                   && addTransition.ViewTransition.item.animateInsert
+                        }
+                        ParallelAnimation {
+                            NumberAnimation {
+                                property: "y"
+                                from: addTransition.ViewTransition.item
+                                      && addTransition.ViewTransition.item.animateInsert
+                                      ? addTransition.ViewTransition.item.expandStartY
+                                      : addTransition.ViewTransition.destination.y
+                                to: addTransition.ViewTransition.destination.y
+                                duration: addTransition.ViewTransition.item
+                                          && addTransition.ViewTransition.item.animateInsert
+                                          ? sidebar.folderAnimDuration : 0
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: sidebar.folderAnimBezier
+                            }
+                            NumberAnimation {
+                                property: "opacity"
+                                from: addTransition.ViewTransition.item
+                                      && addTransition.ViewTransition.item.animateInsert
+                                      ? 0.0 : 1.0
+                                to: 1.0
+                                duration: addTransition.ViewTransition.item
+                                          && addTransition.ViewTransition.item.animateInsert
+                                          ? sidebar.folderAnimDuration : 0
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: sidebar.folderAnimBezier
+                            }
+                        }
+                        PropertyAction {
+                            property: "expandingIn"
+                            value: false
+                        }
+                    }
+                }
+
+                addDisplaced: Transition {
+                    NumberAnimation {
+                        properties: "y"
+                        duration: fileList.animateFolderTransition ? sidebar.folderAnimDuration : 0
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: sidebar.folderAnimBezier
+                    }
+                }
+
+                remove: Transition {
+                    id: removeTransition
                     ParallelAnimation {
                         NumberAnimation {
                             property: "y"
-                            from: addTransition.ViewTransition.item
-                                  && addTransition.ViewTransition.item.animateInsert
-                                  ? addTransition.ViewTransition.item.expandStartY
-                                  : addTransition.ViewTransition.destination.y
-                            to: addTransition.ViewTransition.destination.y
-                            duration: addTransition.ViewTransition.item
-                                      && addTransition.ViewTransition.item.animateInsert
+                            to: removeTransition.ViewTransition.item
+                                ? removeTransition.ViewTransition.item.collapseTargetY
+                                : removeTransition.ViewTransition.destination.y
+                            duration: removeTransition.ViewTransition.item
+                                      && removeTransition.ViewTransition.item.collapsing
                                       ? sidebar.folderAnimDuration : 0
                             easing.type: Easing.BezierSpline
                             easing.bezierCurve: sidebar.folderAnimBezier
                         }
                         NumberAnimation {
                             property: "opacity"
-                            from: addTransition.ViewTransition.item
-                                  && addTransition.ViewTransition.item.animateInsert
-                                  ? 0.0 : 1.0
-                            to: 1.0
-                            duration: addTransition.ViewTransition.item
-                                      && addTransition.ViewTransition.item.animateInsert
+                            to: 0.0
+                            duration: removeTransition.ViewTransition.item
+                                      && removeTransition.ViewTransition.item.collapsing
                                       ? sidebar.folderAnimDuration : 0
                             easing.type: Easing.BezierSpline
                             easing.bezierCurve: sidebar.folderAnimBezier
                         }
                     }
-                    PropertyAction {
-                        property: "expandingIn"
-                        value: false
-                    }
                 }
-            }
 
-            addDisplaced: Transition {
-                NumberAnimation {
-                    properties: "y"
-                    duration: fileList.animateFolderTransition ? sidebar.folderAnimDuration : 0
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: sidebar.folderAnimBezier
-                }
-            }
-
-            remove: Transition {
-                id: removeTransition
-                ParallelAnimation {
+                removeDisplaced: Transition {
                     NumberAnimation {
-                        property: "y"
-                        to: removeTransition.ViewTransition.item
-                            ? removeTransition.ViewTransition.item.collapseTargetY
-                            : removeTransition.ViewTransition.destination.y
-                        duration: removeTransition.ViewTransition.item
-                                  && removeTransition.ViewTransition.item.collapsing
-                                  ? sidebar.folderAnimDuration : 0
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: sidebar.folderAnimBezier
-                    }
-                    NumberAnimation {
-                        property: "opacity"
-                        to: 0.0
-                        duration: removeTransition.ViewTransition.item
-                                  && removeTransition.ViewTransition.item.collapsing
-                                  ? sidebar.folderAnimDuration : 0
+                        properties: "y"
+                        duration: fileList.animateFolderTransition ? sidebar.folderAnimDuration : 0
                         easing.type: Easing.BezierSpline
                         easing.bezierCurve: sidebar.folderAnimBezier
                     }
                 }
-            }
 
-            removeDisplaced: Transition {
-                NumberAnimation {
-                    properties: "y"
-                    duration: fileList.animateFolderTransition ? sidebar.folderAnimDuration : 0
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: sidebar.folderAnimBezier
+                onDraggingChanged: if (dragging) scrollBoundsAnim.stop()
+                onFlickStarted: scrollBoundsAnim.stop()
+
+                onContentYChanged: {
+                    if (Math.abs(contentY - lastScrollY) > 0.5) {
+                        lastScrollY = contentY
+                        sidebar.hoverPreviewDismissRequested(false, true)
+                    }
                 }
-            }
 
-            onDraggingChanged: if (dragging) scrollBoundsAnim.stop()
-            onFlickStarted: scrollBoundsAnim.stop()
+                ScrollBar.vertical: OverlayScrollBar {}
 
-            onContentYChanged: {
-                if (Math.abs(contentY - lastScrollY) > 0.5) {
-                    lastScrollY = contentY
-                    sidebar.hoverPreviewDismissRequested(false, true)
+                ContextMenu.onRequested: function(position) {
+                    sidebar.openRootContextMenu(fileList, position)
                 }
-            }
 
-            ScrollBar.vertical: OverlayScrollBar {}
-
-            ContextMenu.onRequested: function(position) {
-                sidebar.openRootContextMenu(fileList, position)
-            }
-
-            function activateCurrentItem() {
-                if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
-                    return
-                const item = sidebar.visibleItems[currentIndex]
-                if (item.isDir)
-                    sidebar.toggleFolder(item.url)
-                else
-                    sidebar.fileRequested(item)
-            }
-
-            Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
-                        || event.key === Qt.Key_Home || event.key === Qt.Key_End
-                        || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
-                    keyboardNavigationActive = true
+                function activateCurrentItem() {
+                    if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
+                        return
+                    const item = sidebar.visibleItems[currentIndex]
+                    if (item.isDir)
+                        sidebar.toggleFolder(item.url)
+                    else
+                        sidebar.fileRequested(item)
                 }
-            }
-            Keys.onReturnPressed: activateCurrentItem()
-            Keys.onEnterPressed: activateCurrentItem()
-            Keys.onSpacePressed: activateCurrentItem()
-            Keys.onMenuPressed: function(event) {
-                if (currentIndex >= 0 && currentIndex < sidebar.visibleItems.length && currentItem) {
-                    sidebar.openItemContextMenu(currentItem, sidebar.visibleItems[currentIndex], null)
-                    event.accepted = true
-                }
-            }
 
-            Keys.onRightPressed: function(event) {
-                keyboardNavigationActive = true
-                if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
-                    return
-                const item = sidebar.visibleItems[currentIndex]
-                if (!item.isDir)
-                    return
-                if (!item.expanded) {
-                    sidebar.expandFolder(item.url, true, true)
-                } else if (currentIndex + 1 < sidebar.visibleItems.length
-                           && sidebar.visibleItems[currentIndex + 1].depth > item.depth) {
-                    currentIndex = currentIndex + 1
+                Keys.onPressed: function(event) {
+                    if (event.matches(StandardKey.SelectAll)) {
+                        sidebar.selectAllVisible()
+                        event.accepted = true
+                        return
+                    }
+                    if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                            || event.key === Qt.Key_Home || event.key === Qt.Key_End
+                            || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                        keyboardNavigationActive = true
+                    }
                 }
-                event.accepted = true
-            }
-
-            Keys.onLeftPressed: function(event) {
-                keyboardNavigationActive = true
-                if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
-                    return
-                const item = sidebar.visibleItems[currentIndex]
-                if (item.isDir && item.expanded) {
-                    sidebar.collapseFolder(item.url, true, true)
-                    event.accepted = true
-                } else if (item.depth > 0 && item.parentUrl) {
-                    const parentIdx = sidebar.visibleItems.findIndex(entry => entry.url === item.parentUrl)
-                    if (parentIdx >= 0) {
-                        currentIndex = parentIdx
+                Keys.onEscapePressed: function(event) {
+                    if (sidebar.dragActive) {
+                        sidebar.cancelDrag()
+                        event.accepted = true
+                    } else if (sidebar.selectedCount > 0 || sidebar.mobileSelectionMode) {
+                        sidebar.exitMobileSelectionMode()
                         event.accepted = true
                     }
                 }
-            }
-
-            delegate: ItemDelegate {
-                id: delegateItem
-                required property int index
-                required property string url
-                required property string name
-                required property string baseName
-                required property string visibleExtension
-                required property string parentUrl
-                required property bool isDir
-                required property string kind
-                required property int depth
-                required property bool expanded
-                required property bool animateInsert
-                required property real expandStartY
-
-                property bool expandingIn: false
-                property bool collapsing: false
-                property real collapseTargetY: 0
-                property bool chevronAnimReady: false
-
-                readonly property bool opened: !isDir && url === sidebar.activeFile
-                readonly property bool effectiveHovered: hovered && !collapsing
-                readonly property bool contextMenuOpen:
-                    (fileContextMenu.visible || folderContextMenu.visible)
-                    && sidebar.contextMenuItem !== null
-                    && sidebar.contextMenuItem.url === url
-                readonly property real bgAlpha: highlighted
-                    ? (down ? 0.20 : (effectiveHovered ? 0.16 : 0.12))
-                    : (down ? 0.10 : (effectiveHovered ? 0.06 : 0.0))
-
-                function toEntry() {
-                    return {
-                        name: name,
-                        baseName: baseName,
-                        visibleExtension: visibleExtension,
-                        url: url,
-                        parentUrl: parentUrl,
-                        isDir: isDir,
-                        kind: kind,
-                        depth: depth,
-                        expanded: expanded
+                Keys.onReturnPressed: activateCurrentItem()
+                Keys.onEnterPressed: activateCurrentItem()
+                Keys.onSpacePressed: activateCurrentItem()
+                Keys.onMenuPressed: function(event) {
+                    if (currentIndex >= 0 && currentIndex < sidebar.visibleItems.length && currentItem) {
+                        sidebar.openItemContextMenu(currentItem, sidebar.visibleItems[currentIndex], null)
+                        event.accepted = true
                     }
                 }
 
-                width: fileList.width
-                z: (collapsing || expandingIn)
-                   ? 0
-                   : (isDir && url === fileList.animatingFolderUrl ? 3 : 1)
-                padding: 0
-                enabled: !collapsing
-                hoverEnabled: !collapsing
-                highlighted: !collapsing && (opened || (fileList.activeFocus && fileList.keyboardNavigationActive && ListView.isCurrentItem))
-                Accessible.name: isDir
-                    ? qsTr("%1, folder, %2").arg(name).arg(
-                        expanded ? qsTr("expanded") : qsTr("collapsed"))
-                    : name
-                Accessible.selected: opened
-                activeFocusOnTab: false
+                Keys.onRightPressed: function(event) {
+                    keyboardNavigationActive = true
+                    if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
+                        return
+                    const item = sidebar.visibleItems[currentIndex]
+                    if (!item.isDir)
+                        return
+                    if (!item.expanded) {
+                        sidebar.expandFolder(item.url, true, true)
+                    } else if (currentIndex + 1 < sidebar.visibleItems.length
+                               && sidebar.visibleItems[currentIndex + 1].depth > item.depth) {
+                        currentIndex = currentIndex + 1
+                    }
+                    event.accepted = true
+                }
 
-                property string lastHoveredUrl: ""
-
-                Component.onCompleted: chevronAnimReady = true
-
-                onCollapsingChanged: {
-                    if (collapsing && lastHoveredUrl.length > 0) {
-                        const exitedUrl = lastHoveredUrl
-                        lastHoveredUrl = ""
-                        sidebar.rowHoverExited(exitedUrl)
+                Keys.onLeftPressed: function(event) {
+                    keyboardNavigationActive = true
+                    if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
+                        return
+                    const item = sidebar.visibleItems[currentIndex]
+                    if (item.isDir && item.expanded) {
+                        sidebar.collapseFolder(item.url, true, true)
+                        event.accepted = true
+                    } else if (item.depth > 0 && item.parentUrl) {
+                        const parentIdx = sidebar.visibleItems.findIndex(entry => entry.url === item.parentUrl)
+                        if (parentIdx >= 0) {
+                            currentIndex = parentIdx
+                            event.accepted = true
+                        }
                     }
                 }
 
-                onHoveredChanged: {
-                    if (hovered && !collapsing && url.length > 0 && !sidebar.contextMenuOpen) {
-                        lastHoveredUrl = url
-                        sidebar.rowHoverEntered(toEntry(), delegateItem)
-                    } else if (!hovered) {
-                        const exitedUrl = lastHoveredUrl.length > 0 ? lastHoveredUrl : url
-                        lastHoveredUrl = ""
-                        if (exitedUrl.length > 0)
-                            sidebar.rowHoverExited(exitedUrl)
-                    }
-                }
+                delegate: ItemDelegate {
+                    id: delegateItem
+                    required property int index
+                    required property string url
+                    required property string name
+                    required property string baseName
+                    required property string visibleExtension
+                    required property string parentUrl
+                    required property bool isDir
+                    required property string kind
+                    required property int depth
+                    required property bool expanded
+                    required property bool animateInsert
+                    required property real expandStartY
 
-                onUrlChanged: {
-                    if (lastHoveredUrl.length > 0 && url !== lastHoveredUrl) {
-                        const exitedUrl = lastHoveredUrl
-                        lastHoveredUrl = ""
-                        sidebar.rowHoverExited(exitedUrl)
-                        if (hovered && !collapsing && url.length > 0 && !sidebar.contextMenuOpen) {
+                    property bool expandingIn: false
+                    property bool collapsing: false
+                    property real collapseTargetY: 0
+                    property bool chevronAnimReady: false
+
+                    readonly property bool opened: !isDir && url === sidebar.activeFile
+                    readonly property bool isMultiSelected: !collapsing && !!sidebar.selectedUrls[url]
+                    readonly property bool isBeingDragged: sidebar.dragActive && !!sidebar.dragUrlSet[url]
+                    readonly property bool isDropTarget:
+                        !collapsing && isDir && sidebar.dragActive
+                        && sidebar.dropTargetValid && !sidebar.dropTargetIsRoot
+                        && sidebar.dropTargetUrl === url
+                    readonly property bool isPressed:
+                        !collapsing && !sidebar.dragActive && sidebar.pressedItemUrl === url
+                    readonly property bool effectiveHovered:
+                        hovered && !collapsing && !sidebar.dragActive
+                    readonly property bool contextMenuOpen:
+                        (fileContextMenu.visible || folderContextMenu.visible)
+                        && sidebar.contextMenuItem !== null
+                        && sidebar.contextMenuItem.url === url
+                    readonly property real bgAlpha: highlighted
+                        ? (isPressed ? 0.20 : (effectiveHovered ? 0.16 : 0.12))
+                        : (isPressed ? 0.10 : (effectiveHovered ? 0.06 : 0.0))
+
+                    function toEntry() {
+                        return {
+                            name: name,
+                            baseName: baseName,
+                            visibleExtension: visibleExtension,
+                            url: url,
+                            parentUrl: parentUrl,
+                            isDir: isDir,
+                            kind: kind,
+                            depth: depth,
+                            expanded: expanded
+                        }
+                    }
+
+                    width: fileList.width
+                    z: (collapsing || expandingIn)
+                       ? 0
+                       : (isDir && url === fileList.animatingFolderUrl ? 3 : 1)
+                    padding: 0
+                    enabled: !collapsing
+                    hoverEnabled: !collapsing && !sidebar.dragActive
+                    highlighted: !collapsing && (opened || (fileList.activeFocus && fileList.keyboardNavigationActive && ListView.isCurrentItem))
+                    Accessible.name: isDir
+                        ? qsTr("%1, folder, %2").arg(name).arg(
+                            expanded ? qsTr("expanded") : qsTr("collapsed"))
+                        : name
+                    Accessible.selected: opened || isMultiSelected
+                    activeFocusOnTab: false
+
+                    property string lastHoveredUrl: ""
+
+                    Component.onCompleted: chevronAnimReady = true
+
+                    onEffectiveHoveredChanged: {
+                        if (effectiveHovered && url.length > 0 && !sidebar.contextMenuOpen) {
                             lastHoveredUrl = url
                             sidebar.rowHoverEntered(toEntry(), delegateItem)
-                        }
-                    }
-                }
-
-                onDownChanged: {
-                    if (down)
-                        sidebar.hoverPreviewDismissRequested(true, false)
-                }
-
-                Component.onDestruction: {
-                    if (lastHoveredUrl.length > 0)
-                        sidebar.rowHoverExited(lastHoveredUrl)
-                }
-
-                HoverHandler {
-                    enabled: !delegateItem.collapsing
-                    cursorShape: Qt.PointingHandCursor
-                }
-
-                ContextMenu.onRequested: function(position) {
-                    if (collapsing)
-                        return
-                    fileList.currentIndex = index
-                    sidebar.openItemContextMenu(delegateItem, toEntry(), position)
-                }
-
-                background: Item {}
-
-                contentItem: Item {
-                    id: rowContent
-                    implicitWidth: rowLayout.implicitWidth + 16 + delegateItem.depth * 14
-                    implicitHeight: rowLayout.implicitHeight + 10
-                    scale: delegateItem.down ? 0.97 : 1.0
-                    transformOrigin: Item.Center
-
-                    Behavior on scale {
-                        NumberAnimation {
-                            duration: 120
-                            easing.type: Easing.OutCubic
+                        } else if (!effectiveHovered && lastHoveredUrl.length > 0) {
+                            const exitedUrl = lastHoveredUrl
+                            lastHoveredUrl = ""
+                            sidebar.rowHoverExited(exitedUrl)
                         }
                     }
 
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 6
-                        color: Qt.alpha(delegateItem.palette.windowText, delegateItem.bgAlpha)
-                        border.width: delegateItem.contextMenuOpen ? 1.5 : (delegateItem.highlighted ? 1 : 0)
-                        border.color: delegateItem.contextMenuOpen
-                                      ? delegateItem.palette.highlight
-                                      : Qt.alpha(delegateItem.palette.windowText, 0.14)
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: 150
-                                easing.type: Easing.OutCubic
+                    onUrlChanged: {
+                        if (lastHoveredUrl.length > 0 && url !== lastHoveredUrl) {
+                            const exitedUrl = lastHoveredUrl
+                            lastHoveredUrl = ""
+                            sidebar.rowHoverExited(exitedUrl)
+                            if (effectiveHovered && url.length > 0 && !sidebar.contextMenuOpen) {
+                                lastHoveredUrl = url
+                                sidebar.rowHoverEntered(toEntry(), delegateItem)
                             }
                         }
                     }
 
-                    RowLayout {
-                        id: rowLayout
-                        anchors.fill: parent
-                        anchors.leftMargin: 8 + delegateItem.depth * 14
-                        anchors.rightMargin: 8
-                        anchors.topMargin: 5
-                        anchors.bottomMargin: 5
-                        spacing: 5
+                    Component.onDestruction: {
+                        if (lastHoveredUrl.length > 0)
+                            sidebar.rowHoverExited(lastHoveredUrl)
+                    }
 
-                        Label {
-                            id: chevronLabel
-                            Layout.preferredWidth: 12
-                            Layout.preferredHeight: 12
-                            Layout.alignment: Qt.AlignVCenter
-                            text: delegateItem.isDir ? "\u25B8" : ""
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            font.pixelSize: 10
-                            rotation: delegateItem.isDir && delegateItem.expanded ? 90 : 0
-                            transformOrigin: Item.Center
-                            color: delegateItem.highlighted || delegateItem.effectiveHovered
-                                   ? Qt.alpha(delegateItem.palette.windowText, 0.85)
-                                   : Qt.alpha(delegateItem.palette.windowText, 0.6)
+                    HoverHandler {
+                        enabled: !delegateItem.collapsing && !sidebar.dragActive
+                        cursorShape: Qt.PointingHandCursor
+                    }
 
-                            Behavior on rotation {
-                                enabled: delegateItem.chevronAnimReady
-                                NumberAnimation {
-                                    duration: sidebar.folderAnimDuration
-                                    easing.type: Easing.BezierSpline
-                                    easing.bezierCurve: sidebar.folderAnimBezier
+                    background: Item {}
+
+                    contentItem: Item {
+                        id: rowContent
+                        implicitWidth: rowLayout.implicitWidth + 16 + delegateItem.depth * 14
+                        implicitHeight: rowLayout.implicitHeight + 10
+                        scale: delegateItem.isPressed ? 0.97 : 1.0
+                        opacity: delegateItem.isBeingDragged ? 0.38 : 1.0
+                        transformOrigin: Item.Center
+
+                        Behavior on scale {
+                            NumberAnimation {
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: delegateItem.isDropTarget
+                                ? Qt.alpha(delegateItem.palette.highlight, 0.26)
+                                : (delegateItem.isMultiSelected
+                                   ? Qt.alpha(delegateItem.palette.highlight, delegateItem.isPressed ? 0.30 : (delegateItem.effectiveHovered ? 0.26 : 0.20))
+                                   : Qt.alpha(delegateItem.palette.windowText, delegateItem.bgAlpha))
+                            border.width: delegateItem.isDropTarget || delegateItem.contextMenuOpen
+                                ? 1.5
+                                : ((delegateItem.isMultiSelected || delegateItem.highlighted) ? 1 : 0)
+                            border.color: delegateItem.isDropTarget || delegateItem.contextMenuOpen
+                                ? delegateItem.palette.highlight
+                                : (delegateItem.isMultiSelected
+                                   ? Qt.alpha(delegateItem.palette.highlight, 0.55)
+                                   : Qt.alpha(delegateItem.palette.windowText, 0.14))
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 150
+                                    easing.type: Easing.OutCubic
                                 }
                             }
                         }
 
+                        RowLayout {
+                            id: rowLayout
+                            anchors.fill: parent
+                            anchors.leftMargin: 8 + delegateItem.depth * 14
+                            anchors.rightMargin: 8
+                            anchors.topMargin: 5
+                            anchors.bottomMargin: 5
+                            spacing: 5
+
+                            // Mobile selection checkbox indicator when in multi-select mode.
+                            Rectangle {
+                                visible: sidebar.mobileSelectionMode
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                Layout.alignment: Qt.AlignVCenter
+                                radius: 8
+                                color: delegateItem.isMultiSelected
+                                    ? delegateItem.palette.highlight
+                                    : "transparent"
+                                border.width: 1.5
+                                border.color: delegateItem.isMultiSelected
+                                    ? delegateItem.palette.highlight
+                                    : Qt.alpha(delegateItem.palette.windowText, 0.4)
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    visible: delegateItem.isMultiSelected
+                                    text: "\u2713"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: delegateItem.palette.highlightedText
+                                }
+                            }
+
+                            Label {
+                                id: chevronLabel
+                                Layout.preferredWidth: 12
+                                Layout.preferredHeight: 12
+                                Layout.alignment: Qt.AlignVCenter
+                                text: delegateItem.isDir ? "\u25B8" : ""
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                font.pixelSize: 10
+                                rotation: delegateItem.isDir && delegateItem.expanded ? 90 : 0
+                                transformOrigin: Item.Center
+                                color: delegateItem.isDropTarget
+                                       ? delegateItem.palette.highlight
+                                       : (delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.effectiveHovered
+                                          ? Qt.alpha(delegateItem.palette.windowText, 0.85)
+                                          : Qt.alpha(delegateItem.palette.windowText, 0.6))
+
+                                Behavior on rotation {
+                                    enabled: delegateItem.chevronAnimReady
+                                    NumberAnimation {
+                                        duration: sidebar.folderAnimDuration
+                                        easing.type: Easing.BezierSpline
+                                        easing.bezierCurve: sidebar.folderAnimBezier
+                                    }
+                                }
+                            }
+
+                            Item {
+                                visible: delegateItem.isDir
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 12
+                                Layout.alignment: Qt.AlignVCenter
+                                readonly property color iconColor: delegateItem.isDropTarget
+                                    ? delegateItem.palette.highlight
+                                    : (delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.effectiveHovered
+                                       ? Qt.alpha(delegateItem.palette.windowText, 0.85)
+                                       : Qt.alpha(delegateItem.palette.windowText, 0.65))
+
+                                Rectangle {
+                                    x: 1
+                                    y: 1
+                                    width: 6
+                                    height: 3
+                                    radius: 1
+                                    color: "transparent"
+                                    border.color: parent.iconColor
+                                    border.width: 1
+                                }
+
+                                Rectangle {
+                                    x: 1
+                                    y: 3
+                                    width: 12
+                                    height: 8
+                                    radius: 1.5
+                                    color: delegateItem.isDropTarget
+                                        ? Qt.alpha(delegateItem.palette.highlight, 0.24)
+                                        : (delegateItem.highlighted || delegateItem.isMultiSelected
+                                           ? Qt.alpha(delegateItem.palette.windowText, 0.14)
+                                           : Qt.alpha(delegateItem.palette.windowText, 0.08))
+                                    border.color: parent.iconColor
+                                    border.width: 1
+                                }
+                            }
+
+                            FileDisplayNameLabel {
+                                id: nameLabel
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                baseName: delegateItem.baseName
+                                visibleExtension: delegateItem.visibleExtension
+                                elideMode: Text.ElideMiddle
+                                font.bold: delegateItem.opened
+                                slideActive: delegateItem.effectiveHovered
+                                             && !delegateItem.isPressed
+                                             && !sidebar.contextMenuOpen
+                                             && !fileList.moving
+                                baseColor: delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.isDropTarget || delegateItem.effectiveHovered
+                                           ? delegateItem.palette.windowText
+                                           : Qt.alpha(delegateItem.palette.windowText, 0.85)
+                                extensionColor: Qt.alpha(
+                                    delegateItem.palette.windowText,
+                                    delegateItem.highlighted || delegateItem.isMultiSelected ? 0.5 : 0.4)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating drag preview card following the pointer (lifted above fingertip on touch).
+        Item {
+            id: dragGhost
+            visible: sidebar.dragActive && sidebar.dragItems.length > 0
+            z: 500
+            readonly property var primaryItem: sidebar.dragItems.length > 0 ? sidebar.dragItems[0] : null
+            readonly property int itemCount: sidebar.dragItems.length
+            readonly property bool showDestination: sidebar.dropTargetValid && sidebar.dropTargetName.length > 0
+            readonly property bool showForbidden: !sidebar.dropTargetValid && sidebar.dropTargetForbidden
+
+            width: Math.min(Math.max(120, sidebarRoot.width - 12), Math.max(120, ghostContent.implicitWidth + 20))
+            height: ghostContent.implicitHeight + 14
+            x: Math.max(4, Math.min(Math.max(4, sidebarRoot.width - width - 4), sidebar.pointerSidebarX - 20))
+            y: sidebar.dragUseLongPress
+                ? Math.max(2, Math.min(Math.max(2, sidebarRoot.height - height - 2), sidebar.pointerSidebarY - height - 22))
+                : Math.max(2, Math.min(Math.max(2, sidebarRoot.height - height - 2), sidebar.pointerSidebarY - height * 0.5))
+
+            // Soft layered elevation shadow.
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -3
+                anchors.topMargin: 2
+                radius: 10
+                color: Qt.rgba(0, 0, 0, 0.14)
+            }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -1
+                anchors.topMargin: 1
+                radius: 9
+                color: Qt.rgba(0, 0, 0, 0.10)
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 8
+                color: sidebar.palette.base
+                border.width: dragGhost.showDestination ? 1.5 : 1
+                border.color: dragGhost.showDestination
+                    ? sidebar.palette.highlight
+                    : (dragGhost.showForbidden
+                       ? Qt.alpha("#ef4444", 0.65)
+                       : Qt.alpha(sidebar.palette.windowText, 0.22))
+
+                ColumnLayout {
+                    id: ghostContent
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 7
+                    anchors.bottomMargin: 7
+                    spacing: 3
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
                         Item {
-                            visible: delegateItem.isDir
+                            visible: !!(dragGhost.primaryItem && dragGhost.primaryItem.isDir)
                             Layout.preferredWidth: 14
                             Layout.preferredHeight: 12
                             Layout.alignment: Qt.AlignVCenter
-                            readonly property color iconColor: delegateItem.highlighted || delegateItem.effectiveHovered
-                                ? Qt.alpha(delegateItem.palette.windowText, 0.85)
-                                : Qt.alpha(delegateItem.palette.windowText, 0.65)
 
                             Rectangle {
                                 x: 1
@@ -1167,60 +2176,63 @@ Pane {
                                 height: 3
                                 radius: 1
                                 color: "transparent"
-                                border.color: parent.iconColor
+                                border.color: Qt.alpha(sidebar.palette.windowText, 0.8)
                                 border.width: 1
                             }
-
                             Rectangle {
                                 x: 1
                                 y: 3
                                 width: 12
                                 height: 8
                                 radius: 1.5
-                                color: delegateItem.highlighted
-                                    ? Qt.alpha(delegateItem.palette.windowText, 0.14)
-                                    : Qt.alpha(delegateItem.palette.windowText, 0.08)
-                                border.color: parent.iconColor
+                                color: Qt.alpha(sidebar.palette.windowText, 0.12)
+                                border.color: Qt.alpha(sidebar.palette.windowText, 0.8)
                                 border.width: 1
                             }
                         }
 
-                        FileDisplayNameLabel {
-                            id: nameLabel
+                        Label {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            baseName: delegateItem.baseName
-                            visibleExtension: delegateItem.visibleExtension
-                            elideMode: Text.ElideMiddle
-                            font.bold: delegateItem.opened
-                            slideActive: delegateItem.effectiveHovered
-                                         && !delegateItem.down
-                                         && !sidebar.contextMenuOpen
-                                         && !fileList.moving
-                            baseColor: delegateItem.highlighted || delegateItem.effectiveHovered
-                                       ? delegateItem.palette.windowText
-                                       : Qt.alpha(delegateItem.palette.windowText, 0.85)
-                            extensionColor: Qt.alpha(
-                                delegateItem.palette.windowText,
-                                delegateItem.highlighted ? 0.5 : 0.4)
+                            elide: Text.ElideMiddle
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: sidebar.palette.windowText
+                            text: dragGhost.primaryItem ? (dragGhost.primaryItem.name || "") : ""
+                            textFormat: Text.PlainText
+                        }
+
+                        Rectangle {
+                            visible: dragGhost.itemCount > 1
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: Math.max(18, countBadgeLabel.implicitWidth + 10)
+                            implicitHeight: 18
+                            radius: 9
+                            color: sidebar.palette.highlight
+
+                            Label {
+                                id: countBadgeLabel
+                                anchors.centerIn: parent
+                                text: String(dragGhost.itemCount)
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: sidebar.palette.highlightedText
+                            }
                         }
                     }
-                }
 
-                onPressed: {
-                    fileList.keyboardNavigationActive = false
-                }
-
-                onClicked: {
-                    if (collapsing)
-                        return
-                    fileList.keyboardNavigationActive = false
-                    sidebar.hoverPreviewDismissRequested(true, false)
-                    fileList.currentIndex = index
-                    if (isDir)
-                        sidebar.toggleFolder(url)
-                    else
-                        sidebar.fileRequested(toEntry())
+                    Label {
+                        visible: dragGhost.showDestination || dragGhost.showForbidden
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideMiddle
+                        font.pixelSize: 11
+                        textFormat: Text.PlainText
+                        color: dragGhost.showDestination ? sidebar.palette.highlight : "#ef4444"
+                        text: dragGhost.showDestination
+                            ? qsTr("Move to %1").arg(sidebar.dropTargetName)
+                            : qsTr("Cannot move folder into itself")
+                    }
                 }
             }
         }

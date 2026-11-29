@@ -1691,4 +1691,62 @@ mod tests {
             ("LICENSE", "", "LICENSE".to_string())
         );
     }
+
+    #[test]
+    fn relocates_tabs_and_recents_when_files_and_folders_are_moved_into_another_folder() {
+        let mut tabs = WindowTabs::default();
+        let t_file = tabs
+            .open_file_tab(file("/notes/inbox.md"), "inbox.md", TabKind::Note)
+            .tab_id;
+        let t_nested = tabs
+            .open_file_tab(
+                file("/notes/projects/2026/plan.md"),
+                "plan.md",
+                TabKind::Note,
+            )
+            .tab_id;
+        let t_other = tabs
+            .open_file_tab(file("/notes/stay.md"), "stay.md", TabKind::Note)
+            .tab_id;
+
+        // Move a single file into a subfolder.
+        let moved_file = tabs
+            .relocate_file(
+                &file("/notes/inbox.md"),
+                file("/notes/archive/inbox.md"),
+                "inbox.md",
+            )
+            .unwrap();
+        assert_eq!(moved_file.id, t_file);
+        assert_eq!(
+            tabs.find_tab_id_by_identity(&file("/notes/archive/inbox.md")),
+            Some(t_file)
+        );
+        assert_eq!(tabs.find_tab_id_by_identity(&file("/notes/inbox.md")), None);
+
+        // Move a folder into another folder; nested tabs and recent files relocate together.
+        let moved_folder = tabs.relocate_folder(
+            std::path::Path::new("/notes/projects"),
+            std::path::Path::new("/notes/archive/projects"),
+            std::path::Path::new("/notes/archive/projects"),
+        );
+        assert_eq!(moved_folder.len(), 1);
+        assert_eq!(moved_folder[0].id, t_nested);
+        assert_eq!(
+            tabs.find_tab_id_by_identity(&file("/notes/archive/projects/2026/plan.md")),
+            Some(t_nested)
+        );
+        assert_eq!(
+            tabs.find_tab_id_by_identity(&file("/notes/stay.md")),
+            Some(t_other)
+        );
+        assert!(tabs
+            .recent_files
+            .iter()
+            .any(|r| r.identity.matches(&file("/notes/archive/projects/2026/plan.md"))));
+        assert!(tabs
+            .recent_files
+            .iter()
+            .any(|r| r.identity.matches(&file("/notes/archive/inbox.md"))));
+    }
 }

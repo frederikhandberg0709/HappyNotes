@@ -17,6 +17,8 @@ pub const IMAGE_PREVIEW_MIN_WIDTH: f64 = 100.0;
 pub const IMAGE_PREVIEW_MIN_HEIGHT: f64 = 100.0;
 pub const OVERLAY_GAP: f64 = 12.0;
 pub const OVERLAY_WINDOW_PADDING: f64 = 12.0;
+pub const TOOLTIP_GAP: f64 = 4.0;
+pub const TOOLTIP_WINDOW_PADDING: f64 = 8.0;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -86,6 +88,22 @@ mod ffi {
             container_width: f64,
             container_height: f64,
             preferred_edge: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "tooltipPosition"]
+        fn tooltip_position(
+            self: &HoverPreviewController,
+            anchor_x: f64,
+            anchor_y: f64,
+            anchor_width: f64,
+            anchor_height: f64,
+            tooltip_width: f64,
+            tooltip_height: f64,
+            container_width: f64,
+            container_height: f64,
+            corner_radius: f64,
+            arrow_half_height: f64,
         ) -> QVariant;
     }
 }
@@ -164,9 +182,17 @@ pub struct Point {
     pub y: f64,
 }
 
-/// Returns whether a sidebar entry or tab kind currently supports hover previews.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipLayout {
+    pub x: f64,
+    pub y: f64,
+    pub arrow_side: PreviewOverlayEdge,
+    pub arrow_center_y: f64,
+}
+
+/// Returns whether a sidebar entry or tab kind currently supports hover previews or tooltips.
 pub fn supports_hover_preview_kind(kind: &str) -> bool {
-    matches!(kind, "image" | "video")
+    matches!(kind, "image" | "video" | "folder")
 }
 
 /// Exact port of AppKit's `ImagePreviewOverlayUtility.calculatePreviewSize(for:)`.
@@ -313,6 +339,46 @@ fn clamp_coordinate(coord: f64, content_length: f64, container_length: f64) -> f
     coord.clamp(minimum, maximum)
 }
 
+/// Position a compact sidebar tooltip with a pointer arrow adjacent to `anchor` (preferring
+/// the right edge of the sidebar with a left-pointing arrow, falling back to the left edge
+/// if the container is too narrow), keeping the arrow aligned with the hovered row even when
+/// clamped vertically against the window edges.
+pub fn compute_tooltip_position(
+    anchor: Rect,
+    tooltip_size: Size,
+    container_size: Size,
+    corner_radius: f64,
+    arrow_half_height: f64,
+) -> TooltipLayout {
+    let right_x = anchor.max_x() + TOOLTIP_GAP;
+    let left_x = anchor.min_x() - TOOLTIP_GAP - tooltip_size.width;
+    let (x, arrow_side) = if right_x + tooltip_size.width <= container_size.width - TOOLTIP_WINDOW_PADDING {
+        (right_x, PreviewOverlayEdge::Left)
+    } else if left_x >= TOOLTIP_WINDOW_PADDING {
+        (left_x, PreviewOverlayEdge::Right)
+    } else {
+        let max_x = (container_size.width - TOOLTIP_WINDOW_PADDING - tooltip_size.width)
+            .max(TOOLTIP_WINDOW_PADDING);
+        (right_x.clamp(TOOLTIP_WINDOW_PADDING, max_x), PreviewOverlayEdge::Left)
+    };
+
+    let anchor_mid_y = anchor.mid_y();
+    let min_y = TOOLTIP_WINDOW_PADDING;
+    let max_y = (container_size.height - TOOLTIP_WINDOW_PADDING - tooltip_size.height).max(min_y);
+    let y = (anchor_mid_y - tooltip_size.height * 0.5).clamp(min_y, max_y);
+
+    let min_arrow_y = (corner_radius + arrow_half_height).min(tooltip_size.height * 0.5);
+    let max_arrow_y = (tooltip_size.height - min_arrow_y).max(min_arrow_y);
+    let arrow_center_y = (anchor_mid_y - y).clamp(min_arrow_y, max_arrow_y);
+
+    TooltipLayout {
+        x,
+        y,
+        arrow_side,
+        arrow_center_y,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoverEnterDecision {
     pub should_schedule: bool,
@@ -356,7 +422,7 @@ impl HoverPreviewState {
             };
         }
 
-        // Already showing preview for this exact file.
+        // Already showing preview for this exact target.
         if self.active_url.as_deref() == Some(url) {
             self.hovered_url = Some(url.to_string());
             return HoverEnterDecision {
@@ -366,7 +432,7 @@ impl HoverPreviewState {
             };
         }
 
-        // Switching from a different currently-visible preview triggers accelerated hover.
+        // Switching from a different currently-visible overlay triggers accelerated hover.
         let mut dismiss_current = false;
         if self.active_url.is_some() {
             self.last_dismiss_ms = Some(now_ms);
@@ -556,6 +622,56 @@ impl ffi::HoverPreviewController {
         let mut map = VariantMap::default();
         map.insert(QString::from("x"), QVariant::from(&pos.x));
         map.insert(QString::from("y"), QVariant::from(&pos.y));
+        QVariant::from(&map)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tooltip_position(
+        &self,
+        anchor_x: f64,
+        anchor_y: f64,
+        anchor_width: f64,
+        anchor_height: f64,
+        tooltip_width: f64,
+        tooltip_height: f64,
+        container_width: f64,
+        container_height: f64,
+        corner_radius: f64,
+        arrow_half_height: f64,
+    ) -> QVariant {
+        let layout = compute_tooltip_position(
+            Rect {
+                x: anchor_x,
+                y: anchor_y,
+                width: anchor_width,
+                height: anchor_height,
+            },
+            Size {
+                width: tooltip_width,
+                height: tooltip_height,
+            },
+            Size {
+                width: container_width,
+                height: container_height,
+            },
+            corner_radius,
+            arrow_half_height,
+        );
+        let arrow_side = match layout.arrow_side {
+            PreviewOverlayEdge::Right => "right",
+            _ => "left",
+        };
+        let mut map = VariantMap::default();
+        map.insert(QString::from("x"), QVariant::from(&layout.x));
+        map.insert(QString::from("y"), QVariant::from(&layout.y));
+        map.insert(
+            QString::from("arrowSide"),
+            QVariant::from(&QString::from(arrow_side)),
+        );
+        map.insert(
+            QString::from("arrowCenterY"),
+            QVariant::from(&layout.arrow_center_y),
+        );
         QVariant::from(&map)
     }
 }
@@ -826,12 +942,12 @@ mod tests {
     }
 
     #[test]
-    fn supports_image_and_video_kinds_and_accelerates_between_them() {
+    fn supports_image_video_and_folder_kinds_and_shares_acceleration_between_them() {
         assert!(supports_hover_preview_kind("image"));
         assert!(supports_hover_preview_kind("video"));
+        assert!(supports_hover_preview_kind("folder"));
         assert!(!supports_hover_preview_kind("markdown"));
         assert!(!supports_hover_preview_kind("note"));
-        assert!(!supports_hover_preview_kind("folder"));
         assert!(!supports_hover_preview_kind("empty"));
         assert!(!supports_hover_preview_kind("file"));
 
@@ -861,10 +977,22 @@ mod tests {
         );
         assert!(state.mark_preview_shown("file:///photo.png"));
 
-        // Moving back to another video within acceleration window also accelerates.
-        let exit_image = state.hover_exit("file:///photo.png", 2500);
-        assert!(exit_image.should_dismiss);
-        let enter_video_b = state.hover_enter("tab:7", "video", 2700);
+        // Moving directly from image to folder shares acceleration (100ms) and dismisses image preview.
+        let enter_folder = state.hover_enter("file:///notes/Fashion", "folder", 2500);
+        assert_eq!(
+            enter_folder,
+            HoverEnterDecision {
+                should_schedule: true,
+                delay_ms: ACCELERATED_HOVER_DELAY_MS,
+                dismiss_current: true,
+            }
+        );
+        assert!(state.mark_preview_shown("file:///notes/Fashion"));
+
+        // Moving from folder back to video within acceleration window also accelerates.
+        let exit_folder = state.hover_exit("file:///notes/Fashion", 2700);
+        assert!(exit_folder.should_dismiss);
+        let enter_video_b = state.hover_enter("tab:7", "video", 2900);
         assert_eq!(
             enter_video_b,
             HoverEnterDecision {
@@ -873,5 +1001,59 @@ mod tests {
                 dismiss_current: false,
             }
         );
+    }
+
+    #[test]
+    fn positions_folder_tooltip_to_right_of_sidebar_with_clamped_arrow() {
+        let container = Size {
+            width: 860.0,
+            height: 480.0,
+        };
+        let tooltip = Size {
+            width: 140.0,
+            height: 30.0,
+        };
+
+        // Middle of sidebar: right of sidebar with centered left-pointing arrow.
+        let mid_row = Rect {
+            x: 0.0,
+            y: 200.0,
+            width: 240.0,
+            height: 28.0,
+        };
+        let mid = compute_tooltip_position(mid_row, tooltip, container, 8.0, 5.5);
+        assert!(approx_eq(mid.x, 240.0 + TOOLTIP_GAP));
+        assert!(approx_eq(mid.y, 214.0 - 15.0));
+        assert_eq!(mid.arrow_side, PreviewOverlayEdge::Left);
+        assert!(approx_eq(mid.arrow_center_y, 15.0));
+
+        // Near bottom of window: clamps tooltip vertically and shifts arrow toward row within corner bounds.
+        let bottom_row = Rect {
+            x: 0.0,
+            y: 454.0,
+            width: 240.0,
+            height: 28.0,
+        };
+        let bottom = compute_tooltip_position(bottom_row, tooltip, container, 8.0, 5.5);
+        assert!(approx_eq(bottom.x, 240.0 + TOOLTIP_GAP));
+        assert!(approx_eq(bottom.y, 480.0 - TOOLTIP_WINDOW_PADDING - 30.0));
+        assert_eq!(bottom.arrow_side, PreviewOverlayEdge::Left);
+        assert!(approx_eq(bottom.arrow_center_y, 30.0 - (8.0 + 5.5)));
+
+        // Narrow window where right side overflows but left side fits: flips arrow to right.
+        let shifted_anchor = Rect {
+            x: 200.0,
+            y: 200.0,
+            width: 240.0,
+            height: 28.0,
+        };
+        let narrow = Size {
+            width: 500.0,
+            height: 480.0,
+        };
+        let flipped = compute_tooltip_position(shifted_anchor, tooltip, narrow, 8.0, 5.5);
+        assert!(approx_eq(flipped.x, 200.0 - TOOLTIP_GAP - 140.0));
+        assert_eq!(flipped.arrow_side, PreviewOverlayEdge::Right);
+        assert!(approx_eq(flipped.arrow_center_y, 15.0));
     }
 }

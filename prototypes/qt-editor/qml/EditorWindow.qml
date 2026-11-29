@@ -55,8 +55,10 @@ ApplicationWindow {
         (activePreview && activePreview.source === "tab") ? activePreview.tabId : 0
 
     onModalBlockedChanged: {
-        if (modalBlocked)
+        if (modalBlocked) {
+            noteSidebar.cancelDrag()
             dismissHoverPreview("all", true, false)
+        }
     }
 
     onWidthChanged: repositionActivePreview()
@@ -66,6 +68,7 @@ ApplicationWindow {
     signal launchWindowRequested()
     signal openFileInNewWindowRequested(int sourceWindowId, var entry)
     signal itemRenamedGlobally(int sourceWindowId, string oldUrl, string newUrl, string newName, bool isDir)
+    signal itemsMovedGlobally(int sourceWindowId, var movedItems)
     signal itemTrashedGlobally(int sourceWindowId, string targetUrl, bool isDir)
     signal windowActivated(int windowId)
     signal folderChanged(int windowId, url folderUrl)
@@ -137,8 +140,16 @@ ApplicationWindow {
             if (workspace !== null && workspaceFolder.toString().length > 0)
                 refreshFolder(workspaceFolder, false, true)
         } else {
+            noteSidebar.cancelDrag()
             dismissHoverPreview("all", true, false)
         }
+    }
+
+    function syncDragCursor() {
+        const sidebarClosedHand = !noteSidebar.isMobilePlatform
+            && noteSidebar.dragActive
+            && !noteSidebar.dropTargetForbidden
+        tabManager.setDragCursorActive(tabBar.dragActive || sidebarClosedHand)
     }
 
     function previewControllerFor(source) {
@@ -148,8 +159,10 @@ ApplicationWindow {
     function isPreviewTargetStillEligible(target) {
         if (!target || !target.anchorItem || !window.active || window.modalBlocked)
             return false
-        if (target.source === "sidebar")
-            return noteSidebar.visible && !!target.anchorItem.hovered
+        if (target.source === "sidebar") {
+            return noteSidebar.visible && !noteSidebar.dragActive
+                && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered
+        }
         if (target.source === "tab") {
             return tabBar.visible && !tabBar.dragActive
                 && !!target.anchorItem.hovered
@@ -163,7 +176,7 @@ ApplicationWindow {
         if (!target || !target.anchorItem)
             return null
         if (target.source === "sidebar") {
-            if (!noteSidebar.visible || !noteSidebar.rowVisibleInList(target.anchorItem))
+            if (!noteSidebar.visible || noteSidebar.dragActive || !noteSidebar.rowVisibleInList(target.anchorItem))
                 return null
             const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0)
             return {
@@ -191,8 +204,38 @@ ApplicationWindow {
         return null
     }
 
+    function hideActiveOverlay(preview, immediate) {
+        if (preview && preview.kind === "folder")
+            folderTooltipOverlay.hideTooltip(!!immediate)
+        else
+            hoverPreviewOverlay.hideOverlay(!!immediate)
+    }
+
     function repositionActivePreview() {
-        if (!activePreview || !hoverPreviewOverlay.isOpen)
+        if (!activePreview)
+            return
+        if (activePreview.kind === "folder") {
+            if (!folderTooltipOverlay.isOpen)
+                return
+            const tooltipAnchor = anchorRectForPreviewTarget(activePreview)
+            if (!tooltipAnchor) {
+                dismissHoverPreview(activePreview.source, true, false)
+                return
+            }
+            const layout = sidebarPreviewController.tooltipPosition(
+                tooltipAnchor.x, tooltipAnchor.y, tooltipAnchor.width, tooltipAnchor.height,
+                activePreview.width, activePreview.height,
+                window.width, window.height,
+                folderTooltipOverlay.cornerRadius, folderTooltipOverlay.arrowHalfHeight
+            )
+            folderTooltipOverlay.updateLayout(
+                activePreview.width, activePreview.height,
+                layout.x, layout.y,
+                layout.arrowSide, layout.arrowCenterY
+            )
+            return
+        }
+        if (!hoverPreviewOverlay.isOpen)
             return
         const anchor = anchorRectForPreviewTarget(activePreview)
         if (!anchor) {
@@ -209,10 +252,66 @@ ApplicationWindow {
         hoverPreviewOverlay.updatePosition(pos.x, pos.y)
     }
 
+    function formatFolderTooltipSummary(fileCount, folderCount) {
+        const files = Math.max(0, Number(fileCount) || 0)
+        const folders = Math.max(0, Number(folderCount) || 0)
+        const filesLabel = files === 1 ? qsTr("1 file") : qsTr("%1 files").arg(files)
+        const foldersLabel = folders === 1 ? qsTr("1 folder") : qsTr("%1 folders").arg(folders)
+        return qsTr("%1, %2").arg(filesLabel).arg(foldersLabel)
+    }
+
+    function presentFolderTooltip(target, recordShown) {
+        if (!isPreviewTargetStillEligible(target))
+            return
+        const controller = previewControllerFor(target.source)
+        if (recordShown && !controller.markPreviewShown(target.key))
+            return
+        const anchor = anchorRectForPreviewTarget(target)
+        if (!anchor) {
+            dismissHoverPreview(target.source, true, false)
+            return
+        }
+        const stats = workspaceNote.folderStats(target.url)
+        if (!stats || stats.error) {
+            dismissHoverPreview(target.source, true, false)
+            return
+        }
+        const summary = formatFolderTooltipSummary(stats.fileCount, stats.folderCount)
+        const measured = folderTooltipOverlay.measureSize(summary)
+        const layout = controller.tooltipPosition(
+            anchor.x, anchor.y, anchor.width, anchor.height,
+            measured.width, measured.height,
+            window.width, window.height,
+            folderTooltipOverlay.cornerRadius, folderTooltipOverlay.arrowHalfHeight
+        )
+        hoverPreviewOverlay.hideOverlay(true)
+        activePreview = {
+            source: target.source,
+            key: target.key,
+            url: target.url,
+            kind: "folder",
+            tabId: 0,
+            anchorItem: target.anchorItem,
+            preferredEdge: target.preferredEdge,
+            width: measured.width,
+            height: measured.height
+        }
+        folderTooltipOverlay.showTooltip(
+            target.url,
+            summary,
+            measured.width,
+            measured.height,
+            layout.x,
+            layout.y,
+            layout.arrowSide,
+            layout.arrowCenterY
+        )
+    }
+
     function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge) {
         if (!window.active || window.modalBlocked || !anchorItem)
             return
-        if (source === "sidebar" && !noteSidebar.visible)
+        if (source === "sidebar" && (!noteSidebar.visible || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
             return
         if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
             return
@@ -234,7 +333,7 @@ ApplicationWindow {
         }
 
         if (decision.dismissCurrent && activePreview && activePreview.source === source) {
-            hoverPreviewOverlay.hideOverlay(false)
+            hideActiveOverlay(activePreview, false)
             activePreview = null
         }
 
@@ -273,7 +372,7 @@ ApplicationWindow {
         if (decision.shouldDismiss && activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails()
-            hoverPreviewOverlay.hideOverlay(false)
+            hideActiveOverlay(activePreview, false)
             activePreview = null
         }
     }
@@ -288,6 +387,7 @@ ApplicationWindow {
             sidebarPreviewController.dismiss(now, !!recordAcceleration)
             tabPreviewController.dismiss(now, !!recordAcceleration)
             hoverPreviewOverlay.hideOverlay(!!immediate)
+            folderTooltipOverlay.hideTooltip(!!immediate)
             activePreview = null
             return
         }
@@ -303,7 +403,7 @@ ApplicationWindow {
         if (activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails()
-            hoverPreviewOverlay.hideOverlay(!!immediate)
+            hideActiveOverlay(activePreview, immediate)
             activePreview = null
         }
     }
@@ -325,6 +425,7 @@ ApplicationWindow {
             window.width, window.height,
             target.preferredEdge
         )
+        folderTooltipOverlay.hideTooltip(true)
         activePreview = {
             source: target.source,
             key: target.key,
@@ -352,6 +453,12 @@ ApplicationWindow {
         const target = pendingPreview
         if (!isPreviewTargetStillEligible(target)) {
             pendingPreview = null
+            return
+        }
+
+        if (target.kind === "folder") {
+            pendingPreview = null
+            presentFolderTooltip(target, true)
             return
         }
 
@@ -603,6 +710,8 @@ ApplicationWindow {
         workspace = result
         workspaceDirectory = workspaceNote.workspaceDirectory()
         noteSidebar.setWorkspace(result, !!resetExpansion)
+        if (activePreview && activePreview.kind === "folder" && folderTooltipOverlay.isOpen)
+            presentFolderTooltip(activePreview, false)
         return true
     }
 
@@ -972,7 +1081,7 @@ ApplicationWindow {
         itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir)
     }
 
-    function applyItemRenamed(oldUrl, newUrl, newName, isDir) {
+    function applyItemRelocation(oldUrl, newUrl, newName, isDir) {
         if (!oldUrl || !newUrl)
             return
         if (isDir) {
@@ -1004,8 +1113,57 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    function applyItemRenamed(oldUrl, newUrl, newName, isDir) {
+        if (!oldUrl || !newUrl)
+            return
+        applyItemRelocation(oldUrl, newUrl, newName, isDir)
         if (workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true)
+    }
+
+    function applyItemsMoved(movedItems) {
+        if (!movedItems || !movedItems.length)
+            return
+        for (let i = 0; i < movedItems.length; ++i) {
+            const item = movedItems[i]
+            if (!item || !item.oldUrl || !item.url)
+                continue
+            applyItemRelocation(item.oldUrl, item.url, item.name || "", !!item.isDir)
+        }
+        if (workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true)
+    }
+
+    function moveSidebarItems(sourceUrls, destinationFolderUrl, wasMultiSelection) {
+        if (!sourceUrls || !sourceUrls.length || !destinationFolderUrl)
+            return
+        const result = workspaceNote.moveItems(sourceUrls, destinationFolderUrl)
+        const moved = (result && result.moved) ? result.moved : []
+        if (moved.length > 0) {
+            if (noteSidebar.folderUrl.length > 0 && destinationFolderUrl !== noteSidebar.folderUrl)
+                noteSidebar.expandFolder(destinationFolderUrl, false, false)
+            applyItemsMoved(moved)
+            itemsMovedGlobally(window.windowId, moved)
+
+            if (noteSidebar.mobileSelectionMode) {
+                noteSidebar.exitMobileSelectionMode()
+            } else if (wasMultiSelection || moved.length > 1) {
+                const newUrls = []
+                for (let i = 0; i < moved.length; ++i) {
+                    if (moved[i] && moved[i].url)
+                        newUrls.push(moved[i].url)
+                }
+                noteSidebar.setSelectedUrls(newUrls)
+                if (newUrls.length > 0)
+                    noteSidebar.selectUrl(newUrls[0])
+            } else if (moved[0] && moved[0].url) {
+                noteSidebar.selectUrl(moved[0].url)
+            }
+        }
+        if (result && result.error && result.error.length > 0)
+            showFileError(qsTr("Could not move items"), result.error)
     }
 
     function applyItemTrashed(targetUrl, isDir) {
@@ -1131,6 +1289,7 @@ ApplicationWindow {
         }
         if (!closedNotified) {
             closedNotified = true
+            noteSidebar.cancelDrag()
             dismissHoverPreview("all", true, false)
             if (mediaViewer.opened)
                 mediaViewer.close()
@@ -1744,11 +1903,15 @@ ApplicationWindow {
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
         onVisibleChanged: {
-            if (!visible)
+            if (!visible) {
+                noteSidebar.cancelDrag()
                 window.dismissHoverPreview("sidebar", true, false)
+            }
             window.repositionActivePreview()
         }
         onWidthChanged: window.repositionActivePreview()
+        onDragActiveChanged: window.syncDragCursor()
+        onDropTargetForbiddenChanged: window.syncDragCursor()
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
@@ -1762,6 +1925,8 @@ ApplicationWindow {
         onCreateFolderRequested: parentUrl => window.createFolderInFolder(parentUrl)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onCopyPathRequested: url => window.copyPathToClipboard(url)
+        onMoveItemsRequested: (sourceUrls, destinationFolderUrl, wasMultiSelection) =>
+            window.moveSidebarItems(sourceUrls, destinationFolderUrl, wasMultiSelection)
         onRowHoverEntered: (entry, rowItem) => window.handleSidebarRowHoverEntered(entry, rowItem)
         onRowHoverExited: url => window.handleSidebarRowHoverExited(url)
         onHoverPreviewDismissRequested: (immediate, recordAcceleration) =>
@@ -1861,7 +2026,7 @@ ApplicationWindow {
             onTabSelected: tabId => window.selectTabById(tabId)
             onTabCloseRequested: tabId => window.requestCloseTab(tabId)
             onTabMoveRequested: (fromIndex, toIndex) => tabManager.moveTab(fromIndex, toIndex)
-            onDragActiveChanged: tabManager.setDragCursorActive(tabBar.dragActive)
+            onDragActiveChanged: window.syncDragCursor()
             onNewTabRequested: window.openEmptyTab()
             onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
             onCloseAllTabsRequested: window.requestCloseAllTabs()
@@ -1878,5 +2043,10 @@ ApplicationWindow {
         id: hoverPreviewOverlay
         z: 1000
         imageStore: previewThumbnailStore
+    }
+
+    FolderTooltipOverlay {
+        id: folderTooltipOverlay
+        z: 1000
     }
 }

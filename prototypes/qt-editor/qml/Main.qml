@@ -162,6 +162,14 @@ QtObject {
                     other.applyItemRenamed(oldUrl, newUrl, newName, isDir)
             }
         })
+        win.itemsMovedGlobally.connect(function(sourceId, movedItems) {
+            const ids = Object.keys(editorWindows)
+            for (let i = 0; i < ids.length; ++i) {
+                const other = editorWindows[ids[i]]
+                if (other && other.windowId !== sourceId)
+                    other.applyItemsMoved(movedItems)
+            }
+        })
         win.itemTrashedGlobally.connect(function(sourceId, targetUrl, isDir) {
             const ids = Object.keys(editorWindows)
             for (let i = 0; i < ids.length; ++i) {
