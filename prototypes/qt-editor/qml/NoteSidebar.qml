@@ -789,6 +789,7 @@ Pane {
             property real lastScrollY: 0
             property bool animateFolderTransition: false
             property string animatingFolderUrl: ""
+            property bool keyboardNavigationActive: false
             Layout.fillWidth: true
             Layout.fillHeight: true
             activeFocusOnTab: sidebar.visibleItems.length > 0
@@ -797,6 +798,11 @@ Pane {
             clip: true
             spacing: 2
             model: visibleItemsModel
+
+            onActiveFocusChanged: {
+                if (!activeFocus)
+                    keyboardNavigationActive = false
+            }
 
             add: Transition {
                 id: addTransition
@@ -910,6 +916,13 @@ Pane {
                     sidebar.fileRequested(item)
             }
 
+            Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                        || event.key === Qt.Key_Home || event.key === Qt.Key_End
+                        || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                    keyboardNavigationActive = true
+                }
+            }
             Keys.onReturnPressed: activateCurrentItem()
             Keys.onEnterPressed: activateCurrentItem()
             Keys.onSpacePressed: activateCurrentItem()
@@ -921,6 +934,7 @@ Pane {
             }
 
             Keys.onRightPressed: function(event) {
+                keyboardNavigationActive = true
                 if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
                     return
                 const item = sidebar.visibleItems[currentIndex]
@@ -936,6 +950,7 @@ Pane {
             }
 
             Keys.onLeftPressed: function(event) {
+                keyboardNavigationActive = true
                 if (currentIndex < 0 || currentIndex >= sidebar.visibleItems.length)
                     return
                 const item = sidebar.visibleItems[currentIndex]
@@ -1002,7 +1017,7 @@ Pane {
                 padding: 0
                 enabled: !collapsing
                 hoverEnabled: !collapsing
-                highlighted: !collapsing && (opened || (fileList.activeFocus && ListView.isCurrentItem))
+                highlighted: !collapsing && (opened || (fileList.activeFocus && fileList.keyboardNavigationActive && ListView.isCurrentItem))
                 Accessible.name: isDir
                     ? qsTr("%1, folder, %2").arg(name).arg(
                         expanded ? qsTr("expanded") : qsTr("collapsed"))
@@ -1189,9 +1204,14 @@ Pane {
                     }
                 }
 
+                onPressed: {
+                    fileList.keyboardNavigationActive = false
+                }
+
                 onClicked: {
                     if (collapsing)
                         return
+                    fileList.keyboardNavigationActive = false
                     sidebar.hoverPreviewDismissRequested(true, false)
                     fileList.currentIndex = index
                     if (isDir)
