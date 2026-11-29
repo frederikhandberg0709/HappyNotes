@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import Notes.Editor
 
 T.Popup {
     id: popup
@@ -80,6 +81,7 @@ T.Popup {
     }
 
     property int highlightedIndex: 0
+    property int scrollBarQuietToken: 0
 
     readonly property real listMaxHeight: 244
     readonly property real headerAreaHeight: 38
@@ -88,14 +90,33 @@ T.Popup {
 
     height: computedHeight
 
+    function suspendScrollBarReveal() {
+        ++scrollBarQuietToken
+        languageScrollBar.ready = false
+    }
+
+    function resumeScrollBarRevealLater() {
+        const token = ++scrollBarQuietToken
+        languageScrollBar.ready = false
+        Qt.callLater(function() {
+            if (popup.scrollBarQuietToken !== token)
+                return
+            languageScrollBar.lastSize = languageScrollBar.size
+            languageScrollBar.lastPosition = languageScrollBar.position
+            languageScrollBar.ready = true
+        })
+    }
+
     function openFor(anchorItem, blockStart, canonicalLangId, rawLang) {
         if (!anchorItem || !Overlay.overlay)
             return
 
+        suspendScrollBarReveal()
         codeBlockStart = blockStart
         currentLanguageId = canonicalLangId || ""
         currentRawLanguage = rawLang || ""
         searchField.text = ""
+        suspendScrollBarReveal()
 
         const overlay = Overlay.overlay
         const belowPt = anchorItem.mapToItem(overlay, 0, anchorItem.height + 4)
@@ -133,6 +154,7 @@ T.Popup {
         Qt.callLater(function() {
             searchField.forceActiveFocus()
             languageList.positionViewAtIndex(highlightedIndex, ListView.Contain)
+            popup.resumeScrollBarRevealLater()
         })
     }
 
@@ -217,7 +239,9 @@ T.Popup {
 
                 onTextChanged: {
                     popup.highlightedIndex = popup.filteredLanguages.length > 0 ? 0 : -1
+                    popup.suspendScrollBarReveal()
                     languageList.positionViewAtBeginning()
+                    popup.resumeScrollBarRevealLater()
                 }
 
                 Keys.onDownPressed: function(event) {
@@ -272,8 +296,22 @@ T.Popup {
             boundsBehavior: Flickable.StopAtBounds
             model: popup.filteredLanguages
 
-            ScrollBar.vertical: ScrollBar {
-                policy: languageList.contentHeight > languageList.height
+            SpanInspector { id: overscrollInspector }
+
+            Component.onCompleted: overscrollInspector.installOverscrollFilter(languageList)
+
+            onContentYChanged: {
+                if (!languageScrollBar.ready)
+                    return
+                const minY = originY - topMargin
+                const maxY = Math.max(minY, originY + contentHeight + bottomMargin - height)
+                if (contentY < minY - 0.5 || contentY > maxY + 0.5)
+                    languageScrollBar.showForScroll()
+            }
+
+            ScrollBar.vertical: OverlayScrollBar {
+                id: languageScrollBar
+                policy: languageList.contentHeight + languageList.topMargin + languageList.bottomMargin > languageList.height + 0.5
                     ? ScrollBar.AsNeeded
                     : ScrollBar.AlwaysOff
             }

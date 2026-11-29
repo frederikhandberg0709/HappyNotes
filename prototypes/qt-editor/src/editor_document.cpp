@@ -422,6 +422,7 @@ private:
         std::unordered_map<int, qreal> desiredLeftMargins;
         std::unordered_map<int, qreal> desiredRightMargins;
         std::unordered_map<int, qreal> desiredTextIndents;
+        std::unordered_set<int> codeBodyBlocks;
         qreal tailMargin = 0.0;
 
         for (const auto &heading : headings_) {
@@ -476,6 +477,10 @@ private:
                 desiredLeftMargins[b] = std::max(desiredLeftMargins[b], 12.0);
                 desiredRightMargins[b] = std::max(desiredRightMargins[b], 12.0);
             }
+            const int bodyEndNum = (cb.closing_start >= 0) ? (lastNum - 1) : lastNum;
+            for (int b = firstNum + 1; b <= bodyEndNum; ++b) {
+                codeBodyBlocks.insert(b);
+            }
             // Reserve 30px header bar + 4px top inner gap (+ 8px outer gap when not first block).
             const qreal topReserve = (firstNum == 0) ? 34.0 : 42.0;
             desiredTopMargins[firstNum] = std::max(desiredTopMargins[firstNum], topReserve);
@@ -504,10 +509,15 @@ private:
             }
         }
 
+        constexpr int kCodeBodyCharProp = QTextFormat::UserProperty + 101;
+        QTextCharFormat desiredCodeCharFmt;
+        desiredCodeCharFmt.setFont(codeFont());
+        desiredCodeCharFmt.setProperty(kCodeBodyCharProp, true);
+
         bool visibilityChanged = false;
         int dirtyStart = doc->characterCount();
 
-        // Scan blocks so block visibility and margins stay synchronized across edits.
+        // Scan blocks so block visibility, margins, and code-body baseline font stay synchronized.
         for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
             const bool targetVisible = !isBlockCollapsed(block, docLen);
             if (block.isVisible() != targetVisible) {
@@ -517,6 +527,23 @@ private:
             }
 
             const int blockNum = block.blockNumber();
+            const bool isCodeBody = targetVisible && codeBodyBlocks.count(blockNum) > 0;
+            const QTextCharFormat currentCharFmt = block.charFormat();
+            if (isCodeBody) {
+                if (!currentCharFmt.boolProperty(kCodeBodyCharProp)
+                    || currentCharFmt.font() != desiredCodeCharFmt.font()) {
+                    QTextCursor cursor(block);
+                    cursor.setBlockCharFormat(desiredCodeCharFmt);
+                }
+            } else if (currentCharFmt.boolProperty(kCodeBodyCharProp)) {
+                QTextCursor cursor(block);
+                cursor.setBlockCharFormat(QTextCharFormat{});
+                if (block.length() > 1) {
+                    cursor.setPosition(block.position());
+                    cursor.setPosition(block.position() + block.length() - 1, QTextCursor::KeepAnchor);
+                    cursor.setCharFormat(QTextCharFormat{});
+                }
+            }
             const auto topIt = desiredTopMargins.find(blockNum);
             const qreal targetTop = (targetVisible && topIt != desiredTopMargins.end()) ? topIt->second : 0.0;
 
@@ -1274,7 +1301,7 @@ private:
 class EditorOverscrollFilter final : public QObject {
 public:
     static constexpr double kRubberBandCoefficient = 0.55;
-    static constexpr double kMinRubberBandDim = 260.0;
+    static constexpr double kMinRubberBandDim = 80.0;
     static constexpr double kMaxRubberBandDim = 640.0;
     static constexpr double kSpringOmega = 12.0; // rad/s; momentum peak at ~83ms
     static constexpr double kBoundEpsilon = 0.01;
@@ -1428,6 +1455,8 @@ private:
     double rubberBandDim() const
     {
         const double h = flickable_ ? flickable_->height() : 480.0;
+        if (h <= 0.0)
+            return 480.0;
         return std::clamp(h, kMinRubberBandDim, kMaxRubberBandDim);
     }
 
@@ -1436,13 +1465,26 @@ private:
         return flickable_ ? flickable_->property("contentY").toDouble() : 0.0;
     }
 
+    double minContentY() const
+    {
+        if (!flickable_)
+            return 0.0;
+        const double originY = flickable_->property("originY").toDouble();
+        const double topMargin = flickable_->property("topMargin").toDouble();
+        return originY - topMargin;
+    }
+
     double maxContentY() const
     {
         if (!flickable_)
             return 0.0;
+        const double originY = flickable_->property("originY").toDouble();
+        const double topMargin = flickable_->property("topMargin").toDouble();
+        const double bottomMargin = flickable_->property("bottomMargin").toDouble();
         const double contentH = flickable_->property("contentHeight").toDouble();
         const double viewH = flickable_->height();
-        return std::max(0.0, contentH - viewH);
+        const double minY = originY - topMargin;
+        return std::max(minY, originY + contentH + bottomMargin - viewH);
     }
 
     void setContentY(double y)
@@ -1459,8 +1501,9 @@ private:
     bool isOverscrolled() const
     {
         const double y = currentContentY();
+        const double minY = minContentY();
         const double maxY = maxContentY();
-        return y < -kBoundEpsilon || y > maxY + kBoundEpsilon;
+        return y < minY - kBoundEpsilon || y > maxY + kBoundEpsilon;
     }
 
     bool isRebounding() const
@@ -1480,9 +1523,10 @@ private:
     void clampContentYToBounds()
     {
         const double y = currentContentY();
+        const double minY = minContentY();
         const double maxY = maxContentY();
-        if (y < 0.0)
-            setContentY(0.0);
+        if (y < minY)
+            setContentY(minY);
         else if (y > maxY)
             setContentY(maxY);
     }
@@ -1537,10 +1581,11 @@ private:
     void syncRawOverscrollFromCurrentY()
     {
         const double y = currentContentY();
+        const double minY = minContentY();
         const double maxY = maxContentY();
         const double dim = rubberBandDim();
-        if (y < -kBoundEpsilon) {
-            rawOverscroll_ = -inverseRubberBand(-y, dim);
+        if (y < minY - kBoundEpsilon) {
+            rawOverscroll_ = -inverseRubberBand(minY - y, dim);
         } else if (y > maxY + kBoundEpsilon) {
             rawOverscroll_ = inverseRubberBand(y - maxY, dim);
         } else {
@@ -1551,23 +1596,24 @@ private:
     void applyTrackpadDelta(double stepY)
     {
         const double y = currentContentY();
+        const double minY = minContentY();
         const double maxY = maxContentY();
         const double dim = rubberBandDim();
         double nextY = y;
 
-        if (rawOverscroll_ < 0.0 || y < -kBoundEpsilon) {
+        if (rawOverscroll_ < 0.0 || y < minY - kBoundEpsilon) {
             if (rawOverscroll_ >= 0.0)
-                rawOverscroll_ = -inverseRubberBand(-y, dim);
+                rawOverscroll_ = -inverseRubberBand(minY - y, dim);
             rawOverscroll_ += stepY;
             if (rawOverscroll_ < 0.0) {
-                nextY = -rubberBand(-rawOverscroll_, dim);
+                nextY = minY - rubberBand(-rawOverscroll_, dim);
             } else {
                 const double excess = rawOverscroll_;
                 rawOverscroll_ = 0.0;
-                if (excess <= maxY) {
-                    nextY = excess;
+                if (minY + excess <= maxY) {
+                    nextY = minY + excess;
                 } else {
-                    rawOverscroll_ = excess - maxY;
+                    rawOverscroll_ = (minY + excess) - maxY;
                     nextY = maxY + rubberBand(rawOverscroll_, dim);
                 }
             }
@@ -1580,18 +1626,18 @@ private:
             } else {
                 const double leftover = rawOverscroll_;
                 rawOverscroll_ = 0.0;
-                if (maxY + leftover >= 0.0) {
+                if (maxY + leftover >= minY) {
                     nextY = maxY + leftover;
                 } else {
-                    rawOverscroll_ = maxY + leftover;
-                    nextY = -rubberBand(-rawOverscroll_, dim);
+                    rawOverscroll_ = (maxY + leftover) - minY;
+                    nextY = minY - rubberBand(-rawOverscroll_, dim);
                 }
             }
         } else {
             const double candidate = y + stepY;
-            if (candidate < 0.0) {
-                rawOverscroll_ = candidate;
-                nextY = -rubberBand(-rawOverscroll_, dim);
+            if (candidate < minY) {
+                rawOverscroll_ = candidate - minY;
+                nextY = minY - rubberBand(-rawOverscroll_, dim);
             } else if (candidate > maxY) {
                 rawOverscroll_ = candidate - maxY;
                 nextY = maxY + rubberBand(rawOverscroll_, dim);
@@ -1623,7 +1669,7 @@ private:
             v0 = std::clamp(v0, -kSpringOmega * initialOffset, maxOutwardVel);
         }
 
-        const double boundY = isTop ? 0.0 : maxContentY();
+        const double boundY = isTop ? minContentY() : maxContentY();
         if (std::abs(initialOffset) < kSettleEpsilonPx && std::abs(v0) < kSettleEpsilonVel) {
             rawOverscroll_ = 0.0;
             setContentY(boundY);
@@ -1654,7 +1700,7 @@ private:
             return;
         }
         const double t = static_cast<double>(elapsedMs) / 1000.0;
-        const double boundY = reboundIsTop_ ? 0.0 : maxContentY();
+        const double boundY = reboundIsTop_ ? minContentY() : maxContentY();
         const double decay = std::exp(-kSpringOmega * t);
         const double c1 = reboundV0_ + kSpringOmega * reboundX0_;
         const double offset = (reboundX0_ + c1 * t) * decay;
@@ -1677,8 +1723,9 @@ private:
         inMomentum_ = true;
 
         const double y = currentContentY();
+        const double minY = minContentY();
         const double maxY = maxContentY();
-        const bool aboveTop = (y < -kBoundEpsilon);
+        const bool aboveTop = (y < minY - kBoundEpsilon);
         const bool belowBottom = (y > maxY + kBoundEpsilon);
 
         if (inMomentumOvershoot_) {
@@ -1707,9 +1754,9 @@ private:
                 recordVelocity(stepY, eventTimestamp);
                 if (!isRebounding()) {
                     const double dim = rubberBandDim();
-                    const double rawDist = inverseRubberBand(-y, dim);
+                    const double rawDist = inverseRubberBand(minY - y, dim);
                     const double visualVel = rubberBandSlope(rawDist, dim) * recentVelocityY_;
-                    startRebound(true, y, visualVel);
+                    startRebound(true, y - minY, visualVel);
                 }
                 inMomentumOvershoot_ = true;
             }
@@ -1738,12 +1785,12 @@ private:
         // In bounds during momentum scrolling.
         recordVelocity(stepY, eventTimestamp);
         const double candidate = y + stepY;
-        if (candidate < 0.0) {
+        if (candidate < minY) {
             const double dim = rubberBandDim();
-            const double excess = -candidate;
+            const double excess = minY - candidate;
             const double initialOffset = -rubberBand(excess, dim);
             const double impactVel = rubberBandSlope(excess, dim) * recentVelocityY_;
-            setContentY(initialOffset);
+            setContentY(minY + initialOffset);
             rawOverscroll_ = 0.0;
             startRebound(true, initialOffset, impactVel);
             inMomentumOvershoot_ = true;
@@ -1768,14 +1815,15 @@ private:
         inMomentum_ = false;
 
         const double y = currentContentY();
+        const double minY = minContentY();
         const double maxY = maxContentY();
-        const bool aboveTop = (y < -kBoundEpsilon);
+        const bool aboveTop = (y < minY - kBoundEpsilon);
         const bool belowBottom = (y > maxY + kBoundEpsilon);
 
         if (aboveTop || belowBottom) {
             if (!isRebounding()) {
                 const bool isTop = aboveTop;
-                const double offset = isTop ? y : (y - maxY);
+                const double offset = isTop ? (y - minY) : (y - maxY);
                 double launchVel = 0.0;
                 if (wasGesture && !isVelocityStale(eventTimestamp)) {
                     const double dim = rubberBandDim();
