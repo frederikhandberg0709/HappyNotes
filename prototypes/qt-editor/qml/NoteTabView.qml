@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Notes.Editor
 
 Item {
@@ -11,6 +12,7 @@ Item {
     property real topInset: 0
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
+    property bool showsPage: false
     property bool windowActive: false
     property bool modalBlocked: false
     property real devicePixelRatio: 1.0
@@ -156,9 +158,33 @@ Item {
         Qt.callLater(editor.refreshMarkdown)
     }
 
+    onShowsPageChanged: {
+        editor.tableHeights = ({})
+        Qt.callLater(function() {
+            editor.refreshMarkdown()
+            const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
+            if (editorScrollView.contentY > maxY)
+                editorScrollView.contentY = maxY
+        })
+    }
+
+    readonly property real pageHorizontalMargin: 15
+    readonly property real pageMaxWidth: 850
+    readonly property real pageTopMargin: root.topInset + 30
+    readonly property real pageBottomMargin: 30
+    readonly property real pageWidth:
+        Math.min(Math.max(1, editorScrollView.width - pageHorizontalMargin * 2), pageMaxWidth)
+    readonly property real pageX:
+        Math.max(0, (editorScrollView.width - pageWidth) / 2)
+
     Component.onCompleted: {
         mediaStore.setNoteGeneration(noteGeneration)
         note.rememberSource(editor.textDocument)
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: root.showsPage ? root.palette.window : editor.palette.base
     }
 
     Flickable {
@@ -168,7 +194,9 @@ Item {
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
-        contentHeight: Math.max(height, editor.implicitHeight)
+        contentHeight: root.showsPage
+            ? Math.max(height, root.pageTopMargin + editor.height + root.pageBottomMargin)
+            : Math.max(height, editor.implicitHeight)
 
         onContentYChanged: editor.mediaScrollVersion += 1
         onContentXChanged: editor.mediaScrollVersion += 1
@@ -178,25 +206,44 @@ Item {
         function ensureVisible(r) {
             if (!editor.activeFocus)
                 return
+            const docY = editor.y + r.y
             const maxContentY = Math.max(0, contentHeight - height)
-            const topThreshold = r.y <= root.topInset + 32 ? 0 : Math.max(0, r.y - root.topInset - 12)
+            const topThreshold = docY <= root.topInset + (root.showsPage ? 64 : 32)
+                ? 0
+                : Math.max(0, docY - root.topInset - 12)
+            const bottomPad = root.showsPage ? 38 : 8
             if (contentY > topThreshold)
                 contentY = topThreshold
-            else if (contentY + height < r.y + r.height + 8)
-                contentY = Math.min(maxContentY, r.y + r.height + 8 - height)
+            else if (contentY + height < docY + r.height + bottomPad)
+                contentY = Math.min(maxContentY, docY + r.height + bottomPad - height)
         }
 
-        TextArea {
+        T.TextArea {
             id: editor
-            width: editorScrollView.width
-            height: Math.max(editorScrollView.height, implicitHeight)
+            implicitWidth: contentWidth + leftPadding + rightPadding
+            implicitHeight: contentHeight + topPadding + bottomPadding
+            x: root.showsPage ? root.pageX : 0
+            y: root.showsPage ? root.pageTopMargin : 0
+            width: root.showsPage ? root.pageWidth : editorScrollView.width
+            height: root.showsPage
+                ? Math.max(Math.max(120, editorScrollView.height - root.pageTopMargin - root.pageBottomMargin), implicitHeight)
+                : Math.max(editorScrollView.height, implicitHeight)
 
-            leftPadding: 20
-            rightPadding: 20
-            topPadding: root.topInset + 28
-            bottomPadding: 20
+            color: palette.text
+            selectionColor: palette.highlight
+            selectedTextColor: palette.highlightedText
+            placeholderTextColor: palette.placeholderText
+            verticalAlignment: TextEdit.AlignTop
+            leftPadding: root.showsPage ? 30 : 20
+            rightPadding: root.showsPage ? 30 : 20
+            topPadding: root.showsPage ? 30 : (root.topInset + 28)
+            bottomPadding: root.showsPage ? 30 : 20
             background: Rectangle {
                 color: editor.palette.base
+                radius: root.showsPage ? 20 : 0
+                border.width: root.showsPage ? 1 : 0
+                border.color: Qt.alpha(editor.palette.text, 0.08)
+                antialiasing: root.showsPage
             }
 
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)

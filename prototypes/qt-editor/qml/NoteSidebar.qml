@@ -517,6 +517,7 @@ Pane {
             keyNavigationEnabled: true
             Accessible.name: qsTr("Files")
             clip: true
+            spacing: 2
             model: sidebar.visibleItems
 
             ScrollBar.vertical: OverlayScrollBar {}
@@ -585,12 +586,13 @@ Pane {
                     (fileContextMenu.visible || folderContextMenu.visible)
                     && sidebar.contextMenuItem !== null
                     && sidebar.contextMenuItem.url === modelData.url
+                readonly property real bgAlpha: highlighted
+                    ? (down ? 0.20 : (hovered ? 0.16 : 0.12))
+                    : (down ? 0.10 : (hovered ? 0.06 : 0.0))
 
                 width: ListView.view.width
-                leftPadding: 8 + modelData.depth * 14
-                rightPadding: 8
-                topPadding: 5
-                bottomPadding: 5
+                padding: 0
+                hoverEnabled: true
                 highlighted: opened || (fileList.activeFocus && ListView.isCurrentItem)
                 Accessible.name: modelData.isDir
                     ? qsTr("%1, folder, %2").arg(modelData.name).arg(
@@ -601,89 +603,120 @@ Pane {
                 ToolTip.visible: hovered && nameLabel.truncated
                 ToolTip.text: modelData.name
 
+                HoverHandler {
+                    cursorShape: Qt.PointingHandCursor
+                }
+
                 ContextMenu.onRequested: function(position) {
                     fileList.currentIndex = index
                     sidebar.openItemContextMenu(delegateItem, modelData, position)
                 }
 
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    radius: 5
-                    color: "transparent"
-                    border.width: 1.5
-                    border.color: delegateItem.highlighted
-                                  ? delegateItem.palette.highlightedText
-                                  : delegateItem.palette.highlight
-                    visible: delegateItem.contextMenuOpen
-                    z: 2
-                }
+                background: Item {}
 
-                contentItem: RowLayout {
-                    spacing: 5
+                contentItem: Item {
+                    id: rowContent
+                    implicitWidth: rowLayout.implicitWidth + 16 + delegateItem.modelData.depth * 14
+                    implicitHeight: rowLayout.implicitHeight + 10
+                    scale: delegateItem.down ? 0.97 : 1.0
+                    transformOrigin: Item.Center
 
-                    Label {
-                        Layout.preferredWidth: 12
-                        Layout.alignment: Qt.AlignVCenter
-                        text: delegateItem.modelData.isDir
-                              ? (delegateItem.modelData.expanded ? "\u25BE" : "\u25B8")
-                              : ""
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        font.pixelSize: 10
-                        color: delegateItem.highlighted
-                               ? delegateItem.palette.highlightedText
-                               : Qt.alpha(delegateItem.palette.windowText, 0.65)
-                    }
-
-                    Item {
-                        visible: delegateItem.modelData.isDir
-                        Layout.preferredWidth: 14
-                        Layout.preferredHeight: 12
-                        Layout.alignment: Qt.AlignVCenter
-                        readonly property color iconColor: delegateItem.highlighted
-                            ? delegateItem.palette.highlightedText
-                            : Qt.alpha(delegateItem.palette.windowText, 0.65)
-
-                        Rectangle {
-                            x: 1
-                            y: 1
-                            width: 6
-                            height: 3
-                            radius: 1
-                            color: "transparent"
-                            border.color: parent.iconColor
-                            border.width: 1
-                        }
-
-                        Rectangle {
-                            x: 1
-                            y: 3
-                            width: 12
-                            height: 8
-                            radius: 1.5
-                            color: delegateItem.highlighted
-                                ? Qt.alpha(delegateItem.palette.highlightedText, 0.15)
-                                : Qt.alpha(delegateItem.palette.windowText, 0.08)
-                            border.color: parent.iconColor
-                            border.width: 1
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: 120
+                            easing.type: Easing.OutCubic
                         }
                     }
 
-                    FileDisplayNameLabel {
-                        id: nameLabel
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        baseName: delegateItem.modelData.baseName
-                        visibleExtension: delegateItem.modelData.visibleExtension
-                        elideMode: Text.ElideMiddle
-                        font.bold: delegateItem.opened
-                        baseColor: delegateItem.highlighted
-                                   ? delegateItem.palette.highlightedText
-                                   : delegateItem.palette.windowText
-                        extensionColor: delegateItem.highlighted
-                                        ? Qt.alpha(delegateItem.palette.highlightedText, 0.6)
-                                        : Qt.alpha(delegateItem.palette.windowText, 0.4)
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 6
+                        color: Qt.alpha(delegateItem.palette.windowText, delegateItem.bgAlpha)
+                        border.width: delegateItem.contextMenuOpen ? 1.5 : (delegateItem.highlighted ? 1 : 0)
+                        border.color: delegateItem.contextMenuOpen
+                                      ? delegateItem.palette.highlight
+                                      : Qt.alpha(delegateItem.palette.windowText, 0.14)
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: 150
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        id: rowLayout
+                        anchors.fill: parent
+                        anchors.leftMargin: 8 + delegateItem.modelData.depth * 14
+                        anchors.rightMargin: 8
+                        anchors.topMargin: 5
+                        anchors.bottomMargin: 5
+                        spacing: 5
+
+                        Label {
+                            Layout.preferredWidth: 12
+                            Layout.alignment: Qt.AlignVCenter
+                            text: delegateItem.modelData.isDir
+                                  ? (delegateItem.modelData.expanded ? "\u25BE" : "\u25B8")
+                                  : ""
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.pixelSize: 10
+                            color: delegateItem.highlighted || delegateItem.hovered
+                                   ? Qt.alpha(delegateItem.palette.windowText, 0.85)
+                                   : Qt.alpha(delegateItem.palette.windowText, 0.6)
+                        }
+
+                        Item {
+                            visible: delegateItem.modelData.isDir
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 12
+                            Layout.alignment: Qt.AlignVCenter
+                            readonly property color iconColor: delegateItem.highlighted || delegateItem.hovered
+                                ? Qt.alpha(delegateItem.palette.windowText, 0.85)
+                                : Qt.alpha(delegateItem.palette.windowText, 0.65)
+
+                            Rectangle {
+                                x: 1
+                                y: 1
+                                width: 6
+                                height: 3
+                                radius: 1
+                                color: "transparent"
+                                border.color: parent.iconColor
+                                border.width: 1
+                            }
+
+                            Rectangle {
+                                x: 1
+                                y: 3
+                                width: 12
+                                height: 8
+                                radius: 1.5
+                                color: delegateItem.highlighted
+                                    ? Qt.alpha(delegateItem.palette.windowText, 0.14)
+                                    : Qt.alpha(delegateItem.palette.windowText, 0.08)
+                                border.color: parent.iconColor
+                                border.width: 1
+                            }
+                        }
+
+                        FileDisplayNameLabel {
+                            id: nameLabel
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            baseName: delegateItem.modelData.baseName
+                            visibleExtension: delegateItem.modelData.visibleExtension
+                            elideMode: Text.ElideMiddle
+                            font.bold: delegateItem.opened
+                            baseColor: delegateItem.highlighted || delegateItem.hovered
+                                       ? delegateItem.palette.windowText
+                                       : Qt.alpha(delegateItem.palette.windowText, 0.85)
+                            extensionColor: Qt.alpha(
+                                delegateItem.palette.windowText,
+                                delegateItem.highlighted ? 0.5 : 0.4)
+                        }
                     }
                 }
 

@@ -21,6 +21,8 @@ ApplicationWindow {
 
     property int windowId: 0
     property bool useSampleText: false
+    property string editorLayoutMode: "continuous"
+    readonly property bool showsPageOutline: editorLayoutMode === "page"
     property url workspaceFolder
     property var workspace: null
     property string workspaceDirectory: ""
@@ -50,6 +52,23 @@ ApplicationWindow {
     signal windowActivated(int windowId)
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
+    signal editorLayoutModeRequested(string mode)
+
+    function requestEditorLayoutMode(mode) {
+        const normalized = mode === "page" ? "page" : "continuous"
+        editorLayoutMode = normalized
+        editorLayoutModeRequested(normalized)
+    }
+
+    onEditorLayoutModeChanged: {
+        continuousLayoutAction.checked = (editorLayoutMode === "continuous")
+        pageOutlineLayoutAction.checked = (editorLayoutMode === "page")
+    }
+
+    ActionGroup {
+        id: editorLayoutActionGroup
+        exclusive: true
+    }
 
     TabManager { id: tabManager }
     LocalNote { id: workspaceNote }
@@ -193,6 +212,7 @@ ApplicationWindow {
             return window.screen ? window.screen.devicePixelRatio : 1.0
         })
         view.workspaceDirectory = Qt.binding(function() { return window.workspaceDirectory })
+        view.showsPage = Qt.binding(function() { return window.showsPageOutline })
         attachNoteViewSignals(view)
         return view
     }
@@ -945,97 +965,120 @@ ApplicationWindow {
             }
         }
         Menu {
-            title: qsTr("F&ormat")
+            title: qsTr("&Markdown")
 
-            Action {
-                text: qsTr("&Bold")
-                shortcut: StandardKey.Bold
-                enabled: window.canFormatEditor()
-                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBold()
-            }
-            Action {
-                text: qsTr("&Italic")
-                shortcut: StandardKey.Italic
-                enabled: window.canFormatEditor()
-                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleItalic()
-            }
-            MenuSeparator {}
-            Action {
-                text: qsTr("Bulleted &List")
-                shortcut: "Ctrl+Shift+8"
-                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBulletList()
-            }
-            Action {
-                text: qsTr("&Numbered List")
-                shortcut: "Ctrl+Shift+7"
-                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleNumberedList()
-            }
-            Action {
-                text: qsTr("&Checklist")
-                shortcut: "Ctrl+Shift+9"
-                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleChecklist()
-            }
-            Action {
-                text: qsTr("Toggle Check&box")
-                shortcut: "Ctrl+L"
-                enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.toggleTaskCompletion()
-            }
-        }
-        Menu {
-            title: qsTr("&Table")
+            Menu {
+                title: qsTr("F&ormat")
 
-            Action {
-                text: qsTr("&Insert Table")
-                shortcut: "Ctrl+Alt+T"
-                enabled: window.canFormatEditor()
-                onTriggered: if (window.activeNoteView) window.activeNoteView.insertTable()
+                Action {
+                    text: qsTr("&Bold")
+                    shortcut: StandardKey.Bold
+                    enabled: window.canFormatEditor()
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBold()
+                }
+                Action {
+                    text: qsTr("&Italic")
+                    shortcut: StandardKey.Italic
+                    enabled: window.canFormatEditor()
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleItalic()
+                }
+                MenuSeparator {}
+                Action {
+                    text: qsTr("Bulleted &List")
+                    shortcut: "Ctrl+Shift+8"
+                    enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBulletList()
+                }
+                Action {
+                    text: qsTr("&Numbered List")
+                    shortcut: "Ctrl+Shift+7"
+                    enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleNumberedList()
+                }
+                Action {
+                    text: qsTr("&Checklist")
+                    shortcut: "Ctrl+Shift+9"
+                    enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleChecklist()
+                }
+                Action {
+                    text: qsTr("Toggle Check&box")
+                    shortcut: "Ctrl+L"
+                    enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleTaskCompletion()
+                }
+            }
+            Menu {
+                title: qsTr("&Table")
+
+                Action {
+                    text: qsTr("&Insert Table")
+                    shortcut: "Ctrl+Alt+T"
+                    enabled: window.canFormatEditor()
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.insertTable()
+                }
+                MenuSeparator {}
+                Action {
+                    text: qsTr("Add Row &Above")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowAbove()
+                }
+                Action {
+                    text: qsTr("Add Row &Below")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowBelow()
+                }
+                Action {
+                    text: qsTr("&Delete Row")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteRow()
+                }
+                MenuSeparator {}
+                Action {
+                    text: qsTr("Add Column &Left")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnLeft()
+                }
+                Action {
+                    text: qsTr("Add Column &Right")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnRight()
+                }
+                Action {
+                    text: qsTr("Delete &Column")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteColumn()
+                }
+                MenuSeparator {}
+                Action {
+                    text: qsTr("&Format Table")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.formatTable()
+                }
+                Action {
+                    text: qsTr("Delete Table")
+                    enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteTable()
+                }
             }
             MenuSeparator {}
             Action {
-                text: qsTr("Add Row &Above")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowAbove()
+                id: continuousLayoutAction
+                text: qsTr("&Continuous Page")
+                checkable: true
+                checked: window.editorLayoutMode === "continuous"
+                ActionGroup.group: editorLayoutActionGroup
+                enabled: window.active && !window.modalBlocked
+                onTriggered: window.requestEditorLayoutMode("continuous")
             }
             Action {
-                text: qsTr("Add Row &Below")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowBelow()
-            }
-            Action {
-                text: qsTr("&Delete Row")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteRow()
-            }
-            MenuSeparator {}
-            Action {
-                text: qsTr("Add Column &Left")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnLeft()
-            }
-            Action {
-                text: qsTr("Add Column &Right")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnRight()
-            }
-            Action {
-                text: qsTr("Delete &Column")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteColumn()
-            }
-            MenuSeparator {}
-            Action {
-                text: qsTr("&Format Table")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.formatTable()
-            }
-            Action {
-                text: qsTr("Delete Table")
-                enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteTable()
+                id: pageOutlineLayoutAction
+                text: qsTr("&Page with Outline")
+                checkable: true
+                checked: window.editorLayoutMode === "page"
+                ActionGroup.group: editorLayoutActionGroup
+                enabled: window.active && !window.modalBlocked
+                onTriggered: window.requestEditorLayoutMode("page")
             }
         }
     }
@@ -1410,7 +1453,9 @@ ApplicationWindow {
             z: 5
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
-            tintColor: window.activeNoteView !== null ? window.palette.base : window.palette.window
+            tintColor: (window.activeNoteView !== null && !window.showsPageOutline)
+                ? window.palette.base
+                : window.palette.window
         }
 
         Item {

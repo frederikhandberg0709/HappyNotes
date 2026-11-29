@@ -10,6 +10,20 @@ QtObject {
 
     property var editorWindows: ({})
     property var launchWindow: null
+    property string editorLayoutMode: "continuous"
+
+    function setEditorLayoutMode(mode) {
+        const normalized = mode === "page" ? "page" : "continuous"
+        if (editorLayoutMode === normalized)
+            return
+        editorLayoutMode = normalized
+        const ids = Object.keys(editorWindows)
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (win)
+                win.editorLayoutMode = normalized
+        }
+    }
 
     function activeEditorWindow() {
         const activeId = windowManager.activeWindowId()
@@ -57,7 +71,8 @@ QtObject {
 
         const win = editorWindowComponent.createObject(app, {
             windowId: windowId,
-            useSampleText: !!opts.useSampleText
+            useSampleText: !!opts.useSampleText,
+            editorLayoutMode: app.editorLayoutMode
         })
         if (!win) {
             windowManager.unregisterWindow(windowId)
@@ -96,6 +111,9 @@ QtObject {
         })
         win.folderChanged.connect(function(id, url) {
             windowManager.setWindowFolder(id, url)
+        })
+        win.editorLayoutModeRequested.connect(function(mode) {
+            app.setEditorLayoutMode(mode)
         })
         win.windowClosed.connect(function(id) {
             delete editorWindows[id]
