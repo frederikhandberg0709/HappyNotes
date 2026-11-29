@@ -437,7 +437,7 @@ fn write_tab_json(out: &mut String, tab: &SavedTab) {
     out.push('}');
 }
 
-fn write_json_string(out: &mut String, value: &str) {
+pub(crate) fn write_json_string(out: &mut String, value: &str) {
     out.push('"');
     for ch in value.chars() {
         match ch {
@@ -493,12 +493,12 @@ fn parse_window_tabs_fields(entries: &[(String, JsonValue)]) -> Option<SavedWind
     })
 }
 
-fn find_field<'a>(entries: &'a [(String, JsonValue)], key: &str) -> Option<&'a JsonValue> {
+pub(crate) fn find_field<'a>(entries: &'a [(String, JsonValue)], key: &str) -> Option<&'a JsonValue> {
     entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
 #[derive(Debug, PartialEq)]
-enum JsonValue {
+pub(crate) enum JsonValue {
     Null,
     Bool(bool),
     Int(i64),
@@ -509,42 +509,42 @@ enum JsonValue {
 }
 
 impl JsonValue {
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
-    fn as_i32(&self) -> Option<i32> {
+    pub(crate) fn as_i32(&self) -> Option<i32> {
         match self {
             Self::Int(n) => i32::try_from(*n).ok(),
             _ => None,
         }
     }
 
-    fn as_u32(&self) -> Option<u32> {
+    pub(crate) fn as_u32(&self) -> Option<u32> {
         match self {
             Self::Int(n) => u32::try_from(*n).ok(),
             _ => None,
         }
     }
 
-    fn as_usize(&self) -> Option<usize> {
+    pub(crate) fn as_usize(&self) -> Option<usize> {
         match self {
             Self::Int(n) => usize::try_from(*n).ok(),
             _ => None,
         }
     }
 
-    fn as_array(&self) -> Option<&[JsonValue]> {
+    pub(crate) fn as_array(&self) -> Option<&[JsonValue]> {
         match self {
             Self::Array(arr) => Some(arr.as_slice()),
             _ => None,
         }
     }
 
-    fn as_object(&self) -> Option<&[(String, JsonValue)]> {
+    pub(crate) fn as_object(&self) -> Option<&[(String, JsonValue)]> {
         match self {
             Self::Object(obj) => Some(obj.as_slice()),
             _ => None,
@@ -552,20 +552,20 @@ impl JsonValue {
     }
 }
 
-struct JsonParser<'a> {
+pub(crate) struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> JsonParser<'a> {
-    fn new(input: &'a str) -> Self {
+    pub(crate) fn new(input: &'a str) -> Self {
         Self {
             bytes: input.as_bytes(),
             pos: 0,
         }
     }
 
-    fn parse_complete(mut self) -> Option<JsonValue> {
+    pub(crate) fn parse_complete(mut self) -> Option<JsonValue> {
         self.skip_ws();
         let val = self.parse_value(0)?;
         self.skip_ws();

@@ -72,6 +72,7 @@ Item {
         editor.tableHeights = ({})
         editor.renderedTables = []
         editor.renderedListMarkers = []
+        editor.renderedHeadings = []
         editor.mediaHeights = ({})
         editor.mediaMetrics = ({})
         editor.renderedMedia = []
@@ -84,7 +85,9 @@ Item {
         note.rememberSource(editor.textDocument)
         noteName = note.fileName()
         noteUrl = note.fileUrl()
+        inspector.setNoteFileUrl(noteUrl)
         editor.cursorPosition = 0
+        editor.previousCursorPosition = 0
         editor.deselect()
         modified = note.isModified(editor.textDocument)
         notifyMetadata()
@@ -103,17 +106,21 @@ Item {
         noteUrl = note.fileUrl()
         modified = note.isModified(editor.textDocument)
         notifyMetadata()
-        if (url !== undefined)
+        if (url !== undefined) {
+            inspector.bindNoteFileUrl(noteUrl)
             fileSavedAs(noteUrl)
+        }
         Qt.callLater(editor.refreshMarkdown)
         return true
     }
 
     function relocateFile(newUrl) {
+        const oldUrl = note.fileUrl()
         if (!note.rebindFilePath(newUrl))
             return false
         noteName = note.fileName()
         noteUrl = note.fileUrl()
+        inspector.relocateNoteFileUrl(oldUrl, noteUrl)
         notifyMetadata()
         Qt.callLater(editor.refreshMarkdown)
         return true
@@ -239,8 +246,8 @@ Item {
             selectedTextColor: palette.highlightedText
             placeholderTextColor: palette.placeholderText
             verticalAlignment: TextEdit.AlignTop
-            leftPadding: root.showsPage ? 30 : 20
-            rightPadding: root.showsPage ? 30 : 20
+            leftPadding: root.showsPage ? 30 : 28
+            rightPadding: root.showsPage ? 30 : 28
             topPadding: root.showsPage ? 30 : (root.topInset + 28)
             bottomPadding: root.showsPage ? 30 : 20
             background: Rectangle {
@@ -264,6 +271,10 @@ Item {
                 property int tableLayoutVersion: 0
                 property var renderedListMarkers: []
                 property int listLayoutVersion: 0
+                property var renderedHeadings: []
+                property int headingLayoutVersion: 0
+                property int previousCursorPosition: 0
+                property bool repairingCollapsedCursor: false
                 property var renderedMedia: []
                 property var mediaHeights: ({})
                 property var mediaMetrics: ({})
@@ -738,6 +749,27 @@ Item {
                     }
                 }
 
+                HoverHandler {
+                    id: editorHoverHandler
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                }
+
+                HeadingCollapseOverlay {
+                    id: headingCollapseOverlay
+                    anchors.fill: parent
+                    z: 3
+                    editor: editor
+                    renderedHeadings: editor.renderedHeadings
+                    layoutVersion: editor.headingLayoutVersion
+                    interactionEnabled: !editor.inputMethodComposing
+                    pointerHovered: editorHoverHandler.hovered
+                    pointerX: editorHoverHandler.point.position.x
+                    pointerY: editorHoverHandler.point.position.y
+                    onToggleRequested: function(headingIndex) {
+                        editor.toggleHeadingCollapse(headingIndex)
+                    }
+                }
+
                 TapHandler {
                     id: editorTap
                     acceptedModifiers: Qt.NoModifier
@@ -800,6 +832,34 @@ Item {
                         const rect = positionToRectangle(cursorPosition)
                         editorContextMenu.popup(editor, rect.x, rect.y + rect.height)
                     }
+                }
+
+                function toggleHeadingCollapse(headingIndex) {
+                    if (inputMethodComposing)
+                        return
+                    const selStart = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
+                    const selEnd = activeTableIndex >= 0 ? selStart : selectionEnd
+                    const res = inspector.toggleHeadingCollapse(text, headingIndex, selStart, selEnd)
+                    if (!res || !res.toggled)
+                        return
+                    if (res.collapsed && activeTableIndex >= 0) {
+                        const tbl = activeTableData()
+                        if (tbl && tbl.start >= res.bodyStart && tbl.start < res.bodyEnd)
+                            clearActiveTableCell()
+                    }
+                    if (res.moveCursorTo !== undefined && res.moveCursorTo >= 0) {
+                        deselect()
+                        cursorPosition = Math.max(0, Math.min(res.moveCursorTo, length))
+                        previousCursorPosition = cursorPosition
+                    }
+                    refreshMarkdown()
+                    Qt.callLater(function() {
+                        const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
+                        if (editorScrollView.contentY > maxY)
+                            editorScrollView.contentY = maxY
+                        else if (editorScrollView.contentY < 0)
+                            editorScrollView.contentY = 0
+                    })
                 }
 
                 function adjustHeadingTap(previousStart, previousEnd) {
@@ -1015,7 +1075,7 @@ Item {
 
                     const hasSelection = selectionStart !== selectionEnd
 
-                    // Allow arrow keys to seamlessly enter tables from above or below.
+                    // Allow arrow keys to skip collapsed heading sections and enter tables seamlessly.
                     if (modifiers === Qt.NoModifier && !hasSelection) {
                         let dir = ""
                         if (event.key === Qt.Key_Down && inspector.isOnLastVisualLine(textDocument, cursorPosition))
@@ -1028,6 +1088,15 @@ Item {
                             dir = "left"
 
                         if (dir !== "") {
+                            const collapseTarget = inspector.collapsedArrowTarget(text, cursorPosition, dir)
+                            if (collapseTarget >= 0) {
+                                event.accepted = true
+                                if (collapseTarget !== cursorPosition) {
+                                    previousCursorPosition = cursorPosition
+                                    cursorPosition = Math.max(0, Math.min(collapseTarget, length))
+                                }
+                                return
+                            }
                             const entry = inspector.tableArrowEntry(text, cursorPosition, dir)
                             if (entry && entry.tableIndex !== undefined) {
                                 event.accepted = true
@@ -1166,6 +1235,7 @@ Item {
                         root.workspaceDirectory)
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
+                    renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []
                     const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
 
                     const availableMediaWidth = Math.max(50, editor.width - editor.leftPadding - editor.rightPadding)
@@ -1224,6 +1294,7 @@ Item {
                         editor.tableLayoutVersion += 1
                         editor.mediaLayoutVersion += 1
                         editor.listLayoutVersion += 1
+                        editor.headingLayoutVersion += 1
                     })
                     if (heightsChanged)
                         Qt.callLater(refreshMarkdown)
@@ -1266,13 +1337,23 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
                 onCursorPositionChanged: {
-                    if (!syncingFromTableCell && activeFocus && selectionStart === selectionEnd) {
+                    if (!repairingCollapsedCursor && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd) {
+                        const repaired = inspector.repairCollapsedCaret(text, cursorPosition, previousCursorPosition)
+                        if (repaired >= 0 && repaired !== cursorPosition) {
+                            repairingCollapsedCursor = true
+                            cursorPosition = Math.max(0, Math.min(repaired, length))
+                            previousCursorPosition = cursorPosition
+                            repairingCollapsedCursor = false
+                            Qt.callLater(refreshMarkdown)
+                            return
+                        }
                         const cell = inspector.cellAtPosition(text, cursorPosition)
                         if (cell && cell.tableIndex !== undefined) {
                             enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
                             return
                         }
                     }
+                    previousCursorPosition = cursorPosition
                     Qt.callLater(refreshMarkdown)
                 }
                 onSelectionStartChanged: Qt.callLater(refreshMarkdown)

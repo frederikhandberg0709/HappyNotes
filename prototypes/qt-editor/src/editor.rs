@@ -1,22 +1,35 @@
-use std::{collections::HashMap, ops::Range, path::Path, pin::Pin};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    path::{Path, PathBuf},
+    pin::Pin,
+};
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
+use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 use notes_core::{
-    context_menu_selection, cut_paragraph, delete_table, document_spans, duplicate_paragraph,
-    format_table, insert_new_line, insert_table, list_backspace, list_enter,
-    list_line_content_start, list_shift_enter, list_tab, move_paragraph, position_after_table,
-    position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
+    collapsed_arrow_target, collapsed_body_ranges, context_menu_selection, cut_paragraph,
+    delete_table, document_spans, duplicate_paragraph, format_table, heading_sections,
+    insert_new_line, insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse,
+    list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab,
+    move_paragraph, position_after_table, position_before_table, reconcile_collapsed_on_edit,
+    render_cell_html, render_cell_plain_text, repair_collapsed_caret, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
     table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
-    unescape_cell_text, ArrowDirection, ColumnSide,
-    ContextMenuTarget, DocumentSpans, InlineFormat, InlineKind, LineInsertPosition, ListKind,
-    ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
+    unescape_cell_text, ArrowDirection, CollapseArrowDirection, ColumnSide, ContextMenuTarget,
+    DocumentSpans, HeadingId, HeadingSection, InlineFormat, InlineKind, LineInsertPosition,
+    ListKind, ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
     ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit,
 };
 
-use crate::local_note::{file_freshness_key, is_video_path, path_url, resolve_local_media_path};
+use crate::{
+    heading_collapse_store::{
+        default_heading_collapse_file_path, load_collapsed_headings, normalize_note_key,
+        relocate_collapsed_headings, save_collapsed_headings,
+    },
+    local_note::{file_freshness_key, is_video_path, local_path, path_url, resolve_local_media_path},
+};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -77,6 +90,7 @@ mod ffi {
         links: &'a [i32],
         revealed: &'a [i32],
         hidden: &'a [i32],
+        collapsed_ranges: &'a [i32],
     }
 
     unsafe extern "C++" {
@@ -579,6 +593,50 @@ mod ffi {
         fn reset_media_state(self: Pin<&mut SpanInspector>);
 
         #[qinvokable]
+        #[cxx_name = "setNoteFileUrl"]
+        fn set_note_file_url(self: Pin<&mut SpanInspector>, url: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "bindNoteFileUrl"]
+        fn bind_note_file_url(self: Pin<&mut SpanInspector>, url: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "relocateNoteFileUrl"]
+        fn relocate_note_file_url(
+            self: Pin<&mut SpanInspector>,
+            old_url: &QString,
+            new_url: &QString,
+        );
+
+        #[qinvokable]
+        #[cxx_name = "toggleHeadingCollapse"]
+        fn toggle_heading_collapse(
+            self: Pin<&mut SpanInspector>,
+            source: &QString,
+            heading_index: i32,
+            selection_start: i32,
+            selection_end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "collapsedArrowTarget"]
+        fn collapsed_arrow_target(
+            self: &SpanInspector,
+            source: &QString,
+            position: i32,
+            direction: &QString,
+        ) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "repairCollapsedCaret"]
+        fn repair_collapsed_caret(
+            self: &SpanInspector,
+            source: &QString,
+            position: i32,
+            previous_position: i32,
+        ) -> i32;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: Pin<&mut SpanInspector>,
@@ -760,9 +818,148 @@ fn adjust_previous_ranges(
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ToggleHeadingOutcome {
+    collapsed: bool,
+    move_cursor_to: Option<usize>,
+    body_start: usize,
+    body_end: usize,
+}
+
+#[derive(Default)]
+struct HeadingCollapseTracker {
+    collapsed_ids: HashSet<HeadingId>,
+    note_key: Option<String>,
+    store_path: Option<PathBuf>,
+    previous_source: String,
+    previous_sections: Vec<HeadingSection>,
+    has_previous: bool,
+}
+
+impl HeadingCollapseTracker {
+    fn effective_store_path(&self) -> Option<PathBuf> {
+        self.store_path
+            .clone()
+            .or_else(default_heading_collapse_file_path)
+    }
+
+    fn persist(&self) {
+        let (Some(store_path), Some(note_key)) = (self.effective_store_path(), self.note_key.as_deref())
+        else {
+            return;
+        };
+        let _ = save_collapsed_headings(&store_path, note_key, &self.collapsed_ids);
+    }
+
+    fn set_note_key(&mut self, key: Option<String>) {
+        self.previous_source.clear();
+        self.previous_sections.clear();
+        self.has_previous = false;
+        self.note_key = key;
+        self.collapsed_ids = match (self.effective_store_path(), self.note_key.as_deref()) {
+            (Some(store_path), Some(note_key)) => load_collapsed_headings(&store_path, note_key),
+            _ => HashSet::new(),
+        };
+    }
+
+    fn bind_note_key(&mut self, key: Option<String>) {
+        self.note_key = key;
+        self.persist();
+    }
+
+    fn relocate_note_key(&mut self, old_key: Option<String>, new_key: Option<String>) {
+        if let (Some(store_path), Some(new_k)) = (self.effective_store_path(), new_key.as_deref()) {
+            let old_k = old_key
+                .as_deref()
+                .or(self.note_key.as_deref())
+                .unwrap_or("");
+            let _ = relocate_collapsed_headings(&store_path, old_k, new_k, &self.collapsed_ids);
+        }
+        self.note_key = new_key;
+    }
+
+    fn reconcile(&mut self, source: &str, new_sections: &[HeadingSection]) {
+        if self.has_previous && self.previous_source != source {
+            if reconcile_collapsed_on_edit(
+                &self.previous_source,
+                source,
+                &self.previous_sections,
+                new_sections,
+                &mut self.collapsed_ids,
+            ) {
+                self.persist();
+            }
+        }
+        self.previous_source.clear();
+        self.previous_source.push_str(source);
+        self.previous_sections.clear();
+        self.previous_sections.extend_from_slice(new_sections);
+        self.has_previous = true;
+    }
+
+    fn toggle(
+        &mut self,
+        source: &str,
+        heading_index: usize,
+        selection: Option<Range<usize>>,
+    ) -> Option<ToggleHeadingOutcome> {
+        let spans = document_spans(source);
+        let sections = heading_sections(source, &spans.headings);
+        self.reconcile(source, &sections);
+
+        let section = sections
+            .iter()
+            .find(|s| s.heading_index == heading_index && s.is_collapsible())?;
+
+        let now_collapsed = if self.collapsed_ids.contains(&section.id) {
+            self.collapsed_ids.remove(&section.id);
+            false
+        } else {
+            self.collapsed_ids.insert(section.id.clone());
+            true
+        };
+        self.persist();
+
+        let move_cursor_to = if now_collapsed {
+            let selection_in_body = selection.is_some_and(|sel| {
+                let single_range = [section.body.clone()];
+                if sel.is_empty() {
+                    is_offset_hidden_by_collapse(sel.start, source.len(), &single_range)
+                } else {
+                    sel.start < section.body.end && section.body.start < sel.end
+                }
+            });
+            selection_in_body.then_some(section.heading.end)
+        } else {
+            None
+        };
+
+        Some(ToggleHeadingOutcome {
+            collapsed: now_collapsed,
+            move_cursor_to,
+            body_start: section.body.start,
+            body_end: section.body.end,
+        })
+    }
+}
+
+fn note_key_from_url_qstring(url: &QString) -> Option<String> {
+    let raw = String::from(url);
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let qurl = QUrl::from(url);
+    if let Ok(path) = local_path(&qurl) {
+        Some(normalize_note_key(&path))
+    } else {
+        Some(normalize_note_key(Path::new(&raw)))
+    }
+}
+
 #[derive(Default)]
 pub struct SpanInspectorRust {
     media_tracker: OccurrenceTracker,
+    heading_collapse: HeadingCollapseTracker,
 }
 
 impl ffi::SpanInspector {
@@ -808,6 +1005,135 @@ impl ffi::SpanInspector {
 
     fn reset_media_state(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().media_tracker.reset();
+    }
+
+    fn set_note_file_url(mut self: Pin<&mut Self>, url: &QString) {
+        let key = note_key_from_url_qstring(url);
+        self.as_mut().rust_mut().heading_collapse.set_note_key(key);
+    }
+
+    fn bind_note_file_url(mut self: Pin<&mut Self>, url: &QString) {
+        let key = note_key_from_url_qstring(url);
+        self.as_mut().rust_mut().heading_collapse.bind_note_key(key);
+    }
+
+    fn relocate_note_file_url(mut self: Pin<&mut Self>, old_url: &QString, new_url: &QString) {
+        let old_key = note_key_from_url_qstring(old_url);
+        let new_key = note_key_from_url_qstring(new_url);
+        self.as_mut()
+            .rust_mut()
+            .heading_collapse
+            .relocate_note_key(old_key, new_key);
+    }
+
+    fn toggle_heading_collapse(
+        mut self: Pin<&mut Self>,
+        source: &QString,
+        heading_index: i32,
+        selection_start: i32,
+        selection_end: i32,
+    ) -> QVariant {
+        let source = String::from(source);
+        let Ok(heading_index) = usize::try_from(heading_index) else {
+            return QVariant::default();
+        };
+        let (norm_start, norm_end) = if selection_start <= selection_end {
+            (selection_start, selection_end)
+        } else {
+            (selection_end, selection_start)
+        };
+        let selection = byte_offset(&source, norm_start)
+            .zip(byte_offset(&source, norm_end))
+            .map(|(s, e)| s..e);
+        let outcome = self
+            .as_mut()
+            .rust_mut()
+            .heading_collapse
+            .toggle(&source, heading_index, selection);
+        let Some(outcome) = outcome else {
+            return QVariant::default();
+        };
+        let utf16 = |byte: usize| source[..byte].encode_utf16().count() as i32;
+        let move_cursor_to = outcome.move_cursor_to.map_or(-1, utf16);
+        let body_start = utf16(outcome.body_start);
+        let body_end = utf16(outcome.body_end);
+        let toggled = true;
+        let mut map = VariantMap::default();
+        map.insert(QString::from("toggled"), QVariant::from(&toggled));
+        map.insert(QString::from("collapsed"), QVariant::from(&outcome.collapsed));
+        map.insert(
+            QString::from("moveCursorTo"),
+            QVariant::from(&move_cursor_to),
+        );
+        map.insert(QString::from("bodyStart"), QVariant::from(&body_start));
+        map.insert(QString::from("bodyEnd"), QVariant::from(&body_end));
+        QVariant::from(&map)
+    }
+
+    fn collapsed_arrow_target(
+        &self,
+        source: &QString,
+        position: i32,
+        direction: &QString,
+    ) -> i32 {
+        if self.heading_collapse.collapsed_ids.is_empty() {
+            return -1;
+        }
+        let source = String::from(source);
+        let dir = match String::from(direction).as_str() {
+            "left" => CollapseArrowDirection::Left,
+            "right" => CollapseArrowDirection::Right,
+            "up" => CollapseArrowDirection::Up,
+            "down" => CollapseArrowDirection::Down,
+            _ => return -1,
+        };
+        let Some(byte_pos) = byte_offset(&source, position) else {
+            return -1;
+        };
+        let spans = document_spans(&source);
+        let sections = heading_sections(&source, &spans.headings);
+        match collapsed_arrow_target(
+            &source,
+            &sections,
+            &self.heading_collapse.collapsed_ids,
+            byte_pos,
+            dir,
+        ) {
+            Some(target) => source[..target].encode_utf16().count() as i32,
+            None => -1,
+        }
+    }
+
+    fn repair_collapsed_caret(
+        &self,
+        source: &QString,
+        position: i32,
+        previous_position: i32,
+    ) -> i32 {
+        if self.heading_collapse.collapsed_ids.is_empty() {
+            return -1;
+        }
+        let source = String::from(source);
+        let Some(byte_pos) = byte_offset(&source, position) else {
+            return -1;
+        };
+        let prev_byte = if previous_position >= 0 {
+            byte_offset(&source, previous_position)
+        } else {
+            None
+        };
+        let spans = document_spans(&source);
+        let sections = heading_sections(&source, &spans.headings);
+        match repair_collapsed_caret(
+            &source,
+            &sections,
+            &self.heading_collapse.collapsed_ids,
+            byte_pos,
+            prev_byte,
+        ) {
+            Some(target) => source[..target].encode_utf16().count() as i32,
+            None => -1,
+        }
     }
 
     fn is_in_table(&self, source: &QString, start: i32, end: i32) -> bool {
@@ -1152,8 +1478,16 @@ impl ffi::SpanInspector {
         let Some(entry) = table_arrow_entry(&source, byte_pos, dir) else {
             return QVariant::default();
         };
+        let spans = document_spans(&source);
+        let sections = heading_sections(&source, &spans.headings);
+        let collapsed = collapsed_body_ranges(&sections, &self.heading_collapse.collapsed_ids);
+        let Some(visible_table_index) =
+            visible_table_index_for_raw(&spans.tables, &collapsed, entry.table_index)
+        else {
+            return QVariant::default();
+        };
         let mut map = VariantMap::default();
-        let table_index = entry.table_index as i32;
+        let table_index = visible_table_index as i32;
         let row = entry.row as i32;
         let col = entry.col as i32;
         map.insert(QString::from("tableIndex"), QVariant::from(&table_index));
@@ -1169,7 +1503,13 @@ impl ffi::SpanInspector {
             return QVariant::default();
         };
         let spans = document_spans(&source);
-        for (table_idx, table) in spans.tables.iter().enumerate() {
+        let sections = heading_sections(&source, &spans.headings);
+        let collapsed = collapsed_body_ranges(&sections, &self.heading_collapse.collapsed_ids);
+        let mut visible_idx = 0i32;
+        for table in &spans.tables {
+            if is_range_hidden_by_collapse(&table.source, &collapsed) {
+                continue;
+            }
             if let Some(loc) = table.location_at(&source, byte_pos) {
                 let (row, col) = match loc {
                     TableLocation::Header(c) => (0i32, c as i32),
@@ -1177,12 +1517,12 @@ impl ffi::SpanInspector {
                     TableLocation::Body { row, col } => ((row + 1) as i32, col as i32),
                 };
                 let mut map = VariantMap::default();
-                let ti = table_idx as i32;
-                map.insert(QString::from("tableIndex"), QVariant::from(&ti));
+                map.insert(QString::from("tableIndex"), QVariant::from(&visible_idx));
                 map.insert(QString::from("row"), QVariant::from(&row));
                 map.insert(QString::from("col"), QVariant::from(&col));
                 return QVariant::from(&map);
             }
+            visible_idx += 1;
         }
         QVariant::default()
     }
@@ -1383,9 +1723,16 @@ impl ffi::SpanInspector {
             link_color.green().clamp(0, 255),
             link_color.blue().clamp(0, 255)
         );
-        let (ranges, rendered_tables, rendered_media, rendered_list_markers) = {
+        let (
+            ranges,
+            rendered_tables,
+            rendered_media,
+            rendered_list_markers,
+            rendered_headings,
+        ) = {
             let mut rust = self.as_mut().rust_mut();
-            markdown_formatting_with_overlays(
+            let rust = &mut *rust;
+            markdown_formatting_with_collapse(
                 &source,
                 start,
                 end,
@@ -1395,6 +1742,7 @@ impl ffi::SpanInspector {
                 note_dir_path,
                 workspace_dir_path,
                 &mut rust.media_tracker,
+                &mut rust.heading_collapse,
             )
         };
         ffi::apply_markdown_formatting(
@@ -1413,6 +1761,7 @@ impl ffi::SpanInspector {
                 links: &ranges.links,
                 revealed: &ranges.revealed,
                 hidden: &ranges.hidden,
+                collapsed_ranges: &ranges.collapsed_ranges,
             },
             marker_color,
             link_color,
@@ -1429,6 +1778,10 @@ impl ffi::SpanInspector {
         response.insert(
             QString::from("listMarkers"),
             rendered_list_markers_variant(&rendered_list_markers),
+        );
+        response.insert(
+            QString::from("headings"),
+            rendered_headings_variant(&rendered_headings),
         );
         QVariant::from(&response)
     }
@@ -1516,6 +1869,7 @@ struct MarkdownFormatting {
     links: Vec<i32>,
     revealed: Vec<i32>,
     hidden: Vec<i32>,
+    collapsed_ranges: Vec<i32>,
 }
 
 impl MarkdownFormatting {
@@ -1728,6 +2082,111 @@ fn rendered_tables_variant(tables: &[RenderedTable]) -> QVariant {
     QVariant::from(&list)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedHeading {
+    key: String,
+    heading_index: i32,
+    level: i32,
+    start: i32,
+    end: i32,
+    content_start: i32,
+    trailing_end: i32,
+    body_start: i32,
+    body_end: i32,
+    collapsed: bool,
+    title: String,
+}
+
+fn rendered_headings_variant(items: &[RenderedHeading]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for item in items {
+        let mut map = VariantMap::default();
+        map.insert(
+            QString::from("key"),
+            QVariant::from(&QString::from(item.key.as_str())),
+        );
+        map.insert(
+            QString::from("headingIndex"),
+            QVariant::from(&item.heading_index),
+        );
+        map.insert(QString::from("level"), QVariant::from(&item.level));
+        map.insert(QString::from("start"), QVariant::from(&item.start));
+        map.insert(QString::from("end"), QVariant::from(&item.end));
+        map.insert(
+            QString::from("contentStart"),
+            QVariant::from(&item.content_start),
+        );
+        map.insert(
+            QString::from("trailingEnd"),
+            QVariant::from(&item.trailing_end),
+        );
+        map.insert(QString::from("bodyStart"), QVariant::from(&item.body_start));
+        map.insert(QString::from("bodyEnd"), QVariant::from(&item.body_end));
+        map.insert(QString::from("collapsed"), QVariant::from(&item.collapsed));
+        map.insert(
+            QString::from("title"),
+            QVariant::from(&QString::from(item.title.as_str())),
+        );
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
+}
+
+fn visible_table_index_for_raw(
+    tables: &[notes_core::TableSpan],
+    collapsed_ranges: &[Range<usize>],
+    raw_table_index: usize,
+) -> Option<usize> {
+    let mut visible_idx = 0usize;
+    for (idx, table) in tables.iter().enumerate() {
+        if is_range_hidden_by_collapse(&table.source, collapsed_ranges) {
+            if idx == raw_table_index {
+                return None;
+            }
+            continue;
+        }
+        if idx == raw_table_index {
+            return Some(visible_idx);
+        }
+        visible_idx += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn markdown_formatting_with_overlays(
+    source: &str,
+    start: i32,
+    end: i32,
+    table_heights: &HashMap<String, i32>,
+    media_heights: &HashMap<String, i32>,
+    link_color_hex: &str,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+    tracker: &mut OccurrenceTracker,
+) -> (
+    MarkdownFormatting,
+    Vec<RenderedTable>,
+    Vec<RenderedMedia>,
+    Vec<RenderedListMarker>,
+) {
+    let mut collapse = HeadingCollapseTracker::default();
+    let (ranges, tables, media, list_markers, _) = markdown_formatting_with_collapse(
+        source,
+        start,
+        end,
+        table_heights,
+        media_heights,
+        link_color_hex,
+        note_dir,
+        workspace_dir,
+        tracker,
+        &mut collapse,
+    );
+    (ranges, tables, media, list_markers)
+}
+
 #[cfg(test)]
 fn markdown_formatting(source: &str, start: i32, end: i32) -> MarkdownFormatting {
     let mut tracker = OccurrenceTracker::default();
@@ -1778,8 +2237,9 @@ const LIST_EXTRA_DIGIT_WIDTH: i32 = 8;
 /// Tables always remain rendered as interactive visual grids (Obsidian-style).
 /// Standalone media paragraphs collapse to their preview when inactive and show
 /// editable source above the same preview when active.
+/// Collapsed heading sections hide their body blocks while retaining source text.
 #[allow(clippy::too_many_arguments)]
-fn markdown_formatting_with_overlays(
+fn markdown_formatting_with_collapse(
     source: &str,
     start: i32,
     end: i32,
@@ -1789,11 +2249,13 @@ fn markdown_formatting_with_overlays(
     note_dir: Option<&Path>,
     workspace_dir: Option<&Path>,
     tracker: &mut OccurrenceTracker,
+    collapse_tracker: &mut HeadingCollapseTracker,
 ) -> (
     MarkdownFormatting,
     Vec<RenderedTable>,
     Vec<RenderedMedia>,
     Vec<RenderedListMarker>,
+    Vec<RenderedHeading>,
 ) {
     let selection = byte_offset(source, start)
         .zip(byte_offset(source, end))
@@ -1802,11 +2264,23 @@ fn markdown_formatting_with_overlays(
     let mut rendered_tables = Vec::new();
     let mut rendered_media = Vec::new();
     let mut rendered_list_markers = Vec::new();
+    let mut rendered_headings = Vec::new();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
     let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
     let spans = document_spans(source);
 
+    let sections = heading_sections(source, &spans.headings);
+    collapse_tracker.reconcile(source, &sections);
+    let collapsed_byte_ranges = collapsed_body_ranges(&sections, &collapse_tracker.collapsed_ids);
+    for collapsed in &collapsed_byte_ranges {
+        let qt = qt_range(collapsed.clone());
+        ranges.collapsed_ranges.extend([qt.start, qt.end]);
+    }
+
     for (idx, table) in spans.tables.iter().enumerate() {
+        if is_range_hidden_by_collapse(&table.source, &collapsed_byte_ranges) {
+            continue;
+        }
         let key = format!("t{idx}");
         let rendered_height = table_heights.get(&key).copied().unwrap_or(0);
         let range = qt_range(table.source.clone());
@@ -1838,6 +2312,9 @@ fn markdown_formatting_with_overlays(
 
     let occurrence_ids = tracker.assign_ids(source, &spans.media);
     for (media, occurrence_id) in spans.media.iter().zip(occurrence_ids) {
+        if is_range_hidden_by_collapse(&media.paragraph, &collapsed_byte_ranges) {
+            continue;
+        }
         let is_wiki = media.syntax == MediaSyntax::Wiki;
         let active = selection
             .as_ref()
@@ -1940,6 +2417,10 @@ fn markdown_formatting_with_overlays(
         let left_margin = parent_margin + gutter;
         item_left_margins.push(left_margin);
 
+        if is_range_hidden_by_collapse(&item.line, &collapsed_byte_ranges) {
+            continue;
+        }
+
         let raw_active = selection
             .as_ref()
             .is_some_and(|sel| item.is_raw_marker_active(sel));
@@ -2012,7 +2493,10 @@ fn markdown_formatting_with_overlays(
         }
     }
 
-    for heading in &spans.headings {
+    for (heading, section) in spans.headings.iter().zip(sections.iter()) {
+        if is_range_hidden_by_collapse(&heading.source, &collapsed_byte_ranges) {
+            continue;
+        }
         let visible = selection
             .as_ref()
             .is_some_and(|selection| heading.is_active(selection));
@@ -2023,6 +2507,22 @@ fn markdown_formatting_with_overlays(
             level: heading.level,
         });
         ranges.add_markers(visible, heading.markers.iter().cloned().map(qt_range));
+
+        if section.is_collapsible() {
+            rendered_headings.push(RenderedHeading {
+                key: section.id.key(),
+                heading_index: section.heading_index as i32,
+                level: i32::from(section.level),
+                start: range.start,
+                end: range.end,
+                content_start: position(section.content.start),
+                trailing_end: position(section.trailing_end(source, visible)),
+                body_start: position(section.body.start),
+                body_end: position(section.body.end),
+                collapsed: collapse_tracker.collapsed_ids.contains(&section.id),
+                title: section.id.text.clone(),
+            });
+        }
     }
 
     for span in &spans.inlines {
@@ -2058,7 +2558,13 @@ fn markdown_formatting_with_overlays(
             ranges.links.extend([styled_range.start, styled_range.end]);
         }
     }
-    (ranges, rendered_tables, rendered_media, rendered_list_markers)
+    (
+        ranges,
+        rendered_tables,
+        rendered_media,
+        rendered_list_markers,
+        rendered_headings,
+    )
 }
 
 fn build_rendered_table(
@@ -2314,13 +2820,14 @@ mod tests {
     use super::{
         byte_offset, context_menu_selection_utf16, cut_paragraph_utf16, duplicate_paragraph_utf16,
         heading_tap_position, insert_line_utf16, markdown_formatting,
-        markdown_formatting_with_overlays, markdown_formatting_with_tables, move_paragraph_utf16,
-        parse_keyed_heights, text_edit_utf16, toggle_format_utf16, OccurrenceTracker,
-        Utf16TextEdit,
+        markdown_formatting_with_collapse, markdown_formatting_with_overlays,
+        markdown_formatting_with_tables, move_paragraph_utf16, parse_keyed_heights,
+        text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw, HeadingCollapseTracker,
+        OccurrenceTracker, Utf16TextEdit,
     };
     use notes_core::{
-        format_table, insert_table, InlineFormat, LineInsertPosition, ParagraphDuplicateDirection,
-        ParagraphMoveDirection,
+        collapsed_body_ranges, document_spans, format_table, heading_sections, insert_table,
+        InlineFormat, LineInsertPosition, ParagraphDuplicateDirection, ParagraphMoveDirection,
     };
 
     #[test]
@@ -3244,6 +3751,151 @@ mod tests {
                 missing_embed_start + 16,
             ]
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn heading_collapse_filters_hidden_overlays_preserves_nested_state_and_remaps_tables() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_heading_collapse_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("pic.png"), b"png").unwrap();
+
+        let source = concat!(
+            "# Parent 📝\n",
+            "- item\n",
+            "\n",
+            "| A | B |\n",
+            "| - | - |\n",
+            "| 1 | 2 |\n",
+            "\n",
+            "![img](pic.png)\n",
+            "## Child\n",
+            "child body\n",
+            "# Next\n",
+            "| C | D |\n",
+            "| - | - |\n",
+            "| 3 | 4 |\n",
+            "# Empty"
+        );
+
+        let mut media_tracker = OccurrenceTracker::default();
+        let mut collapse = HeadingCollapseTracker {
+            store_path: Some(dir.join("heading_collapse.json")),
+            ..Default::default()
+        };
+        collapse.set_note_key(Some("/tmp/sample-note.md".into()));
+
+        // Initial expanded state: 3 collapsible headings (# Empty excluded), 2 tables, 1 media, 1 list marker.
+        let (fmt0, tables0, media0, lists0, headings0) = markdown_formatting_with_collapse(
+            source,
+            -1,
+            -1,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut media_tracker,
+            &mut collapse,
+        );
+        assert!(fmt0.collapsed_ranges.is_empty());
+        assert_eq!(tables0.len(), 2);
+        assert_eq!(media0.len(), 1);
+        assert_eq!(lists0.len(), 1);
+        assert_eq!(headings0.len(), 3);
+        assert_eq!(headings0[0].title, "Parent 📝");
+        assert!(!headings0[0].collapsed);
+        let original_media_occ_id = media0[0].occurrence_id.clone();
+
+        // Collapse Child first, then collapse Parent while caret is inside Parent's body.
+        let child_toggle = collapse
+            .toggle(source, 1, None)
+            .expect("child heading should toggle");
+        assert!(child_toggle.collapsed);
+
+        let inside_parent_body = source.find("- item").unwrap();
+        let parent_toggle = collapse
+            .toggle(source, 0, Some(inside_parent_body..inside_parent_body))
+            .expect("parent heading should toggle");
+        assert!(parent_toggle.collapsed);
+        assert_eq!(
+            parent_toggle.move_cursor_to,
+            Some("# Parent 📝".len())
+        );
+
+        let (fmt1, tables1, media1, lists1, headings1) = markdown_formatting_with_collapse(
+            source,
+            -1,
+            -1,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut media_tracker,
+            &mut collapse,
+        );
+        assert_eq!(fmt1.collapsed_ranges.len(), 2);
+        assert_eq!(tables1.len(), 1);
+        assert_eq!(media1.len(), 0);
+        assert_eq!(lists1.len(), 0);
+        // Only Parent (collapsed) and Next (expanded) are visible; Child is hidden under Parent.
+        assert_eq!(headings1.len(), 2);
+        assert_eq!(headings1[0].title, "Parent 📝");
+        assert!(headings1[0].collapsed);
+        assert_eq!(headings1[1].title, "Next");
+        assert!(!headings1[1].collapsed);
+
+        // Visible table index remaps raw table 1 -> visible table 0 and hides raw table 0.
+        let spans = document_spans(source);
+        let sections = heading_sections(source, &spans.headings);
+        let collapsed_bytes = collapsed_body_ranges(&sections, &collapse.collapsed_ids);
+        assert_eq!(visible_table_index_for_raw(&spans.tables, &collapsed_bytes, 0), None);
+        assert_eq!(visible_table_index_for_raw(&spans.tables, &collapsed_bytes, 1), Some(0));
+
+        // Reopening the note from disk restores both collapsed heading IDs.
+        let mut reopened = HeadingCollapseTracker {
+            store_path: Some(dir.join("heading_collapse.json")),
+            ..Default::default()
+        };
+        reopened.set_note_key(Some("/tmp/sample-note.md".into()));
+        assert_eq!(reopened.collapsed_ids.len(), 2);
+
+        // Expanding Parent keeps Child collapsed and restores the same media occurrence ID!
+        let expand_parent = reopened
+            .toggle(source, 0, Some(0..0))
+            .expect("expand parent");
+        assert!(!expand_parent.collapsed);
+        assert_eq!(expand_parent.move_cursor_to, None);
+
+        let (_fmt2, tables2, media2, lists2, headings2) = markdown_formatting_with_collapse(
+            source,
+            -1,
+            -1,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut media_tracker,
+            &mut reopened,
+        );
+        assert_eq!(tables2.len(), 2);
+        assert_eq!(media2.len(), 1);
+        assert_eq!(media2[0].occurrence_id, original_media_occ_id);
+        assert_eq!(lists2.len(), 1);
+        assert_eq!(headings2.len(), 3);
+        assert!(!headings2[0].collapsed);
+        assert!(headings2[1].collapsed);
+        assert!(!headings2[2].collapsed);
 
         let _ = fs::remove_dir_all(&dir);
     }

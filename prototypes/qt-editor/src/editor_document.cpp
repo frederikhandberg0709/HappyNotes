@@ -240,10 +240,17 @@ public:
     {
     }
 
+    void invalidateCache()
+    {
+        lastBlockCount_ = -1;
+    }
+
     void update(const FormattingRanges &ranges, const QColor &markerColor, const QColor &linkColor)
     {
         const auto baseFont = document()->defaultFont();
-        const bool sameData = matches(ranges.headings, headings_)
+        const int blockCount = document()->blockCount();
+        const bool sameData = blockCount == lastBlockCount_
+                              && matches(ranges.headings, headings_)
                               && matches(ranges.list_blocks, listBlocks_)
                               && matches(ranges.tables, tables_)
                               && matches(ranges.media, media_)
@@ -256,6 +263,7 @@ public:
                               && matches(ranges.links, links_)
                               && matches(ranges.revealed, revealed_)
                               && matches(ranges.hidden, hidden_)
+                              && matches(ranges.collapsed_ranges, collapsedRanges_)
                               && markerColor == markerColor_
                               && linkColor == linkColor_
                               && baseFont == baseFont_;
@@ -278,9 +286,11 @@ public:
         links_.assign(ranges.links.begin(), ranges.links.end());
         revealed_.assign(ranges.revealed.begin(), ranges.revealed.end());
         hidden_.assign(ranges.hidden.begin(), ranges.hidden.end());
+        collapsedRanges_.assign(ranges.collapsed_ranges.begin(), ranges.collapsed_ranges.end());
         markerColor_ = markerColor;
         linkColor_ = linkColor;
         baseFont_ = baseFont;
+        lastBlockCount_ = blockCount;
 
         applyBlockFormats();
         rehighlight();
@@ -289,6 +299,9 @@ public:
 protected:
     void highlightBlock(const QString &text) override
     {
+        if (!currentBlock().isVisible())
+            return;
+
         const int length = text.size();
         const int blockStart = currentBlock().position();
 
@@ -359,6 +372,22 @@ private:
         return std::equal(incoming.begin(), incoming.end(), stored.begin(), stored.end());
     }
 
+    bool isBlockCollapsed(const QTextBlock &block, int docLen) const
+    {
+        if (collapsedRanges_.empty())
+            return false;
+        const int pos = block.position();
+        for (std::size_t i = 0; i + 1 < collapsedRanges_.size(); i += 2) {
+            const int start = collapsedRanges_[i];
+            const int end = collapsedRanges_[i + 1];
+            if ((pos >= start && pos < end)
+                || (end >= docLen && pos >= docLen && pos > start)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void applyBlockFormats()
     {
         auto *doc = document();
@@ -368,6 +397,7 @@ private:
         auto *undoController = ensureUndoController(doc);
         auto guard = undoController->suppress();
 
+        const int docLen = static_cast<int>(doc->toRawText().size());
         const int lastBlockNumber = doc->lastBlock().blockNumber();
         std::unordered_map<int, qreal> desiredBottomMargins;
         std::unordered_map<int, qreal> desiredLeftMargins;
@@ -403,17 +433,27 @@ private:
             }
         }
 
-        // Scan blocks so block margins stay synchronized across edits.
+        bool visibilityChanged = false;
+        int dirtyStart = doc->characterCount();
+
+        // Scan blocks so block visibility and margins stay synchronized across edits.
         for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+            const bool targetVisible = !isBlockCollapsed(block, docLen);
+            if (block.isVisible() != targetVisible) {
+                block.setVisible(targetVisible);
+                visibilityChanged = true;
+                dirtyStart = std::min(dirtyStart, block.position());
+            }
+
             const int blockNum = block.blockNumber();
             const auto bottomIt = desiredBottomMargins.find(blockNum);
-            const qreal targetBottom = (bottomIt != desiredBottomMargins.end()) ? bottomIt->second : 0.0;
+            const qreal targetBottom = (targetVisible && bottomIt != desiredBottomMargins.end()) ? bottomIt->second : 0.0;
 
             const auto leftIt = desiredLeftMargins.find(blockNum);
-            const qreal targetLeft = (leftIt != desiredLeftMargins.end()) ? leftIt->second : 0.0;
+            const qreal targetLeft = (targetVisible && leftIt != desiredLeftMargins.end()) ? leftIt->second : 0.0;
 
             const auto indentIt = desiredTextIndents.find(blockNum);
-            const qreal targetIndent = (indentIt != desiredTextIndents.end()) ? indentIt->second : 0.0;
+            const qreal targetIndent = (targetVisible && indentIt != desiredTextIndents.end()) ? indentIt->second : 0.0;
 
             const QTextBlockFormat currentFmt = block.blockFormat();
             const bool bottomDiff = !qFuzzyCompare(currentFmt.bottomMargin() + 1.0, targetBottom + 1.0);
@@ -438,6 +478,20 @@ private:
             if (!qFuzzyCompare(rf.bottomMargin() + 1.0, desiredRootBottom + 1.0)) {
                 rf.setBottomMargin(desiredRootBottom);
                 root->setFrameFormat(rf);
+            }
+        }
+
+        if (visibilityChanged) {
+            const int totalChars = std::max(1, doc->characterCount());
+            const int clampedStart = std::clamp(dirtyStart, 0, totalChars - 1);
+            doc->markContentsDirty(clampedStart, std::max(1, totalChars - clampedStart));
+            // Trigger QQuickTextEdit's cached contentHeight/implicitHeight update:
+            // markContentsDirty updates QTextDocumentLayout but does not always
+            // notify QQuickTextEdit to recompute contentHeight on its own.
+            const QTextBlock firstBlock = doc->begin();
+            if (firstBlock.isValid()) {
+                QTextCursor cursor(firstBlock);
+                cursor.setBlockFormat(firstBlock.blockFormat());
             }
         }
     }
@@ -709,11 +763,13 @@ private:
     std::vector<std::int32_t> links_;
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
+    std::vector<std::int32_t> collapsedRanges_;
     std::unordered_map<int, QFont> spacerFontCache_;
     QColor markerColor_;
     QColor linkColor_;
     QFont baseFont_;
     qreal defaultDocMargin_ = 4.0;
+    int lastBlockCount_ = -1;
 };
 } // namespace
 
@@ -767,8 +823,15 @@ void initDocumentUndo(const QVariant &document)
 
 void resetDocumentUndo(const QVariant &document)
 {
-    if (auto *undo = ensureUndoController(editorDocument(document)))
+    auto *textDocument = editorDocument(document);
+    if (auto *undo = ensureUndoController(textDocument))
         undo->reset();
+    if (textDocument) {
+        for (auto *child : textDocument->children()) {
+            if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child))
+                highlighter->invalidateCache();
+        }
+    }
 }
 
 bool canUndoDocument(const QVariant &document)

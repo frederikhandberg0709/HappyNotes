@@ -5,6 +5,7 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 mod autolinks;
 mod editing;
 mod formatting;
+mod headings;
 mod lists;
 mod media;
 mod tables;
@@ -15,6 +16,11 @@ pub use editing::{
     ParagraphMoveDirection,
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
+pub use headings::{
+    collapsed_arrow_target, collapsed_body_ranges, heading_sections, is_offset_hidden_by_collapse,
+    is_range_hidden_by_collapse, reconcile_collapsed_on_edit, repair_collapsed_caret,
+    CollapseArrowDirection, HeadingId, HeadingSection,
+};
 pub use lists::{
     list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab,
     toggle_checkbox_at_line, toggle_list, toggle_task_completion, BulletMarker,
@@ -82,6 +88,24 @@ pub struct HeadingSpan {
 impl HeadingSpan {
     pub fn is_active(&self, selection: &Range<usize>) -> bool {
         range_is_active(&self.source, selection)
+    }
+
+    /// The heading content between opening `#` markers and optional closing `#` markers.
+    pub fn content_range(&self) -> Range<usize> {
+        let start = self
+            .markers
+            .first()
+            .map_or(self.source.start, |marker| marker.end);
+        let end = self
+            .markers
+            .get(1)
+            .map_or(self.source.end, |marker| marker.start);
+        start..end.max(start)
+    }
+
+    /// Trimmed heading label text.
+    pub fn label<'a>(&self, source: &'a str) -> &'a str {
+        source[self.content_range()].trim()
     }
 }
 

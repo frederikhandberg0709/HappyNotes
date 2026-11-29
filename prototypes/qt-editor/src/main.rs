@@ -1,4 +1,5 @@
 mod editor;
+mod heading_collapse_store;
 mod local_note;
 mod preview_overlay;
 mod session;

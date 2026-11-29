@@ -120,6 +120,7 @@ fn main() {
             .qml_file("qml/EmptyTabView.qml")
             .qml_file("qml/FileDisplayNameLabel.qml")
             .qml_file("qml/FolderTooltipOverlay.qml")
+            .qml_file("qml/HeadingCollapseOverlay.qml")
             .qml_file("qml/HelpDialogs.qml")
             .qml_file("qml/HelpMenu.qml")
             .qml_file("qml/HomeTabView.qml")
