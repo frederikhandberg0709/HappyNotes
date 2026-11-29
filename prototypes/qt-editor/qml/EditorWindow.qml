@@ -20,7 +20,6 @@ ApplicationWindow {
     }
 
     property int windowId: 0
-    property bool useSampleText: false
     property string editorLayoutMode: "continuous"
     readonly property bool showsPageOutline: editorLayoutMode === "page"
     property var windowMenuEntries: []
@@ -29,6 +28,7 @@ ApplicationWindow {
     property string workspaceDirectory: ""
     property bool allowClose: false
     property bool closedNotified: false
+    property var lastNormalGeometry: null
 
     // Per-window tab view instances keyed by tabId (never shared across windows).
     property var tabViews: ({})
@@ -61,8 +61,61 @@ ApplicationWindow {
         }
     }
 
-    onWidthChanged: repositionActivePreview()
-    onHeightChanged: repositionActivePreview()
+    onXChanged: recordNormalGeometry()
+    onYChanged: recordNormalGeometry()
+    onWidthChanged: {
+        repositionActivePreview()
+        recordNormalGeometry()
+    }
+    onHeightChanged: {
+        repositionActivePreview()
+        recordNormalGeometry()
+    }
+    onVisibilityChanged: recordNormalGeometry()
+
+    function recordNormalGeometry() {
+        if (!window.visible || window.visibility !== Window.Windowed)
+            return
+        const w = Math.round(window.width)
+        const h = Math.round(window.height)
+        if (w < 320 || h < 240)
+            return
+        const nextX = Math.round(window.x)
+        const nextY = Math.round(window.y)
+        if (lastNormalGeometry
+                && lastNormalGeometry.x === nextX
+                && lastNormalGeometry.y === nextY
+                && lastNormalGeometry.width === w
+                && lastNormalGeometry.height === h) {
+            return
+        }
+        lastNormalGeometry = { x: nextX, y: nextY, width: w, height: h }
+        if (windowId > 0)
+            geometrySessionChanged(windowId, true, nextX, nextY, w, h)
+    }
+
+    function currentNormalGeometry() {
+        if (window.visible && window.visibility === Window.Windowed
+                && window.width >= 320 && window.height >= 240) {
+            return {
+                x: Math.round(window.x),
+                y: Math.round(window.y),
+                width: Math.round(window.width),
+                height: Math.round(window.height)
+            }
+        }
+        return lastNormalGeometry
+    }
+
+    function currentTabsSessionJson() {
+        return tabManager.serializeSessionTabs()
+    }
+
+    function hasModifiedTabs() {
+        syncAllModifiedStates()
+        const modifiedIds = tabManager.modifiedTabIds() || []
+        return modifiedIds.length > 0
+    }
 
     signal newWindowRequested(int sourceWindowId)
     signal launchWindowRequested()
@@ -73,6 +126,9 @@ ApplicationWindow {
     signal windowActivated(int windowId)
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
+    signal tabsSessionChanged(int windowId, string tabsJson)
+    signal geometrySessionChanged(int windowId, bool hasGeometry, int x, int y, int width, int height)
+    signal quitRequested()
     signal editorLayoutModeRequested(string mode)
     signal bringAllToFrontRequested()
     signal activateWindowRequested(int windowId, bool isLaunch)
@@ -585,6 +641,8 @@ ApplicationWindow {
         }
 
         activeTabView = (selectedId > 0 && tabViews[selectedId]) ? tabViews[selectedId] : null
+        if (windowId > 0)
+            tabsSessionChanged(windowId, tabManager.serializeSessionTabs())
     }
 
     function syncAllModifiedStates() {
@@ -640,10 +698,9 @@ ApplicationWindow {
         })
     }
 
-    function createNoteTabView(tabId, sampleText) {
+    function createNoteTabView(tabId) {
         const view = noteTabComponent.createObject(tabContentContainer, {
             tabId: tabId,
-            useSampleText: !!sampleText,
             visible: false,
             isCurrentTab: false,
             scrollBarOverlay: editorScrollBarOverlay
@@ -740,7 +797,7 @@ ApplicationWindow {
         const tabId = activeTabInfo.id
         if (!tabManager.convertEmptyTabToUntitled(tabId, qsTr("Untitled")))
             return
-        const view = createNoteTabView(tabId, false)
+        const view = createNoteTabView(tabId)
         if (!view)
             return
         tabViews[tabId] = view
@@ -748,14 +805,110 @@ ApplicationWindow {
         Qt.callLater(view.focusEditor)
     }
 
-    function openInitialSampleTab() {
-        const tabId = tabManager.openUntitledTab(qsTr("Untitled"))
-        const view = createNoteTabView(tabId, true)
-        if (!view)
-            return
-        tabViews[tabId] = view
+    function restoreSessionTabs(savedTabs, selectedTabIndex) {
+        const list = savedTabs || []
+        const restoredEntries = []
+
+        for (let i = 0; i < list.length; ++i) {
+            const item = list[i]
+            if (!item || !item.kind)
+                continue
+
+            if (item.kind === "empty") {
+                const tabId = tabManager.openEmptyTab()
+                if (tabId > 0)
+                    restoredEntries.push({ origIndex: i, tabId: tabId })
+            } else if (item.kind === "untitled") {
+                const tabId = tabManager.openUntitledTab(item.title || qsTr("Untitled"))
+                const view = tabId > 0 ? createNoteTabView(tabId) : null
+                if (view) {
+                    tabViews[tabId] = view
+                    restoredEntries.push({ origIndex: i, tabId: tabId })
+                } else if (tabId > 0) {
+                    tabManager.closeTab(tabId)
+                }
+            } else if (item.kind === "image" && item.fileUrl && item.fileUrl.length > 0) {
+                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "image")
+                if (res && res.tabId > 0) {
+                    if (!tabViews[res.tabId]) {
+                        const info = tabManager.tabById(res.tabId)
+                        const view = createImageTabView(
+                            res.tabId,
+                            info ? info.fileUrl : item.fileUrl,
+                            info ? info.title : (item.title || "")
+                        )
+                        if (view)
+                            tabViews[res.tabId] = view
+                    }
+                    restoredEntries.push({ origIndex: i, tabId: res.tabId })
+                }
+            } else if (item.kind === "video" && item.fileUrl && item.fileUrl.length > 0) {
+                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "video")
+                if (res && res.tabId > 0) {
+                    if (!tabViews[res.tabId]) {
+                        const info = tabManager.tabById(res.tabId)
+                        const view = createVideoTabView(
+                            res.tabId,
+                            info ? info.fileUrl : item.fileUrl,
+                            info ? info.title : (item.title || "")
+                        )
+                        if (view)
+                            tabViews[res.tabId] = view
+                    }
+                    restoredEntries.push({ origIndex: i, tabId: res.tabId })
+                }
+            } else if (item.kind === "note" && item.fileUrl && item.fileUrl.length > 0) {
+                const existingId = tabManager.findTabIdByUrl(item.fileUrl)
+                if (existingId > 0) {
+                    restoredEntries.push({ origIndex: i, tabId: existingId })
+                    continue
+                }
+                const view = createNoteTabView(0)
+                if (!view)
+                    continue
+                if (!view.loadFile(item.fileUrl, true)) {
+                    view.destroy()
+                    continue
+                }
+                const res = tabManager.appendFileTab(view.noteUrl, view.noteName, "note")
+                if (!res || !res.tabId) {
+                    view.destroy()
+                    continue
+                }
+                if (res.reusedExisting && tabViews[res.tabId]) {
+                    view.destroy()
+                    restoredEntries.push({ origIndex: i, tabId: res.tabId })
+                    continue
+                }
+                view.tabId = res.tabId
+                tabViews[res.tabId] = view
+                restoredEntries.push({ origIndex: i, tabId: res.tabId })
+            }
+        }
+
+        if (selectedTabIndex >= 0 && restoredEntries.length > 0) {
+            let targetTabId = 0
+            for (let i = 0; i < restoredEntries.length; ++i) {
+                if (restoredEntries[i].origIndex === selectedTabIndex) {
+                    targetTabId = restoredEntries[i].tabId
+                    break
+                }
+            }
+            if (targetTabId <= 0) {
+                for (let i = restoredEntries.length - 1; i >= 0; --i) {
+                    if (restoredEntries[i].origIndex < selectedTabIndex) {
+                        targetTabId = restoredEntries[i].tabId
+                        break
+                    }
+                }
+            }
+            if (targetTabId <= 0)
+                targetTabId = restoredEntries[0].tabId
+            selectTabById(targetTabId)
+        } else {
+            selectHomeTab()
+        }
         syncTabState()
-        Qt.callLater(view.focusEditor)
     }
 
     function requestOpenFile(entry) {
@@ -840,7 +993,7 @@ ApplicationWindow {
             return true
         }
 
-        const view = createNoteTabView(0, false)
+        const view = createNoteTabView(0)
         if (!view)
             return false
         if (!view.loadFile(url)) {
@@ -909,6 +1062,7 @@ ApplicationWindow {
                     if (afterClose)
                         afterClose()
                 }
+                unsavedDialog.onCancel = null
                 unsavedDialog.open()
                 return
             }
@@ -967,6 +1121,7 @@ ApplicationWindow {
                 unsavedDialog.targetTabId = tabId
                 unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
                 unsavedDialog.onProceed = finishMoveToNewWindow
+                unsavedDialog.onCancel = null
                 unsavedDialog.open()
                 return
             }
@@ -1176,16 +1331,23 @@ ApplicationWindow {
             refreshFolder(workspaceFolder, false, true)
     }
 
-    function requestSaveForTab(tabId, afterSave) {
+    function requestSaveForTab(tabId, afterSave, onCancel) {
         const view = tabViews[tabId]
-        if (!view || !view.isNoteTab)
+        if (!view || !view.isNoteTab) {
+            if (onCancel)
+                onCancel()
             return
+        }
         if (!view.noteName) {
             saveDialog.targetTabId = tabId
             saveDialog.afterSave = afterSave || null
+            saveDialog.onCancel = onCancel || null
             saveDialog.open()
-        } else if (view.saveNote() && afterSave) {
-            afterSave()
+        } else if (view.saveNote()) {
+            if (afterSave)
+                afterSave()
+        } else if (onCancel) {
+            onCancel()
         }
     }
 
@@ -1252,6 +1414,43 @@ ApplicationWindow {
         unsavedDialog.onProceed = function() {
             promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
         }
+        unsavedDialog.onCancel = null
+        unsavedDialog.open()
+    }
+
+    function promptUnsavedTabsForQuit(onApproved, onCancelled) {
+        syncAllModifiedStates()
+        const modifiedIds = tabManager.modifiedTabIds() || []
+        promptUnsavedTabsForQuitStep(modifiedIds, 0, onApproved, onCancelled)
+    }
+
+    function promptUnsavedTabsForQuitStep(modifiedIds, index, onApproved, onCancelled) {
+        if (!modifiedIds || index >= modifiedIds.length) {
+            if (onApproved)
+                onApproved()
+            return
+        }
+        const tabId = modifiedIds[index]
+        const view = tabViews[tabId]
+        if (!view || !view.isNoteTab) {
+            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled)
+            return
+        }
+        view.updateModified()
+        if (!view.modified) {
+            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled)
+            return
+        }
+        tabManager.selectTab(tabId)
+        unsavedDialog.targetTabId = tabId
+        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
+        unsavedDialog.onProceed = function() {
+            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled)
+        }
+        unsavedDialog.onCancel = function() {
+            if (onCancelled)
+                onCancelled()
+        }
         unsavedDialog.open()
     }
 
@@ -1271,10 +1470,14 @@ ApplicationWindow {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)
                 appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 1), menu)
+            const sep = quitSeparatorComponent.createObject(fileMenu)
+            if (sep)
+                fileMenu.addItem(sep)
+            const quitAction = quitActionComponent.createObject(fileMenu)
+            if (quitAction)
+                fileMenu.addAction(quitAction)
         }
         syncTabState()
-        if (useSampleText)
-            openInitialSampleTab()
     }
 
     onClosing: function(event) {
@@ -1302,6 +1505,7 @@ ApplicationWindow {
     menuBar: MenuBar {
         id: appMenuBar
         Menu {
+            id: fileMenu
             title: qsTr("&File")
 
             Action {
@@ -1613,6 +1817,21 @@ ApplicationWindow {
         }
     }
 
+    Component {
+        id: quitSeparatorComponent
+        MenuSeparator {}
+    }
+
+    Component {
+        id: quitActionComponent
+        Action {
+            text: qsTr("&Quit")
+            shortcut: StandardKey.Quit
+            enabled: window.active
+            onTriggered: window.quitRequested()
+        }
+    }
+
     NativeDialogs.FolderDialog {
         id: folderDialog
         title: qsTr("Open Notes Folder")
@@ -1641,25 +1860,34 @@ ApplicationWindow {
         id: saveDialog
         property int targetTabId: 0
         property var afterSave: null
+        property var onCancel: null
 
         title: qsTr("Save Markdown File")
         fileMode: NativeDialogs.FileDialog.SaveFile
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         defaultSuffix: "md"
         onRejected: {
+            const cancel = onCancel
             targetTabId = 0
             afterSave = null
+            onCancel = null
+            if (cancel)
+                Qt.callLater(cancel)
         }
         onAccepted: {
             const tabId = targetTabId
             const proceed = afterSave
+            const cancel = onCancel
             targetTabId = 0
             afterSave = null
+            onCancel = null
             const view = window.tabViews[tabId]
             if (view && view.isNoteTab && view.saveNote(selectedFile)) {
                 openDialog.currentFolder = currentFolder
                 if (proceed)
                     proceed()
+            } else if (cancel) {
+                Qt.callLater(cancel)
             }
         }
     }
@@ -1669,6 +1897,7 @@ ApplicationWindow {
         property int targetTabId: 0
         property string targetTitle: ""
         property var onProceed: null
+        property var onCancel: null
 
         anchors.centerIn: Overlay.overlay
         title: qsTr("Save changes?")
@@ -1686,18 +1915,25 @@ ApplicationWindow {
         onAccepted: {
             const tabId = targetTabId
             const proceed = onProceed
+            const cancel = onCancel
             onProceed = null
-            Qt.callLater(window.requestSaveForTab, tabId, proceed)
+            onCancel = null
+            Qt.callLater(window.requestSaveForTab, tabId, proceed, cancel)
         }
         onDiscarded: {
             const proceed = onProceed
             onProceed = null
+            onCancel = null
             close()
             if (proceed)
                 Qt.callLater(proceed)
         }
         onRejected: {
+            const cancel = onCancel
             onProceed = null
+            onCancel = null
+            if (cancel)
+                Qt.callLater(cancel)
         }
     }
 

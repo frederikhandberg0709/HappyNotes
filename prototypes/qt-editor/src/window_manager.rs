@@ -9,6 +9,11 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 
 use crate::local_note::{local_path, path_url};
+use crate::session::{
+    default_session_file_path, load_session_from_path, normalize_layout_mode, parse_window_tabs,
+    resolve_restorable_session, save_session_to_path, SavedSession, SavedTab, SavedWindow,
+    SavedWindowGeometry, SavedWindowTabs, SESSION_VERSION,
+};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -21,6 +26,10 @@ mod ffi {
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
+
+        include!("app_lifecycle.h");
+        #[cxx_name = "registerAppLifecycleQmlTypes"]
+        fn register_app_lifecycle_qml_types();
 
         include!("macos_window_menu.h");
         #[cxx_name = "installNativeMacOSWindowMenu"]
@@ -122,6 +131,55 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "syncNativeWindowMenu"]
         fn sync_native_window_menu(self: &WindowManager);
+
+        #[qinvokable]
+        #[cxx_name = "loadRestorableSession"]
+        fn load_restorable_session(self: &WindowManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "setRestoringSession"]
+        fn set_restoring_session(self: Pin<&mut WindowManager>, restoring: bool);
+
+        #[qinvokable]
+        #[cxx_name = "setWindowTabs"]
+        fn set_window_tabs(
+            self: Pin<&mut WindowManager>,
+            window_id: i32,
+            tabs_json: &QString,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "setWindowGeometry"]
+        fn set_window_geometry(
+            self: Pin<&mut WindowManager>,
+            window_id: i32,
+            has_geometry: bool,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            persist_now: bool,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "setEditorLayoutMode"]
+        fn set_editor_layout_mode(self: Pin<&mut WindowManager>, mode: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "beginQuit"]
+        fn begin_quit(self: Pin<&mut WindowManager>);
+
+        #[qinvokable]
+        #[cxx_name = "cancelQuit"]
+        fn cancel_quit(self: Pin<&mut WindowManager>);
+
+        #[qinvokable]
+        #[cxx_name = "isQuitting"]
+        fn is_quitting(self: &WindowManager) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "persistSessionNow"]
+        fn persist_session_now(self: &WindowManager);
     }
 }
 
@@ -129,15 +187,28 @@ pub fn install_native_window_menu() {
     ffi::install_native_macos_window_menu();
 }
 
-#[derive(Default)]
+pub fn register_app_lifecycle_qml_types() {
+    ffi::register_app_lifecycle_qml_types();
+}
+
 pub struct WindowManagerRust {
     revision: i32,
     registry: WindowRegistry,
 }
 
+impl Default for WindowManagerRust {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            registry: WindowRegistry::with_session_path(default_session_file_path()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FolderBinding {
     url: String,
+    path: PathBuf,
     key: PathBuf,
 }
 
@@ -146,6 +217,9 @@ struct WindowRecord {
     id: u64,
     folder: Option<FolderBinding>,
     title: String,
+    tabs: Vec<SavedTab>,
+    selected_tab_index: Option<usize>,
+    geometry: Option<SavedWindowGeometry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,7 +237,7 @@ struct RegisteredWindow {
     cascade_step: i32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct WindowRegistry {
     next_id: u64,
     cascade_counter: u64,
@@ -173,9 +247,155 @@ struct WindowRegistry {
     launch_window_open: bool,
     launch_window_active: bool,
     launch_window_title: String,
+    editor_layout_mode: String,
+    restoring_session: bool,
+    quitting: bool,
+    session_path: Option<PathBuf>,
+}
+
+impl Default for WindowRegistry {
+    fn default() -> Self {
+        Self {
+            next_id: 0,
+            cascade_counter: 0,
+            windows: BTreeMap::new(),
+            folder_to_windows: HashMap::new(),
+            active_window_id: None,
+            launch_window_open: false,
+            launch_window_active: false,
+            launch_window_title: String::new(),
+            editor_layout_mode: "continuous".into(),
+            restoring_session: false,
+            quitting: false,
+            session_path: None,
+        }
+    }
 }
 
 impl WindowRegistry {
+    fn with_session_path(session_path: Option<PathBuf>) -> Self {
+        Self {
+            session_path,
+            ..Self::default()
+        }
+    }
+
+    fn persist_if_live(&self) {
+        if self.restoring_session || self.quitting {
+            return;
+        }
+        self.persist_now();
+    }
+
+    fn persist_now(&self) {
+        let Some(ref path) = self.session_path else {
+            return;
+        };
+        let session = self.build_session();
+        let _ = save_session_to_path(path, &session);
+    }
+
+    fn load_restorable_session(&self) -> SavedSession {
+        let Some(ref path) = self.session_path else {
+            return SavedSession::default();
+        };
+        let Some(saved) = load_session_from_path(path) else {
+            return SavedSession::default();
+        };
+        resolve_restorable_session(saved)
+    }
+
+    fn build_session(&self) -> SavedSession {
+        let mut windows = Vec::with_capacity(self.windows.len());
+        let mut active_window_index = None;
+
+        for record in self.windows.values() {
+            let idx = windows.len();
+            if self.active_window_id == Some(record.id) {
+                active_window_index = Some(idx);
+            }
+            windows.push(SavedWindow {
+                folder_path: record
+                    .folder
+                    .as_ref()
+                    .and_then(|binding| binding.path.to_str().map(ToString::to_string)),
+                tabs: record.tabs.clone(),
+                selected_tab_index: record.selected_tab_index,
+                geometry: record.geometry.clone(),
+            });
+        }
+
+        SavedSession {
+            version: SESSION_VERSION,
+            editor_layout_mode: normalize_layout_mode(&self.editor_layout_mode),
+            active_window_index,
+            windows,
+        }
+    }
+
+    fn set_restoring_session(&mut self, restoring: bool) {
+        let was_restoring = self.restoring_session;
+        self.restoring_session = restoring;
+        if was_restoring && !restoring {
+            self.persist_if_live();
+        }
+    }
+
+    fn set_window_tabs(&mut self, window_id: u64, tabs: SavedWindowTabs) -> Option<bool> {
+        let record = self.windows.get_mut(&window_id)?;
+        if record.tabs == tabs.tabs && record.selected_tab_index == tabs.selected_tab_index {
+            return Some(false);
+        }
+        record.tabs = tabs.tabs;
+        record.selected_tab_index = tabs.selected_tab_index;
+        self.persist_if_live();
+        Some(true)
+    }
+
+    fn set_window_geometry(
+        &mut self,
+        window_id: u64,
+        geometry: Option<SavedWindowGeometry>,
+        persist_now: bool,
+    ) -> Option<bool> {
+        let valid_geometry = geometry.filter(SavedWindowGeometry::is_valid);
+        let record = self.windows.get_mut(&window_id)?;
+        if record.geometry == valid_geometry {
+            return Some(false);
+        }
+        record.geometry = valid_geometry;
+        if persist_now {
+            self.persist_if_live();
+        }
+        Some(true)
+    }
+
+    fn set_editor_layout_mode(&mut self, mode: &str) -> bool {
+        let normalized = normalize_layout_mode(mode);
+        if self.editor_layout_mode == normalized {
+            return false;
+        }
+        self.editor_layout_mode = normalized;
+        self.persist_if_live();
+        true
+    }
+
+    fn begin_quit(&mut self) {
+        self.quitting = true;
+        self.persist_now();
+    }
+
+    fn cancel_quit(&mut self) {
+        if self.quitting {
+            self.quitting = false;
+            self.persist_if_live();
+        }
+    }
+
+    fn is_quitting(&self) -> bool {
+        self.quitting
+    }
+
     fn register_window(&mut self, folder: Option<FolderBinding>) -> RegisteredWindow {
         self.next_id += 1;
         let id = self.next_id;
@@ -200,10 +420,14 @@ impl WindowRegistry {
                 id,
                 folder,
                 title: String::new(),
+                tabs: Vec::new(),
+                selected_tab_index: None,
+                geometry: None,
             },
         );
         self.active_window_id = Some(id);
         self.launch_window_active = false;
+        self.persist_if_live();
 
         RegisteredWindow {
             id,
@@ -232,6 +456,7 @@ impl WindowRegistry {
         }
 
         record.folder = folder;
+        self.persist_if_live();
         true
     }
 
@@ -251,6 +476,9 @@ impl WindowRegistry {
         let changed = self.active_window_id != Some(window_id) || self.launch_window_active;
         self.active_window_id = Some(window_id);
         self.launch_window_active = false;
+        if changed {
+            self.persist_if_live();
+        }
         Some(changed)
     }
 
@@ -266,6 +494,7 @@ impl WindowRegistry {
         if self.active_window_id == Some(window_id) {
             self.active_window_id = self.windows.keys().next_back().copied();
         }
+        self.persist_if_live();
         true
     }
 
@@ -416,6 +645,7 @@ fn folder_binding_from_url(url: &QUrl) -> Option<FolderBinding> {
     let key = canonical_folder_key(&path);
     Some(FolderBinding {
         url: encoded_url,
+        path,
         key,
     })
 }
@@ -666,6 +896,160 @@ impl ffi::WindowManager {
     fn sync_native_window_menu(&self) {
         ffi::sync_native_macos_window_menu();
     }
+
+    fn load_restorable_session(&self) -> QVariant {
+        let session = self.registry.load_restorable_session();
+        let mut root = VariantMap::default();
+        root.insert(
+            QString::from("editorLayoutMode"),
+            QVariant::from(&QString::from(session.editor_layout_mode.as_str())),
+        );
+        let active_idx = session
+            .active_window_index
+            .map_or(-1i32, |idx| idx as i32);
+        root.insert(
+            QString::from("activeWindowIndex"),
+            QVariant::from(&active_idx),
+        );
+
+        let windows_list: QList<QVariant> = session
+            .windows
+            .iter()
+            .map(|win| {
+                let mut win_map = VariantMap::default();
+                let folder_url = win
+                    .folder_path
+                    .as_ref()
+                    .and_then(|p| path_url(Path::new(p)))
+                    .unwrap_or_default();
+                win_map.insert(QString::from("folderUrl"), QVariant::from(&folder_url));
+
+                let selected_tab_index = win
+                    .selected_tab_index
+                    .map_or(-1i32, |idx| idx as i32);
+                win_map.insert(
+                    QString::from("selectedTabIndex"),
+                    QVariant::from(&selected_tab_index),
+                );
+
+                let tabs_list: QList<QVariant> = win
+                    .tabs
+                    .iter()
+                    .map(|tab| {
+                        let mut tab_map = VariantMap::default();
+                        tab_map.insert(
+                            QString::from("kind"),
+                            QVariant::from(&QString::from(tab.kind.as_str())),
+                        );
+                        let file_url = tab
+                            .path
+                            .as_ref()
+                            .and_then(|p| path_url(Path::new(p)))
+                            .unwrap_or_default();
+                        tab_map.insert(QString::from("fileUrl"), QVariant::from(&file_url));
+                        tab_map.insert(
+                            QString::from("title"),
+                            QVariant::from(&QString::from(tab.title.as_str())),
+                        );
+                        QVariant::from(&tab_map)
+                    })
+                    .collect();
+                win_map.insert(QString::from("tabs"), QVariant::from(&tabs_list));
+
+                let has_geometry = win.geometry.is_some();
+                win_map.insert(
+                    QString::from("hasGeometry"),
+                    QVariant::from(&has_geometry),
+                );
+                if let Some(ref g) = win.geometry {
+                    win_map.insert(QString::from("x"), QVariant::from(&g.x));
+                    win_map.insert(QString::from("y"), QVariant::from(&g.y));
+                    win_map.insert(QString::from("width"), QVariant::from(&g.width));
+                    win_map.insert(QString::from("height"), QVariant::from(&g.height));
+                }
+                QVariant::from(&win_map)
+            })
+            .collect();
+
+        root.insert(QString::from("windows"), QVariant::from(&windows_list));
+        QVariant::from(&root)
+    }
+
+    fn set_restoring_session(mut self: Pin<&mut Self>, restoring: bool) {
+        self.as_mut()
+            .rust_mut()
+            .registry
+            .set_restoring_session(restoring);
+    }
+
+    fn set_window_tabs(
+        mut self: Pin<&mut Self>,
+        window_id: i32,
+        tabs_json: &QString,
+    ) -> bool {
+        let Ok(id) = u64::try_from(window_id) else {
+            return false;
+        };
+        let raw = String::from(tabs_json);
+        let Some(parsed) = parse_window_tabs(&raw) else {
+            return false;
+        };
+        self.as_mut()
+            .rust_mut()
+            .registry
+            .set_window_tabs(id, parsed)
+            .is_some()
+    }
+
+    fn set_window_geometry(
+        mut self: Pin<&mut Self>,
+        window_id: i32,
+        has_geometry: bool,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        persist_now: bool,
+    ) -> bool {
+        let Ok(id) = u64::try_from(window_id) else {
+            return false;
+        };
+        let geometry = has_geometry.then_some(SavedWindowGeometry {
+            x,
+            y,
+            width,
+            height,
+        });
+        self.as_mut()
+            .rust_mut()
+            .registry
+            .set_window_geometry(id, geometry, persist_now)
+            .is_some()
+    }
+
+    fn set_editor_layout_mode(mut self: Pin<&mut Self>, mode: &QString) {
+        let mode_str = String::from(mode);
+        self.as_mut()
+            .rust_mut()
+            .registry
+            .set_editor_layout_mode(&mode_str);
+    }
+
+    fn begin_quit(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().registry.begin_quit();
+    }
+
+    fn cancel_quit(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().registry.cancel_quit();
+    }
+
+    fn is_quitting(&self) -> bool {
+        self.registry.is_quitting()
+    }
+
+    fn persist_session_now(&self) {
+        self.registry.persist_if_live();
+    }
 }
 
 #[cfg(test)]
@@ -682,6 +1066,7 @@ mod tests {
     fn binding(path: &str) -> FolderBinding {
         FolderBinding {
             url: format!("file://{path}"),
+            path: PathBuf::from(path),
             key: PathBuf::from(path),
         }
     }
@@ -846,6 +1231,153 @@ mod tests {
         // Canonical key matches equivalent paths to the same folder.
         let via_dot = folder.join(".");
         assert_eq!(canonical_folder_key(&folder), canonical_folder_key(&via_dot));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn persists_open_windows_on_quit_and_omits_windows_closed_before_quit() {
+        use crate::session::{SavedTab, SavedTabKind, SavedWindowGeometry, SavedWindowTabs};
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_wm_session_{stamp}"));
+        let folder_a = root.join("folder-a");
+        let folder_b = root.join("folder-b");
+        fs::create_dir_all(&folder_a).unwrap();
+        fs::create_dir_all(&folder_b).unwrap();
+        let note_a = folder_a.join("a.md");
+        let note_b = folder_b.join("b.md");
+        fs::write(&note_a, "# A").unwrap();
+        fs::write(&note_b, "# B").unwrap();
+        let session_file = root.join("session.json");
+
+        // Launch 1: open two windows, close window 1 explicitly, then quit while window 2 is open.
+        {
+            let mut reg = WindowRegistry::with_session_path(Some(session_file.clone()));
+            let w1 = reg.register_window(Some(binding(folder_a.to_str().unwrap())));
+            let w2 = reg.register_window(Some(binding(folder_b.to_str().unwrap())));
+
+            reg.set_window_tabs(
+                w1.id,
+                SavedWindowTabs {
+                    tabs: vec![SavedTab {
+                        kind: SavedTabKind::Note,
+                        path: Some(note_a.to_string_lossy().into_owned()),
+                        title: "a.md".into(),
+                    }],
+                    selected_tab_index: Some(0),
+                },
+            );
+            reg.set_window_tabs(
+                w2.id,
+                SavedWindowTabs {
+                    tabs: vec![
+                        SavedTab {
+                            kind: SavedTabKind::Empty,
+                            path: None,
+                            title: "New tab".into(),
+                        },
+                        SavedTab {
+                            kind: SavedTabKind::Note,
+                            path: Some(note_b.to_string_lossy().into_owned()),
+                            title: "b.md".into(),
+                        },
+                    ],
+                    selected_tab_index: Some(1),
+                },
+            );
+            reg.set_window_geometry(
+                w2.id,
+                Some(SavedWindowGeometry {
+                    x: 120,
+                    y: 80,
+                    width: 960,
+                    height: 640,
+                }),
+                true,
+            );
+
+            // User explicitly closes window 1 before quitting.
+            assert!(reg.unregister_window(w1.id));
+
+            // User quits while window 2 is still open; window 2 closes during quit teardown.
+            reg.begin_quit();
+            assert!(reg.is_quitting());
+            assert!(reg.unregister_window(w2.id));
+            assert_eq!(reg.window_count(), 0);
+        }
+
+        // Launch 2: only window 2 and its tabs should be restored.
+        {
+            let reg = WindowRegistry::with_session_path(Some(session_file.clone()));
+            let restored = reg.load_restorable_session();
+            assert_eq!(restored.windows.len(), 1);
+            assert_eq!(
+                restored.windows[0].folder_path.as_deref(),
+                Some(folder_b.to_string_lossy().as_ref())
+            );
+            assert_eq!(restored.windows[0].tabs.len(), 2);
+            assert_eq!(restored.windows[0].tabs[0].kind, SavedTabKind::Empty);
+            assert_eq!(restored.windows[0].tabs[1].kind, SavedTabKind::Note);
+            assert_eq!(restored.windows[0].selected_tab_index, Some(1));
+            assert_eq!(
+                restored.windows[0].geometry,
+                Some(SavedWindowGeometry {
+                    x: 120,
+                    y: 80,
+                    width: 960,
+                    height: 640,
+                })
+            );
+        }
+
+        // Launch 3: user closes ALL windows explicitly before quitting -> empty session (launch window).
+        {
+            let mut reg = WindowRegistry::with_session_path(Some(session_file.clone()));
+            reg.set_restoring_session(true);
+            let w = reg.register_window(Some(binding(folder_b.to_str().unwrap())));
+            reg.set_restoring_session(false);
+
+            // User closes the only open window (NOT quitting).
+            assert!(reg.unregister_window(w.id));
+            assert_eq!(reg.window_count(), 0);
+        }
+
+        {
+            let reg = WindowRegistry::with_session_path(Some(session_file.clone()));
+            let restored = reg.load_restorable_session();
+            assert!(restored.windows.is_empty());
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cancelling_quit_resumes_live_session_persistence() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_wm_cancel_quit_{stamp}"));
+        let folder_a = root.join("folder-a");
+        fs::create_dir_all(&folder_a).unwrap();
+        let session_file = root.join("session.json");
+
+        let mut reg = WindowRegistry::with_session_path(Some(session_file.clone()));
+        let w1 = reg.register_window(Some(binding(folder_a.to_str().unwrap())));
+
+        reg.begin_quit();
+        assert!(reg.is_quitting());
+        reg.cancel_quit();
+        assert!(!reg.is_quitting());
+
+        // Closing the window after a cancelled quit must clear the saved session again.
+        assert!(reg.unregister_window(w1.id));
+        let restored = reg.load_restorable_session();
+        assert!(restored.windows.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

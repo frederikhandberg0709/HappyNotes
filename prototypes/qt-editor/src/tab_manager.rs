@@ -8,6 +8,7 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 
 use crate::local_note::{local_path, parse_file_display_name, path_url};
+use crate::session::{serialize_window_tabs, SavedTab, SavedTabKind, SavedWindowTabs};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -54,6 +55,19 @@ mod ffi {
             file_name: &QString,
             kind: &QString,
         ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "appendFileTab"]
+        fn append_file_tab(
+            self: Pin<&mut TabManager>,
+            file_url: &QUrl,
+            file_name: &QString,
+            kind: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "serializeSessionTabs"]
+        fn serialize_session_tabs(self: &TabManager) -> QString;
 
         #[qinvokable]
         #[cxx_name = "convertEmptyTabToUntitled"]
@@ -258,6 +272,7 @@ impl CloseShortcutAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FileIdentity {
     url: String,
+    local_path: Option<PathBuf>,
     canonical_key: Option<PathBuf>,
 }
 
@@ -386,6 +401,25 @@ impl WindowTabs {
         file_name: &str,
         kind: TabKind,
     ) -> OpenFileTabResult {
+        self.open_file_tab_with_options(identity, file_name, kind, true)
+    }
+
+    fn append_file_tab(
+        &mut self,
+        identity: FileIdentity,
+        file_name: &str,
+        kind: TabKind,
+    ) -> OpenFileTabResult {
+        self.open_file_tab_with_options(identity, file_name, kind, false)
+    }
+
+    fn open_file_tab_with_options(
+        &mut self,
+        identity: FileIdentity,
+        file_name: &str,
+        kind: TabKind,
+        replace_empty: bool,
+    ) -> OpenFileTabResult {
         let kind = match kind {
             TabKind::Image => TabKind::Image,
             TabKind::Video => TabKind::Video,
@@ -419,30 +453,32 @@ impl WindowTabs {
             };
         }
 
-        // Prefer replacing the currently selected empty tab; otherwise replace
-        // the first empty tab in the window (matching AppKit's TabsViewModel).
-        let empty_index = self
-            .tabs
-            .iter()
-            .position(|tab| tab.id == self.selected_tab_id && tab.kind == TabKind::Empty)
-            .or_else(|| self.tabs.iter().position(|tab| tab.kind == TabKind::Empty));
+        if replace_empty {
+            // Prefer replacing the currently selected empty tab; otherwise replace
+            // the first empty tab in the window (matching AppKit's TabsViewModel).
+            let empty_index = self
+                .tabs
+                .iter()
+                .position(|tab| tab.id == self.selected_tab_id && tab.kind == TabKind::Empty)
+                .or_else(|| self.tabs.iter().position(|tab| tab.kind == TabKind::Empty));
 
-        if let Some(index) = empty_index {
-            let tab = &mut self.tabs[index];
-            tab.kind = kind;
-            tab.title = title;
-            tab.file = Some(identity);
-            tab.modified = false;
-            let tab_id = tab.id;
-            self.is_home_selected = false;
-            self.selected_tab_id = tab_id;
-            return OpenFileTabResult {
-                tab_id,
-                reused_existing: false,
-                replaced_empty: true,
-                created_new: false,
-                kind,
-            };
+            if let Some(index) = empty_index {
+                let tab = &mut self.tabs[index];
+                tab.kind = kind;
+                tab.title = title;
+                tab.file = Some(identity);
+                tab.modified = false;
+                let tab_id = tab.id;
+                self.is_home_selected = false;
+                self.selected_tab_id = tab_id;
+                return OpenFileTabResult {
+                    tab_id,
+                    reused_existing: false,
+                    replaced_empty: true,
+                    created_new: false,
+                    kind,
+                };
+            }
         }
 
         let id = self.allocate_id();
@@ -461,6 +497,94 @@ impl WindowTabs {
             replaced_empty: false,
             created_new: true,
             kind,
+        }
+    }
+
+    fn to_saved_window_tabs(&self) -> SavedWindowTabs {
+        let mut saved_tabs = Vec::with_capacity(self.tabs.len());
+        let mut surviving_orig_indices = Vec::with_capacity(self.tabs.len());
+        let selected_orig_index = if self.is_home_selected || self.selected_tab_id <= 0 {
+            None
+        } else {
+            self.tabs
+                .iter()
+                .position(|tab| tab.id == self.selected_tab_id)
+        };
+
+        for (orig_idx, tab) in self.tabs.iter().enumerate() {
+            let entry = match tab.kind {
+                TabKind::Empty => Some(SavedTab {
+                    kind: SavedTabKind::Empty,
+                    path: None,
+                    title: tab.title.clone(),
+                }),
+                TabKind::Note => match tab.file.as_ref() {
+                    Some(identity) => identity
+                        .local_path
+                        .as_ref()
+                        .or(identity.canonical_key.as_ref())
+                        .and_then(|p| p.to_str())
+                        .map(|path_str| SavedTab {
+                            kind: SavedTabKind::Note,
+                            path: Some(path_str.to_string()),
+                            title: tab.title.clone(),
+                        }),
+                    None => {
+                        if tab.modified {
+                            None
+                        } else {
+                            Some(SavedTab {
+                                kind: SavedTabKind::Untitled,
+                                path: None,
+                                title: tab.title.clone(),
+                            })
+                        }
+                    }
+                },
+                TabKind::Image => tab
+                    .file
+                    .as_ref()
+                    .and_then(|id| id.local_path.as_ref().or(id.canonical_key.as_ref()))
+                    .and_then(|p| p.to_str())
+                    .map(|path_str| SavedTab {
+                        kind: SavedTabKind::Image,
+                        path: Some(path_str.to_string()),
+                        title: tab.title.clone(),
+                    }),
+                TabKind::Video => tab
+                    .file
+                    .as_ref()
+                    .and_then(|id| id.local_path.as_ref().or(id.canonical_key.as_ref()))
+                    .and_then(|p| p.to_str())
+                    .map(|path_str| SavedTab {
+                        kind: SavedTabKind::Video,
+                        path: Some(path_str.to_string()),
+                        title: tab.title.clone(),
+                    }),
+            };
+
+            if let Some(saved) = entry {
+                saved_tabs.push(saved);
+                surviving_orig_indices.push(orig_idx);
+            }
+        }
+
+        let selected_tab_index = selected_orig_index.and_then(|orig| {
+            if surviving_orig_indices.is_empty() {
+                return None;
+            }
+            if let Some(exact) = surviving_orig_indices.iter().position(|&i| i == orig) {
+                return Some(exact);
+            }
+            if let Some(prev) = surviving_orig_indices.iter().rposition(|&i| i < orig) {
+                return Some(prev);
+            }
+            Some(0)
+        });
+
+        SavedWindowTabs {
+            tabs: saved_tabs,
+            selected_tab_index,
         }
     }
 
@@ -827,6 +951,7 @@ fn relocate_identity_in_folder(
         .unwrap_or_else(|| format!("file://{}", next_path.to_string_lossy()));
     Some(FileIdentity {
         url: next_url,
+        local_path: Some(next_path),
         canonical_key: Some(next_key),
     })
 }
@@ -865,11 +990,13 @@ fn file_identity_from_url(url: &QUrl) -> Option<FileIdentity> {
         let canonical_key = canonical_path_key(&path);
         return Some(FileIdentity {
             url: encoded_url,
+            local_path: Some(path),
             canonical_key: Some(canonical_key),
         });
     }
     Some(FileIdentity {
         url: raw,
+        local_path: None,
         canonical_key: None,
     })
 }
@@ -950,10 +1077,29 @@ impl ffi::TabManager {
     }
 
     fn open_file_tab(
+        self: Pin<&mut Self>,
+        file_url: &QUrl,
+        file_name: &QString,
+        kind: &QString,
+    ) -> QVariant {
+        self.open_file_tab_impl(file_url, file_name, kind, true)
+    }
+
+    fn append_file_tab(
+        self: Pin<&mut Self>,
+        file_url: &QUrl,
+        file_name: &QString,
+        kind: &QString,
+    ) -> QVariant {
+        self.open_file_tab_impl(file_url, file_name, kind, false)
+    }
+
+    fn open_file_tab_impl(
         mut self: Pin<&mut Self>,
         file_url: &QUrl,
         file_name: &QString,
         kind: &QString,
+        replace_empty: bool,
     ) -> QVariant {
         let Some(identity) = file_identity_from_url(file_url) else {
             return QVariant::default();
@@ -961,11 +1107,17 @@ impl ffi::TabManager {
         let resolved_name = fallback_file_name(file_url, file_name);
         let kind_str = String::from(kind);
         let parsed_kind = TabKind::from_file_kind(&kind_str);
-        let result = self
-            .as_mut()
-            .rust_mut()
-            .state
-            .open_file_tab(identity, &resolved_name, parsed_kind);
+        let result = if replace_empty {
+            self.as_mut()
+                .rust_mut()
+                .state
+                .open_file_tab(identity, &resolved_name, parsed_kind)
+        } else {
+            self.as_mut()
+                .rust_mut()
+                .state
+                .append_file_tab(identity, &resolved_name, parsed_kind)
+        };
         self.sync_properties();
 
         let mut map = VariantMap::default();
@@ -987,6 +1139,11 @@ impl ffi::TabManager {
             QVariant::from(&QString::from(result.kind.as_str())),
         );
         QVariant::from(&map)
+    }
+
+    fn serialize_session_tabs(&self) -> QString {
+        let saved = self.state.to_saved_window_tabs();
+        QString::from(serialize_window_tabs(&saved).as_str())
     }
 
     fn convert_empty_tab_to_untitled(
@@ -1272,6 +1429,7 @@ mod tests {
     fn file(path: &str) -> FileIdentity {
         FileIdentity {
             url: format!("file://{path}"),
+            local_path: Some(PathBuf::from(path)),
             canonical_key: Some(PathBuf::from(path)),
         }
     }
@@ -1748,5 +1906,59 @@ mod tests {
             .recent_files
             .iter()
             .any(|r| r.identity.matches(&file("/notes/archive/inbox.md"))));
+    }
+
+    #[test]
+    fn append_file_tab_preserves_preceding_empty_tabs_for_session_restore() {
+        let mut tabs = WindowTabs::default();
+        let empty_id = tabs.open_empty_tab();
+        let note_res = tabs.append_file_tab(file("/notes/a.md"), "a.md", TabKind::Note);
+        assert!(note_res.created_new);
+        assert!(!note_res.replaced_empty);
+        assert_ne!(note_res.tab_id, empty_id);
+        assert_eq!(tabs.tabs.len(), 2);
+        assert_eq!(tabs.tabs[0].kind, TabKind::Empty);
+        assert_eq!(tabs.tabs[1].kind, TabKind::Note);
+    }
+
+    #[test]
+    fn exports_session_tabs_skipping_dirty_untitled_and_remapping_selection() {
+        use crate::session::SavedTabKind;
+
+        let mut tabs = WindowTabs::default();
+        let t_empty = tabs.open_empty_tab();
+        let t_dirty_untitled = tabs.open_untitled_tab("Untitled");
+        tabs.set_tab_modified(t_dirty_untitled, true);
+        let t_clean_untitled = tabs.open_untitled_tab("Untitled");
+        let t_note = tabs
+            .append_file_tab(file("/notes/plan.md"), "plan.md", TabKind::Note)
+            .tab_id;
+        let t_img = tabs
+            .append_file_tab(file("/notes/photo.png"), "photo.png", TabKind::Image)
+            .tab_id;
+
+        // Selecting the note tab remaps around the skipped dirty untitled tab.
+        assert!(tabs.select_tab(t_note));
+        let saved = tabs.to_saved_window_tabs();
+        assert_eq!(saved.tabs.len(), 4);
+        assert_eq!(saved.tabs[0].kind, SavedTabKind::Empty);
+        assert_eq!(saved.tabs[1].kind, SavedTabKind::Untitled);
+        assert_eq!(saved.tabs[2].kind, SavedTabKind::Note);
+        assert_eq!(saved.tabs[2].path.as_deref(), Some("/notes/plan.md"));
+        assert_eq!(saved.tabs[3].kind, SavedTabKind::Image);
+        assert_eq!(saved.selected_tab_index, Some(2));
+
+        // Selecting the skipped dirty untitled tab falls back to preceding surviving tab (empty).
+        assert!(tabs.select_tab(t_dirty_untitled));
+        let saved_dirty_sel = tabs.to_saved_window_tabs();
+        assert_eq!(saved_dirty_sel.selected_tab_index, Some(0));
+
+        // Selecting Home exports None.
+        tabs.select_home();
+        let saved_home = tabs.to_saved_window_tabs();
+        assert_eq!(saved_home.selected_tab_index, None);
+
+        // Keep compiler happy about used bindings.
+        assert!(t_empty > 0 && t_clean_untitled > 0 && t_img > 0);
     }
 }

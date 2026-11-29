@@ -104,6 +104,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/media_image.cpp");
     println!("cargo:rerun-if-changed=src/workspace_watcher.h");
     println!("cargo:rerun-if-changed=src/workspace_watcher.cpp");
+    println!("cargo:rerun-if-changed=src/app_lifecycle.h");
+    println!("cargo:rerun-if-changed=src/app_lifecycle.cpp");
     println!("cargo:rerun-if-changed=src/macos_window_menu.h");
     println!("cargo:rerun-if-changed=src/macos_window_menu.mm");
     println!("cargo:rerun-if-changed=src/macos_window_menu_stub.cpp");
@@ -142,6 +144,8 @@ fn main() {
     .qt_module("Quick")
     .include_dir("src")
     .cpp_files([
+        "src/app_lifecycle.h",
+        "src/app_lifecycle.cpp",
         "src/media_image.h",
         "src/media_image.cpp",
         "src/workspace_watcher.h",

@@ -1,6 +1,7 @@
 mod editor;
 mod local_note;
 mod preview_overlay;
+mod session;
 mod tab_manager;
 mod window_manager;
 
@@ -17,6 +18,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 fn main() -> ExitCode {
     let mut app = QGuiApplication::new();
     window_manager::install_native_window_menu();
+    window_manager::register_app_lifecycle_qml_types();
     editor::register_media_qml_types();
     local_note::register_workspace_qml_types();
     let mut engine = QQmlApplicationEngine::new();

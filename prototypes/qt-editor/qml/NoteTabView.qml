@@ -17,7 +17,6 @@ Item {
     property bool modalBlocked: false
     property real devicePixelRatio: 1.0
     property string workspaceDirectory: ""
-    property bool useSampleText: false
     property string noteName: ""
     property string noteUrl: ""
     property bool modified: false
@@ -56,10 +55,11 @@ Item {
         }
     }
 
-    function loadFile(url) {
+    function loadFile(url, silent) {
         const result = note.openFile(url)
         if (result.error) {
-            fileError(qsTr("Could not open file"), result.error)
+            if (!silent)
+                fileError(qsTr("Could not open file"), result.error)
             return false
         }
 
@@ -290,9 +290,7 @@ Item {
                 persistentSelection: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
-                text: root.useSampleText
-                      ? "# Markdown headings\n\n## With *inline styles*\n\n📝 **Bold** and *italic* on the same line.\n\nTry ==highlight==, ~~strikethrough~~, or ==~~both~~==.\n\nTry a [link](https://example.com), <https://example.com>, or www.example.com.\n\n- Bullet list item\n  - Nested bullet item\n    - Deeply nested item\n- Another top-level item\n\n1. First numbered item\n2. Second numbered item\n   1. Nested numbered item\n   2. Another nested item\n3. Third numbered item\n\n- [ ] Unchecked task item\n  - [x] Completed sub-task\n- [x] Click any checkbox to toggle\n\n| Feature | Status | Notes |\n| --- | --- | --- |\n| **Tables** | Ready | Click any cell to edit |\n| *Inline* | ==Live== | [GFM](https://github.github.com/gfm/#tables-extension-) |\n\nPress Up or Down to navigate into the table."
-                      : ""
+                text: ""
 
                 function syncUndoState() {
                     customCanUndo = inspector.canUndoDocument(textDocument)

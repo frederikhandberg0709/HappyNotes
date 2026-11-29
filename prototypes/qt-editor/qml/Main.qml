@@ -5,6 +5,15 @@ QtObject {
     id: app
 
     readonly property WindowManager windowManager: WindowManager {}
+    readonly property AppLifecycle appLifecycle: AppLifecycle {
+        onQuitRequested: app.handleOsQuitRequested()
+        onQuitAborted: app.handleOsQuitAborted()
+    }
+    readonly property Timer geometryPersistTimer: Timer {
+        interval: 250
+        repeat: false
+        onTriggered: windowManager.persistSessionNow()
+    }
     readonly property Component editorWindowComponent: Component { EditorWindow {} }
     readonly property Component launchWindowComponent: Component { LaunchWindow {} }
 
@@ -12,6 +21,7 @@ QtObject {
     property var launchWindow: null
     property string editorLayoutMode: "continuous"
     property var windowMenuEntries: []
+    property bool quitPromptActive: false
 
     function syncWindowMenu() {
         const entries = windowManager.windowMenuEntries() || []
@@ -80,12 +90,200 @@ QtObject {
         if (editorLayoutMode === normalized)
             return
         editorLayoutMode = normalized
+        windowManager.setEditorLayoutMode(normalized)
         const ids = Object.keys(editorWindows)
         for (let i = 0; i < ids.length; ++i) {
             const win = editorWindows[ids[i]]
             if (win)
                 win.editorLayoutMode = normalized
         }
+    }
+
+    function sortedEditorWindowIds() {
+        return Object.keys(editorWindows)
+            .map(function(key) { return Number(key) })
+            .filter(function(id) { return id > 0 && !!editorWindows[id] })
+            .sort(function(a, b) { return a - b })
+    }
+
+    function syncAllWindowsSessionState() {
+        const ids = sortedEditorWindowIds()
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (!win)
+                continue
+            windowManager.setWindowTabs(win.windowId, win.currentTabsSessionJson())
+            const geom = win.currentNormalGeometry()
+            if (geom) {
+                windowManager.setWindowGeometry(
+                    win.windowId,
+                    true,
+                    geom.x,
+                    geom.y,
+                    geom.width,
+                    geom.height,
+                    false
+                )
+            }
+        }
+    }
+
+    function dirtyEditorWindowIds() {
+        const ids = sortedEditorWindowIds()
+        const activeId = windowManager.activeWindowId()
+        const ordered = []
+        if (activeId > 0 && editorWindows[activeId])
+            ordered.push(activeId)
+        for (let i = 0; i < ids.length; ++i) {
+            if (ids[i] !== activeId)
+                ordered.push(ids[i])
+        }
+
+        const dirty = []
+        for (let i = 0; i < ordered.length; ++i) {
+            const win = editorWindows[ordered[i]]
+            if (win && win.hasModifiedTabs())
+                dirty.push(win.windowId)
+        }
+        return dirty
+    }
+
+    function handleOsQuitRequested() {
+        if (quitPromptActive) {
+            appLifecycle.quitAllowed = false
+            return
+        }
+
+        syncAllWindowsSessionState()
+        const dirty = dirtyEditorWindowIds()
+        if (dirty.length === 0) {
+            geometryPersistTimer.stop()
+            windowManager.beginQuit()
+            const ids = sortedEditorWindowIds()
+            for (let i = 0; i < ids.length; ++i) {
+                const win = editorWindows[ids[i]]
+                if (win)
+                    win.allowClose = true
+            }
+            appLifecycle.quitAllowed = true
+            return
+        }
+
+        quitPromptActive = true
+        appLifecycle.quitAllowed = false
+        Qt.callLater(app.promptDirtyWindowsForQuit, dirty, 0)
+    }
+
+    function handleOsQuitAborted() {
+        windowManager.cancelQuit()
+        const ids = sortedEditorWindowIds()
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (win)
+                win.allowClose = false
+        }
+    }
+
+    function requestApplicationQuit() {
+        if (quitPromptActive)
+            return
+
+        syncAllWindowsSessionState()
+        const dirty = dirtyEditorWindowIds()
+        if (dirty.length === 0) {
+            finishApplicationQuit()
+            return
+        }
+
+        quitPromptActive = true
+        promptDirtyWindowsForQuit(dirty, 0)
+    }
+
+    function promptDirtyWindowsForQuit(windowIds, index) {
+        if (!windowIds || index >= windowIds.length) {
+            quitPromptActive = false
+            finishApplicationQuit()
+            return
+        }
+        const win = editorWindows[windowIds[index]]
+        if (!win) {
+            promptDirtyWindowsForQuit(windowIds, index + 1)
+            return
+        }
+        restoreAndActivateWindow(win)
+        win.promptUnsavedTabsForQuit(
+            function() { app.promptDirtyWindowsForQuit(windowIds, index + 1) },
+            function() { app.quitPromptActive = false }
+        )
+    }
+
+    function finishApplicationQuit() {
+        geometryPersistTimer.stop()
+        syncAllWindowsSessionState()
+        windowManager.beginQuit()
+
+        const ids = sortedEditorWindowIds()
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (win) {
+                win.allowClose = true
+                win.close()
+            }
+        }
+        if (launchWindow !== null)
+            launchWindow.close()
+
+        appLifecycle.completeQuit()
+    }
+
+    function applySavedGeometry(win, geom) {
+        if (!win || !geom || !geom.hasGeometry || geom.width < 320 || geom.height < 240)
+            return false
+
+        const screens = Qt.application.screens || []
+        let targetScreen = null
+        for (let i = 0; i < screens.length; ++i) {
+            const s = screens[i]
+            if (!s || s.desktopAvailableWidth <= 0 || s.desktopAvailableHeight <= 0)
+                continue
+            const sx1 = s.virtualX
+            const sy1 = s.virtualY
+            const sx2 = sx1 + s.desktopAvailableWidth
+            const sy2 = sy1 + s.desktopAvailableHeight
+            const overlapW = Math.min(geom.x + geom.width, sx2) - Math.max(geom.x, sx1)
+            const overlapH = Math.min(geom.y + geom.height, sy2) - Math.max(geom.y, sy1)
+            if (overlapW >= 80 && overlapH >= 40) {
+                targetScreen = s
+                break
+            }
+        }
+
+        if (!targetScreen) {
+            const fallback = win.screen
+            if (fallback && fallback.desktopAvailableWidth > 0 && fallback.desktopAvailableHeight > 0) {
+                win.width = Math.max(320, Math.min(geom.width, fallback.desktopAvailableWidth))
+                win.height = Math.max(240, Math.min(geom.height, fallback.desktopAvailableHeight))
+            } else {
+                win.width = geom.width
+                win.height = geom.height
+            }
+            return false
+        }
+
+        const clampedW = Math.max(320, Math.min(geom.width, targetScreen.desktopAvailableWidth))
+        const clampedH = Math.max(240, Math.min(geom.height, targetScreen.desktopAvailableHeight))
+        const clampedY = Math.max(targetScreen.virtualY, geom.y)
+        win.width = clampedW
+        win.height = clampedH
+        win.x = geom.x
+        win.y = clampedY
+        win.lastNormalGeometry = {
+            x: Math.round(win.x),
+            y: Math.round(win.y),
+            width: Math.round(win.width),
+            height: Math.round(win.height)
+        }
+        return true
     }
 
     function activeEditorWindow() {
@@ -134,7 +332,6 @@ QtObject {
 
         const win = editorWindowComponent.createObject(app, {
             windowId: windowId,
-            useSampleText: !!opts.useSampleText,
             editorLayoutMode: app.editorLayoutMode,
             windowMenuEntries: app.windowMenuEntries
         })
@@ -184,6 +381,16 @@ QtObject {
         win.folderChanged.connect(function(id, url) {
             windowManager.setWindowFolder(id, url)
         })
+        win.tabsSessionChanged.connect(function(id, tabsJson) {
+            windowManager.setWindowTabs(id, tabsJson)
+        })
+        win.geometrySessionChanged.connect(function(id, hasGeometry, x, y, width, height) {
+            if (windowManager.setWindowGeometry(id, hasGeometry, x, y, width, height, false))
+                geometryPersistTimer.restart()
+        })
+        win.quitRequested.connect(function() {
+            app.requestApplicationQuit()
+        })
         win.editorLayoutModeRequested.connect(function(mode) {
             app.setEditorLayoutMode(mode)
         })
@@ -205,19 +412,26 @@ QtObject {
         windowManager.setWindowTitle(windowId, win.title)
         syncWindowMenu()
 
-        positionEditorWindow(win, opts.sourceWindow || null, info.cascadeStep)
+        if (!opts.geometry || !applySavedGeometry(win, opts.geometry))
+            positionEditorWindow(win, opts.sourceWindow || null, info.cascadeStep)
 
         if (registeredFolder.length > 0) {
             if (!win.openFolder(registeredFolder))
                 windowManager.setWindowFolder(windowId, "")
         }
 
-        if (opts.initialFile && opts.initialFile.url)
+        if (opts.savedTabs && opts.savedTabs.length > 0) {
+            const selectedIdx = opts.selectedTabIndex !== undefined ? opts.selectedTabIndex : -1
+            win.restoreSessionTabs(opts.savedTabs, selectedIdx)
+        } else if (opts.initialFile && opts.initialFile.url) {
             win.requestOpenFile(opts.initialFile)
+        }
 
         win.show()
-        win.raise()
-        win.requestActivate()
+        if (opts.activate !== false) {
+            win.raise()
+            win.requestActivate()
+        }
         windowManager.syncNativeWindowMenu()
         return win
     }
@@ -230,7 +444,6 @@ QtObject {
             ? windowManager.folderForWindow(sourceWindowId)
             : windowManager.activeWindowFolder()
         openEditorWindow(folderUrl, {
-            useSampleText: false,
             sourceWindow: sourceWindow
         })
     }
@@ -245,7 +458,6 @@ QtObject {
             ? windowManager.folderForWindow(sourceWindowId)
             : windowManager.activeWindowFolder()
         openEditorWindow(folderUrl, {
-            useSampleText: false,
             sourceWindow: sourceWindow,
             initialFile: entry
         })
@@ -281,6 +493,9 @@ QtObject {
         win.activateWindowRequested.connect(function(targetId, isLaunch) {
             app.activateWindow(targetId, isLaunch)
         })
+        win.quitRequested.connect(function() {
+            app.requestApplicationQuit()
+        })
 
         win.folderSelected.connect(function(folderUrl) {
             const validation = windowManager.validateFolder(folderUrl)
@@ -295,7 +510,6 @@ QtObject {
             // Show the new editor window before closing the launch window so
             // Qt's quitOnLastWindowClosed never exits during the handoff.
             const created = app.openEditorWindow(validation.url, {
-                useSampleText: false,
                 sourceWindow: app.activeEditorWindow()
             })
             if (created)
@@ -315,8 +529,57 @@ QtObject {
         windowManager.syncNativeWindowMenu()
     }
 
+    function restoreSessionOrLaunch() {
+        const session = windowManager.loadRestorableSession()
+        const savedLayout = (session && session.editorLayoutMode === "page") ? "page" : "continuous"
+        const savedWindows = (session && session.windows) ? session.windows : []
+
+        windowManager.setRestoringSession(true)
+        editorLayoutMode = savedLayout
+        windowManager.setEditorLayoutMode(savedLayout)
+
+        if (savedWindows.length === 0) {
+            windowManager.setRestoringSession(false)
+            openLaunchWindow()
+            return
+        }
+
+        const restored = []
+        for (let i = 0; i < savedWindows.length; ++i) {
+            const entry = savedWindows[i]
+            const win = openEditorWindow(entry.folderUrl || "", {
+                savedTabs: entry.tabs || [],
+                selectedTabIndex: entry.selectedTabIndex !== undefined ? entry.selectedTabIndex : -1,
+                geometry: entry.hasGeometry ? entry : null,
+                activate: false
+            })
+            if (win)
+                restored.push(win)
+        }
+
+        if (restored.length === 0) {
+            windowManager.setRestoringSession(false)
+            openLaunchWindow()
+            return
+        }
+
+        const activeIndex = (session && session.activeWindowIndex >= 0
+                             && session.activeWindowIndex < restored.length)
+            ? session.activeWindowIndex
+            : (restored.length - 1)
+        const activeWin = restored[activeIndex]
+        if (activeWin) {
+            windowManager.setActiveWindow(activeWin.windowId)
+            restoreAndActivateWindow(activeWin)
+        }
+
+        syncAllWindowsSessionState()
+        windowManager.setRestoringSession(false)
+        windowManager.syncNativeWindowMenu()
+    }
+
     Component.onCompleted: {
         windowManager.revisionChanged.connect(app.syncWindowMenu)
-        openEditorWindow("", { useSampleText: true })
+        restoreSessionOrLaunch()
     }
 }

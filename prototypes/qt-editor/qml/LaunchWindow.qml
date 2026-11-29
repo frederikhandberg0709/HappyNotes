@@ -19,6 +19,7 @@ ApplicationWindow {
 
     signal folderSelected(url folderUrl)
     signal windowClosed()
+    signal quitRequested()
     signal bringAllToFrontRequested()
     signal activateWindowRequested(int windowId, bool isLaunch)
 
@@ -53,6 +54,12 @@ ApplicationWindow {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)
                 appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 1), menu)
+            const sep = quitSeparatorComponent.createObject(fileMenu)
+            if (sep)
+                fileMenu.addItem(sep)
+            const quitAction = quitActionComponent.createObject(fileMenu)
+            if (quitAction)
+                fileMenu.addAction(quitAction)
         }
     }
 
@@ -66,6 +73,7 @@ ApplicationWindow {
     menuBar: MenuBar {
         id: appMenuBar
         Menu {
+            id: fileMenu
             title: qsTr("&File")
 
             Action {
@@ -118,6 +126,21 @@ ApplicationWindow {
             onActivateWindowRequested: function(targetId, isLaunch) {
                 window.activateWindowRequested(targetId, isLaunch)
             }
+        }
+    }
+
+    Component {
+        id: quitSeparatorComponent
+        MenuSeparator {}
+    }
+
+    Component {
+        id: quitActionComponent
+        Action {
+            text: qsTr("&Quit")
+            shortcut: StandardKey.Quit
+            enabled: window.active
+            onTriggered: window.quitRequested()
         }
     }
 
