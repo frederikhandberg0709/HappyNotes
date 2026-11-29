@@ -5,8 +5,8 @@ import QtQuick.Layouts
 import Notes.Editor
 
 // Floating hover preview card matching AppKit's PreviewOverlay + ImagePreviewOverlay styling.
-// Designed as a reusable container shell so additional file types (markdown, video, etc.)
-// can plug into content renderers alongside image previews.
+// Supports image and video thumbnails (with centered play icon) and is structured as a reusable
+// container shell so additional file types (e.g. markdown) can plug in later.
 Item {
     id: root
 
@@ -16,7 +16,10 @@ Item {
     property string status: "idle" // "idle" | "loading" | "ready" | "failed"
     property string cacheKey: ""
     property int cacheRevision: 0
-    property string errorMessage: qsTr("Failed to load image")
+    property string errorMessage: ""
+    readonly property string resolvedErrorMessage: errorMessage.length > 0
+        ? errorMessage
+        : (previewKind === "video" ? qsTr("Failed to load video") : qsTr("Failed to load image"))
 
     property real cardWidth: 200
     property real cardHeight: 250
@@ -57,6 +60,9 @@ Item {
             scale = 0.95
             showAnim.start()
         }
+
+        if (previewKind === "video" && status === "ready")
+            Qt.callLater(playGlyphCanvas.requestPaint)
     }
 
     function updatePosition(nextX, nextY) {
@@ -147,16 +153,76 @@ Item {
         shadowScale: 1.0
     }
 
-    // Image content (clipped cleanly to rounded corners with aspect-fit preservation).
+    // Image or video poster frame content (clipped cleanly to rounded corners with aspect-fit preservation).
     RoundedMediaImage {
         id: imageContent
         anchors.fill: parent
-        visible: root.previewKind === "image" && root.status === "ready" && root.cacheKey.length > 0
+        visible: (root.previewKind === "image" || root.previewKind === "video")
+                 && root.status === "ready" && root.cacheKey.length > 0
         store: root.imageStore
         cacheKey: root.cacheKey
         cornerRadius: root.cornerRadius
         revision: root.cacheRevision
         preserveAspectFit: true
+    }
+
+    // Centered video play glyph (matches RenderedMedia.qml / AppKit `play.circle.fill` styling).
+    Item {
+        id: videoMarker
+        anchors.centerIn: parent
+        visible: root.previewKind === "video" && root.status === "ready" && root.cacheKey.length > 0
+        readonly property real badgeSize: Math.min(56, Math.min(root.width, root.height) * 0.30)
+        width: badgeSize
+        height: badgeSize
+
+        // Subtle dark halo so the white circle stays legible on bright video frames.
+        Rectangle {
+            anchors.centerIn: parent
+            width: parent.width + 2
+            height: parent.height + 2
+            radius: width / 2
+            color: Qt.rgba(0, 0, 0, 0.22)
+            antialiasing: true
+        }
+
+        Canvas {
+            id: playGlyphCanvas
+            anchors.fill: parent
+            antialiasing: true
+            onWidthChanged: if (width > 0 && height > 0) requestPaint()
+            onHeightChanged: if (width > 0 && height > 0) requestPaint()
+            onAvailableChanged: if (available && width > 0 && height > 0) requestPaint()
+            onVisibleChanged: if (visible && width > 0 && height > 0) requestPaint()
+            Component.onCompleted: if (width > 0 && height > 0) requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                const cx = width * 0.5
+                const cy = height * 0.5
+                const r = Math.min(width, height) * 0.48
+
+                // Filled white circle.
+                ctx.fillStyle = "rgba(255, 255, 255, 0.96)"
+                ctx.beginPath()
+                ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                ctx.closePath()
+                ctx.fill()
+
+                // Knock out centered right-pointing play triangle (SF Symbol play.circle.fill look).
+                ctx.save()
+                ctx.globalCompositeOperation = "destination-out"
+                ctx.fillStyle = "#000000"
+                const triCenterX = cx + r * 0.08
+                const triR = r * 0.44
+                ctx.beginPath()
+                ctx.moveTo(triCenterX - triR * 0.72, cy - triR * 0.88)
+                ctx.lineTo(triCenterX + triR * 0.98, cy)
+                ctx.lineTo(triCenterX - triR * 0.72, cy + triR * 0.88)
+                ctx.closePath()
+                ctx.fill()
+                ctx.restore()
+            }
+        }
     }
 
     // Loading placeholder (mirrors AppKit PreviewLoadingView).
@@ -226,7 +292,7 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            text: root.errorMessage
+            text: root.resolvedErrorMessage
             font.pixelSize: 11
             color: Qt.alpha(root.palette.windowText, 0.6)
             horizontalAlignment: Text.AlignHCenter

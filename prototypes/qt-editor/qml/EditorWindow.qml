@@ -23,6 +23,7 @@ ApplicationWindow {
     property bool useSampleText: false
     property string editorLayoutMode: "continuous"
     readonly property bool showsPageOutline: editorLayoutMode === "page"
+    property var windowMenuEntries: []
     property url workspaceFolder
     property var workspace: null
     property string workspaceDirectory: ""
@@ -69,6 +70,9 @@ ApplicationWindow {
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
     signal editorLayoutModeRequested(string mode)
+    signal bringAllToFrontRequested()
+    signal activateWindowRequested(int windowId, bool isLaunch)
+    signal cycleWindowRequested()
 
     function requestEditorLayoutMode(mode) {
         const normalized = mode === "page" ? "page" : "continuous"
@@ -224,6 +228,11 @@ ApplicationWindow {
         hoverPreviewTimer.stop()
         hoverPreviewLoadingTimer.stop()
 
+        if (pendingPreview && pendingPreview.source === source
+                && pendingPreview.kind === "video" && pendingPreview.url !== (url || "")) {
+            previewThumbnailStore.cancelVideoThumbnails()
+        }
+
         if (decision.dismissCurrent && activePreview && activePreview.source === source) {
             hoverPreviewOverlay.hideOverlay(false)
             activePreview = null
@@ -241,7 +250,10 @@ ApplicationWindow {
             }
             hoverPreviewTimer.interval = Math.max(1, decision.delayMs)
             hoverPreviewTimer.restart()
-        } else if (pendingPreview && pendingPreview.source === source) {
+        } else if (pendingPreview && pendingPreview.source === source
+                   && pendingPreview.key !== (key || "")) {
+            if (pendingPreview.kind === "video")
+                previewThumbnailStore.cancelVideoThumbnails()
             pendingPreview = null
         }
     }
@@ -254,9 +266,13 @@ ApplicationWindow {
         if (decision.cancelTimer && pendingPreview && pendingPreview.source === source) {
             hoverPreviewTimer.stop()
             hoverPreviewLoadingTimer.stop()
+            if (pendingPreview.kind === "video")
+                previewThumbnailStore.cancelVideoThumbnails()
             pendingPreview = null
         }
         if (decision.shouldDismiss && activePreview && activePreview.source === source) {
+            if (activePreview.kind === "video")
+                previewThumbnailStore.cancelVideoThumbnails()
             hoverPreviewOverlay.hideOverlay(false)
             activePreview = null
         }
@@ -267,6 +283,7 @@ ApplicationWindow {
         if (source === "all") {
             hoverPreviewTimer.stop()
             hoverPreviewLoadingTimer.stop()
+            previewThumbnailStore.cancelVideoThumbnails()
             pendingPreview = null
             sidebarPreviewController.dismiss(now, !!recordAcceleration)
             tabPreviewController.dismiss(now, !!recordAcceleration)
@@ -279,9 +296,13 @@ ApplicationWindow {
         if (pendingPreview && pendingPreview.source === source) {
             hoverPreviewTimer.stop()
             hoverPreviewLoadingTimer.stop()
+            if (pendingPreview.kind === "video")
+                previewThumbnailStore.cancelVideoThumbnails()
             pendingPreview = null
         }
         if (activePreview && activePreview.source === source) {
+            if (activePreview.kind === "video")
+                previewThumbnailStore.cancelVideoThumbnails()
             hoverPreviewOverlay.hideOverlay(!!immediate)
             activePreview = null
         }
@@ -334,15 +355,16 @@ ApplicationWindow {
             return
         }
 
-        if (target.kind === "image") {
+        if (target.kind === "image" || target.kind === "video") {
             const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-            const res = previewThumbnailStore.requestThumbnail(target.url, dpr)
+            const res = previewThumbnailStore.requestThumbnail(
+                target.url, dpr, target.kind === "video")
             if (res.status === "ready") {
                 presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight)
             } else if (res.status === "failed") {
                 presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight)
             } else {
-                // Fast local image decodes finish in a few milliseconds; delay showing
+                // Fast local decodes finish in a few milliseconds; delay showing
                 // the loading spinner briefly to avoid an unnecessary placeholder flash.
                 hoverPreviewLoadingTimer.restart()
             }
@@ -370,7 +392,8 @@ ApplicationWindow {
             return
 
         const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-        const res = previewThumbnailStore.requestThumbnail(fileUrl, dpr)
+        const res = previewThumbnailStore.requestThumbnail(
+            fileUrl, dpr, target.kind === "video")
         if (res.status === "ready") {
             presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight)
         } else if (res.status === "failed") {
@@ -1396,6 +1419,24 @@ ApplicationWindow {
                 ActionGroup.group: editorLayoutActionGroup
                 enabled: window.active && !window.modalBlocked
                 onTriggered: window.requestEditorLayoutMode("page")
+            }
+        }
+        WindowMenu {
+            targetWindow: window
+            modalBlocked: window.modalBlocked
+            canMoveTabToNewWindow: !tabManager.isHomeSelected
+                && window.activeTabInfo !== null
+                && !!window.activeTabInfo.fileUrl
+                && window.activeTabInfo.fileUrl.length > 0
+            windowList: window.windowMenuEntries
+            onMoveTabToNewWindowRequested: {
+                if (window.activeTabInfo)
+                    window.requestOpenTabInNewWindow(window.activeTabInfo.id)
+            }
+            onCycleWindowRequested: window.cycleWindowRequested()
+            onBringAllToFrontRequested: window.bringAllToFrontRequested()
+            onActivateWindowRequested: function(targetId, isLaunch) {
+                window.activateWindowRequested(targetId, isLaunch)
             }
         }
     }

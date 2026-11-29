@@ -518,12 +518,25 @@ void MediaImageStore::setNoteGeneration(int generation)
     currentNoteGeneration_ = generation;
     inFlight_.clear();
 
-    // Drop stale video poster jobs from previous notes and release active media source.
-    videoQueue_.clear();
-    videoPendingKeys_.clear();
-    if (activeVideoJob_.has_value() && activeVideoJob_->noteGeneration != generation) {
+    // Drop stale note video poster jobs from previous notes while keeping thumbnail jobs intact.
+    auto it = videoQueue_.begin();
+    while (it != videoQueue_.end()) {
+        if (!it->isThumbnail) {
+            videoPendingKeys_.remove(it->freshnessKey);
+            it = videoQueue_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (activeVideoJob_.has_value()
+        && !activeVideoJob_->isThumbnail
+        && activeVideoJob_->noteGeneration != generation) {
         releaseVideoSource();
         activeVideoJob_.reset();
+        if (!videoQueue_.empty()) {
+            QMetaObject::invokeMethod(
+                this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
+        }
     }
 }
 
@@ -600,7 +613,9 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
     return makeLayoutResponse(QStringLiteral("loading"), {}, {});
 }
 
-QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl, qreal devicePixelRatio)
+QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl,
+                                              qreal devicePixelRatio,
+                                              bool isVideo)
 {
     const QSizeF defaultSize(kThumbDefaultWidth, kThumbDefaultHeight);
     if (fileUrl.isEmpty())
@@ -619,6 +634,32 @@ QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl, qreal devi
     const QString freshnessKey = QStringLiteral("thumb:") + canonical
                                  + QLatin1Char('|') + QString::number(info.size())
                                  + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+
+    if (isVideo) {
+        const QString posterKey = buildVideoPosterKey(freshnessKey);
+        const auto metaIt = metaCache_.constFind(freshnessKey);
+        if (metaIt != metaCache_.constEnd()) {
+            if (!metaIt->valid)
+                return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
+
+            const QSizeF previewSize = computeThumbnailPreviewSize(
+                metaIt->naturalWidth, metaIt->naturalHeight);
+            if (lruIndex_.find(posterKey) != lruIndex_.end()) {
+                touchImage(posterKey);
+                return makeThumbnailResponse(
+                    QStringLiteral("ready"), posterKey, previewSize,
+                    metaIt->naturalWidth, metaIt->naturalHeight);
+            }
+
+            enqueueVideoThumbnail(fileUrl, localPath, freshnessKey, devicePixelRatio);
+            return makeThumbnailResponse(
+                QStringLiteral("loading"), {}, previewSize,
+                metaIt->naturalWidth, metaIt->naturalHeight);
+        }
+
+        enqueueVideoThumbnail(fileUrl, localPath, freshnessKey, devicePixelRatio);
+        return makeThumbnailResponse(QStringLiteral("loading"), {}, defaultSize);
+    }
 
     const auto metaIt = metaCache_.constFind(freshnessKey);
     if (metaIt != metaCache_.constEnd()) {
@@ -647,6 +688,28 @@ QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl, qreal devi
     const QString probeKey = QStringLiteral("thumbmeta:") + freshnessKey;
     enqueueThumbnailDecode(fileUrl, localPath, freshnessKey, probeKey, 0, 0, devicePixelRatio);
     return makeThumbnailResponse(QStringLiteral("loading"), {}, defaultSize);
+}
+
+void MediaImageStore::cancelVideoThumbnails()
+{
+    auto it = videoQueue_.begin();
+    while (it != videoQueue_.end()) {
+        if (it->isThumbnail) {
+            videoPendingKeys_.remove(it->freshnessKey);
+            it = videoQueue_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (activeVideoJob_.has_value() && activeVideoJob_->isThumbnail) {
+        activeVideoJob_.reset();
+        releaseVideoSource();
+        if (!videoQueue_.empty()) {
+            QMetaObject::invokeMethod(
+                this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
+        }
+    }
 }
 
 QImage MediaImageStore::cachedImage(const QString &cacheKey) const
@@ -750,9 +813,57 @@ void MediaImageStore::enqueueVideoPoster(const QString &localPath,
         return;
 
     videoPendingKeys_.insert(freshnessKey);
-    videoQueue_.push_back(VideoPosterJob{localPath, freshnessKey, noteGeneration});
+    videoQueue_.push_back(VideoPosterJob{{}, localPath, freshnessKey, noteGeneration, false, 1.0});
     if (!activeVideoJob_.has_value())
         startNextVideoJob();
+}
+
+void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
+                                            const QString &localPath,
+                                            const QString &freshnessKey,
+                                            qreal devicePixelRatio)
+{
+    if (activeVideoJob_.has_value()
+        && activeVideoJob_->isThumbnail
+        && activeVideoJob_->freshnessKey == freshnessKey) {
+        return;
+    }
+    if (videoPendingKeys_.contains(freshnessKey))
+        return;
+
+    // Hover previews only display one video at a time: preempt any stale thumbnail extraction
+    // so moving between videos starts decoding the newly hovered target immediately.
+    auto it = videoQueue_.begin();
+    while (it != videoQueue_.end()) {
+        if (it->isThumbnail) {
+            videoPendingKeys_.remove(it->freshnessKey);
+            it = videoQueue_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    bool cancelledActive = false;
+    if (activeVideoJob_.has_value() && activeVideoJob_->isThumbnail) {
+        activeVideoJob_.reset();
+        releaseVideoSource();
+        cancelledActive = true;
+    }
+
+    if (static_cast<int>(videoQueue_.size()) >= kMaxVideoQueue)
+        return;
+
+    videoPendingKeys_.insert(freshnessKey);
+    videoQueue_.push_back(
+        VideoPosterJob{fileUrl, localPath, freshnessKey, 0, true, devicePixelRatio});
+    if (!activeVideoJob_.has_value()) {
+        if (cancelledActive) {
+            QMetaObject::invokeMethod(
+                this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
+        } else {
+            startNextVideoJob();
+        }
+    }
 }
 
 void MediaImageStore::startNextVideoJob()
@@ -762,12 +873,15 @@ void MediaImageStore::startNextVideoJob()
         videoQueue_.pop_front();
         videoPendingKeys_.remove(next.freshnessKey);
 
-        if (next.noteGeneration != currentNoteGeneration_)
+        if (!next.isThumbnail && next.noteGeneration != currentNoteGeneration_)
             continue;
 
         const QString posterKey = buildVideoPosterKey(next.freshnessKey);
-        if (lruIndex_.find(posterKey) != lruIndex_.end())
+        if (lruIndex_.find(posterKey) != lruIndex_.end()) {
+            if (next.isThumbnail)
+                emit thumbnailUpdated(next.fileUrl);
             continue;
+        }
 
         ensureVideoExtractor();
         activeVideoJob_ = std::move(next);
@@ -803,8 +917,17 @@ void MediaImageStore::finishActiveVideoJob(const QImage &posterImage,
     activeVideoJob_.reset();
     releaseVideoSource();
 
-    if (job.noteGeneration == currentNoteGeneration_ && !posterImage.isNull()
-        && naturalWidth > 0 && naturalHeight > 0) {
+    if (job.isThumbnail) {
+        if (!posterImage.isNull() && naturalWidth > 0 && naturalHeight > 0) {
+            const QString posterKey = buildVideoPosterKey(job.freshnessKey);
+            storeMetadata(job.freshnessKey, MetaEntry{true, naturalWidth, naturalHeight});
+            storeImage(job.freshnessKey, posterKey, posterImage);
+        } else {
+            storeMetadata(job.freshnessKey, MetaEntry{false, 0, 0});
+        }
+        emit thumbnailUpdated(job.fileUrl);
+    } else if (job.noteGeneration == currentNoteGeneration_ && !posterImage.isNull()
+               && naturalWidth > 0 && naturalHeight > 0) {
         const QString posterKey = buildVideoPosterKey(job.freshnessKey);
         storeMetadata(job.freshnessKey, MetaEntry{true, naturalWidth, naturalHeight});
         storeImage(job.freshnessKey, posterKey, posterImage);
@@ -818,6 +941,11 @@ void MediaImageStore::failActiveVideoJob()
 {
     if (!activeVideoJob_.has_value())
         return;
+
+    if (activeVideoJob_->isThumbnail) {
+        finishActiveVideoJob(QImage(), 0, 0);
+        return;
+    }
 
     // An existing video with no decodable poster still renders with an aspect-correct
     // (or 16:9 fallback) placeholder and remains openable in the focused viewer.
@@ -857,7 +985,16 @@ void MediaImageStore::onVideoFrameChanged(const QVideoFrame &frame)
     const int naturalW = oriented.width();
     const int naturalH = oriented.height();
 
-    if (oriented.width() > kMaxVideoPosterWidth || oriented.height() > kMaxVideoPosterHeight) {
+    if (activeVideoJob_->isThumbnail) {
+        const QSizeF previewSize = computeThumbnailPreviewSize(naturalW, naturalH);
+        const QSize decodeSize = computeThumbnailDecodeSize(
+            previewSize, naturalW, naturalH,
+            std::max<qreal>(2.0, activeVideoJob_->devicePixelRatio));
+        if (oriented.width() > decodeSize.width() || oriented.height() > decodeSize.height()) {
+            oriented = oriented.scaled(decodeSize, Qt::KeepAspectRatio,
+                                       Qt::SmoothTransformation);
+        }
+    } else if (oriented.width() > kMaxVideoPosterWidth || oriented.height() > kMaxVideoPosterHeight) {
         oriented = oriented.scaled(kMaxVideoPosterWidth, kMaxVideoPosterHeight,
                                    Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }

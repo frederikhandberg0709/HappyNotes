@@ -13,9 +13,13 @@ ApplicationWindow {
     title: qsTr("Notes")
 
     property bool closedNotified: false
+    property var windowMenuEntries: []
 
     signal folderSelected(url folderUrl)
     signal windowClosed()
+    signal bringAllToFrontRequested()
+    signal activateWindowRequested(int windowId, bool isLaunch)
+    signal cycleWindowRequested()
 
     function centerOnScreen() {
         const availW = Screen.desktopAvailableWidth
@@ -27,7 +31,10 @@ ApplicationWindow {
     }
 
     function raiseAndActivate() {
-        show()
+        if (visibility === Window.Minimized)
+            showNormal()
+        else
+            show()
         raise()
         requestActivate()
     }
@@ -73,6 +80,17 @@ ApplicationWindow {
                 shortcut: "Ctrl+W"
                 enabled: window.active
                 onTriggered: window.close()
+            }
+        }
+        WindowMenu {
+            targetWindow: window
+            modalBlocked: errorDialog.visible
+            canMoveTabToNewWindow: false
+            windowList: window.windowMenuEntries
+            onCycleWindowRequested: window.cycleWindowRequested()
+            onBringAllToFrontRequested: window.bringAllToFrontRequested()
+            onActivateWindowRequested: function(targetId, isLaunch) {
+                window.activateWindowRequested(targetId, isLaunch)
             }
         }
     }

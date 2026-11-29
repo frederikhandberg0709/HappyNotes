@@ -26,6 +26,7 @@ mod ffi {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
+        #[qproperty(i32, revision)]
         type WindowManager = super::WindowManagerRust;
 
         #[qinvokable]
@@ -38,6 +39,14 @@ mod ffi {
             self: Pin<&mut WindowManager>,
             window_id: i32,
             folder_url: &QUrl,
+        ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "setWindowTitle"]
+        fn set_window_title(
+            self: Pin<&mut WindowManager>,
+            window_id: i32,
+            title: &QString,
         ) -> bool;
 
         #[qinvokable]
@@ -77,8 +86,28 @@ mod ffi {
         fn set_launch_window_open(self: Pin<&mut WindowManager>, open: bool);
 
         #[qinvokable]
+        #[cxx_name = "setLaunchWindowActive"]
+        fn set_launch_window_active(self: Pin<&mut WindowManager>, active: bool);
+
+        #[qinvokable]
+        #[cxx_name = "setLaunchWindowTitle"]
+        fn set_launch_window_title(self: Pin<&mut WindowManager>, title: &QString);
+
+        #[qinvokable]
         #[cxx_name = "isLaunchWindowOpen"]
         fn is_launch_window_open(self: &WindowManager) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "windowMenuEntries"]
+        fn window_menu_entries(self: &WindowManager) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "nextWindowTarget"]
+        fn next_window_target(
+            self: &WindowManager,
+            current_window_id: i32,
+            current_is_launch: bool,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "validateFolder"]
@@ -88,6 +117,7 @@ mod ffi {
 
 #[derive(Default)]
 pub struct WindowManagerRust {
+    revision: i32,
     registry: WindowRegistry,
 }
 
@@ -101,6 +131,15 @@ struct FolderBinding {
 struct WindowRecord {
     id: u64,
     folder: Option<FolderBinding>,
+    title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WindowMenuEntry {
+    window_id: u64,
+    is_launch: bool,
+    title: String,
+    active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +157,8 @@ struct WindowRegistry {
     folder_to_windows: HashMap<PathBuf, Vec<u64>>,
     active_window_id: Option<u64>,
     launch_window_open: bool,
+    launch_window_active: bool,
+    launch_window_title: String,
 }
 
 impl WindowRegistry {
@@ -139,8 +180,16 @@ impl WindowRegistry {
                 .push(id);
         }
 
-        self.windows.insert(id, WindowRecord { id, folder });
+        self.windows.insert(
+            id,
+            WindowRecord {
+                id,
+                folder,
+                title: String::new(),
+            },
+        );
         self.active_window_id = Some(id);
+        self.launch_window_active = false;
 
         RegisteredWindow {
             id,
@@ -172,12 +221,23 @@ impl WindowRegistry {
         true
     }
 
-    fn set_active_window(&mut self, window_id: u64) -> bool {
-        if !self.windows.contains_key(&window_id) {
-            return false;
+    fn set_window_title(&mut self, window_id: u64, title: String) -> Option<bool> {
+        let record = self.windows.get_mut(&window_id)?;
+        if record.title == title {
+            return Some(false);
         }
+        record.title = title;
+        Some(true)
+    }
+
+    fn set_active_window(&mut self, window_id: u64) -> Option<bool> {
+        if !self.windows.contains_key(&window_id) {
+            return None;
+        }
+        let changed = self.active_window_id != Some(window_id) || self.launch_window_active;
         self.active_window_id = Some(window_id);
-        true
+        self.launch_window_active = false;
+        Some(changed)
     }
 
     fn unregister_window(&mut self, window_id: u64) -> bool {
@@ -235,12 +295,87 @@ impl WindowRegistry {
         seen
     }
 
-    fn set_launch_window_open(&mut self, open: bool) {
+    fn set_launch_window_open(&mut self, open: bool) -> bool {
+        let prev_open = self.launch_window_open;
+        let prev_active = self.launch_window_active;
         self.launch_window_open = open;
+        if !open {
+            self.launch_window_active = false;
+        }
+        prev_open != self.launch_window_open || prev_active != self.launch_window_active
+    }
+
+    fn set_launch_window_active(&mut self, active: bool) -> bool {
+        let next = active && self.launch_window_open;
+        if self.launch_window_active == next {
+            return false;
+        }
+        self.launch_window_active = next;
+        true
+    }
+
+    fn set_launch_window_title(&mut self, title: String) -> bool {
+        if self.launch_window_title == title {
+            return false;
+        }
+        self.launch_window_title = title;
+        self.launch_window_open
     }
 
     fn is_launch_window_open(&self) -> bool {
         self.launch_window_open
+    }
+
+    fn window_menu_entries(&self) -> Vec<WindowMenuEntry> {
+        let mut entries = Vec::with_capacity(self.windows.len() + usize::from(self.launch_window_open));
+        for record in self.windows.values() {
+            let title = if record.title.is_empty() {
+                "Notes".to_string()
+            } else {
+                record.title.clone()
+            };
+            entries.push(WindowMenuEntry {
+                window_id: record.id,
+                is_launch: false,
+                title,
+                active: !self.launch_window_active && self.active_window_id == Some(record.id),
+            });
+        }
+        if self.launch_window_open {
+            let title = if self.launch_window_title.is_empty() {
+                "Notes".to_string()
+            } else {
+                self.launch_window_title.clone()
+            };
+            entries.push(WindowMenuEntry {
+                window_id: 0,
+                is_launch: true,
+                title,
+                active: self.launch_window_active,
+            });
+        }
+        entries
+    }
+
+    fn next_window_target(
+        &self,
+        current_window_id: u64,
+        current_is_launch: bool,
+    ) -> Option<(u64, bool)> {
+        let entries = self.window_menu_entries();
+        if entries.len() < 2 {
+            return None;
+        }
+        let current_index = entries.iter().position(|entry| {
+            entry.is_launch == current_is_launch
+                && (current_is_launch || entry.window_id == current_window_id)
+        });
+        let next_index = match current_index {
+            Some(index) => (index + 1) % entries.len(),
+            None => 0,
+        };
+        let target = &entries[next_index];
+        Some((target.window_id, target.is_launch))
     }
 }
 
@@ -286,9 +421,15 @@ fn validate_local_folder(path: &Path) -> Result<String, String> {
 }
 
 impl ffi::WindowManager {
+    fn bump_revision(mut self: Pin<&mut Self>) {
+        let next = self.revision().wrapping_add(1);
+        self.as_mut().set_revision(next);
+    }
+
     fn register_window(mut self: Pin<&mut Self>, folder_url: &QUrl) -> QVariant {
         let binding = folder_binding_from_url(folder_url);
         let registered = self.as_mut().rust_mut().registry.register_window(binding);
+        self.as_mut().bump_revision();
 
         let mut map = VariantMap::default();
         let id = registered.id as i32;
@@ -315,18 +456,46 @@ impl ffi::WindowManager {
             .set_window_folder(id, binding)
     }
 
+    fn set_window_title(mut self: Pin<&mut Self>, window_id: i32, title: &QString) -> bool {
+        let Ok(id) = u64::try_from(window_id) else {
+            return false;
+        };
+        let Some(changed) = self
+            .as_mut()
+            .rust_mut()
+            .registry
+            .set_window_title(id, String::from(title))
+        else {
+            return false;
+        };
+        if changed {
+            self.as_mut().bump_revision();
+        }
+        true
+    }
+
     fn set_active_window(mut self: Pin<&mut Self>, window_id: i32) -> bool {
         let Ok(id) = u64::try_from(window_id) else {
             return false;
         };
-        self.as_mut().rust_mut().registry.set_active_window(id)
+        let Some(changed) = self.as_mut().rust_mut().registry.set_active_window(id) else {
+            return false;
+        };
+        if changed {
+            self.as_mut().bump_revision();
+        }
+        true
     }
 
     fn unregister_window(mut self: Pin<&mut Self>, window_id: i32) -> bool {
         let Ok(id) = u64::try_from(window_id) else {
             return false;
         };
-        self.as_mut().rust_mut().registry.unregister_window(id)
+        let removed = self.as_mut().rust_mut().registry.unregister_window(id);
+        if removed {
+            self.as_mut().bump_revision();
+        }
+        removed
     }
 
     fn folder_for_window(&self, window_id: i32) -> QString {
@@ -370,14 +539,83 @@ impl ffi::WindowManager {
     }
 
     fn set_launch_window_open(mut self: Pin<&mut Self>, open: bool) {
-        self.as_mut()
+        let changed = self
+            .as_mut()
             .rust_mut()
             .registry
             .set_launch_window_open(open);
+        if changed {
+            self.as_mut().bump_revision();
+        }
+    }
+
+    fn set_launch_window_active(mut self: Pin<&mut Self>, active: bool) {
+        let changed = self
+            .as_mut()
+            .rust_mut()
+            .registry
+            .set_launch_window_active(active);
+        if changed {
+            self.as_mut().bump_revision();
+        }
+    }
+
+    fn set_launch_window_title(mut self: Pin<&mut Self>, title: &QString) {
+        let changed = self
+            .as_mut()
+            .rust_mut()
+            .registry
+            .set_launch_window_title(String::from(title));
+        if changed {
+            self.as_mut().bump_revision();
+        }
     }
 
     fn is_launch_window_open(&self) -> bool {
         self.registry.is_launch_window_open()
+    }
+
+    fn window_menu_entries(&self) -> QVariant {
+        let entries: QList<QVariant> = self
+            .registry
+            .window_menu_entries()
+            .into_iter()
+            .map(|entry| {
+                let mut map = VariantMap::default();
+                let window_id = entry.window_id as i32;
+                map.insert(QString::from("windowId"), QVariant::from(&window_id));
+                map.insert(QString::from("isLaunch"), QVariant::from(&entry.is_launch));
+                map.insert(
+                    QString::from("title"),
+                    QVariant::from(&QString::from(entry.title.as_str())),
+                );
+                map.insert(QString::from("active"), QVariant::from(&entry.active));
+                QVariant::from(&map)
+            })
+            .collect();
+        QVariant::from(&entries)
+    }
+
+    fn next_window_target(&self, current_window_id: i32, current_is_launch: bool) -> QVariant {
+        let mut map = VariantMap::default();
+        let current_id = u64::try_from(current_window_id).unwrap_or(0);
+        match self
+            .registry
+            .next_window_target(current_id, current_is_launch)
+        {
+            Some((window_id, is_launch)) => {
+                let found = true;
+                let id = window_id as i32;
+                map.insert(QString::from("found"), QVariant::from(&found));
+                map.insert(QString::from("windowId"), QVariant::from(&id));
+                map.insert(QString::from("isLaunch"), QVariant::from(&is_launch));
+            }
+            None => {
+                let found = false;
+                map.insert(QString::from("found"), QVariant::from(&found));
+            }
+        }
+        QVariant::from(&map)
     }
 
     fn validate_folder(&self, folder_url: &QUrl) -> QVariant {
@@ -449,7 +687,8 @@ mod tests {
         assert_eq!(registry.active_window_folder(), Some("file:///tmp/notes-a"));
 
         // Switching active window updates the folder used by Cmd+N.
-        assert!(registry.set_active_window(w2.id));
+        assert_eq!(registry.set_active_window(w2.id), Some(true));
+        assert_eq!(registry.set_active_window(w2.id), Some(false));
         assert_eq!(registry.active_window_folder(), Some("file:///tmp/notes-b"));
 
         // Closing one duplicate window keeps the folder tracked for the remaining window.
@@ -492,8 +731,67 @@ mod tests {
         assert_eq!(registry.open_folders(), vec!["file:///tmp/beta"]);
 
         assert!(!registry.set_window_folder(999, Some(binding("/tmp/gamma"))));
-        assert!(!registry.set_active_window(999));
+        assert_eq!(registry.set_active_window(999), None);
+        assert_eq!(registry.set_window_title(999, "Missing".into()), None);
         assert!(!registry.unregister_window(999));
+    }
+
+    #[test]
+    fn builds_window_menu_entries_and_cycles_across_editor_and_launch_windows() {
+        let mut registry = WindowRegistry::default();
+        assert!(registry.window_menu_entries().is_empty());
+        assert_eq!(registry.next_window_target(0, false), None);
+
+        let w1 = registry.register_window(Some(binding("/tmp/notes-a")));
+        assert_eq!(registry.set_window_title(w1.id, "Alpha — Notes".into()), Some(true));
+        assert_eq!(registry.set_window_title(w1.id, "Alpha — Notes".into()), Some(false));
+
+        // Single window cannot cycle.
+        assert_eq!(registry.next_window_target(w1.id, false), None);
+
+        let w2 = registry.register_window(Some(binding("/tmp/notes-b")));
+        assert_eq!(registry.set_window_title(w2.id, "Beta — Notes".into()), Some(true));
+
+        let entries = registry.window_menu_entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].window_id, w1.id);
+        assert_eq!(entries[0].title, "Alpha — Notes");
+        assert!(!entries[0].is_launch);
+        assert!(!entries[0].active);
+        assert_eq!(entries[1].window_id, w2.id);
+        assert_eq!(entries[1].title, "Beta — Notes");
+        assert!(!entries[1].is_launch);
+        assert!(entries[1].active);
+
+        // Open and activate launch window without losing last active editor window folder.
+        assert!(registry.set_launch_window_open(true));
+        assert!(registry.set_launch_window_title("Notes".into()));
+        assert!(registry.set_launch_window_active(true));
+        assert_eq!(registry.active_window_id(), Some(w2.id));
+
+        let entries = registry.window_menu_entries();
+        assert_eq!(entries.len(), 3);
+        assert!(!entries[0].active);
+        assert!(!entries[1].active);
+        assert!(entries[2].is_launch);
+        assert_eq!(entries[2].title, "Notes");
+        assert!(entries[2].active);
+
+        // Cycling wraps around editor windows and launch window in deterministic order.
+        assert_eq!(registry.next_window_target(w1.id, false), Some((w2.id, false)));
+        assert_eq!(registry.next_window_target(w2.id, false), Some((0, true)));
+        assert_eq!(registry.next_window_target(0, true), Some((w1.id, false)));
+
+        // Activating an editor window clears launch window active state.
+        assert_eq!(registry.set_active_window(w1.id), Some(true));
+        let entries = registry.window_menu_entries();
+        assert!(entries[0].active);
+        assert!(!entries[2].active);
+
+        // Closing launch window removes it from the menu list.
+        assert!(registry.set_launch_window_open(false));
+        assert_eq!(registry.window_menu_entries().len(), 2);
+        assert_eq!(registry.next_window_target(w2.id, false), Some((w1.id, false)));
     }
 
     #[test]

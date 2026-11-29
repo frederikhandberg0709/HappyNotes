@@ -11,6 +11,74 @@ QtObject {
     property var editorWindows: ({})
     property var launchWindow: null
     property string editorLayoutMode: "continuous"
+    property var windowMenuEntries: []
+
+    function syncWindowMenu() {
+        const entries = windowManager.windowMenuEntries() || []
+        windowMenuEntries = entries
+        const ids = Object.keys(editorWindows)
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (win)
+                win.windowMenuEntries = entries
+        }
+        if (launchWindow !== null)
+            launchWindow.windowMenuEntries = entries
+    }
+
+    function restoreAndActivateWindow(win) {
+        if (!win)
+            return
+        if (win.visibility === Window.Minimized)
+            win.showNormal()
+        else
+            win.show()
+        win.raise()
+        win.requestActivate()
+    }
+
+    function activateWindow(targetWindowId, isLaunch) {
+        if (isLaunch) {
+            restoreAndActivateWindow(launchWindow)
+            return
+        }
+        const target = editorWindows[targetWindowId]
+        if (target)
+            restoreAndActivateWindow(target)
+    }
+
+    function bringAllWindowsToFront(activeWindowId, activeIsLaunch) {
+        let frontWindow = null
+        const ids = Object.keys(editorWindows)
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (!win)
+                continue
+            if (!activeIsLaunch && win.windowId === activeWindowId) {
+                frontWindow = win
+                continue
+            }
+            if (win.visibility !== Window.Minimized)
+                win.raise()
+        }
+        if (launchWindow !== null) {
+            if (activeIsLaunch) {
+                frontWindow = launchWindow
+            } else if (launchWindow.visibility !== Window.Minimized) {
+                launchWindow.raise()
+            }
+        }
+        if (frontWindow) {
+            frontWindow.raise()
+            frontWindow.requestActivate()
+        }
+    }
+
+    function cycleToNextWindow(currentWindowId, currentIsLaunch) {
+        const next = windowManager.nextWindowTarget(currentWindowId, currentIsLaunch)
+        if (next && next.found)
+            activateWindow(next.windowId, !!next.isLaunch)
+    }
 
     function setEditorLayoutMode(mode) {
         const normalized = mode === "page" ? "page" : "continuous"
@@ -72,7 +140,8 @@ QtObject {
         const win = editorWindowComponent.createObject(app, {
             windowId: windowId,
             useSampleText: !!opts.useSampleText,
-            editorLayoutMode: app.editorLayoutMode
+            editorLayoutMode: app.editorLayoutMode,
+            windowMenuEntries: app.windowMenuEntries
         })
         if (!win) {
             windowManager.unregisterWindow(windowId)
@@ -115,11 +184,26 @@ QtObject {
         win.editorLayoutModeRequested.connect(function(mode) {
             app.setEditorLayoutMode(mode)
         })
+        win.windowTitleChanged.connect(function() {
+            windowManager.setWindowTitle(windowId, win.title)
+        })
+        win.bringAllToFrontRequested.connect(function() {
+            app.bringAllWindowsToFront(windowId, false)
+        })
+        win.activateWindowRequested.connect(function(targetId, isLaunch) {
+            app.activateWindow(targetId, isLaunch)
+        })
+        win.cycleWindowRequested.connect(function() {
+            app.cycleToNextWindow(windowId, false)
+        })
         win.windowClosed.connect(function(id) {
             delete editorWindows[id]
             windowManager.unregisterWindow(id)
             Qt.callLater(function() { win.destroy() })
         })
+
+        windowManager.setWindowTitle(windowId, win.title)
+        syncWindowMenu()
 
         positionEditorWindow(win, opts.sourceWindow || null, info.cascadeStep)
 
@@ -172,12 +256,33 @@ QtObject {
             return
         }
 
-        const win = launchWindowComponent.createObject(app, {})
+        const win = launchWindowComponent.createObject(app, {
+            windowMenuEntries: app.windowMenuEntries
+        })
         if (!win)
             return
 
         launchWindow = win
+        windowManager.setLaunchWindowTitle(win.title)
         windowManager.setLaunchWindowOpen(true)
+        windowManager.setLaunchWindowActive(true)
+
+        win.windowTitleChanged.connect(function() {
+            windowManager.setLaunchWindowTitle(win.title)
+        })
+        win.activeChanged.connect(function() {
+            if (win.active)
+                windowManager.setLaunchWindowActive(true)
+        })
+        win.bringAllToFrontRequested.connect(function() {
+            app.bringAllWindowsToFront(0, true)
+        })
+        win.activateWindowRequested.connect(function(targetId, isLaunch) {
+            app.activateWindow(targetId, isLaunch)
+        })
+        win.cycleWindowRequested.connect(function() {
+            app.cycleToNextWindow(0, true)
+        })
 
         win.folderSelected.connect(function(folderUrl) {
             const validation = windowManager.validateFolder(folderUrl)
@@ -206,11 +311,13 @@ QtObject {
             Qt.callLater(function() { win.destroy() })
         })
 
+        syncWindowMenu()
         win.centerOnScreen()
         win.raiseAndActivate()
     }
 
     Component.onCompleted: {
+        windowManager.revisionChanged.connect(app.syncWindowMenu)
         openEditorWindow("", { useSampleText: true })
     }
 }

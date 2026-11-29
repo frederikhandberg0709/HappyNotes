@@ -127,7 +127,8 @@ fn main() {
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
             .qml_file("qml/TabBarView.qml")
-            .qml_file("qml/VideoTabView.qml"),
+            .qml_file("qml/VideoTabView.qml")
+            .qml_file("qml/WindowMenu.qml"),
     )
     .qrc(shaders_qrc)
     .qt_module("Multimedia")

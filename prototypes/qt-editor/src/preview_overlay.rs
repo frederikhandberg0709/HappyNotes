@@ -164,10 +164,9 @@ pub struct Point {
     pub y: f64,
 }
 
-/// Returns whether a sidebar entry kind currently supports hover previews.
-/// Starts with image files and is structured to accommodate more file types later.
+/// Returns whether a sidebar entry or tab kind currently supports hover previews.
 pub fn supports_hover_preview_kind(kind: &str) -> bool {
-    kind == "image"
+    matches!(kind, "image" | "video")
 }
 
 /// Exact port of AppKit's `ImagePreviewOverlayUtility.calculatePreviewSize(for:)`.
@@ -824,5 +823,55 @@ mod tests {
 
         let enter_b = state.hover_enter("file:///b.png", "image", 2300);
         assert_eq!(enter_b.delay_ms, INITIAL_HOVER_DELAY_MS);
+    }
+
+    #[test]
+    fn supports_image_and_video_kinds_and_accelerates_between_them() {
+        assert!(supports_hover_preview_kind("image"));
+        assert!(supports_hover_preview_kind("video"));
+        assert!(!supports_hover_preview_kind("markdown"));
+        assert!(!supports_hover_preview_kind("note"));
+        assert!(!supports_hover_preview_kind("folder"));
+        assert!(!supports_hover_preview_kind("empty"));
+        assert!(!supports_hover_preview_kind("file"));
+
+        let mut state = HoverPreviewState::default();
+
+        // Initial hover on a video uses full 1000ms delay.
+        let enter_video = state.hover_enter("file:///clip.mp4", "video", 1000);
+        assert_eq!(
+            enter_video,
+            HoverEnterDecision {
+                should_schedule: true,
+                delay_ms: INITIAL_HOVER_DELAY_MS,
+                dismiss_current: false,
+            }
+        );
+        assert!(state.mark_preview_shown("file:///clip.mp4"));
+
+        // Moving directly from video to image accelerates to 100ms.
+        let enter_image = state.hover_enter("file:///photo.png", "image", 2200);
+        assert_eq!(
+            enter_image,
+            HoverEnterDecision {
+                should_schedule: true,
+                delay_ms: ACCELERATED_HOVER_DELAY_MS,
+                dismiss_current: true,
+            }
+        );
+        assert!(state.mark_preview_shown("file:///photo.png"));
+
+        // Moving back to another video within acceleration window also accelerates.
+        let exit_image = state.hover_exit("file:///photo.png", 2500);
+        assert!(exit_image.should_dismiss);
+        let enter_video_b = state.hover_enter("tab:7", "video", 2700);
+        assert_eq!(
+            enter_video_b,
+            HoverEnterDecision {
+                should_schedule: true,
+                delay_ms: ACCELERATED_HOVER_DELAY_MS,
+                dismiss_current: false,
+            }
+        );
     }
 }

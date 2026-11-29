@@ -60,7 +60,10 @@ public:
                                          bool isVideo = false);
 
     Q_INVOKABLE QVariantMap requestThumbnail(const QString &fileUrl,
-                                             qreal devicePixelRatio = 1.0);
+                                             qreal devicePixelRatio = 1.0,
+                                             bool isVideo = false);
+
+    Q_INVOKABLE void cancelVideoThumbnails();
 
     QImage cachedImage(const QString &cacheKey) const;
 
@@ -100,9 +103,12 @@ private:
     };
 
     struct VideoPosterJob {
+        QString fileUrl;
         QString localPath;
         QString freshnessKey;
         int noteGeneration = 0;
+        bool isThumbnail = false;
+        qreal devicePixelRatio = 1.0;
     };
 
     void enqueueDecode(const QString &localPath,
@@ -130,6 +136,10 @@ private:
     void enqueueVideoPoster(const QString &localPath,
                             const QString &freshnessKey,
                             int noteGeneration);
+    void enqueueVideoThumbnail(const QString &fileUrl,
+                               const QString &localPath,
+                               const QString &freshnessKey,
+                               qreal devicePixelRatio);
     void startNextVideoJob();
     void releaseVideoSource();
     void finishActiveVideoJob(const QImage &posterImage, int naturalWidth, int naturalHeight);
