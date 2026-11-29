@@ -104,6 +104,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/media_image.cpp");
     println!("cargo:rerun-if-changed=src/workspace_watcher.h");
     println!("cargo:rerun-if-changed=src/workspace_watcher.cpp");
+    println!("cargo:rerun-if-changed=src/macos_window_menu.h");
+    println!("cargo:rerun-if-changed=src/macos_window_menu.mm");
+    println!("cargo:rerun-if-changed=src/macos_window_menu_stub.cpp");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let shaders_qrc = compile_shaders(&out_dir);
@@ -148,10 +151,20 @@ fn main() {
         "src/tab_manager.rs",
         "src/window_manager.rs",
     ]);
-    // Compile the Qt document helpers with the same headers and flags as the bridge.
+    let is_macos = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+    if is_macos {
+        println!("cargo:rustc-link-lib=framework=AppKit");
+    }
+
+    // Compile the Qt document and platform menu helpers with the same headers and flags as the bridge.
     unsafe {
         builder.cc_builder(|cc| {
             cc.file("src/editor_document.cpp");
+            if is_macos {
+                cc.file("src/macos_window_menu.mm");
+            } else {
+                cc.file("src/macos_window_menu_stub.cpp");
+            }
         })
     }
     .build();

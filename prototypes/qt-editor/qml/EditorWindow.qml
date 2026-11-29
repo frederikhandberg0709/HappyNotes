@@ -72,7 +72,6 @@ ApplicationWindow {
     signal editorLayoutModeRequested(string mode)
     signal bringAllToFrontRequested()
     signal activateWindowRequested(int windowId, bool isLaunch)
-    signal cycleWindowRequested()
 
     function requestEditorLayoutMode(mode) {
         const normalized = mode === "page" ? "page" : "continuous"
@@ -1109,6 +1108,11 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        if (Qt.platform.os !== "osx") {
+            const menu = windowMenuComponent.createObject(appMenuBar)
+            if (menu)
+                appMenuBar.addMenu(menu)
+        }
         syncTabState()
         if (useSampleText)
             openInitialSampleTab()
@@ -1136,6 +1140,7 @@ ApplicationWindow {
     }
 
     menuBar: MenuBar {
+        id: appMenuBar
         Menu {
             title: qsTr("&File")
 
@@ -1421,19 +1426,14 @@ ApplicationWindow {
                 onTriggered: window.requestEditorLayoutMode("page")
             }
         }
+    }
+
+    Component {
+        id: windowMenuComponent
         WindowMenu {
             targetWindow: window
             modalBlocked: window.modalBlocked
-            canMoveTabToNewWindow: !tabManager.isHomeSelected
-                && window.activeTabInfo !== null
-                && !!window.activeTabInfo.fileUrl
-                && window.activeTabInfo.fileUrl.length > 0
             windowList: window.windowMenuEntries
-            onMoveTabToNewWindowRequested: {
-                if (window.activeTabInfo)
-                    window.requestOpenTabInNewWindow(window.activeTabInfo.id)
-            }
-            onCycleWindowRequested: window.cycleWindowRequested()
             onBringAllToFrontRequested: window.bringAllToFrontRequested()
             onActivateWindowRequested: function(targetId, isLaunch) {
                 window.activateWindowRequested(targetId, isLaunch)

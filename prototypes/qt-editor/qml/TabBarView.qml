@@ -1183,6 +1183,10 @@ Item {
                             visibleExtension: tabPill.tabVisibleExtension
                             elideMode: Text.ElideMiddle
                             font.pixelSize: 12
+                            slideActive: !tabPill.closing && !root.dragActive
+                                         && !tabPill.pressed && !root.anyContextMenuOpen
+                                         && !tabFlickable.moving
+                                         && tabMouse.containsMouse && !closeMouse.containsMouse
                             baseColor: tabPill.selected
                                        ? root.palette.windowText
                                        : Qt.alpha(root.palette.windowText, 0.7)
@@ -1190,13 +1194,6 @@ Item {
                         }
                         }
                     }
-
-                    ToolTip.visible: !tabPill.closing && !root.dragActive && tabMouse.containsMouse
-                                     && !closeMouse.containsMouse && root.activePreviewTabId !== tabPill.tabId
-                    ToolTip.delay: 550
-                    ToolTip.text: tabPill.tabKind === "empty"
-                                  ? qsTr("New empty tab")
-                                  : tabPill.tabTitle
                 }
             }
 

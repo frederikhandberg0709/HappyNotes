@@ -9,16 +9,14 @@ Menu {
 
     property var targetWindow: null
     property bool modalBlocked: false
-    property bool canMoveTabToNewWindow: false
     property var windowList: []
-    property int preFullScreenVisibility: Window.Windowed
+    property var dynamicWindowItems: []
 
     readonly property bool windowActive: targetWindow !== null && targetWindow.active && !modalBlocked
     readonly property bool isFullScreen: targetWindow !== null && targetWindow.visibility === Window.FullScreen
     readonly property bool isMinimized: targetWindow !== null && targetWindow.visibility === Window.Minimized
+    readonly property bool canManageGeometry: windowActive && !isFullScreen && !isMinimized
 
-    signal moveTabToNewWindowRequested()
-    signal cycleWindowRequested()
     signal bringAllToFrontRequested()
     signal activateWindowRequested(int windowId, bool isLaunch)
 
@@ -31,93 +29,110 @@ Menu {
             targetWindow.showMaximized()
     }
 
-    function toggleFullScreen() {
-        if (!targetWindow)
+    function fillWindow() {
+        if (!targetWindow || isFullScreen || isMinimized)
             return
-        if (targetWindow.visibility === Window.FullScreen) {
-            if (preFullScreenVisibility === Window.Maximized)
-                targetWindow.showMaximized()
-            else
-                targetWindow.showNormal()
-        } else {
-            preFullScreenVisibility = targetWindow.visibility === Window.Maximized
-                ? Window.Maximized
-                : Window.Windowed
-            targetWindow.showFullScreen()
-        }
+        const s = targetWindow.screen
+        if (!s || s.desktopAvailableWidth <= 0 || s.desktopAvailableHeight <= 0)
+            return
+        if (targetWindow.visibility === Window.Maximized)
+            targetWindow.showNormal()
+        targetWindow.x = s.virtualX
+        targetWindow.y = s.virtualY
+        targetWindow.width = s.desktopAvailableWidth
+        targetWindow.height = s.desktopAvailableHeight
+    }
+
+    function centerWindow() {
+        if (!targetWindow || isFullScreen || isMinimized)
+            return
+        const s = targetWindow.screen
+        if (!s || s.desktopAvailableWidth <= 0 || s.desktopAvailableHeight <= 0)
+            return
+        if (targetWindow.visibility === Window.Maximized)
+            targetWindow.showNormal()
+        targetWindow.x = s.virtualX + Math.round((s.desktopAvailableWidth - targetWindow.width) / 2)
+        targetWindow.y = s.virtualY + Math.round((s.desktopAvailableHeight - targetWindow.height) / 2)
     }
 
     function escapeMenuText(text) {
         return (text || "").replace(/&/g, "&&")
     }
 
-    function windowListInsertIndex(offset) {
-        for (let i = 0; i < windowMenu.count; ++i) {
-            if (windowMenu.itemAt(i) === windowListSeparator)
-                return Math.min(i + 1 + offset, windowMenu.count)
+    function rebuildWindowList() {
+        for (let i = 0; i < dynamicWindowItems.length; ++i) {
+            const oldItem = dynamicWindowItems[i]
+            if (oldItem) {
+                windowMenu.removeItem(oldItem)
+                oldItem.destroy()
+            }
         }
-        return windowMenu.count
+        const created = []
+        const list = windowList || []
+        for (let i = 0; i < list.length; ++i) {
+            const entry = list[i]
+            const item = windowEntryItemComponent.createObject(windowMenu, {
+                entryWindowId: entry.windowId,
+                entryIsLaunch: !!entry.isLaunch,
+                entryActive: !!entry.active,
+                text: escapeMenuText(entry.title || qsTr("Notes"))
+            })
+            if (item) {
+                windowMenu.addItem(item)
+                created.push(item)
+            }
+        }
+        dynamicWindowItems = created
+    }
+
+    onWindowListChanged: rebuildWindowList()
+    Component.onCompleted: rebuildWindowList()
+
+    Component {
+        id: windowEntryItemComponent
+        MenuItem {
+            id: entryItem
+            property int entryWindowId: 0
+            property bool entryIsLaunch: false
+            property bool entryActive: false
+            checkable: true
+            checked: entryActive
+            onTriggered: {
+                checked = entryActive
+                windowMenu.activateWindowRequested(entryWindowId, entryIsLaunch)
+            }
+        }
     }
 
     Action {
         text: qsTr("&Minimize")
         shortcut: "Ctrl+M"
-        enabled: windowMenu.windowActive && !windowMenu.isFullScreen && !windowMenu.isMinimized
+        enabled: windowMenu.canManageGeometry
         onTriggered: if (windowMenu.targetWindow) windowMenu.targetWindow.showMinimized()
     }
     Action {
         text: qsTr("&Zoom")
-        enabled: windowMenu.windowActive && !windowMenu.isFullScreen && !windowMenu.isMinimized
+        enabled: windowMenu.canManageGeometry
         onTriggered: windowMenu.toggleZoom()
     }
     Action {
-        text: windowMenu.isFullScreen ? qsTr("Exit &Full Screen") : qsTr("Enter &Full Screen")
-        shortcut: StandardKey.FullScreen
-        enabled: windowMenu.windowActive
-        onTriggered: windowMenu.toggleFullScreen()
+        text: qsTr("&Fill")
+        enabled: windowMenu.canManageGeometry
+        onTriggered: windowMenu.fillWindow()
+    }
+    Action {
+        text: qsTr("&Center")
+        enabled: windowMenu.canManageGeometry
+        onTriggered: windowMenu.centerWindow()
     }
 
     MenuSeparator {}
 
-    Action {
-        text: qsTr("Move Tab to &New Window")
-        enabled: windowMenu.windowActive && windowMenu.canMoveTabToNewWindow
-        onTriggered: windowMenu.moveTabToNewWindowRequested()
-    }
-    Action {
-        text: qsTr("Cycle Through &Windows")
-        shortcut: Qt.platform.os === "osx" ? "" : "Ctrl+`"
-        enabled: windowMenu.windowActive && windowMenu.windowList.length > 1
-        onTriggered: windowMenu.cycleWindowRequested()
-    }
     Action {
         text: qsTr("&Bring All to Front")
         enabled: windowMenu.windowActive && windowMenu.windowList.length > 0
         onTriggered: windowMenu.bringAllToFrontRequested()
     }
 
-    MenuSeparator {
-        id: windowListSeparator
-    }
-
-    Instantiator {
-        model: windowMenu.windowList
-        delegate: MenuItem {
-            required property var modelData
-            text: windowMenu.escapeMenuText(modelData.title)
-            checkable: true
-            checked: !!modelData.active
-            onTriggered: {
-                checked = Qt.binding(function() { return !!modelData.active })
-                windowMenu.activateWindowRequested(modelData.windowId, !!modelData.isLaunch)
-            }
-        }
-        onObjectAdded: function(index, object) {
-            windowMenu.insertItem(windowMenu.windowListInsertIndex(index), object)
-        }
-        onObjectRemoved: function(index, object) {
-            if (object)
-                windowMenu.removeItem(object)
-        }
-    }
+    MenuSeparator {}
 }

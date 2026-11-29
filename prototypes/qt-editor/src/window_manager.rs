@@ -21,6 +21,12 @@ mod ffi {
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
+
+        include!("macos_window_menu.h");
+        #[cxx_name = "installNativeMacOSWindowMenu"]
+        fn install_native_macos_window_menu();
+        #[cxx_name = "syncNativeMacOSWindowMenu"]
+        fn sync_native_macos_window_menu();
     }
 
     extern "RustQt" {
@@ -112,7 +118,15 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "validateFolder"]
         fn validate_folder(self: &WindowManager, folder_url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "syncNativeWindowMenu"]
+        fn sync_native_window_menu(self: &WindowManager);
     }
+}
+
+pub fn install_native_window_menu() {
+    ffi::install_native_macos_window_menu();
 }
 
 #[derive(Default)]
@@ -647,6 +661,10 @@ impl ffi::WindowManager {
             }
         }
         QVariant::from(&map)
+    }
+
+    fn sync_native_window_menu(&self) {
+        ffi::sync_native_macos_window_menu();
     }
 }
 

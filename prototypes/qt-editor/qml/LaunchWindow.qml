@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as NativeDialogs
@@ -19,7 +21,6 @@ ApplicationWindow {
     signal windowClosed()
     signal bringAllToFrontRequested()
     signal activateWindowRequested(int windowId, bool isLaunch)
-    signal cycleWindowRequested()
 
     function centerOnScreen() {
         const availW = Screen.desktopAvailableWidth
@@ -45,6 +46,14 @@ ApplicationWindow {
         errorDialog.open()
     }
 
+    Component.onCompleted: {
+        if (Qt.platform.os !== "osx") {
+            const menu = windowMenuComponent.createObject(appMenuBar)
+            if (menu)
+                appMenuBar.addMenu(menu)
+        }
+    }
+
     onClosing: {
         if (!closedNotified) {
             closedNotified = true
@@ -53,6 +62,7 @@ ApplicationWindow {
     }
 
     menuBar: MenuBar {
+        id: appMenuBar
         Menu {
             title: qsTr("&File")
 
@@ -82,12 +92,14 @@ ApplicationWindow {
                 onTriggered: window.close()
             }
         }
+    }
+
+    Component {
+        id: windowMenuComponent
         WindowMenu {
             targetWindow: window
             modalBlocked: errorDialog.visible
-            canMoveTabToNewWindow: false
             windowList: window.windowMenuEntries
-            onCycleWindowRequested: window.cycleWindowRequested()
             onBringAllToFrontRequested: window.bringAllToFrontRequested()
             onActivateWindowRequested: function(targetId, isLaunch) {
                 window.activateWindowRequested(targetId, isLaunch)

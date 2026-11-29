@@ -16,6 +16,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
 fn main() -> ExitCode {
     let mut app = QGuiApplication::new();
+    window_manager::install_native_window_menu();
     editor::register_media_qml_types();
     local_note::register_workspace_qml_types();
     let mut engine = QQmlApplicationEngine::new();

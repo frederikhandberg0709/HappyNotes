@@ -24,6 +24,7 @@ QtObject {
         }
         if (launchWindow !== null)
             launchWindow.windowMenuEntries = entries
+        windowManager.syncNativeWindowMenu()
     }
 
     function restoreAndActivateWindow(win) {
@@ -72,12 +73,6 @@ QtObject {
             frontWindow.raise()
             frontWindow.requestActivate()
         }
-    }
-
-    function cycleToNextWindow(currentWindowId, currentIsLaunch) {
-        const next = windowManager.nextWindowTarget(currentWindowId, currentIsLaunch)
-        if (next && next.found)
-            activateWindow(next.windowId, !!next.isLaunch)
     }
 
     function setEditorLayoutMode(mode) {
@@ -193,9 +188,6 @@ QtObject {
         win.activateWindowRequested.connect(function(targetId, isLaunch) {
             app.activateWindow(targetId, isLaunch)
         })
-        win.cycleWindowRequested.connect(function() {
-            app.cycleToNextWindow(windowId, false)
-        })
         win.windowClosed.connect(function(id) {
             delete editorWindows[id]
             windowManager.unregisterWindow(id)
@@ -218,6 +210,7 @@ QtObject {
         win.show()
         win.raise()
         win.requestActivate()
+        windowManager.syncNativeWindowMenu()
         return win
     }
 
@@ -280,9 +273,6 @@ QtObject {
         win.activateWindowRequested.connect(function(targetId, isLaunch) {
             app.activateWindow(targetId, isLaunch)
         })
-        win.cycleWindowRequested.connect(function() {
-            app.cycleToNextWindow(0, true)
-        })
 
         win.folderSelected.connect(function(folderUrl) {
             const validation = windowManager.validateFolder(folderUrl)
@@ -314,6 +304,7 @@ QtObject {
         syncWindowMenu()
         win.centerOnScreen()
         win.raiseAndActivate()
+        windowManager.syncNativeWindowMenu()
     }
 
     Component.onCompleted: {

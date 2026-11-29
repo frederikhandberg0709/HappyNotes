@@ -755,15 +755,16 @@ Pane {
     contentItem: ColumnLayout {
         spacing: 8
 
-        Label {
+        FileDisplayNameLabel {
             id: folderTitle
             Layout.fillWidth: true
-            text: sidebar.folderName
-            textFormat: Text.PlainText
+            Layout.minimumWidth: 0
+            baseName: sidebar.folderName
+            visibleExtension: ""
             font.bold: true
-            elide: Text.ElideMiddle
-            ToolTip.visible: folderTitleHover.hovered && truncated
-            ToolTip.text: sidebar.folderName
+            elideMode: Text.ElideMiddle
+            slideActive: folderTitleHover.hovered && !sidebar.contextMenuOpen
+            Accessible.name: sidebar.folderName
 
             HoverHandler { id: folderTitleHover }
 
@@ -1024,8 +1025,6 @@ Pane {
                     : name
                 Accessible.selected: opened
                 activeFocusOnTab: false
-                ToolTip.visible: effectiveHovered && nameLabel.truncated && sidebar.activePreviewUrl !== url
-                ToolTip.text: name
 
                 property string lastHoveredUrl: ""
 
@@ -1194,6 +1193,10 @@ Pane {
                             visibleExtension: delegateItem.visibleExtension
                             elideMode: Text.ElideMiddle
                             font.bold: delegateItem.opened
+                            slideActive: delegateItem.effectiveHovered
+                                         && !delegateItem.down
+                                         && !sidebar.contextMenuOpen
+                                         && !fileList.moving
                             baseColor: delegateItem.highlighted || delegateItem.effectiveHovered
                                        ? delegateItem.palette.windowText
                                        : Qt.alpha(delegateItem.palette.windowText, 0.85)
