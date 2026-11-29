@@ -8,6 +8,7 @@
 #include <QQuickPaintedItem>
 #include <QSet>
 #include <QSize>
+#include <QSizeF>
 #include <QString>
 #include <QThreadPool>
 #include <QTimer>
@@ -37,6 +38,8 @@ MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
                                       qreal availableWidth, qreal requestedWidth,
                                       bool isWiki, bool hasCaption);
 
+QSizeF computeThumbnailPreviewSize(qreal naturalWidth, qreal naturalHeight);
+
 class MediaImageStore : public QObject {
     Q_OBJECT
 
@@ -56,6 +59,9 @@ public:
                                          qreal devicePixelRatio,
                                          bool isVideo = false);
 
+    Q_INVOKABLE QVariantMap requestThumbnail(const QString &fileUrl,
+                                             qreal devicePixelRatio = 1.0);
+
     QImage cachedImage(const QString &cacheKey) const;
 
     void onDecodeFinished(int noteGeneration,
@@ -67,8 +73,18 @@ public:
                           int naturalHeight,
                           const QImage &image);
 
+    void onThumbnailDecodeFinished(const QString &fileUrl,
+                                   const QString &freshnessKey,
+                                   const QString &requestedCacheKey,
+                                   const QString &finalCacheKey,
+                                   bool valid,
+                                   int naturalWidth,
+                                   int naturalHeight,
+                                   const QImage &image);
+
 signals:
     void mediaUpdated(int noteGeneration, const QString &freshnessKey);
+    void thumbnailUpdated(const QString &fileUrl);
 
 private:
     struct MetaEntry {
@@ -101,6 +117,14 @@ private:
                        qreal requestedWidth,
                        bool isWiki,
                        bool hasCaption);
+
+    void enqueueThumbnailDecode(const QString &fileUrl,
+                                const QString &localPath,
+                                const QString &freshnessKey,
+                                const QString &cacheKey,
+                                int decodeWidth,
+                                int decodeHeight,
+                                qreal dpr);
 
     void ensureVideoExtractor();
     void enqueueVideoPoster(const QString &localPath,
@@ -152,6 +176,7 @@ class RoundedMediaImage : public QQuickPaintedItem {
     Q_PROPERTY(QString cacheKey READ cacheKey WRITE setCacheKey NOTIFY cacheKeyChanged)
     Q_PROPERTY(qreal cornerRadius READ cornerRadius WRITE setCornerRadius NOTIFY cornerRadiusChanged)
     Q_PROPERTY(int revision READ revision WRITE setRevision NOTIFY revisionChanged)
+    Q_PROPERTY(bool preserveAspectFit READ preserveAspectFit WRITE setPreserveAspectFit NOTIFY preserveAspectFitChanged)
 
 public:
     explicit RoundedMediaImage(QQuickItem *parent = nullptr);
@@ -168,6 +193,9 @@ public:
     int revision() const { return revision_; }
     void setRevision(int rev);
 
+    bool preserveAspectFit() const { return preserveAspectFit_; }
+    void setPreserveAspectFit(bool fit);
+
     void paint(QPainter *painter) override;
 
 signals:
@@ -175,12 +203,14 @@ signals:
     void cacheKeyChanged();
     void cornerRadiusChanged();
     void revisionChanged();
+    void preserveAspectFitChanged();
 
 private:
     QPointer<MediaImageStore> store_;
     QString cacheKey_;
     qreal cornerRadius_ = 10.0;
     int revision_ = 0;
+    bool preserveAspectFit_ = false;
 };
 
 #endif // NOTES_QT_EDITOR_MEDIA_IMAGE_H

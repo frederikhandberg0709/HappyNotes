@@ -165,6 +165,8 @@ Item {
             const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
             if (editorScrollView.contentY > maxY)
                 editorScrollView.contentY = maxY
+            else if (editorScrollView.contentY < 0)
+                editorScrollView.contentY = 0
         })
     }
 
@@ -193,10 +195,13 @@ Item {
         clip: true
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
+        acceptedButtons: Qt.NoButton
         contentWidth: width
         contentHeight: root.showsPage
             ? Math.max(height, root.pageTopMargin + editor.height + root.pageBottomMargin)
             : Math.max(height, editor.implicitHeight)
+
+        Component.onCompleted: inspector.installOverscrollFilter(editorScrollView)
 
         onContentYChanged: editor.mediaScrollVersion += 1
         onContentXChanged: editor.mediaScrollVersion += 1

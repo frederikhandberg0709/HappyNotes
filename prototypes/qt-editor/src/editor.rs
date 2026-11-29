@@ -135,6 +135,8 @@ mod ffi {
         ) -> ContextMenuHit;
         #[cxx_name = "installContextMenuFilter"]
         fn install_context_menu_filter(item: &QVariant);
+        #[cxx_name = "installOverscrollFilter"]
+        fn install_overscroll_filter(item: &QVariant);
 
         #[cxx_name = "applyMarkdownFormatting"]
         fn apply_markdown_formatting(
@@ -187,6 +189,10 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "installContextMenuFilter"]
         fn install_context_menu_filter(self: &SpanInspector, item: &QVariant);
+
+        #[qinvokable]
+        #[cxx_name = "installOverscrollFilter"]
+        fn install_overscroll_filter(self: &SpanInspector, item: &QVariant);
 
         #[qinvokable]
         #[cxx_name = "contextMenuSelection"]
@@ -1304,6 +1310,10 @@ impl ffi::SpanInspector {
 
     fn install_context_menu_filter(&self, item: &QVariant) {
         ffi::install_context_menu_filter(item);
+    }
+
+    fn install_overscroll_filter(&self, item: &QVariant) {
+        ffi::install_overscroll_filter(item);
     }
 
     #[allow(clippy::too_many_arguments)]

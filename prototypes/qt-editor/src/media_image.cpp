@@ -1,6 +1,8 @@
 #include "media_image.h"
 
 #include <QColor>
+#include <QDateTime>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
@@ -33,11 +35,43 @@ constexpr int kMaxVideoPosterWidth = 1200;
 constexpr int kMaxVideoPosterHeight = 800;
 constexpr int kFallbackVideoWidth = 640;
 constexpr int kFallbackVideoHeight = 360;
+constexpr qreal kThumbMaxWidth = 250.0;
+constexpr qreal kThumbMaxHeight = 250.0;
+constexpr qreal kThumbMinWidth = 100.0;
+constexpr qreal kThumbMinHeight = 100.0;
+constexpr qreal kThumbDefaultWidth = 200.0;
+constexpr qreal kThumbDefaultHeight = 250.0;
 
 QString buildImageCacheKey(const QString &freshnessKey, int decodeW, int decodeH)
 {
     return freshnessKey + QLatin1Char('@') + QString::number(decodeW)
            + QLatin1Char('x') + QString::number(decodeH);
+}
+
+QSize computeThumbnailDecodeSize(const QSizeF &previewSize, int naturalWidth, int naturalHeight, qreal dpr)
+{
+    const qreal effectiveDpr = std::clamp<qreal>(dpr, 1.0, 4.0);
+    const int natW = std::max(1, naturalWidth);
+    const int natH = std::max(1, naturalHeight);
+    const int targetW = std::max(1, std::min(natW, static_cast<int>(std::ceil(previewSize.width() * effectiveDpr))));
+    const int targetH = std::max(1, std::min(natH, static_cast<int>(std::ceil(previewSize.height() * effectiveDpr))));
+    return QSize(targetW, targetH);
+}
+
+QVariantMap makeThumbnailResponse(const QString &status,
+                                  const QString &cacheKey,
+                                  const QSizeF &previewSize,
+                                  int naturalWidth = 0,
+                                  int naturalHeight = 0)
+{
+    QVariantMap map;
+    map.insert(QStringLiteral("status"), status);
+    map.insert(QStringLiteral("cacheKey"), cacheKey);
+    map.insert(QStringLiteral("previewWidth"), previewSize.width());
+    map.insert(QStringLiteral("previewHeight"), previewSize.height());
+    map.insert(QStringLiteral("naturalWidth"), naturalWidth);
+    map.insert(QStringLiteral("naturalHeight"), naturalHeight);
+    return map;
 }
 
 QString buildVideoPosterKey(const QString &freshnessKey)
@@ -253,6 +287,137 @@ private:
     bool isWiki_;
     bool hasCaption_;
 };
+
+class ThumbnailDecodeTask : public QRunnable {
+public:
+    ThumbnailDecodeTask(QPointer<MediaImageStore> store,
+                        QString fileUrl,
+                        QString localPath,
+                        QString freshnessKey,
+                        QString requestedCacheKey,
+                        int requestedDecodeW,
+                        int requestedDecodeH,
+                        qreal dpr)
+        : store_(std::move(store))
+        , fileUrl_(std::move(fileUrl))
+        , localPath_(std::move(localPath))
+        , freshnessKey_(std::move(freshnessKey))
+        , requestedCacheKey_(std::move(requestedCacheKey))
+        , requestedDecodeW_(requestedDecodeW)
+        , requestedDecodeH_(requestedDecodeH)
+        , dpr_(dpr)
+    {
+        setAutoDelete(true);
+    }
+
+    void run() override
+    {
+        if (!store_)
+            return;
+
+        QImageReader reader(localPath_);
+        reader.setAutoTransform(true);
+
+        bool valid = false;
+        int natW = 0;
+        int natH = 0;
+        QImage image;
+        QString finalCacheKey = requestedCacheKey_;
+
+        if (reader.canRead()) {
+            const auto transform = reader.transformation();
+            const bool swapsAxes = (transform & QImageIOHandler::TransformationRotate90) != 0;
+            QSize headerSize = reader.size();
+            if (headerSize.isValid() && !headerSize.isEmpty()) {
+                QSize orientedSize = headerSize;
+                if (swapsAxes)
+                    orientedSize.transpose();
+                natW = orientedSize.width();
+                natH = orientedSize.height();
+
+                int targetW = requestedDecodeW_;
+                int targetH = requestedDecodeH_;
+                if (targetW <= 0 || targetH <= 0) {
+                    const QSizeF previewSize = computeThumbnailPreviewSize(natW, natH);
+                    const QSize decodeSize = computeThumbnailDecodeSize(previewSize, natW, natH, dpr_);
+                    targetW = decodeSize.width();
+                    targetH = decodeSize.height();
+                    finalCacheKey = buildImageCacheKey(freshnessKey_, targetW, targetH);
+                }
+
+                QSize scaledForReader(targetW, targetH);
+                if (swapsAxes)
+                    scaledForReader.transpose();
+                reader.setScaledSize(scaledForReader);
+
+                image = reader.read();
+                if (!image.isNull()) {
+                    if (image.width() > targetW + 2 || image.height() > targetH + 2) {
+                        image = image.scaled(targetW, targetH, Qt::KeepAspectRatio,
+                                             Qt::SmoothTransformation);
+                    }
+                    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    valid = true;
+                }
+            } else {
+                image = reader.read();
+                if (!image.isNull()) {
+                    natW = image.width();
+                    natH = image.height();
+                    const QSizeF previewSize = computeThumbnailPreviewSize(natW, natH);
+                    const QSize decodeSize = computeThumbnailDecodeSize(previewSize, natW, natH, dpr_);
+                    finalCacheKey = buildImageCacheKey(
+                        freshnessKey_, decodeSize.width(), decodeSize.height());
+                    if (image.width() > decodeSize.width() || image.height() > decodeSize.height()) {
+                        image = image.scaled(decodeSize, Qt::KeepAspectRatio,
+                                             Qt::SmoothTransformation);
+                    }
+                    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    valid = true;
+                }
+            }
+        }
+
+        auto target = store_;
+        if (!target)
+            return;
+
+        QMetaObject::invokeMethod(
+            target,
+            [target,
+             fileUrl = fileUrl_,
+             freshnessKey = freshnessKey_,
+             requestedCacheKey = requestedCacheKey_,
+             finalCacheKey,
+             valid,
+             natW,
+             natH,
+             image]() mutable {
+                if (!target)
+                    return;
+                target->onThumbnailDecodeFinished(
+                    fileUrl,
+                    freshnessKey,
+                    requestedCacheKey,
+                    finalCacheKey,
+                    valid,
+                    natW,
+                    natH,
+                    image);
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    QPointer<MediaImageStore> store_;
+    QString fileUrl_;
+    QString localPath_;
+    QString freshnessKey_;
+    QString requestedCacheKey_;
+    int requestedDecodeW_;
+    int requestedDecodeH_;
+    qreal dpr_;
+};
 } // namespace
 
 MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
@@ -295,6 +460,39 @@ MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
     out.captionFontSize = hasCaption ? std::max<qreal>(1.0, kBaseCaptionFontSize * scale) : 0.0;
     out.totalHeight = out.mediaHeight + out.captionHeight;
     return out;
+}
+
+QSizeF computeThumbnailPreviewSize(qreal naturalWidth, qreal naturalHeight)
+{
+    if (naturalWidth <= 0.0 || naturalHeight <= 0.0)
+        return QSizeF(kThumbDefaultWidth, kThumbDefaultHeight);
+
+    qreal width = naturalWidth;
+    qreal height = naturalHeight;
+
+    const qreal widthRatio = kThumbMaxWidth / width;
+    const qreal heightRatio = kThumbMaxHeight / height;
+    if (widthRatio < 1.0 || heightRatio < 1.0) {
+        const qreal scaleDown = std::min(widthRatio, heightRatio);
+        width *= scaleDown;
+        height *= scaleDown;
+    }
+
+    if (width < kThumbMinWidth && height < kThumbMinHeight) {
+        const qreal widthScaleUp = kThumbMinWidth / width;
+        const qreal heightScaleUp = kThumbMinHeight / height;
+        const qreal scaleUp = std::max(widthScaleUp, heightScaleUp);
+        width *= scaleUp;
+        height *= scaleUp;
+
+        const qreal safeScale = std::min(kThumbMaxWidth / width, kThumbMaxHeight / height);
+        if (safeScale < 1.0) {
+            width *= safeScale;
+            height *= safeScale;
+        }
+    }
+
+    return QSizeF(width, height);
 }
 
 MediaImageStore::MediaImageStore(QObject *parent)
@@ -402,6 +600,55 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
     return makeLayoutResponse(QStringLiteral("loading"), {}, {});
 }
 
+QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl, qreal devicePixelRatio)
+{
+    const QSizeF defaultSize(kThumbDefaultWidth, kThumbDefaultHeight);
+    if (fileUrl.isEmpty())
+        return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
+
+    const QUrl url(fileUrl);
+    const QString localPath = url.isLocalFile() ? url.toLocalFile() : fileUrl;
+    if (localPath.isEmpty())
+        return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
+
+    const QFileInfo info(localPath);
+    if (!info.exists() || !info.isFile())
+        return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
+
+    const QString canonical = info.canonicalFilePath().isEmpty() ? localPath : info.canonicalFilePath();
+    const QString freshnessKey = QStringLiteral("thumb:") + canonical
+                                 + QLatin1Char('|') + QString::number(info.size())
+                                 + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+
+    const auto metaIt = metaCache_.constFind(freshnessKey);
+    if (metaIt != metaCache_.constEnd()) {
+        if (!metaIt->valid)
+            return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
+
+        const QSizeF previewSize = computeThumbnailPreviewSize(metaIt->naturalWidth, metaIt->naturalHeight);
+        const QSize decodeSize = computeThumbnailDecodeSize(
+            previewSize, metaIt->naturalWidth, metaIt->naturalHeight, devicePixelRatio);
+        const QString cacheKey = buildImageCacheKey(
+            freshnessKey, decodeSize.width(), decodeSize.height());
+
+        if (lruIndex_.find(cacheKey) != lruIndex_.end()) {
+            touchImage(cacheKey);
+            return makeThumbnailResponse(
+                QStringLiteral("ready"), cacheKey, previewSize, metaIt->naturalWidth, metaIt->naturalHeight);
+        }
+
+        enqueueThumbnailDecode(
+            fileUrl, localPath, freshnessKey, cacheKey,
+            decodeSize.width(), decodeSize.height(), devicePixelRatio);
+        return makeThumbnailResponse(
+            QStringLiteral("loading"), cacheKey, previewSize, metaIt->naturalWidth, metaIt->naturalHeight);
+    }
+
+    const QString probeKey = QStringLiteral("thumbmeta:") + freshnessKey;
+    enqueueThumbnailDecode(fileUrl, localPath, freshnessKey, probeKey, 0, 0, devicePixelRatio);
+    return makeThumbnailResponse(QStringLiteral("loading"), {}, defaultSize);
+}
+
 QImage MediaImageStore::cachedImage(const QString &cacheKey) const
 {
     auto it = lruIndex_.find(cacheKey);
@@ -431,6 +678,25 @@ void MediaImageStore::onDecodeFinished(int noteGeneration,
         storeImage(freshnessKey, finalCacheKey, image);
 
     emit mediaUpdated(noteGeneration, freshnessKey);
+}
+
+void MediaImageStore::onThumbnailDecodeFinished(const QString &fileUrl,
+                                                const QString &freshnessKey,
+                                                const QString &requestedCacheKey,
+                                                const QString &finalCacheKey,
+                                                bool valid,
+                                                int naturalWidth,
+                                                int naturalHeight,
+                                                const QImage &image)
+{
+    inFlight_.remove(requestedCacheKey);
+    inFlight_.remove(finalCacheKey);
+
+    storeMetadata(freshnessKey, MetaEntry{valid, naturalWidth, naturalHeight});
+    if (valid && !image.isNull() && !finalCacheKey.isEmpty())
+        storeImage(freshnessKey, finalCacheKey, image);
+
+    emit thumbnailUpdated(fileUrl);
 }
 
 void MediaImageStore::ensureVideoExtractor()
@@ -638,6 +904,30 @@ void MediaImageStore::enqueueDecode(const QString &localPath,
     pool_.start(task);
 }
 
+void MediaImageStore::enqueueThumbnailDecode(const QString &fileUrl,
+                                             const QString &localPath,
+                                             const QString &freshnessKey,
+                                             const QString &cacheKey,
+                                             int decodeWidth,
+                                             int decodeHeight,
+                                             qreal dpr)
+{
+    if (inFlight_.contains(cacheKey))
+        return;
+    inFlight_.insert(cacheKey);
+
+    auto *task = new ThumbnailDecodeTask(
+        this,
+        fileUrl,
+        localPath,
+        freshnessKey,
+        cacheKey,
+        decodeWidth,
+        decodeHeight,
+        dpr);
+    pool_.start(task);
+}
+
 void MediaImageStore::storeMetadata(const QString &freshnessKey, const MetaEntry &entry)
 {
     if (metaCache_.size() >= kMaxMetaEntries && !metaCache_.contains(freshnessKey))
@@ -730,6 +1020,15 @@ void RoundedMediaImage::setRevision(int rev)
     update();
 }
 
+void RoundedMediaImage::setPreserveAspectFit(bool fit)
+{
+    if (preserveAspectFit_ == fit)
+        return;
+    preserveAspectFit_ = fit;
+    emit preserveAspectFitChanged();
+    update();
+}
+
 void RoundedMediaImage::paint(QPainter *painter)
 {
     if (!store_ || cacheKey_.isEmpty())
@@ -742,6 +1041,19 @@ void RoundedMediaImage::paint(QPainter *painter)
     if (bounds.isEmpty())
         return;
 
+    QRectF targetRect = bounds;
+    if (preserveAspectFit_ && image.width() > 0 && image.height() > 0) {
+        const qreal imgAspect = static_cast<qreal>(image.width()) / static_cast<qreal>(image.height());
+        const qreal boxAspect = bounds.width() / bounds.height();
+        if (imgAspect > boxAspect) {
+            const qreal h = bounds.width() / imgAspect;
+            targetRect = QRectF(bounds.x(), bounds.y() + (bounds.height() - h) * 0.5, bounds.width(), h);
+        } else {
+            const qreal w = bounds.height() * imgAspect;
+            targetRect = QRectF(bounds.x() + (bounds.width() - w) * 0.5, bounds.y(), w, bounds.height());
+        }
+    }
+
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -749,6 +1061,6 @@ void RoundedMediaImage::paint(QPainter *painter)
     QPainterPath clipPath;
     clipPath.addRoundedRect(bounds, cornerRadius_, cornerRadius_);
     painter->setClipPath(clipPath);
-    painter->drawImage(bounds, image);
+    painter->drawImage(targetRect, image);
     painter->restore();
 }

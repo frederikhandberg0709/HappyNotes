@@ -44,6 +44,22 @@ ApplicationWindow {
         mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened
         || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
 
+    // Sidebar hover preview state (coordinates PreviewOverlay + HoverPreviewController).
+    property var pendingPreviewEntry: null
+    property var pendingPreviewRow: null
+    property string activePreviewUrl: ""
+    property var activePreviewRow: null
+    property real activePreviewWidth: 200
+    property real activePreviewHeight: 250
+
+    onModalBlockedChanged: {
+        if (modalBlocked)
+            dismissSidebarHoverPreview(true, false)
+    }
+
+    onWidthChanged: repositionSidebarPreview()
+    onHeightChanged: repositionSidebarPreview()
+
     signal newWindowRequested(int sourceWindowId)
     signal launchWindowRequested()
     signal openFileInNewWindowRequested(int sourceWindowId, var entry)
@@ -72,6 +88,24 @@ ApplicationWindow {
 
     TabManager { id: tabManager }
     LocalNote { id: workspaceNote }
+    HoverPreviewController { id: hoverPreviewController }
+    MediaImageStore {
+        id: sidebarThumbnailStore
+        onThumbnailUpdated: function(fileUrl) {
+            window.handleSidebarThumbnailUpdated(fileUrl)
+        }
+    }
+    Timer {
+        id: hoverPreviewTimer
+        repeat: false
+        onTriggered: window.triggerSidebarHoverPreview()
+    }
+    Timer {
+        id: hoverPreviewLoadingTimer
+        interval: 150
+        repeat: false
+        onTriggered: window.showSidebarLoadingPlaceholder()
+    }
     WorkspaceWatcher {
         id: workspaceWatcher
         onChanged: {
@@ -97,6 +131,187 @@ ApplicationWindow {
                 windowActivated(windowId)
             if (workspace !== null && workspaceFolder.toString().length > 0)
                 refreshFolder(workspaceFolder, false, true)
+        } else {
+            dismissSidebarHoverPreview(true, false)
+        }
+    }
+
+    function sidebarRowAnchorRect(rowItem) {
+        if (!rowItem || !noteSidebar.visible || !noteSidebar.rowVisibleInList(rowItem))
+            return null
+        const mapped = rowItem.mapToItem(window.contentItem, 0, 0)
+        return {
+            x: noteSidebar.x,
+            y: mapped.y,
+            width: noteSidebar.width,
+            height: rowItem.height
+        }
+    }
+
+    function repositionSidebarPreview() {
+        if (!activePreviewUrl || !activePreviewRow || !sidebarPreviewOverlay.isOpen)
+            return
+        const anchor = sidebarRowAnchorRect(activePreviewRow)
+        if (!anchor) {
+            dismissSidebarHoverPreview(true, false)
+            return
+        }
+        const pos = hoverPreviewController.overlayPosition(
+            anchor.x, anchor.y, anchor.width, anchor.height,
+            activePreviewWidth, activePreviewHeight,
+            window.width, window.height,
+            "right"
+        )
+        sidebarPreviewOverlay.updatePosition(pos.x, pos.y)
+    }
+
+    function handleSidebarRowHoverEntered(entry, rowItem) {
+        if (!window.active || window.modalBlocked || !noteSidebar.visible || !entry || !rowItem)
+            return
+
+        const decision = hoverPreviewController.hoverEnter(
+            entry.url || "",
+            entry.isDir ? "folder" : (entry.kind || ""),
+            Date.now()
+        )
+        hoverPreviewTimer.stop()
+        hoverPreviewLoadingTimer.stop()
+
+        if (decision.dismissCurrent) {
+            sidebarPreviewOverlay.hideOverlay(false)
+            activePreviewUrl = ""
+            activePreviewRow = null
+        }
+
+        if (decision.shouldSchedule) {
+            pendingPreviewEntry = entry
+            pendingPreviewRow = rowItem
+            hoverPreviewTimer.interval = Math.max(1, decision.delayMs)
+            hoverPreviewTimer.restart()
+        } else {
+            pendingPreviewEntry = null
+            pendingPreviewRow = null
+        }
+    }
+
+    function handleSidebarRowHoverExited(url) {
+        if (!url)
+            return
+        const decision = hoverPreviewController.hoverExit(url, Date.now())
+        if (decision.cancelTimer) {
+            hoverPreviewTimer.stop()
+            hoverPreviewLoadingTimer.stop()
+            pendingPreviewEntry = null
+            pendingPreviewRow = null
+        }
+        if (decision.shouldDismiss) {
+            sidebarPreviewOverlay.hideOverlay(false)
+            activePreviewUrl = ""
+            activePreviewRow = null
+        }
+    }
+
+    function dismissSidebarHoverPreview(immediate, recordAcceleration) {
+        hoverPreviewTimer.stop()
+        hoverPreviewLoadingTimer.stop()
+        pendingPreviewEntry = null
+        pendingPreviewRow = null
+        hoverPreviewController.dismiss(Date.now(), !!recordAcceleration)
+        sidebarPreviewOverlay.hideOverlay(!!immediate)
+        activePreviewUrl = ""
+        activePreviewRow = null
+    }
+
+    function presentSidebarPreview(url, kind, status, cacheKey, width, height, rowItem) {
+        if (!window.active || window.modalBlocked || !noteSidebar.visible || !rowItem)
+            return
+        if (!hoverPreviewController.markPreviewShown(url))
+            return
+        const anchor = sidebarRowAnchorRect(rowItem)
+        if (!anchor) {
+            dismissSidebarHoverPreview(true, false)
+            return
+        }
+        const pos = hoverPreviewController.overlayPosition(
+            anchor.x, anchor.y, anchor.width, anchor.height,
+            width, height,
+            window.width, window.height,
+            "right"
+        )
+        activePreviewUrl = url
+        activePreviewRow = rowItem
+        activePreviewWidth = width
+        activePreviewHeight = height
+        sidebarPreviewOverlay.showOverlay(url, kind, status, cacheKey, width, height, pos.x, pos.y)
+    }
+
+    function triggerSidebarHoverPreview() {
+        if (!window.active || window.modalBlocked || !noteSidebar.visible
+                || !pendingPreviewEntry || !pendingPreviewRow || !pendingPreviewRow.hovered) {
+            pendingPreviewEntry = null
+            pendingPreviewRow = null
+            return
+        }
+
+        const entry = pendingPreviewEntry
+        const rowItem = pendingPreviewRow
+        if (entry.kind === "image") {
+            const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
+            const res = sidebarThumbnailStore.requestThumbnail(entry.url, dpr)
+            if (res.status === "ready") {
+                presentSidebarPreview(
+                    entry.url, "image", "ready", res.cacheKey || "",
+                    res.previewWidth, res.previewHeight, rowItem
+                )
+            } else if (res.status === "failed") {
+                presentSidebarPreview(
+                    entry.url, "image", "failed", "",
+                    res.previewWidth, res.previewHeight, rowItem
+                )
+            } else {
+                // Fast local image decodes finish in a few milliseconds; delay showing
+                // the loading spinner briefly to avoid an unnecessary placeholder flash.
+                hoverPreviewLoadingTimer.restart()
+            }
+        }
+    }
+
+    function showSidebarLoadingPlaceholder() {
+        if (!window.active || window.modalBlocked || !noteSidebar.visible
+                || !pendingPreviewEntry || !pendingPreviewRow || !pendingPreviewRow.hovered) {
+            return
+        }
+        presentSidebarPreview(
+            pendingPreviewEntry.url, pendingPreviewEntry.kind || "image",
+            "loading", "", 200, 250, pendingPreviewRow
+        )
+    }
+
+    function handleSidebarThumbnailUpdated(fileUrl) {
+        if (!fileUrl)
+            return
+        const matchesPending = pendingPreviewEntry && pendingPreviewEntry.url === fileUrl
+        const matchesActive = activePreviewUrl === fileUrl
+        if (!matchesPending && !matchesActive)
+            return
+
+        hoverPreviewLoadingTimer.stop()
+        const rowItem = matchesPending ? pendingPreviewRow : activePreviewRow
+        if (!rowItem || (matchesPending && !rowItem.hovered))
+            return
+
+        const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
+        const res = sidebarThumbnailStore.requestThumbnail(fileUrl, dpr)
+        if (res.status === "ready") {
+            presentSidebarPreview(
+                fileUrl, "image", "ready", res.cacheKey || "",
+                res.previewWidth, res.previewHeight, rowItem
+            )
+        } else if (res.status === "failed") {
+            presentSidebarPreview(
+                fileUrl, "image", "failed", "",
+                res.previewWidth, res.previewHeight, rowItem
+            )
         }
     }
 
@@ -787,6 +1002,7 @@ ApplicationWindow {
         }
         if (!closedNotified) {
             closedNotified = true
+            dismissSidebarHoverPreview(true, false)
             if (mediaViewer.opened)
                 mediaViewer.close()
             workspaceWatcher.clear()
@@ -1371,6 +1587,9 @@ ApplicationWindow {
         visible: window.workspace !== null
         localNote: workspaceNote
         activeFile: window.activeFileUrl
+        activePreviewUrl: window.activePreviewUrl
+        onVisibleChanged: if (!visible) window.dismissSidebarHoverPreview(true, false)
+        onWidthChanged: window.repositionSidebarPreview()
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
@@ -1384,6 +1603,10 @@ ApplicationWindow {
         onCreateFolderRequested: parentUrl => window.createFolderInFolder(parentUrl)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onCopyPathRequested: url => window.copyPathToClipboard(url)
+        onRowHoverEntered: (entry, rowItem) => window.handleSidebarRowHoverEntered(entry, rowItem)
+        onRowHoverExited: url => window.handleSidebarRowHoverExited(url)
+        onHoverPreviewDismissRequested: (immediate, recordAcceleration) =>
+            window.dismissSidebarHoverPreview(immediate, recordAcceleration)
     }
 
     Rectangle {
@@ -1485,5 +1708,11 @@ ApplicationWindow {
             onOpenTabInNewWindowRequested: tabId => window.requestOpenTabInNewWindow(tabId)
             onRevealTabInFileManagerRequested: tabId => window.revealTabInFileManager(tabId)
         }
+    }
+
+    PreviewOverlay {
+        id: sidebarPreviewOverlay
+        z: 1000
+        imageStore: sidebarThumbnailStore
     }
 }

@@ -29,6 +29,7 @@ ContextMenuHit hitTestDocument(const QVariant &document, std::int32_t caretPosit
                                double clickX, double clickY,
                                double caretX, double caretY, double caretHeight);
 void installContextMenuFilter(const QVariant &item);
+void installOverscrollFilter(const QVariant &item);
 
 struct FormattingRanges;
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,

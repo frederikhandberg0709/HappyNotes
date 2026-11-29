@@ -122,6 +122,7 @@ fn main() {
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/NoteTabView.qml")
             .qml_file("qml/OverlayScrollBar.qml")
+            .qml_file("qml/PreviewOverlay.qml")
             .qml_file("qml/ProgressiveBlurOverlay.qml")
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
@@ -142,6 +143,7 @@ fn main() {
     .files([
         "src/editor.rs",
         "src/local_note.rs",
+        "src/preview_overlay.rs",
         "src/tab_manager.rs",
         "src/window_manager.rs",
     ]);

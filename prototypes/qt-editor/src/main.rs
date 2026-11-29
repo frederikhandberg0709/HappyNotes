@@ -1,5 +1,6 @@
 mod editor;
 mod local_note;
+mod preview_overlay;
 mod tab_manager;
 mod window_manager;
 
