@@ -44,21 +44,21 @@ ApplicationWindow {
         mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened
         || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
 
-    // Sidebar hover preview state (coordinates PreviewOverlay + HoverPreviewController).
-    property var pendingPreviewEntry: null
-    property var pendingPreviewRow: null
-    property string activePreviewUrl: ""
-    property var activePreviewRow: null
-    property real activePreviewWidth: 200
-    property real activePreviewHeight: 250
+    // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
+    property var pendingPreview: null
+    property var activePreview: null
+    readonly property string activeSidebarPreviewUrl:
+        (activePreview && activePreview.source === "sidebar") ? activePreview.url : ""
+    readonly property int activeTabPreviewId:
+        (activePreview && activePreview.source === "tab") ? activePreview.tabId : 0
 
     onModalBlockedChanged: {
         if (modalBlocked)
-            dismissSidebarHoverPreview(true, false)
+            dismissHoverPreview("all", true, false)
     }
 
-    onWidthChanged: repositionSidebarPreview()
-    onHeightChanged: repositionSidebarPreview()
+    onWidthChanged: repositionActivePreview()
+    onHeightChanged: repositionActivePreview()
 
     signal newWindowRequested(int sourceWindowId)
     signal launchWindowRequested()
@@ -88,23 +88,24 @@ ApplicationWindow {
 
     TabManager { id: tabManager }
     LocalNote { id: workspaceNote }
-    HoverPreviewController { id: hoverPreviewController }
+    HoverPreviewController { id: sidebarPreviewController }
+    HoverPreviewController { id: tabPreviewController }
     MediaImageStore {
-        id: sidebarThumbnailStore
+        id: previewThumbnailStore
         onThumbnailUpdated: function(fileUrl) {
-            window.handleSidebarThumbnailUpdated(fileUrl)
+            window.handlePreviewThumbnailUpdated(fileUrl)
         }
     }
     Timer {
         id: hoverPreviewTimer
         repeat: false
-        onTriggered: window.triggerSidebarHoverPreview()
+        onTriggered: window.triggerHoverPreview()
     }
     Timer {
         id: hoverPreviewLoadingTimer
         interval: 150
         repeat: false
-        onTriggered: window.showSidebarLoadingPlaceholder()
+        onTriggered: window.showHoverLoadingPlaceholder()
     }
     WorkspaceWatcher {
         id: workspaceWatcher
@@ -132,142 +133,214 @@ ApplicationWindow {
             if (workspace !== null && workspaceFolder.toString().length > 0)
                 refreshFolder(workspaceFolder, false, true)
         } else {
-            dismissSidebarHoverPreview(true, false)
+            dismissHoverPreview("all", true, false)
         }
     }
 
-    function sidebarRowAnchorRect(rowItem) {
-        if (!rowItem || !noteSidebar.visible || !noteSidebar.rowVisibleInList(rowItem))
+    function previewControllerFor(source) {
+        return source === "tab" ? tabPreviewController : sidebarPreviewController
+    }
+
+    function isPreviewTargetStillEligible(target) {
+        if (!target || !target.anchorItem || !window.active || window.modalBlocked)
+            return false
+        if (target.source === "sidebar")
+            return noteSidebar.visible && !!target.anchorItem.hovered
+        if (target.source === "tab") {
+            return tabBar.visible && !tabBar.dragActive
+                && !!target.anchorItem.hovered
+                && !target.anchorItem.selected
+                && !target.anchorItem.closing
+        }
+        return false
+    }
+
+    function anchorRectForPreviewTarget(target) {
+        if (!target || !target.anchorItem)
             return null
-        const mapped = rowItem.mapToItem(window.contentItem, 0, 0)
-        return {
-            x: noteSidebar.x,
-            y: mapped.y,
-            width: noteSidebar.width,
-            height: rowItem.height
+        if (target.source === "sidebar") {
+            if (!noteSidebar.visible || !noteSidebar.rowVisibleInList(target.anchorItem))
+                return null
+            const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0)
+            return {
+                x: noteSidebar.x,
+                y: mapped.y,
+                width: noteSidebar.width,
+                height: target.anchorItem.height
+            }
         }
+        if (target.source === "tab") {
+            if (!tabBar.visible || tabBar.dragActive
+                    || target.anchorItem.closing || target.anchorItem.selected
+                    || !tabBar.tabVisibleInBar(target.anchorItem)) {
+                return null
+            }
+            const mapped = target.anchorItem.mapToItem(
+                window.contentItem, target.anchorItem.mouseAreaX, 0)
+            return {
+                x: mapped.x,
+                y: mapped.y,
+                width: target.anchorItem.targetWidth,
+                height: target.anchorItem.height
+            }
+        }
+        return null
     }
 
-    function repositionSidebarPreview() {
-        if (!activePreviewUrl || !activePreviewRow || !sidebarPreviewOverlay.isOpen)
+    function repositionActivePreview() {
+        if (!activePreview || !hoverPreviewOverlay.isOpen)
             return
-        const anchor = sidebarRowAnchorRect(activePreviewRow)
+        const anchor = anchorRectForPreviewTarget(activePreview)
         if (!anchor) {
-            dismissSidebarHoverPreview(true, false)
+            dismissHoverPreview(activePreview.source, true, false)
             return
         }
-        const pos = hoverPreviewController.overlayPosition(
+        const controller = previewControllerFor(activePreview.source)
+        const pos = controller.overlayPosition(
             anchor.x, anchor.y, anchor.width, anchor.height,
-            activePreviewWidth, activePreviewHeight,
+            activePreview.width, activePreview.height,
             window.width, window.height,
-            "right"
+            activePreview.preferredEdge
         )
-        sidebarPreviewOverlay.updatePosition(pos.x, pos.y)
+        hoverPreviewOverlay.updatePosition(pos.x, pos.y)
     }
 
-    function handleSidebarRowHoverEntered(entry, rowItem) {
-        if (!window.active || window.modalBlocked || !noteSidebar.visible || !entry || !rowItem)
+    function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge) {
+        if (!window.active || window.modalBlocked || !anchorItem)
+            return
+        if (source === "sidebar" && !noteSidebar.visible)
+            return
+        if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
             return
 
-        const decision = hoverPreviewController.hoverEnter(
-            entry.url || "",
-            entry.isDir ? "folder" : (entry.kind || ""),
-            Date.now()
-        )
+        const otherSource = source === "tab" ? "sidebar" : "tab"
+        if ((pendingPreview && pendingPreview.source === otherSource)
+                || (activePreview && activePreview.source === otherSource)) {
+            dismissHoverPreview(otherSource, false, true)
+        }
+
+        const controller = previewControllerFor(source)
+        const decision = controller.hoverEnter(key || "", kind || "", Date.now())
         hoverPreviewTimer.stop()
         hoverPreviewLoadingTimer.stop()
 
-        if (decision.dismissCurrent) {
-            sidebarPreviewOverlay.hideOverlay(false)
-            activePreviewUrl = ""
-            activePreviewRow = null
+        if (decision.dismissCurrent && activePreview && activePreview.source === source) {
+            hoverPreviewOverlay.hideOverlay(false)
+            activePreview = null
         }
 
         if (decision.shouldSchedule) {
-            pendingPreviewEntry = entry
-            pendingPreviewRow = rowItem
+            pendingPreview = {
+                source: source,
+                key: key,
+                url: url || "",
+                kind: kind || "",
+                tabId: tabId || 0,
+                anchorItem: anchorItem,
+                preferredEdge: preferredEdge || "right"
+            }
             hoverPreviewTimer.interval = Math.max(1, decision.delayMs)
             hoverPreviewTimer.restart()
-        } else {
-            pendingPreviewEntry = null
-            pendingPreviewRow = null
+        } else if (pendingPreview && pendingPreview.source === source) {
+            pendingPreview = null
         }
     }
 
-    function handleSidebarRowHoverExited(url) {
-        if (!url)
+    function handleHoverExited(source, key) {
+        if (!key)
             return
-        const decision = hoverPreviewController.hoverExit(url, Date.now())
-        if (decision.cancelTimer) {
+        const controller = previewControllerFor(source)
+        const decision = controller.hoverExit(key, Date.now())
+        if (decision.cancelTimer && pendingPreview && pendingPreview.source === source) {
             hoverPreviewTimer.stop()
             hoverPreviewLoadingTimer.stop()
-            pendingPreviewEntry = null
-            pendingPreviewRow = null
+            pendingPreview = null
         }
-        if (decision.shouldDismiss) {
-            sidebarPreviewOverlay.hideOverlay(false)
-            activePreviewUrl = ""
-            activePreviewRow = null
+        if (decision.shouldDismiss && activePreview && activePreview.source === source) {
+            hoverPreviewOverlay.hideOverlay(false)
+            activePreview = null
         }
     }
 
-    function dismissSidebarHoverPreview(immediate, recordAcceleration) {
-        hoverPreviewTimer.stop()
-        hoverPreviewLoadingTimer.stop()
-        pendingPreviewEntry = null
-        pendingPreviewRow = null
-        hoverPreviewController.dismiss(Date.now(), !!recordAcceleration)
-        sidebarPreviewOverlay.hideOverlay(!!immediate)
-        activePreviewUrl = ""
-        activePreviewRow = null
+    function dismissHoverPreview(source, immediate, recordAcceleration) {
+        const now = Date.now()
+        if (source === "all") {
+            hoverPreviewTimer.stop()
+            hoverPreviewLoadingTimer.stop()
+            pendingPreview = null
+            sidebarPreviewController.dismiss(now, !!recordAcceleration)
+            tabPreviewController.dismiss(now, !!recordAcceleration)
+            hoverPreviewOverlay.hideOverlay(!!immediate)
+            activePreview = null
+            return
+        }
+
+        previewControllerFor(source).dismiss(now, !!recordAcceleration)
+        if (pendingPreview && pendingPreview.source === source) {
+            hoverPreviewTimer.stop()
+            hoverPreviewLoadingTimer.stop()
+            pendingPreview = null
+        }
+        if (activePreview && activePreview.source === source) {
+            hoverPreviewOverlay.hideOverlay(!!immediate)
+            activePreview = null
+        }
     }
 
-    function presentSidebarPreview(url, kind, status, cacheKey, width, height, rowItem) {
-        if (!window.active || window.modalBlocked || !noteSidebar.visible || !rowItem)
+    function presentHoverPreview(target, status, cacheKey, width, height) {
+        if (!isPreviewTargetStillEligible(target))
             return
-        if (!hoverPreviewController.markPreviewShown(url))
+        const controller = previewControllerFor(target.source)
+        if (!controller.markPreviewShown(target.key))
             return
-        const anchor = sidebarRowAnchorRect(rowItem)
+        const anchor = anchorRectForPreviewTarget(target)
         if (!anchor) {
-            dismissSidebarHoverPreview(true, false)
+            dismissHoverPreview(target.source, true, false)
             return
         }
-        const pos = hoverPreviewController.overlayPosition(
+        const pos = controller.overlayPosition(
             anchor.x, anchor.y, anchor.width, anchor.height,
             width, height,
             window.width, window.height,
-            "right"
+            target.preferredEdge
         )
-        activePreviewUrl = url
-        activePreviewRow = rowItem
-        activePreviewWidth = width
-        activePreviewHeight = height
-        sidebarPreviewOverlay.showOverlay(url, kind, status, cacheKey, width, height, pos.x, pos.y)
+        activePreview = {
+            source: target.source,
+            key: target.key,
+            url: target.url,
+            kind: target.kind,
+            tabId: target.tabId,
+            anchorItem: target.anchorItem,
+            preferredEdge: target.preferredEdge,
+            width: width,
+            height: height
+        }
+        hoverPreviewOverlay.showOverlay(
+            target.source + ":" + target.key,
+            target.kind,
+            status,
+            cacheKey,
+            width,
+            height,
+            pos.x,
+            pos.y
+        )
     }
 
-    function triggerSidebarHoverPreview() {
-        if (!window.active || window.modalBlocked || !noteSidebar.visible
-                || !pendingPreviewEntry || !pendingPreviewRow || !pendingPreviewRow.hovered) {
-            pendingPreviewEntry = null
-            pendingPreviewRow = null
+    function triggerHoverPreview() {
+        const target = pendingPreview
+        if (!isPreviewTargetStillEligible(target)) {
+            pendingPreview = null
             return
         }
 
-        const entry = pendingPreviewEntry
-        const rowItem = pendingPreviewRow
-        if (entry.kind === "image") {
+        if (target.kind === "image") {
             const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-            const res = sidebarThumbnailStore.requestThumbnail(entry.url, dpr)
+            const res = previewThumbnailStore.requestThumbnail(target.url, dpr)
             if (res.status === "ready") {
-                presentSidebarPreview(
-                    entry.url, "image", "ready", res.cacheKey || "",
-                    res.previewWidth, res.previewHeight, rowItem
-                )
+                presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight)
             } else if (res.status === "failed") {
-                presentSidebarPreview(
-                    entry.url, "image", "failed", "",
-                    res.previewWidth, res.previewHeight, rowItem
-                )
+                presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight)
             } else {
                 // Fast local image decodes finish in a few milliseconds; delay showing
                 // the loading spinner briefly to avoid an unnecessary placeholder flash.
@@ -276,43 +349,71 @@ ApplicationWindow {
         }
     }
 
-    function showSidebarLoadingPlaceholder() {
-        if (!window.active || window.modalBlocked || !noteSidebar.visible
-                || !pendingPreviewEntry || !pendingPreviewRow || !pendingPreviewRow.hovered) {
+    function showHoverLoadingPlaceholder() {
+        const target = pendingPreview
+        if (!isPreviewTargetStillEligible(target))
             return
-        }
-        presentSidebarPreview(
-            pendingPreviewEntry.url, pendingPreviewEntry.kind || "image",
-            "loading", "", 200, 250, pendingPreviewRow
-        )
+        presentHoverPreview(target, "loading", "", 200, 250)
     }
 
-    function handleSidebarThumbnailUpdated(fileUrl) {
+    function handlePreviewThumbnailUpdated(fileUrl) {
         if (!fileUrl)
             return
-        const matchesPending = pendingPreviewEntry && pendingPreviewEntry.url === fileUrl
-        const matchesActive = activePreviewUrl === fileUrl
-        if (!matchesPending && !matchesActive)
+        const target = (pendingPreview && pendingPreview.url === fileUrl)
+            ? pendingPreview
+            : ((activePreview && activePreview.url === fileUrl) ? activePreview : null)
+        if (!target)
             return
 
         hoverPreviewLoadingTimer.stop()
-        const rowItem = matchesPending ? pendingPreviewRow : activePreviewRow
-        if (!rowItem || (matchesPending && !rowItem.hovered))
+        if (!isPreviewTargetStillEligible(target))
             return
 
         const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-        const res = sidebarThumbnailStore.requestThumbnail(fileUrl, dpr)
+        const res = previewThumbnailStore.requestThumbnail(fileUrl, dpr)
         if (res.status === "ready") {
-            presentSidebarPreview(
-                fileUrl, "image", "ready", res.cacheKey || "",
-                res.previewWidth, res.previewHeight, rowItem
-            )
+            presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight)
         } else if (res.status === "failed") {
-            presentSidebarPreview(
-                fileUrl, "image", "failed", "",
-                res.previewWidth, res.previewHeight, rowItem
-            )
+            presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight)
         }
+    }
+
+    function handleSidebarRowHoverEntered(entry, rowItem) {
+        if (!entry)
+            return
+        handleHoverEntered(
+            "sidebar",
+            entry.url || "",
+            entry.url || "",
+            entry.isDir ? "folder" : (entry.kind || ""),
+            0,
+            rowItem,
+            "right"
+        )
+    }
+
+    function handleSidebarRowHoverExited(url) {
+        handleHoverExited("sidebar", url)
+    }
+
+    function handleTabHoverEntered(tabInfo, tabItem) {
+        if (!tabInfo || !tabInfo.tabId)
+            return
+        handleHoverEntered(
+            "tab",
+            "tab:" + tabInfo.tabId,
+            tabInfo.url || "",
+            tabInfo.kind || "",
+            tabInfo.tabId,
+            tabItem,
+            "below"
+        )
+    }
+
+    function handleTabHoverExited(tabId) {
+        if (!tabId)
+            return
+        handleHoverExited("tab", "tab:" + tabId)
     }
 
     function tabsEqual(first, second) {
@@ -1002,7 +1103,7 @@ ApplicationWindow {
         }
         if (!closedNotified) {
             closedNotified = true
-            dismissSidebarHoverPreview(true, false)
+            dismissHoverPreview("all", true, false)
             if (mediaViewer.opened)
                 mediaViewer.close()
             workspaceWatcher.clear()
@@ -1587,9 +1688,13 @@ ApplicationWindow {
         visible: window.workspace !== null
         localNote: workspaceNote
         activeFile: window.activeFileUrl
-        activePreviewUrl: window.activePreviewUrl
-        onVisibleChanged: if (!visible) window.dismissSidebarHoverPreview(true, false)
-        onWidthChanged: window.repositionSidebarPreview()
+        activePreviewUrl: window.activeSidebarPreviewUrl
+        onVisibleChanged: {
+            if (!visible)
+                window.dismissHoverPreview("sidebar", true, false)
+            window.repositionActivePreview()
+        }
+        onWidthChanged: window.repositionActivePreview()
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
@@ -1606,7 +1711,7 @@ ApplicationWindow {
         onRowHoverEntered: (entry, rowItem) => window.handleSidebarRowHoverEntered(entry, rowItem)
         onRowHoverExited: url => window.handleSidebarRowHoverExited(url)
         onHoverPreviewDismissRequested: (immediate, recordAcceleration) =>
-            window.dismissSidebarHoverPreview(immediate, recordAcceleration)
+            window.dismissHoverPreview("sidebar", immediate, recordAcceleration)
     }
 
     Rectangle {
@@ -1697,6 +1802,7 @@ ApplicationWindow {
             tabs: window.tabsList
             isHomeSelected: tabManager.isHomeSelected
             selectedTabId: tabManager.selectedTabId
+            activePreviewTabId: window.activeTabPreviewId
             onHomeSelected: window.selectHomeTab()
             onTabSelected: tabId => window.selectTabById(tabId)
             onTabCloseRequested: tabId => window.requestCloseTab(tabId)
@@ -1707,12 +1813,16 @@ ApplicationWindow {
             onCloseAllTabsRequested: window.requestCloseAllTabs()
             onOpenTabInNewWindowRequested: tabId => window.requestOpenTabInNewWindow(tabId)
             onRevealTabInFileManagerRequested: tabId => window.revealTabInFileManager(tabId)
+            onTabHoverEntered: (tabInfo, tabItem) => window.handleTabHoverEntered(tabInfo, tabItem)
+            onTabHoverExited: tabId => window.handleTabHoverExited(tabId)
+            onHoverPreviewDismissRequested: (immediate, recordAcceleration) =>
+                window.dismissHoverPreview("tab", immediate, recordAcceleration)
         }
     }
 
     PreviewOverlay {
-        id: sidebarPreviewOverlay
+        id: hoverPreviewOverlay
         z: 1000
-        imageStore: sidebarThumbnailStore
+        imageStore: previewThumbnailStore
     }
 }

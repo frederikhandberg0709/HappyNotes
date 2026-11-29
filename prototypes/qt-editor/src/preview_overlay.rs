@@ -643,6 +643,54 @@ mod tests {
     }
 
     #[test]
+    fn positions_tab_overlay_below_tab_and_clamps_horizontally() {
+        let container = Size {
+            width: 860.0,
+            height: 480.0,
+        };
+        let preview = Size {
+            width: 200.0,
+            height: 150.0,
+        };
+
+        // Centered tab: places 12px below the tab, horizontally centered on tab.
+        let mid_tab = Rect {
+            x: 400.0,
+            y: 5.0,
+            width: 120.0,
+            height: 29.0,
+        };
+        let mid_pos =
+            compute_overlay_position(mid_tab, preview, container, PreviewOverlayEdge::Below);
+        assert!(approx_eq(mid_pos.x, 460.0 - 100.0));
+        assert!(approx_eq(mid_pos.y, 34.0 + 12.0));
+
+        // Tab near right edge of window: stays below tab, clamps right edge to 12px padding.
+        let right_tab = Rect {
+            x: 760.0,
+            y: 5.0,
+            width: 90.0,
+            height: 29.0,
+        };
+        let right_pos =
+            compute_overlay_position(right_tab, preview, container, PreviewOverlayEdge::Below);
+        assert!(approx_eq(right_pos.x, 860.0 - 12.0 - 200.0));
+        assert!(approx_eq(right_pos.y, 34.0 + 12.0));
+
+        // Tab near left edge of window: stays below tab, clamps left edge to 12px padding.
+        let left_tab = Rect {
+            x: 20.0,
+            y: 5.0,
+            width: 90.0,
+            height: 29.0,
+        };
+        let left_pos =
+            compute_overlay_position(left_tab, preview, container, PreviewOverlayEdge::Below);
+        assert!(approx_eq(left_pos.x, 12.0));
+        assert!(approx_eq(left_pos.y, 34.0 + 12.0));
+    }
+
+    #[test]
     fn hover_timer_delays_initial_preview_and_accelerates_when_switching_files() {
         let mut state = HoverPreviewState::default();
 

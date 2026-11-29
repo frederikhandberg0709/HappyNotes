@@ -10,6 +10,9 @@ Item {
     property int selectedTabId: 0
     property int contextMenuTabId: 0
     property bool modelInitialized: false
+    property int activePreviewTabId: 0
+    readonly property bool anyContextMenuOpen:
+        fileTabContextMenu.visible || plainTabContextMenu.visible
 
     // Click-and-drag tab reorder state.
     property int dragPressedTabId: 0
@@ -96,6 +99,7 @@ Item {
     function beginTabPress(tabItem, mouse) {
         if (!tabItem || tabItem.closing)
             return
+        hoverPreviewDismissRequested(true, false)
         if (dragActive)
             cancelDrag(false)
 
@@ -137,6 +141,7 @@ Item {
         dragVisualX = tabItem.x
         dragActive = true
         dragAnimationsEnabled = true
+        hoverPreviewDismissRequested(true, false)
         updateTabDragPosition()
         return true
     }
@@ -441,10 +446,21 @@ Item {
     signal closeAllTabsRequested()
     signal openTabInNewWindowRequested(int tabId)
     signal revealTabInFileManagerRequested(int tabId)
+    signal tabHoverEntered(var tabInfo, var tabItem)
+    signal tabHoverExited(int tabId)
+    signal hoverPreviewDismissRequested(bool immediate, bool recordAcceleration)
 
     implicitHeight: 40
 
+    function tabVisibleInBar(tabItem) {
+        if (!tabItem || !tabFlickable.visible || tabFlickable.width <= 0)
+            return false
+        const topLeft = tabItem.mapToItem(tabFlickable, tabItem.mouseAreaX, 0)
+        return topLeft.x + tabItem.targetWidth > 0 && topLeft.x < tabFlickable.width
+    }
+
     function openTabContextMenu(anchorItem, tabId, fileUrl, position) {
+        hoverPreviewDismissRequested(true, false)
         contextMenuTabId = tabId
         const menu = (fileUrl && fileUrl.length > 0) ? fileTabContextMenu : plainTabContextMenu
         if (position)
@@ -535,8 +551,15 @@ Item {
         }
     }
 
-    onSelectedTabIdChanged: Qt.callLater(revealSelectedTab)
-    onIsHomeSelectedChanged: Qt.callLater(revealSelectedTab)
+    onSelectedTabIdChanged: {
+        if (!isHomeSelected && activePreviewTabId > 0 && selectedTabId === activePreviewTabId)
+            hoverPreviewDismissRequested(true, false)
+        Qt.callLater(revealSelectedTab)
+    }
+    onIsHomeSelectedChanged: {
+        hoverPreviewDismissRequested(true, false)
+        Qt.callLater(revealSelectedTab)
+    }
     onTabsChanged: {
         syncTabModel()
         Qt.callLater(revealSelectedTab)
@@ -544,6 +567,7 @@ Item {
 
     Flickable {
         id: tabFlickable
+        property real lastContentX: 0
         anchors.fill: parent
         anchors.leftMargin: 10
         anchors.rightMargin: 10
@@ -555,6 +579,13 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: Math.max(width, tabRow.width)
         contentHeight: height
+
+        onContentXChanged: {
+            if (Math.abs(contentX - lastContentX) > 0.5) {
+                lastContentX = contentX
+                root.hoverPreviewDismissRequested(false, true)
+            }
+        }
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -605,7 +636,10 @@ Item {
                     height: parent.height
                     hoverEnabled: true
                     cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-                    onClicked: root.homeSelected()
+                    onClicked: {
+                        root.hoverPreviewDismissRequested(true, false)
+                        root.homeSelected()
+                    }
                 }
 
                 Item {
@@ -782,7 +816,32 @@ Item {
                             root.revealSelectedTab()
                     }
 
+                    property bool hoverReported: false
+
+                    function syncHoverPreview() {
+                        const eligible = hovered && !closing && !selected
+                            && !root.dragActive && !root.anyContextMenuOpen
+                        if (eligible) {
+                            hoverReported = true
+                            root.tabHoverEntered({
+                                tabId: tabId,
+                                url: tabFileUrl,
+                                kind: tabKind
+                            }, tabPill)
+                        } else if (hoverReported) {
+                            hoverReported = false
+                            root.tabHoverExited(tabId)
+                        }
+                    }
+
+                    onHoveredChanged: syncHoverPreview()
+                    onSelectedChanged: syncHoverPreview()
+                    onTabFileUrlChanged: if (hoverReported) syncHoverPreview()
+                    onTabKindChanged: if (hoverReported) syncHoverPreview()
+                    Component.onDestruction: if (hoverReported) root.tabHoverExited(tabId)
+
                     onClosingChanged: {
+                        syncHoverPreview()
                         if (closing) {
                             if (root.dragTabId === tabId || root.dragPressedTabId === tabId)
                                 root.cancelDrag(false)
@@ -919,8 +978,10 @@ Item {
                                 root.cancelDrag(true)
                         }
                         onClicked: function(mouse) {
-                            if (mouse.button === Qt.MiddleButton)
+                            if (mouse.button === Qt.MiddleButton) {
+                                root.hoverPreviewDismissRequested(true, false)
                                 root.tabCloseRequested(tabPill.tabId)
+                            }
                         }
                     }
 
@@ -1104,6 +1165,7 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: function(mouse) {
                                         mouse.accepted = true
+                                        root.hoverPreviewDismissRequested(true, false)
                                         root.tabCloseRequested(tabPill.tabId)
                                     }
                                 }
@@ -1129,7 +1191,8 @@ Item {
                         }
                     }
 
-                    ToolTip.visible: !tabPill.closing && !root.dragActive && tabMouse.containsMouse && !closeMouse.containsMouse
+                    ToolTip.visible: !tabPill.closing && !root.dragActive && tabMouse.containsMouse
+                                     && !closeMouse.containsMouse && root.activePreviewTabId !== tabPill.tabId
                     ToolTip.delay: 550
                     ToolTip.text: tabPill.tabKind === "empty"
                                   ? qsTr("New empty tab")
@@ -1157,7 +1220,10 @@ Item {
                     height: parent.height
                     hoverEnabled: true
                     cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-                    onClicked: root.newTabRequested()
+                    onClicked: {
+                        root.hoverPreviewDismissRequested(true, false)
+                        root.newTabRequested()
+                    }
                 }
 
                 Item {
