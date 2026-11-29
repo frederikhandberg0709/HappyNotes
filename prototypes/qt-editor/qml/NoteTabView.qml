@@ -216,7 +216,7 @@ Item {
         ScrollBar.vertical: editorScrollBar
 
         function ensureVisible(r) {
-            if (!editor.activeFocus)
+            if (!editor.activeFocus || editor.text.length !== editor.length || r.height <= 0)
                 return
             const docY = editor.y + r.y
             const maxContentY = Math.max(0, contentHeight - height)
@@ -1330,15 +1330,21 @@ Item {
                         return
                     lastSyncedText = text
                     syncUndoState()
+                    const collapseChanged = inspector.reconcileCollapsedState(text)
                     if (!syncingFromTableCell) {
                         tableSyncToken += 1
-                        Qt.callLater(refreshMarkdown)
+                        if (collapseChanged)
+                            refreshMarkdown()
+                        else
+                            Qt.callLater(refreshMarkdown)
                     }
                     Qt.callLater(root.updateModified)
                 }
                 onCursorPositionChanged: {
-                    if (!repairingCollapsedCursor && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd) {
-                        const repaired = inspector.repairCollapsedCaret(text, cursorPosition, previousCursorPosition)
+                    if (!repairingCollapsedCursor && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd
+                            && text === lastSyncedText && text.length === length) {
+                        const repaired = inspector.repairCollapsedCaret(
+                            textDocument, cursorPosition, previousCursorPosition)
                         if (repaired >= 0 && repaired !== cursorPosition) {
                             repairingCollapsedCursor = true
                             cursorPosition = Math.max(0, Math.min(repaired, length))

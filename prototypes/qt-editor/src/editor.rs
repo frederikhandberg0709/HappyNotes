@@ -631,10 +631,14 @@ mod ffi {
         #[cxx_name = "repairCollapsedCaret"]
         fn repair_collapsed_caret(
             self: &SpanInspector,
-            source: &QString,
+            document: &QVariant,
             position: i32,
             previous_position: i32,
         ) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "reconcileCollapsedState"]
+        fn reconcile_collapsed_state(self: Pin<&mut SpanInspector>, source: &QString) -> bool;
 
         #[qinvokable]
         #[cxx_name = "updateMarkdown"]
@@ -878,15 +882,17 @@ impl HeadingCollapseTracker {
         self.note_key = new_key;
     }
 
-    fn reconcile(&mut self, source: &str, new_sections: &[HeadingSection]) {
+    fn reconcile(&mut self, source: &str, new_sections: &[HeadingSection]) -> bool {
+        let mut changed = false;
         if self.has_previous && self.previous_source != source {
-            if reconcile_collapsed_on_edit(
+            changed = reconcile_collapsed_on_edit(
                 &self.previous_source,
                 source,
                 &self.previous_sections,
                 new_sections,
                 &mut self.collapsed_ids,
-            ) {
+            );
+            if changed {
                 self.persist();
             }
         }
@@ -895,6 +901,7 @@ impl HeadingCollapseTracker {
         self.previous_sections.clear();
         self.previous_sections.extend_from_slice(new_sections);
         self.has_previous = true;
+        changed
     }
 
     fn toggle(
@@ -1106,14 +1113,20 @@ impl ffi::SpanInspector {
 
     fn repair_collapsed_caret(
         &self,
-        source: &QString,
+        document: &QVariant,
         position: i32,
         previous_position: i32,
     ) -> i32 {
         if self.heading_collapse.collapsed_ids.is_empty() {
             return -1;
         }
-        let source = String::from(source);
+        let source = String::from(&ffi::note_text(document));
+        if !self.heading_collapse.has_previous || self.heading_collapse.previous_source != source {
+            // A text edit is in flight and has not been reconciled yet (QQuickTextEdit
+            // emits cursorPositionChanged before textChanged with a stale `text` property).
+            // Never snap the caret against stale collapse state during an edit.
+            return -1;
+        }
         let Some(byte_pos) = byte_offset(&source, position) else {
             return -1;
         };
@@ -1134,6 +1147,19 @@ impl ffi::SpanInspector {
             Some(target) => source[..target].encode_utf16().count() as i32,
             None => -1,
         }
+    }
+
+    fn reconcile_collapsed_state(mut self: Pin<&mut Self>, source: &QString) -> bool {
+        if self.heading_collapse.collapsed_ids.is_empty() {
+            return false;
+        }
+        let source = String::from(source);
+        let spans = document_spans(&source);
+        let sections = heading_sections(&source, &spans.headings);
+        self.as_mut()
+            .rust_mut()
+            .heading_collapse
+            .reconcile(&source, &sections)
     }
 
     fn is_in_table(&self, source: &QString, start: i32, end: i32) -> bool {

@@ -43,19 +43,19 @@ impl HeadingSection {
         !self.body.is_empty()
     }
 
-    /// Byte offset right after the last visible non-whitespace character of the
-    /// heading line, used to position the trailing `...` indicator when collapsed.
+    /// Byte offset right after the last visible character of the heading line,
+    /// used to position the trailing `...` indicator when collapsed.
+    /// When the heading is active, preserve trailing spaces so `...` stays after
+    /// the live caret while typing.
     pub fn trailing_end(&self, source: &str, active: bool) -> usize {
-        let range = if active {
-            self.heading.clone()
-        } else {
-            let trimmed_content = trim_end_ws(source, self.content.clone());
-            if trimmed_content.end > trimmed_content.start {
-                return trimmed_content.end;
-            }
-            self.heading.clone()
-        };
-        let trimmed = trim_end_ws(source, range);
+        if active {
+            return self.heading.end;
+        }
+        let trimmed_content = trim_end_ws(source, self.content.clone());
+        if trimmed_content.end > trimmed_content.start {
+            return trimmed_content.end;
+        }
+        let trimmed = trim_end_ws(source, self.heading.clone());
         if trimmed.end > trimmed.start {
             trimmed.end
         } else {
@@ -218,7 +218,7 @@ pub fn reconcile_collapsed_on_edit(
             return false;
         }
         if prefix < old_end {
-            prefix < body.end && body.start < old_end
+            prefix < body.end && old_end > body.start
         } else {
             (body.start <= prefix && prefix < body.end)
                 || (body.end == old_len && prefix == old_len)
@@ -518,7 +518,7 @@ mod tests {
         assert_eq!(&source[..sections[0].trailing_end(source, false)], "# Hello");
         assert_eq!(
             &source[..sections[0].trailing_end(source, true)],
-            "# Hello   ##"
+            "# Hello   ##  "
         );
     }
 
@@ -747,5 +747,35 @@ mod tests {
         assert_eq!(sections[0].id.text, "Café 📝");
         assert_eq!(&source[sections[0].body.clone()], "body line\r\n");
         assert_eq!(&source[sections[1].body.clone()], "after\r\n");
+    }
+
+    #[test]
+    fn typing_at_end_of_collapsed_heading_keeps_collapse_until_newline_or_line_break_delete() {
+        let s0 = "# Hello\nbody\n# Next\ntail\n";
+        let sec0 = sections_for(s0);
+        let mut collapsed = HashSet::from([sec0[0].id.clone()]);
+
+        // Typing a space at end of collapsed heading keeps it collapsed.
+        let s1 = "# Hello \nbody\n# Next\ntail\n";
+        let sec1 = sections_for(s1);
+        reconcile_collapsed_on_edit(s0, s1, &sec0, &sec1, &mut collapsed);
+        assert_eq!(collapsed, HashSet::from([sec1[0].id.clone()]));
+
+        // Typing a character after the space remaps its id and keeps it collapsed.
+        let s2 = "# Hello W\nbody\n# Next\ntail\n";
+        let sec2 = sections_for(s2);
+        reconcile_collapsed_on_edit(s1, s2, &sec1, &sec2, &mut collapsed);
+        assert_eq!(collapsed, HashSet::from([sec2[0].id.clone()]));
+
+        // Forward-deleting the heading's trailing newline reveals the merged body.
+        let mut collapsed_del = collapsed.clone();
+        let s_del = "# Hello Wbody\n# Next\ntail\n";
+        reconcile_collapsed_on_edit(s2, s_del, &sec2, &sections_for(s_del), &mut collapsed_del);
+        assert!(collapsed_del.is_empty());
+
+        // Pressing Enter at the end of the collapsed heading auto-expands it.
+        let s_enter = "# Hello W\n\nbody\n# Next\ntail\n";
+        reconcile_collapsed_on_edit(s2, s_enter, &sec2, &sections_for(s_enter), &mut collapsed);
+        assert!(collapsed.is_empty());
     }
 }
