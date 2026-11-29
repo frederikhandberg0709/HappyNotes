@@ -33,4 +33,5 @@ void installOverscrollFilter(const QVariant &item);
 
 struct FormattingRanges;
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
-                             const QColor &markerColor, const QColor &linkColor);
+                             const QColor &markerColor, const QColor &linkColor,
+                             bool darkMode);

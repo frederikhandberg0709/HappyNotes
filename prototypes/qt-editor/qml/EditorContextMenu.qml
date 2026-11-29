@@ -17,6 +17,7 @@ Menu {
     signal numberedListTriggered()
     signal checklistTriggered()
     signal toggleCheckboxTriggered()
+    signal codeBlockTriggered()
 
     // Use the operating system's native context menu (NSMenu on macOS, Win32 menu
     // on Windows, native GTK3 menu on Linux). Qt falls back automatically when a
@@ -110,6 +111,15 @@ Menu {
             visible: root.allowListActions
             enabled: root.editable && root.allowListActions
             onTriggered: root.toggleCheckboxTriggered()
+        }
+        MenuSeparator {
+            visible: root.allowListActions
+        }
+        MenuItem {
+            text: qsTr("Code &Block")
+            visible: root.allowListActions
+            enabled: root.editable && root.allowListActions
+            onTriggered: root.codeBlockTriggered()
         }
     }
 }

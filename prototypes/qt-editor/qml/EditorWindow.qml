@@ -1716,6 +1716,13 @@ ApplicationWindow {
                     enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
                     onTriggered: if (window.activeNoteView) window.activeNoteView.toggleTaskCompletion()
                 }
+                MenuSeparator {}
+                Action {
+                    text: qsTr("Code &Block")
+                    shortcut: "Ctrl+Alt+C"
+                    enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
+                    onTriggered: if (window.activeNoteView) window.activeNoteView.insertCodeBlock()
+                }
             }
             Menu {
                 title: qsTr("&Table")

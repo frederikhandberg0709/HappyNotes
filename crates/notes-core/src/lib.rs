@@ -1,15 +1,20 @@
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 mod autolinks;
+mod code_blocks;
 mod editing;
 mod formatting;
 mod headings;
 mod lists;
 mod media;
+mod syntax;
 mod tables;
 
+pub use code_blocks::{
+    code_block_enter, code_block_tab, insert_code_block, set_code_block_language, CodeBlockSpan,
+};
 pub use editing::{
     context_menu_selection, cut_paragraph, duplicate_paragraph, insert_new_line, move_paragraph,
     ContextMenuTarget, CutEdit, LineInsertPosition, ParagraphDuplicateDirection,
@@ -27,6 +32,10 @@ pub use lists::{
     ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
 pub use media::{MediaSpan, MediaSyntax};
+pub use syntax::{
+    canonical_language_id, highlight_code, language_display_name, resolve_language, LanguageInfo,
+    SyntaxToken, SyntaxTokenKind, SUPPORTED_LANGUAGES,
+};
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,
     position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
@@ -184,6 +193,8 @@ pub struct DocumentSpans {
     pub tables: Vec<TableSpan>,
     /// Standalone top-level media references in source order.
     pub media: Vec<MediaSpan>,
+    /// Top-level fenced code blocks in source order.
+    pub code_blocks: Vec<CodeBlockSpan>,
 }
 
 struct ParagraphTracker {
@@ -381,9 +392,20 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         }
                         continue;
                     }
-                    Tag::CodeBlock(_) => {
+                    Tag::CodeBlock(kind) => {
                         in_code_block = true;
-                        excluded_list_ranges.push(range);
+                        excluded_list_ranges.push(range.clone());
+                        if matches!(kind, CodeBlockKind::Fenced(_))
+                            && blockquote_depth == 0
+                            && list_depth == 0
+                            && table_depth == 0
+                        {
+                            if let Some(code_block) =
+                                code_blocks::parse_code_block_span(source, range)
+                            {
+                                spans.code_blocks.push(code_block);
+                            }
+                        }
                         continue;
                     }
                     _ => continue,

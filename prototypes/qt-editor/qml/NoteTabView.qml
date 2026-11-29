@@ -73,6 +73,9 @@ Item {
         editor.renderedTables = []
         editor.renderedListMarkers = []
         editor.renderedHeadings = []
+        editor.renderedCodeBlocks = []
+        if (codeLanguagePopup.opened)
+            codeLanguagePopup.close()
         editor.mediaHeights = ({})
         editor.mediaMetrics = ({})
         editor.renderedMedia = []
@@ -144,6 +147,7 @@ Item {
     function toggleNumberedList() { editor.toggleNumberedList() }
     function toggleChecklist() { editor.toggleChecklist() }
     function toggleTaskCompletion() { editor.toggleTaskCompletion() }
+    function insertCodeBlock() { editor.insertCodeBlock() }
     function insertTable() { editor.insertTable() }
     function tableAddRowAbove() { editor.tableAddRowAbove() }
     function tableAddRowBelow() { editor.tableAddRowBelow() }
@@ -158,6 +162,8 @@ Item {
         if (isCurrentTab) {
             editor.tableHeights = ({})
             Qt.callLater(editor.refreshMarkdown)
+        } else if (codeLanguagePopup.opened) {
+            codeLanguagePopup.close()
         }
     }
 
@@ -210,7 +216,11 @@ Item {
 
         Component.onCompleted: inspector.installOverscrollFilter(editorScrollView)
 
-        onContentYChanged: editor.mediaScrollVersion += 1
+        onContentYChanged: {
+            editor.mediaScrollVersion += 1
+            if (codeLanguagePopup.opened)
+                codeLanguagePopup.close()
+        }
         onContentXChanged: editor.mediaScrollVersion += 1
 
         ScrollBar.vertical: editorScrollBar
@@ -264,6 +274,7 @@ Item {
                 // Fall back to the theme's muted text color when no preference is set.
                 property color markdownMarkerColor: placeholderTextColor
                 readonly property color markdownLinkColor: palette.link
+                readonly property bool isDarkMode: palette.base.hslLightness < 0.5
                 property int formattedSelectionStart: -1
                 property int formattedSelectionEnd: -1
                 property var renderedTables: []
@@ -273,6 +284,9 @@ Item {
                 property int listLayoutVersion: 0
                 property var renderedHeadings: []
                 property int headingLayoutVersion: 0
+                property var renderedCodeBlocks: []
+                property int codeBlockLayoutVersion: 0
+                property var availableCodeLanguages: []
                 property int previousCursorPosition: 0
                 property bool repairingCollapsedCursor: false
                 property var renderedMedia: []
@@ -446,6 +460,272 @@ Item {
                     const endPos = length
                     insert(endPos, "\n")
                     exitTableToPosition(endPos + 1)
+                }
+
+                // Painted behind TextArea text (z=0) and above TextArea background (z=-1).
+                Item {
+                    id: codeBlockBackgroundLayer
+                    anchors.fill: parent
+                    z: -0.5
+
+                    Repeater {
+                        id: codeBlockBgRepeater
+                        model: editor.renderedCodeBlocks.length
+
+                        Item {
+                            id: codeBgItem
+                            readonly property var cb: editor.renderedCodeBlocks[index] || null
+                            readonly property int lastPos: cb
+                                ? ((!cb.hasClosingFence || cb.closingActive) ? cb.end : cb.closingStart)
+                                : 0
+                            readonly property rect firstRect:
+                                (editor.codeBlockLayoutVersion >= 0 && editor.contentHeight >= 0
+                                 && editor.width >= 0 && cb && cb.openingStart <= editor.length)
+                                ? editor.positionToRectangle(cb.openingStart)
+                                : Qt.rect(0, 0, 0, 0)
+                            readonly property rect lastRect:
+                                (editor.codeBlockLayoutVersion >= 0 && editor.contentHeight >= 0
+                                 && editor.width >= 0 && cb && lastPos >= 0 && lastPos <= editor.length)
+                                ? editor.positionToRectangle(lastPos)
+                                : firstRect
+                            readonly property real cardTop: firstRect.y - 34
+                            readonly property real bottomPad:
+                                (cb && (!cb.hasClosingFence || cb.closingActive)) ? 8 : 0
+                            readonly property real cardHeight:
+                                Math.max(44, (lastRect.y + lastRect.height + bottomPad) - cardTop)
+
+                            visible: cb !== null && firstRect.height > 0
+                            x: editor.leftPadding
+                            y: cardTop
+                            width: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
+                            height: cardHeight
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 8
+                                color: editor.isDarkMode
+                                    ? Qt.tint(editor.palette.base, Qt.alpha("#ffffff", 0.045))
+                                    : Qt.tint(editor.palette.base, Qt.alpha(editor.palette.text, 0.035))
+                                border.width: 1
+                                border.color: Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.12 : 0.10)
+                                antialiasing: true
+                                clip: true
+
+                                // Subtle header strip background behind language badge & copy button.
+                                Rectangle {
+                                    anchors.top: parent.top
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.margins: 1
+                                    height: 29
+                                    topLeftRadius: 7
+                                    topRightRadius: 7
+                                    color: Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.03 : 0.025)
+                                }
+
+                                // Hairline divider below header bar.
+                                Rectangle {
+                                    x: 1
+                                    y: 30
+                                    width: Math.max(0, parent.width - 2)
+                                    height: 1
+                                    color: Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.09 : 0.07)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Interactive header controls (language dropdown button + copy button) above text.
+                // Strictly bounded to each code block's 30px header bar so body text remains natively editable.
+                Item {
+                    id: codeBlockHeaderLayer
+                    anchors.fill: parent
+                    z: 3
+
+                    Repeater {
+                        id: codeBlockHeaderRepeater
+                        model: editor.renderedCodeBlocks.length
+
+                        Item {
+                            id: codeHeaderItem
+                            readonly property var cb: editor.renderedCodeBlocks[index] || null
+                            readonly property rect firstRect:
+                                (editor.codeBlockLayoutVersion >= 0 && editor.contentHeight >= 0
+                                 && editor.width >= 0 && cb && cb.openingStart <= editor.length)
+                                ? editor.positionToRectangle(cb.openingStart)
+                                : Qt.rect(0, 0, 0, 0)
+                            readonly property bool isDropdownOpenForThis:
+                                codeLanguagePopup.opened && cb !== null && codeLanguagePopup.codeBlockStart === cb.start
+                            property bool recentlyCopied: false
+
+                            visible: cb !== null && firstRect.height > 0
+                            x: editor.leftPadding
+                            y: firstRect.y - 34
+                            width: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
+                            height: 30
+
+                            Timer {
+                                id: copiedResetTimer
+                                interval: 1400
+                                repeat: false
+                                onTriggered: codeHeaderItem.recentlyCopied = false
+                            }
+
+                            // Clickable programming language label with dropdown chevron.
+                            Rectangle {
+                                id: languageButton
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: langRow.implicitWidth + 14
+                                height: 22
+                                radius: 5
+                                antialiasing: true
+                                color: codeHeaderItem.isDropdownOpenForThis
+                                    ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.14 : 0.10)
+                                    : (langMouse.pressed
+                                       ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.12 : 0.09)
+                                       : (langMouse.containsMouse
+                                          ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.08 : 0.06)
+                                          : "transparent"))
+
+                                Row {
+                                    id: langRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+
+                                    Text {
+                                        text: codeHeaderItem.cb ? (codeHeaderItem.cb.displayLanguage || qsTr("Plain Text")) : ""
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                        color: (langMouse.containsMouse || codeHeaderItem.isDropdownOpenForThis)
+                                            ? editor.palette.text
+                                            : Qt.alpha(editor.palette.text, 0.68)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    Canvas {
+                                        id: langChevron
+                                        width: 8
+                                        height: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        antialiasing: true
+                                        readonly property color strokeColor:
+                                            (langMouse.containsMouse || codeHeaderItem.isDropdownOpenForThis)
+                                            ? editor.palette.text
+                                            : Qt.alpha(editor.palette.text, 0.55)
+                                        onStrokeColorChanged: requestPaint()
+                                        onAvailableChanged: if (available) requestPaint()
+                                        onVisibleChanged: if (visible) requestPaint()
+                                        Component.onCompleted: requestPaint()
+
+                                        onPaint: {
+                                            const ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = strokeColor
+                                            ctx.lineWidth = 1.4
+                                            ctx.lineCap = "round"
+                                            ctx.lineJoin = "round"
+                                            ctx.beginPath()
+                                            ctx.moveTo(1.2, 1.5)
+                                            ctx.lineTo(4.0, 4.5)
+                                            ctx.lineTo(6.8, 1.5)
+                                            ctx.stroke()
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: langMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !editor.readOnly && !editor.inputMethodComposing && codeHeaderItem.cb !== null
+                                    cursorShape: Qt.PointingHandCursor
+                                    preventStealing: true
+                                    onPressed: function(mouse) {
+                                        mouse.accepted = true
+                                    }
+                                    onClicked: function(mouse) {
+                                        mouse.accepted = true
+                                        if (!codeHeaderItem.cb)
+                                            return
+                                        if (codeHeaderItem.isDropdownOpenForThis) {
+                                            codeLanguagePopup.close()
+                                        } else {
+                                            codeLanguagePopup.openFor(
+                                                languageButton,
+                                                codeHeaderItem.cb.start,
+                                                codeHeaderItem.cb.canonicalLanguage,
+                                                codeHeaderItem.cb.language
+                                            )
+                                        }
+                                    }
+                                }
+
+                                ToolTip.visible: langMouse.containsMouse && !codeHeaderItem.isDropdownOpenForThis
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Change language")
+                            }
+
+                            // Subtle Copy button on the right edge of the code block header.
+                            Rectangle {
+                                id: copyButton
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: copyLabel.implicitWidth + 14
+                                height: 22
+                                radius: 5
+                                antialiasing: true
+                                color: copyMouse.pressed
+                                    ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.12 : 0.09)
+                                    : (copyMouse.containsMouse
+                                       ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.08 : 0.06)
+                                       : "transparent")
+
+                                Text {
+                                    id: copyLabel
+                                    anchors.centerIn: parent
+                                    text: codeHeaderItem.recentlyCopied ? qsTr("Copied") : qsTr("Copy")
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                    color: codeHeaderItem.recentlyCopied
+                                        ? editor.palette.highlight
+                                        : (copyMouse.containsMouse
+                                           ? editor.palette.text
+                                           : Qt.alpha(editor.palette.text, 0.56))
+                                }
+
+                                MouseArea {
+                                    id: copyMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: codeHeaderItem.cb !== null
+                                    cursorShape: Qt.PointingHandCursor
+                                    preventStealing: true
+                                    onPressed: function(mouse) {
+                                        mouse.accepted = true
+                                    }
+                                    onClicked: function(mouse) {
+                                        mouse.accepted = true
+                                        if (!codeHeaderItem.cb)
+                                            return
+                                        if (inspector.copyCodeBlockContent(editor.textDocument, codeHeaderItem.cb.start)) {
+                                            codeHeaderItem.recentlyCopied = true
+                                            copiedResetTimer.restart()
+                                        }
+                                    }
+                                }
+
+                                ToolTip.visible: copyMouse.containsMouse
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Copy code")
+                            }
+                        }
+                    }
                 }
 
                 Item {
@@ -797,6 +1077,16 @@ Item {
                     onNumberedListTriggered: editor.toggleNumberedList()
                     onChecklistTriggered: editor.toggleChecklist()
                     onToggleCheckboxTriggered: editor.toggleTaskCompletion()
+                    onCodeBlockTriggered: editor.insertCodeBlock()
+                }
+
+                CodeLanguagePopup {
+                    id: codeLanguagePopup
+                    languages: editor.availableCodeLanguages
+                    darkMode: editor.isDarkMode
+                    onLanguageSelected: function(blockStart, languageId) {
+                        editor.setCodeBlockLanguage(blockStart, languageId)
+                    }
                 }
 
                 function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
@@ -990,6 +1280,27 @@ Item {
                     applyTextEdit(() => inspector.duplicateParagraphDown(textDocument, selectionStart, selectionEnd))
                 }
 
+                function insertCodeBlock() {
+                    if (activeTableIndex >= 0)
+                        return
+                    applyTextEdit(() => inspector.insertCodeBlock(textDocument, selectionStart, selectionEnd))
+                }
+
+                function setCodeBlockLanguage(blockStart, languageId) {
+                    if (readOnly || inputMethodComposing)
+                        return
+                    const prevStart = selectionStart
+                    const prevEnd = selectionEnd
+                    const cursorAtStart = prevStart !== prevEnd && cursorPosition === prevStart
+                    const result = inspector.setCodeBlockLanguage(
+                        textDocument, blockStart, languageId, prevStart, prevEnd)
+                    if (!result || result.start === undefined || result.end === undefined) {
+                        forceActiveFocus()
+                        return
+                    }
+                    applyEditResult(result, cursorAtStart)
+                }
+
                 function insertTable() {
                     const pos = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
                     const endPos = activeTableIndex >= 0 ? pos : selectionEnd
@@ -1150,6 +1461,10 @@ Item {
                                 event.accepted = true
                                 return
                             }
+                            if (applyTextEdit(() => inspector.codeBlockEnter(textDocument, selectionStart, selectionEnd))) {
+                                event.accepted = true
+                                return
+                            }
                         }
                         if (modifiers === Qt.ShiftModifier) {
                             if (applyTextEdit(() => inspector.listShiftEnter(textDocument, selectionStart, selectionEnd))) {
@@ -1168,6 +1483,10 @@ Item {
                                 applyEditResult(tabRes, cursorAtStart)
                             return
                         }
+                        if (applyTextEdit(() => inspector.codeBlockTab(textDocument, selectionStart, selectionEnd, false))) {
+                            event.accepted = true
+                            return
+                        }
                     }
 
                     if ((event.key === Qt.Key_Backtab
@@ -1179,6 +1498,10 @@ Item {
                             event.accepted = true
                             if (tabRes.start !== undefined && tabRes.end !== undefined)
                                 applyEditResult(tabRes, cursorAtStart)
+                            return
+                        }
+                        if (applyTextEdit(() => inspector.codeBlockTab(textDocument, selectionStart, selectionEnd, true))) {
+                            event.accepted = true
                             return
                         }
                     }
@@ -1228,7 +1551,7 @@ Item {
                     formattedSelectionEnd = activeFocus ? selectionEnd : -1
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                        markdownMarkerColor, markdownLinkColor,
+                        markdownMarkerColor, markdownLinkColor, isDarkMode,
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
@@ -1236,6 +1559,7 @@ Item {
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []
+                    renderedCodeBlocks = (overlayResult && overlayResult.codeBlocks) ? overlayResult.codeBlocks : []
                     const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
 
                     const availableMediaWidth = Math.max(50, editor.width - editor.leftPadding - editor.rightPadding)
@@ -1295,6 +1619,7 @@ Item {
                         editor.mediaLayoutVersion += 1
                         editor.listLayoutVersion += 1
                         editor.headingLayoutVersion += 1
+                        editor.codeBlockLayoutVersion += 1
                     })
                     if (heightsChanged)
                         Qt.callLater(refreshMarkdown)
@@ -1315,6 +1640,7 @@ Item {
 
                 Component.onCompleted: {
                     lastSyncedText = text
+                    availableCodeLanguages = inspector.codeLanguages() || []
                     inspector.initDocumentUndo(textDocument)
                     syncUndoState()
                     inspector.installContextMenuFilter(editor)
@@ -1366,6 +1692,7 @@ Item {
                 onSelectionEndChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
+                onIsDarkModeChanged: Qt.callLater(refreshMarkdown)
                 onFontChanged: {
                     tableHeights = ({})
                     Qt.callLater(refreshMarkdown)

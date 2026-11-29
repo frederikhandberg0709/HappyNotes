@@ -245,7 +245,8 @@ public:
         lastBlockCount_ = -1;
     }
 
-    void update(const FormattingRanges &ranges, const QColor &markerColor, const QColor &linkColor)
+    void update(const FormattingRanges &ranges, const QColor &markerColor,
+                const QColor &linkColor, bool darkMode)
     {
         const auto baseFont = document()->defaultFont();
         const int blockCount = document()->blockCount();
@@ -254,6 +255,8 @@ public:
                               && matches(ranges.list_blocks, listBlocks_)
                               && matches(ranges.tables, tables_)
                               && matches(ranges.media, media_)
+                              && matches(ranges.code_blocks, codeBlocks_)
+                              && matches(ranges.syntax_tokens, syntaxTokens_)
                               && matches(ranges.table_pipes, tablePipes_)
                               && matches(ranges.bold, bold_)
                               && matches(ranges.italic, italic_)
@@ -266,6 +269,7 @@ public:
                               && matches(ranges.collapsed_ranges, collapsedRanges_)
                               && markerColor == markerColor_
                               && linkColor == linkColor_
+                              && darkMode == darkMode_
                               && baseFont == baseFont_;
         if (sameData)
             return;
@@ -277,6 +281,8 @@ public:
         listBlocks_.assign(ranges.list_blocks.begin(), ranges.list_blocks.end());
         tables_.assign(ranges.tables.begin(), ranges.tables.end());
         media_.assign(ranges.media.begin(), ranges.media.end());
+        codeBlocks_.assign(ranges.code_blocks.begin(), ranges.code_blocks.end());
+        syntaxTokens_.assign(ranges.syntax_tokens.begin(), ranges.syntax_tokens.end());
         tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
         bold_.assign(ranges.bold.begin(), ranges.bold.end());
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
@@ -289,6 +295,7 @@ public:
         collapsedRanges_.assign(ranges.collapsed_ranges.begin(), ranges.collapsed_ranges.end());
         markerColor_ = markerColor;
         linkColor_ = linkColor;
+        darkMode_ = darkMode;
         baseFont_ = baseFont;
         lastBlockCount_ = blockCount;
 
@@ -310,9 +317,14 @@ protected:
         if (formatInactiveTableBlock(blockStart, length))
             return;
 
-        // Collapsed media blocks reserve the preview height + paragraph spacing via
-        // a transparent spacer glyph, matching the table overlay mechanism.
+        // Collapsed media blocks reserve the preview height via a transparent spacer
+        // glyph (with top/bottom padding applied on the block format).
         if (formatCollapsedMediaBlock(blockStart, length))
+            return;
+
+        // Fenced code blocks use monospace + semantic syntax highlighting and hide
+        // inactive opening/closing fences inside a card drawn behind the text layer.
+        if (formatCodeBlock(blockStart, length))
             return;
 
         formatHeadings(length);
@@ -398,24 +410,83 @@ private:
         auto guard = undoController->suppress();
 
         const int docLen = static_cast<int>(doc->toRawText().size());
-        const int lastBlockNumber = doc->lastBlock().blockNumber();
+        int lastVisibleBlockNumber = -1;
+        for (QTextBlock b = doc->lastBlock(); b.isValid(); b = b.previous()) {
+            if (!isBlockCollapsed(b, docLen)) {
+                lastVisibleBlockNumber = b.blockNumber();
+                break;
+            }
+        }
+        std::unordered_map<int, qreal> desiredTopMargins;
         std::unordered_map<int, qreal> desiredBottomMargins;
         std::unordered_map<int, qreal> desiredLeftMargins;
+        std::unordered_map<int, qreal> desiredRightMargins;
         std::unordered_map<int, qreal> desiredTextIndents;
         qreal tailMargin = 0.0;
 
-        for (const auto &item : media_) {
-            if (!item.active || item.reserved_height <= 0)
-                continue;
-            const QTextBlock block = doc->findBlock(item.start);
+        for (const auto &heading : headings_) {
+            const QTextBlock block = doc->findBlock(heading.start);
             if (!block.isValid())
                 continue;
             const int blockNum = block.blockNumber();
-            const qreal margin = static_cast<qreal>(item.reserved_height);
-            if (blockNum == lastBlockNumber) {
-                tailMargin = std::max(tailMargin, margin);
+            if (blockNum > 0 && heading.top_margin > 0) {
+                desiredTopMargins[blockNum] =
+                    std::max(desiredTopMargins[blockNum], static_cast<qreal>(heading.top_margin));
+            }
+            if (heading.bottom_margin > 0) {
+                const qreal margin = static_cast<qreal>(heading.bottom_margin);
+                if (blockNum == lastVisibleBlockNumber) {
+                    tailMargin = std::max(tailMargin, margin);
+                } else {
+                    desiredBottomMargins[blockNum] = std::max(desiredBottomMargins[blockNum], margin);
+                }
+            }
+        }
+
+        for (const auto &item : media_) {
+            const QTextBlock firstBlock = doc->findBlock(item.start);
+            const QTextBlock lastBlock = doc->findBlock(std::max(item.start, item.end - 1));
+            if (firstBlock.isValid() && item.top_margin > 0) {
+                const int firstBlockNum = firstBlock.blockNumber();
+                if (firstBlockNum > 0) {
+                    desiredTopMargins[firstBlockNum] =
+                        std::max(desiredTopMargins[firstBlockNum], static_cast<qreal>(item.top_margin));
+                }
+            }
+            if (lastBlock.isValid() && item.bottom_margin > 0) {
+                const int lastBlockNum = lastBlock.blockNumber();
+                const qreal margin = static_cast<qreal>(item.bottom_margin);
+                if (lastBlockNum == lastVisibleBlockNumber) {
+                    tailMargin = std::max(tailMargin, margin);
+                } else {
+                    desiredBottomMargins[lastBlockNum] =
+                        std::max(desiredBottomMargins[lastBlockNum], margin);
+                }
+            }
+        }
+
+        for (const auto &cb : codeBlocks_) {
+            const QTextBlock firstBlock = doc->findBlock(cb.opening_start);
+            const QTextBlock lastBlock = doc->findBlock(std::max(cb.start, cb.end - 1));
+            if (!firstBlock.isValid() || !lastBlock.isValid())
+                continue;
+            const int firstNum = firstBlock.blockNumber();
+            const int lastNum = lastBlock.blockNumber();
+            for (int b = firstNum; b <= lastNum; ++b) {
+                desiredLeftMargins[b] = std::max(desiredLeftMargins[b], 12.0);
+                desiredRightMargins[b] = std::max(desiredRightMargins[b], 12.0);
+            }
+            // Reserve 30px header bar + 4px top inner gap (+ 8px outer gap when not first block).
+            const qreal topReserve = (firstNum == 0) ? 34.0 : 42.0;
+            desiredTopMargins[firstNum] = std::max(desiredTopMargins[firstNum], topReserve);
+            if (!cb.opening_active && firstNum < lastNum) {
+                desiredBottomMargins[firstNum] = std::max(desiredBottomMargins[firstNum], 4.0);
+            }
+            const qreal bottomMargin = (cb.closing_start >= 0 && !cb.closing_active) ? 8.0 : 16.0;
+            if (lastNum == lastVisibleBlockNumber) {
+                tailMargin = std::max(tailMargin, bottomMargin);
             } else {
-                desiredBottomMargins[blockNum] = std::max(desiredBottomMargins[blockNum], margin);
+                desiredBottomMargins[lastNum] = std::max(desiredBottomMargins[lastNum], bottomMargin);
             }
         }
 
@@ -446,32 +517,42 @@ private:
             }
 
             const int blockNum = block.blockNumber();
+            const auto topIt = desiredTopMargins.find(blockNum);
+            const qreal targetTop = (targetVisible && topIt != desiredTopMargins.end()) ? topIt->second : 0.0;
+
             const auto bottomIt = desiredBottomMargins.find(blockNum);
             const qreal targetBottom = (targetVisible && bottomIt != desiredBottomMargins.end()) ? bottomIt->second : 0.0;
 
             const auto leftIt = desiredLeftMargins.find(blockNum);
             const qreal targetLeft = (targetVisible && leftIt != desiredLeftMargins.end()) ? leftIt->second : 0.0;
 
+            const auto rightIt = desiredRightMargins.find(blockNum);
+            const qreal targetRight = (targetVisible && rightIt != desiredRightMargins.end()) ? rightIt->second : 0.0;
+
             const auto indentIt = desiredTextIndents.find(blockNum);
             const qreal targetIndent = (targetVisible && indentIt != desiredTextIndents.end()) ? indentIt->second : 0.0;
 
             const QTextBlockFormat currentFmt = block.blockFormat();
+            const bool topDiff = !qFuzzyCompare(currentFmt.topMargin() + 1.0, targetTop + 1.0);
             const bool bottomDiff = !qFuzzyCompare(currentFmt.bottomMargin() + 1.0, targetBottom + 1.0);
             const bool leftDiff = !qFuzzyCompare(currentFmt.leftMargin() + 1.0, targetLeft + 1.0);
+            const bool rightDiff = !qFuzzyCompare(currentFmt.rightMargin() + 1.0, targetRight + 1.0);
             const bool indentDiff = !qFuzzyCompare(currentFmt.textIndent() + 1.0, targetIndent + 1.0);
 
-            if (bottomDiff || leftDiff || indentDiff) {
+            if (topDiff || bottomDiff || leftDiff || rightDiff || indentDiff) {
                 QTextCursor cursor(block);
                 QTextBlockFormat fmt = currentFmt;
+                fmt.setTopMargin(targetTop);
                 fmt.setBottomMargin(targetBottom);
                 fmt.setLeftMargin(targetLeft);
+                fmt.setRightMargin(targetRight);
                 fmt.setTextIndent(targetIndent);
                 cursor.setBlockFormat(fmt);
             }
         }
 
         // QTextDocumentLayout does not include the last block's bottomMargin in
-        // documentSize().height(), so reserve tail revealed-media height on rootFrame.
+        // documentSize().height(), so reserve tail margin on rootFrame.
         const qreal desiredRootBottom = defaultDocMargin_ + tailMargin;
         if (auto *root = doc->rootFrame()) {
             QTextFrameFormat rf = root->frameFormat();
@@ -537,6 +618,139 @@ private:
         else if (baseFont_.pointSizeF() > 0)
             mono.setPointSizeF(baseFont_.pointSizeF());
         return mono;
+    }
+
+    QFont codeFont() const
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        if (baseFont_.pixelSize() > 0)
+            mono.setPixelSize(std::max(10, baseFont_.pixelSize() - 1));
+        else if (baseFont_.pointSizeF() > 0)
+            mono.setPointSizeF(std::max(9.0, baseFont_.pointSizeF() * 0.92));
+        return mono;
+    }
+
+    QTextCharFormat syntaxCharFormat(const QFont &mono, std::uint8_t kind) const
+    {
+        QTextCharFormat fmt;
+        fmt.setFont(mono);
+        switch (kind) {
+        case 1: // Keyword
+            fmt.setForeground(darkMode_ ? QColor(0xC6, 0x78, 0xDD) : QColor(0xA6, 0x26, 0xA4));
+            break;
+        case 2: // Type
+            fmt.setForeground(darkMode_ ? QColor(0x56, 0xB6, 0xC2) : QColor(0x0B, 0x72, 0x85));
+            break;
+        case 3: // String
+            fmt.setForeground(darkMode_ ? QColor(0x98, 0xC3, 0x79) : QColor(0x2A, 0x7E, 0x3B));
+            break;
+        case 4: // Number
+            fmt.setForeground(darkMode_ ? QColor(0xD1, 0x9A, 0x66) : QColor(0xB7, 0x53, 0x01));
+            break;
+        case 5: // Comment
+            fmt.setForeground(darkMode_ ? QColor(0x7F, 0x84, 0x8E) : QColor(0x6E, 0x77, 0x81));
+            fmt.setFontItalic(true);
+            break;
+        case 6: // Function
+            fmt.setForeground(darkMode_ ? QColor(0x61, 0xAF, 0xEF) : QColor(0x28, 0x57, 0xA4));
+            break;
+        case 7: // Property
+            fmt.setForeground(darkMode_ ? QColor(0xE0, 0x6C, 0x75) : QColor(0x95, 0x38, 0x00));
+            break;
+        case 8: // Operator
+            fmt.setForeground(darkMode_ ? QColor(0x56, 0xB6, 0xC2) : QColor(0x01, 0x84, 0xBC));
+            break;
+        case 9: // Macro / Attribute / Decorator
+            fmt.setForeground(darkMode_ ? QColor(0xE5, 0xC0, 0x7B) : QColor(0x8A, 0x4B, 0x08));
+            break;
+        case 10: // Constant
+            fmt.setForeground(darkMode_ ? QColor(0xD1, 0x9A, 0x66) : QColor(0x05, 0x50, 0xAE));
+            break;
+        case 11: // Tag
+            fmt.setForeground(darkMode_ ? QColor(0xE0, 0x6C, 0x75) : QColor(0xC8, 0x37, 0x37));
+            break;
+        case 12: // DiffAdded
+            fmt.setForeground(darkMode_ ? QColor(0x73, 0xC9, 0x91) : QColor(0x1A, 0x7F, 0x37));
+            break;
+        case 13: // DiffRemoved
+            fmt.setForeground(darkMode_ ? QColor(0xF4, 0x87, 0x71) : QColor(0xCF, 0x22, 0x2E));
+            break;
+        default:
+            break;
+        }
+        return fmt;
+    }
+
+    bool formatCodeBlock(int blockStart, int length)
+    {
+        if (codeBlocks_.empty())
+            return false;
+        const int currentNumber = currentBlock().blockNumber();
+        for (const auto &cb : codeBlocks_) {
+            const QTextBlock firstBlock = document()->findBlock(cb.opening_start);
+            const QTextBlock lastBlock = document()->findBlock(std::max(cb.start, cb.end - 1));
+            if (!firstBlock.isValid() || !lastBlock.isValid())
+                continue;
+
+            const int firstNum = firstBlock.blockNumber();
+            const int lastNum = lastBlock.blockNumber();
+            if (currentNumber < firstNum || currentNumber > lastNum)
+                continue;
+
+            const QFont mono = codeFont();
+            if (currentNumber == firstNum) {
+                if (length > 0) {
+                    if (cb.opening_active) {
+                        QTextCharFormat fenceFmt;
+                        fenceFmt.setFont(mono);
+                        fenceFmt.setForeground(markerColor_);
+                        setFormat(0, length, fenceFmt);
+                    } else {
+                        setFormat(0, length, hiddenCharFormat());
+                    }
+                }
+                return true;
+            }
+
+            if (cb.closing_start >= 0 && currentNumber == lastNum) {
+                if (length > 0) {
+                    if (cb.closing_active) {
+                        QTextCharFormat fenceFmt;
+                        fenceFmt.setFont(mono);
+                        fenceFmt.setForeground(markerColor_);
+                        setFormat(0, length, fenceFmt);
+                    } else {
+                        QTextCharFormat spacer;
+                        spacer.setForeground(Qt::transparent);
+                        spacer.setFont(spacerFontForHeight(10));
+                        setFormat(0, 1, spacer);
+                        if (length > 1)
+                            setFormat(1, length - 1, hiddenCharFormat());
+                    }
+                }
+                return true;
+            }
+
+            if (length > 0) {
+                QTextCharFormat baseCodeFmt;
+                baseCodeFmt.setFont(mono);
+                setFormat(0, length, baseCodeFmt);
+
+                const int blockEnd = blockStart + length;
+                auto it = std::lower_bound(
+                    syntaxTokens_.begin(), syntaxTokens_.end(), blockStart,
+                    [](const SyntaxHighlightSpan &tok, int pos) { return tok.end <= pos; });
+                for (; it != syntaxTokens_.end() && it->start < blockEnd; ++it) {
+                    const int s = std::max(blockStart, it->start);
+                    const int e = std::min(blockEnd, it->end);
+                    if (s < e) {
+                        setFormat(s - blockStart, e - s, syntaxCharFormat(mono, it->kind));
+                    }
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     static qreal measureLineHeight(const QFont &font)
@@ -712,7 +926,8 @@ private:
             if (start >= end)
                 continue;
 
-            const qreal scale = scales[heading.level - 1];
+            const int levelIdx = std::clamp<int>(heading.level, 1, 6) - 1;
+            const qreal scale = scales[levelIdx];
             QTextCharFormat style;
             style.setFontWeight(QFont::Bold);
             if (baseFont_.pixelSize() > 0) {
@@ -754,6 +969,8 @@ private:
     std::vector<ListBlockFormat> listBlocks_;
     std::vector<TableBlockFormat> tables_;
     std::vector<MediaBlockFormat> media_;
+    std::vector<CodeBlockFormat> codeBlocks_;
+    std::vector<SyntaxHighlightSpan> syntaxTokens_;
     std::vector<std::int32_t> tablePipes_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
@@ -767,6 +984,7 @@ private:
     std::unordered_map<int, QFont> spacerFontCache_;
     QColor markerColor_;
     QColor linkColor_;
+    bool darkMode_ = false;
     QFont baseFont_;
     qreal defaultDocMargin_ = 4.0;
     int lastBlockCount_ = -1;
@@ -1625,7 +1843,8 @@ void installOverscrollFilter(const QVariant &item)
 }
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
-                             const QColor &markerColor, const QColor &linkColor)
+                             const QColor &markerColor, const QColor &linkColor,
+                             bool darkMode)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
@@ -1635,12 +1854,12 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {
-            highlighter->update(ranges, markerColor, linkColor);
+            highlighter->update(ranges, markerColor, linkColor, darkMode);
             return;
         }
     }
     auto *highlighter = new MarkdownHighlighter(textDocument);
-    highlighter->update(ranges, markerColor, linkColor);
+    highlighter->update(ranges, markerColor, linkColor, darkMode);
 }
 
 void setClosedHandOverrideCursor(bool active)

@@ -115,6 +115,7 @@ fn main() {
 
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
+            .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")
             .qml_file("qml/EmptyTabView.qml")

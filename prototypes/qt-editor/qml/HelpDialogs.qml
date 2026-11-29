@@ -67,7 +67,8 @@ Item {
                 { label: qsTr("Numbered List"), keys: shiftKey + cmdKey + "7" },
                 { label: qsTr("Checklist"), keys: shiftKey + cmdKey + "9" },
                 { label: qsTr("Toggle Checkbox"), keys: cmdKey + "L" },
-                { label: qsTr("Indent / Outdent List Item"), keys: "Tab / " + shiftKey + "Tab" }
+                { label: qsTr("Insert Code Block"), keys: altKey + cmdKey + "C" },
+                { label: qsTr("Indent / Outdent List or Code"), keys: "Tab / " + shiftKey + "Tab" }
             ]
         },
         {
@@ -94,7 +95,8 @@ Item {
         { syntax: "- [ ] task", description: qsTr("Interactive checklist") },
         { syntax: "![alt](image.png)", description: qsTr("Inline image or video embed") },
         { syntax: "![[media.png|300]]", description: qsTr("Wiki-style media embed with optional width") },
-        { syntax: "| A | B |", description: qsTr("Interactive GFM table") }
+        { syntax: "| A | B |", description: qsTr("Interactive GFM table") },
+        { syntax: "```rust … ```", description: qsTr("Syntax-highlighted code block with language picker") }
     ]
 
     Dialog {

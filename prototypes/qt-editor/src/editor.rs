@@ -8,19 +8,20 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 use notes_core::{
-    collapsed_arrow_target, collapsed_body_ranges, context_menu_selection, cut_paragraph,
-    delete_table, document_spans, duplicate_paragraph, format_table, heading_sections,
-    insert_new_line, insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse,
-    list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab,
-    move_paragraph, position_after_table, position_before_table, reconcile_collapsed_on_edit,
-    render_cell_html, render_cell_plain_text, repair_collapsed_caret, table_add_column,
+    code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
+    context_menu_selection, cut_paragraph, delete_table, document_spans, duplicate_paragraph,
+    format_table, heading_sections, highlight_code, insert_code_block, insert_new_line,
+    insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace,
+    list_enter, list_line_content_start, list_shift_enter, list_tab, move_paragraph,
+    position_after_table, position_before_table, reconcile_collapsed_on_edit, render_cell_html,
+    render_cell_plain_text, repair_collapsed_caret, set_code_block_language, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
     table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
     unescape_cell_text, ArrowDirection, CollapseArrowDirection, ColumnSide, ContextMenuTarget,
     DocumentSpans, HeadingId, HeadingSection, InlineFormat, InlineKind, LineInsertPosition,
     ListKind, ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
-    ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit,
+    ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
 };
 
 use crate::{
@@ -40,6 +41,8 @@ mod ffi {
         start: i32,
         end: i32,
         level: u8,
+        top_margin: i32,
+        bottom_margin: i32,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -68,6 +71,27 @@ mod ffi {
         end: i32,
         active: bool,
         reserved_height: i32,
+        top_margin: i32,
+        bottom_margin: i32,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct CodeBlockFormat {
+        start: i32,
+        end: i32,
+        opening_start: i32,
+        opening_end: i32,
+        opening_active: bool,
+        closing_start: i32,
+        closing_end: i32,
+        closing_active: bool,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct SyntaxHighlightSpan {
+        start: i32,
+        end: i32,
+        kind: u8,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +105,8 @@ mod ffi {
         list_blocks: &'a [ListBlockFormat],
         tables: &'a [TableBlockFormat],
         media: &'a [MediaBlockFormat],
+        code_blocks: &'a [CodeBlockFormat],
+        syntax_tokens: &'a [SyntaxHighlightSpan],
         table_pipes: &'a [i32],
         bold: &'a [i32],
         italic: &'a [i32],
@@ -158,6 +184,7 @@ mod ffi {
             ranges: &FormattingRanges,
             marker_color: &QColor,
             link_color: &QColor,
+            dark_mode: bool,
         );
     }
 
@@ -641,6 +668,57 @@ mod ffi {
         fn reconcile_collapsed_state(self: Pin<&mut SpanInspector>, source: &QString) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "codeLanguages"]
+        fn code_languages(self: &SpanInspector) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "setCodeBlockLanguage"]
+        fn set_code_block_language(
+            self: &SpanInspector,
+            document: &QVariant,
+            block_start: i32,
+            language: &QString,
+            selection_start: i32,
+            selection_end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "insertCodeBlock"]
+        fn insert_code_block(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "codeBlockEnter"]
+        fn code_block_enter(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "codeBlockTab"]
+        fn code_block_tab(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            backwards: bool,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "copyCodeBlockContent"]
+        fn copy_code_block_content(
+            self: &SpanInspector,
+            document: &QVariant,
+            block_start: i32,
+        ) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: Pin<&mut SpanInspector>,
@@ -650,6 +728,7 @@ mod ffi {
             end: i32,
             marker_color: &QColor,
             link_color: &QColor,
+            dark_mode: bool,
             table_heights: &QString,
             media_heights: &QString,
             note_dir: &QString,
@@ -1721,6 +1800,112 @@ impl ffi::SpanInspector {
         selection_variant(start, end)
     }
 
+    fn code_languages(&self) -> QVariant {
+        let mut list = QList::<QVariant>::default();
+        for info in SUPPORTED_LANGUAGES {
+            let mut map = VariantMap::default();
+            map.insert(
+                QString::from("id"),
+                QVariant::from(&QString::from(info.id)),
+            );
+            map.insert(
+                QString::from("name"),
+                QVariant::from(&QString::from(info.display_name)),
+            );
+            let aliases = info.aliases.join(" ");
+            map.insert(
+                QString::from("aliases"),
+                QVariant::from(&QString::from(aliases.as_str())),
+            );
+            list.append(QVariant::from(&map));
+        }
+        QVariant::from(&list)
+    }
+
+    fn set_code_block_language(
+        &self,
+        document: &QVariant,
+        block_start: i32,
+        language: &QString,
+        selection_start: i32,
+        selection_end: i32,
+    ) -> QVariant {
+        let source = String::from(&ffi::note_text(document));
+        let Some(byte_block_start) = byte_offset(&source, block_start) else {
+            return QVariant::default();
+        };
+        let (norm_start, norm_end) = if selection_start <= selection_end {
+            (selection_start, selection_end)
+        } else {
+            (selection_end, selection_start)
+        };
+        let current_sel = byte_offset(&source, norm_start)
+            .zip(byte_offset(&source, norm_end))
+            .map(|(s, e)| s..e)
+            .unwrap_or(byte_block_start..byte_block_start);
+        let target_lang = String::from(language);
+        let Some(edit) =
+            set_code_block_language(&source, byte_block_start, &target_lang, current_sel)
+        else {
+            return QVariant::default();
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        if !ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        ) {
+            return QVariant::default();
+        }
+        selection_variant(utf16.selection_start, utf16.selection_end)
+    }
+
+    fn insert_code_block(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            insert_code_block(source, selection, "")
+        })
+    }
+
+    fn code_block_enter(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
+        apply_text_edit(document, start, end, code_block_enter)
+    }
+
+    fn code_block_tab(
+        &self,
+        document: &QVariant,
+        start: i32,
+        end: i32,
+        backwards: bool,
+    ) -> QVariant {
+        apply_text_edit(document, start, end, |source, selection| {
+            code_block_tab(source, selection, backwards)
+        })
+    }
+
+    fn copy_code_block_content(&self, document: &QVariant, block_start: i32) -> bool {
+        let source = String::from(&ffi::note_text(document));
+        let Some(byte_start) = byte_offset(&source, block_start) else {
+            return false;
+        };
+        let spans = document_spans(&source);
+        let Some(block) = spans
+            .code_blocks
+            .iter()
+            .find(|cb| cb.source.start == byte_start)
+            .or_else(|| {
+                spans
+                    .code_blocks
+                    .iter()
+                    .find(|cb| cb.source.start <= byte_start && byte_start <= cb.source.end)
+            })
+        else {
+            return false;
+        };
+        ffi::set_clipboard_text(&QString::from(block.code_text(&source)));
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         mut self: Pin<&mut Self>,
@@ -1730,6 +1915,7 @@ impl ffi::SpanInspector {
         end: i32,
         marker_color: &QColor,
         link_color: &QColor,
+        dark_mode: bool,
         table_heights: &QString,
         media_heights: &QString,
         note_dir: &QString,
@@ -1755,6 +1941,7 @@ impl ffi::SpanInspector {
             rendered_media,
             rendered_list_markers,
             rendered_headings,
+            rendered_code_blocks,
         ) = {
             let mut rust = self.as_mut().rust_mut();
             let rust = &mut *rust;
@@ -1778,6 +1965,8 @@ impl ffi::SpanInspector {
                 list_blocks: &ranges.list_blocks,
                 tables: &ranges.tables,
                 media: &ranges.media,
+                code_blocks: &ranges.code_blocks,
+                syntax_tokens: &ranges.syntax_tokens,
                 table_pipes: &ranges.table_pipes,
                 bold: &ranges.bold,
                 italic: &ranges.italic,
@@ -1791,6 +1980,7 @@ impl ffi::SpanInspector {
             },
             marker_color,
             link_color,
+            dark_mode,
         );
         let mut response = VariantMap::default();
         response.insert(
@@ -1808,6 +1998,10 @@ impl ffi::SpanInspector {
         response.insert(
             QString::from("headings"),
             rendered_headings_variant(&rendered_headings),
+        );
+        response.insert(
+            QString::from("codeBlocks"),
+            rendered_code_blocks_variant(&rendered_code_blocks),
         );
         QVariant::from(&response)
     }
@@ -1847,6 +2041,10 @@ impl ffi::SpanInspector {
                 .is_active(&selection)
                 .then(|| (media.source, String::from("Media")))
         });
+        let code_blocks = spans.code_blocks.into_iter().filter_map(|cb| {
+            cb.is_active(&selection)
+                .then(|| (cb.source, String::from("Code Block")))
+        });
         let inlines = spans
             .inlines
             .into_iter()
@@ -1865,6 +2063,7 @@ impl ffi::SpanInspector {
             .chain(lists)
             .chain(tables)
             .chain(media)
+            .chain(code_blocks)
             .chain(inlines)
             .collect();
         if active.is_empty() {
@@ -1886,6 +2085,8 @@ struct MarkdownFormatting {
     list_blocks: Vec<ffi::ListBlockFormat>,
     tables: Vec<ffi::TableBlockFormat>,
     media: Vec<ffi::MediaBlockFormat>,
+    code_blocks: Vec<ffi::CodeBlockFormat>,
+    syntax_tokens: Vec<ffi::SyntaxHighlightSpan>,
     table_pipes: Vec<i32>,
     bold: Vec<i32>,
     italic: Vec<i32>,
@@ -2123,6 +2324,78 @@ struct RenderedHeading {
     title: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedCodeBlock {
+    key: String,
+    start: i32,
+    end: i32,
+    opening_start: i32,
+    opening_end: i32,
+    opening_active: bool,
+    has_closing_fence: bool,
+    closing_start: i32,
+    closing_end: i32,
+    closing_active: bool,
+    language: String,
+    canonical_language: String,
+    display_language: String,
+}
+
+fn rendered_code_blocks_variant(items: &[RenderedCodeBlock]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for item in items {
+        let mut map = VariantMap::default();
+        map.insert(
+            QString::from("key"),
+            QVariant::from(&QString::from(item.key.as_str())),
+        );
+        map.insert(QString::from("start"), QVariant::from(&item.start));
+        map.insert(QString::from("end"), QVariant::from(&item.end));
+        map.insert(
+            QString::from("openingStart"),
+            QVariant::from(&item.opening_start),
+        );
+        map.insert(
+            QString::from("openingEnd"),
+            QVariant::from(&item.opening_end),
+        );
+        map.insert(
+            QString::from("openingActive"),
+            QVariant::from(&item.opening_active),
+        );
+        map.insert(
+            QString::from("hasClosingFence"),
+            QVariant::from(&item.has_closing_fence),
+        );
+        map.insert(
+            QString::from("closingStart"),
+            QVariant::from(&item.closing_start),
+        );
+        map.insert(
+            QString::from("closingEnd"),
+            QVariant::from(&item.closing_end),
+        );
+        map.insert(
+            QString::from("closingActive"),
+            QVariant::from(&item.closing_active),
+        );
+        map.insert(
+            QString::from("language"),
+            QVariant::from(&QString::from(item.language.as_str())),
+        );
+        map.insert(
+            QString::from("canonicalLanguage"),
+            QVariant::from(&QString::from(item.canonical_language.as_str())),
+        );
+        map.insert(
+            QString::from("displayLanguage"),
+            QVariant::from(&QString::from(item.display_language.as_str())),
+        );
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
+}
+
 fn rendered_headings_variant(items: &[RenderedHeading]) -> QVariant {
     let mut list = QList::<QVariant>::default();
     for item in items {
@@ -2198,7 +2471,7 @@ fn markdown_formatting_with_overlays(
     Vec<RenderedListMarker>,
 ) {
     let mut collapse = HeadingCollapseTracker::default();
-    let (ranges, tables, media, list_markers, _) = markdown_formatting_with_collapse(
+    let (ranges, tables, media, list_markers, _, _) = markdown_formatting_with_collapse(
         source,
         start,
         end,
@@ -2253,10 +2526,18 @@ fn markdown_formatting_with_tables(
     (fmt, tables)
 }
 
-const MEDIA_PARAGRAPH_SPACING: i32 = 8;
+const MEDIA_TOP_PADDING: i32 = 12;
+const MEDIA_BOTTOM_PADDING: i32 = 12;
 const MEDIA_REVEALED_GAP: i32 = 8;
+const HEADING_TOP_PADDING: [i32; 6] = [18, 14, 11, 8, 6, 4];
+const HEADING_BOTTOM_PADDING: [i32; 6] = [8, 6, 5, 4, 3, 2];
 const LIST_BASE_GUTTER: i32 = 24;
 const LIST_EXTRA_DIGIT_WIDTH: i32 = 8;
+
+fn heading_vertical_padding(level: u8) -> (i32, i32) {
+    let idx = usize::from(level.clamp(1, 6) - 1);
+    (HEADING_TOP_PADDING[idx], HEADING_BOTTOM_PADDING[idx])
+}
 
 /// Format Qt's original source buffer in place, so displayed and source
 /// positions use the same UTF-16 coordinates even for hidden markers.
@@ -2282,6 +2563,7 @@ fn markdown_formatting_with_collapse(
     Vec<RenderedMedia>,
     Vec<RenderedListMarker>,
     Vec<RenderedHeading>,
+    Vec<RenderedCodeBlock>,
 ) {
     let selection = byte_offset(source, start)
         .zip(byte_offset(source, end))
@@ -2291,6 +2573,7 @@ fn markdown_formatting_with_collapse(
     let mut rendered_media = Vec::new();
     let mut rendered_list_markers = Vec::new();
     let mut rendered_headings = Vec::new();
+    let mut rendered_code_blocks = Vec::new();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
     let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
     let spans = document_spans(source);
@@ -2301,6 +2584,85 @@ fn markdown_formatting_with_collapse(
     for collapsed in &collapsed_byte_ranges {
         let qt = qt_range(collapsed.clone());
         ranges.collapsed_ranges.extend([qt.start, qt.end]);
+    }
+
+    for (idx, code_block) in spans.code_blocks.iter().enumerate() {
+        if is_range_hidden_by_collapse(&code_block.source, &collapsed_byte_ranges) {
+            continue;
+        }
+        let block_qt = qt_range(code_block.source.clone());
+        let opening_qt = qt_range(code_block.opening_fence_line.clone());
+        let opening_active = selection
+            .as_ref()
+            .is_some_and(|sel| code_block.is_opening_fence_active(sel));
+        let (has_closing_fence, closing_start, closing_end, closing_active) =
+            if let Some(closing) = &code_block.closing_fence_line {
+                let closing_qt = qt_range(closing.clone());
+                let active = selection
+                    .as_ref()
+                    .is_some_and(|sel| code_block.is_closing_fence_active(sel));
+                (true, closing_qt.start, closing_qt.end, active)
+            } else {
+                (false, -1, -1, false)
+            };
+
+        ranges.code_blocks.push(ffi::CodeBlockFormat {
+            start: block_qt.start,
+            end: block_qt.end,
+            opening_start: opening_qt.start,
+            opening_end: opening_qt.end,
+            opening_active,
+            closing_start,
+            closing_end,
+            closing_active,
+        });
+
+        let body_text = code_block.code_text(source);
+        if !body_text.is_empty() {
+            let tokens = highlight_code(body_text, &code_block.language);
+            if !tokens.is_empty() {
+                // Convert code-relative UTF-8 byte ranges to document UTF-16 positions in O(body_len).
+                let body_base_utf16 = position(code_block.content.start);
+                let mut cursor_byte = 0usize;
+                let mut cursor_utf16 = body_base_utf16;
+                for token in tokens {
+                    if token.range.start > cursor_byte {
+                        cursor_utf16 += body_text[cursor_byte..token.range.start]
+                            .encode_utf16()
+                            .count() as i32;
+                    }
+                    let tok_start = cursor_utf16;
+                    let tok_len = body_text[token.range.start..token.range.end]
+                        .encode_utf16()
+                        .count() as i32;
+                    cursor_utf16 += tok_len;
+                    cursor_byte = token.range.end;
+                    if tok_len > 0 {
+                        ranges.syntax_tokens.push(ffi::SyntaxHighlightSpan {
+                            start: tok_start,
+                            end: tok_start + tok_len,
+                            kind: token.kind as u8,
+                        });
+                    }
+                }
+            }
+        }
+
+        rendered_code_blocks.push(RenderedCodeBlock {
+            key: format!("c{idx}"),
+            start: block_qt.start,
+            end: block_qt.end,
+            opening_start: opening_qt.start,
+            opening_end: opening_qt.end,
+            opening_active,
+            has_closing_fence,
+            closing_start,
+            closing_end,
+            closing_active,
+            language: code_block.language.clone(),
+            canonical_language: code_block.canonical_language(),
+            display_language: code_block.display_language(),
+        });
     }
 
     for (idx, table) in spans.tables.iter().enumerate() {
@@ -2372,14 +2734,15 @@ fn markdown_formatting_with_collapse(
         let src_range = qt_range(media.source.clone());
         let para_range = qt_range(media.paragraph.clone());
         let preview_total_height = media_heights.get(&occurrence_id).copied().unwrap_or(0);
-        let reserved_height = if preview_total_height > 0 {
+        let (reserved_height, top_margin, bottom_margin) = if preview_total_height > 0 {
             if active {
-                MEDIA_REVEALED_GAP + preview_total_height + MEDIA_PARAGRAPH_SPACING
+                let bottom = MEDIA_REVEALED_GAP + preview_total_height + MEDIA_BOTTOM_PADDING;
+                (bottom, MEDIA_TOP_PADDING, bottom)
             } else {
-                preview_total_height + MEDIA_PARAGRAPH_SPACING
+                (preview_total_height, MEDIA_TOP_PADDING, MEDIA_BOTTOM_PADDING)
             }
         } else {
-            0
+            (0, 0, 0)
         };
 
         if reserved_height > 0 {
@@ -2388,6 +2751,8 @@ fn markdown_formatting_with_collapse(
                 end: para_range.end,
                 active,
                 reserved_height,
+                top_margin,
+                bottom_margin,
             });
         }
 
@@ -2527,10 +2892,13 @@ fn markdown_formatting_with_collapse(
             .as_ref()
             .is_some_and(|selection| heading.is_active(selection));
         let range = qt_range(heading.source.clone());
+        let (top_margin, bottom_margin) = heading_vertical_padding(heading.level);
         ranges.headings.push(ffi::HeadingFormat {
             start: range.start,
             end: range.end,
             level: heading.level,
+            top_margin,
+            bottom_margin,
         });
         ranges.add_markers(visible, heading.markers.iter().cloned().map(qt_range));
 
@@ -2590,6 +2958,7 @@ fn markdown_formatting_with_collapse(
         rendered_media,
         rendered_list_markers,
         rendered_headings,
+        rendered_code_blocks,
     )
 }
 
@@ -2897,7 +3266,9 @@ mod tests {
             [super::ffi::HeadingFormat {
                 start: 3,
                 end: 18,
-                level: 2
+                level: 2,
+                top_margin: 14,
+                bottom_margin: 6,
             }]
         );
         assert_eq!(inactive.italic, [9, 14]);
@@ -3456,14 +3827,19 @@ mod tests {
         assert_eq!(media2.len(), 2);
         assert_eq!(media2[0].occurrence_id, first_id);
         assert_eq!(media2[1].occurrence_id, second_id);
-        // First is active (revealed: 8 + 200 + 8 = 216), second is collapsed (200 + 8 = 208).
+        // First is active (revealed: 8 + 200 + 12 = 220 bottom margin, 12 top margin),
+        // second is collapsed (200 spacer height, 12 top margin, 12 bottom margin).
         assert!(media2[0].active);
         assert!(!media2[1].active);
         assert_eq!(fmt2.media.len(), 2);
         assert!(fmt2.media[0].active);
-        assert_eq!(fmt2.media[0].reserved_height, 216);
+        assert_eq!(fmt2.media[0].reserved_height, 220);
+        assert_eq!(fmt2.media[0].top_margin, 12);
+        assert_eq!(fmt2.media[0].bottom_margin, 220);
         assert!(!fmt2.media[1].active);
-        assert_eq!(fmt2.media[1].reserved_height, 208);
+        assert_eq!(fmt2.media[1].reserved_height, 200);
+        assert_eq!(fmt2.media[1].top_margin, 12);
+        assert_eq!(fmt2.media[1].bottom_margin, 12);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3820,7 +4196,7 @@ mod tests {
         collapse.set_note_key(Some("/tmp/sample-note.md".into()));
 
         // Initial expanded state: 3 collapsible headings (# Empty excluded), 2 tables, 1 media, 1 list marker.
-        let (fmt0, tables0, media0, lists0, headings0) = markdown_formatting_with_collapse(
+        let (fmt0, tables0, media0, lists0, headings0, _) = markdown_formatting_with_collapse(
             source,
             -1,
             -1,
@@ -3857,7 +4233,7 @@ mod tests {
             Some("# Parent 📝".len())
         );
 
-        let (fmt1, tables1, media1, lists1, headings1) = markdown_formatting_with_collapse(
+        let (fmt1, tables1, media1, lists1, headings1, _) = markdown_formatting_with_collapse(
             source,
             -1,
             -1,
@@ -3902,7 +4278,7 @@ mod tests {
         assert!(!expand_parent.collapsed);
         assert_eq!(expand_parent.move_cursor_to, None);
 
-        let (_fmt2, tables2, media2, lists2, headings2) = markdown_formatting_with_collapse(
+        let (_fmt2, tables2, media2, lists2, headings2, _) = markdown_formatting_with_collapse(
             source,
             -1,
             -1,
@@ -3924,5 +4300,187 @@ mod tests {
         assert!(!headings2[2].collapsed);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn assigns_dynamic_heading_padding_by_level_and_media_padding_for_images_and_videos() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let heading_source = "\
+# H1
+## H2
+### H3
+#### H4
+##### H5
+###### H6";
+        let heading_fmt = markdown_formatting(heading_source, -1, -1);
+        assert_eq!(heading_fmt.headings.len(), 6);
+        let expected_margins = [(18, 8), (14, 6), (11, 5), (8, 4), (6, 3), (4, 2)];
+        for (idx, (heading, &(expected_top, expected_bottom))) in heading_fmt
+            .headings
+            .iter()
+            .zip(expected_margins.iter())
+            .enumerate()
+        {
+            assert_eq!(heading.level, (idx + 1) as u8);
+            assert_eq!(heading.top_margin, expected_top);
+            assert_eq!(heading.bottom_margin, expected_bottom);
+            assert!(heading.top_margin > heading.bottom_margin);
+            assert!(heading.bottom_margin > 0);
+            if idx > 0 {
+                let prev = &heading_fmt.headings[idx - 1];
+                assert!(prev.top_margin > heading.top_margin);
+                assert!(prev.bottom_margin > heading.bottom_margin);
+            }
+        }
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_media_padding_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("photo.png"), b"img").unwrap();
+        fs::write(dir.join("clip.mp4"), b"vid").unwrap();
+
+        let media_source = "Intro\n\n![Photo](photo.png)\n\n![[clip.mp4]]\n\nOutro";
+        let mut tracker = OccurrenceTracker::default();
+        let (_, _, initial_media, _) = markdown_formatting_with_overlays(
+            media_source,
+            -1,
+            -1,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(initial_media.len(), 2);
+        assert!(!initial_media[0].is_video);
+        assert!(initial_media[1].is_video);
+
+        let mut heights = HashMap::new();
+        heights.insert(initial_media[0].occurrence_id.clone(), 180);
+        heights.insert(initial_media[1].occurrence_id.clone(), 240);
+
+        let video_start = media_source[..media_source.find("![[").unwrap()]
+            .encode_utf16()
+            .count() as i32;
+        let (fmt, _, rendered, _) = markdown_formatting_with_overlays(
+            media_source,
+            video_start + 2,
+            video_start + 2,
+            &HashMap::new(),
+            &heights,
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(rendered.len(), 2);
+        assert_eq!(fmt.media.len(), 2);
+
+        // Collapsed image: spacer reserves exact preview height, margins handle top & bottom padding.
+        assert!(!fmt.media[0].active);
+        assert_eq!(fmt.media[0].reserved_height, 180);
+        assert_eq!(fmt.media[0].top_margin, super::MEDIA_TOP_PADDING);
+        assert_eq!(fmt.media[0].bottom_margin, super::MEDIA_BOTTOM_PADDING);
+
+        // Active (revealed) video: top margin above source, bottom margin reserves gap + preview + bottom padding.
+        assert!(fmt.media[1].active);
+        assert_eq!(fmt.media[1].top_margin, super::MEDIA_TOP_PADDING);
+        assert_eq!(
+            fmt.media[1].bottom_margin,
+            super::MEDIA_REVEALED_GAP + 240 + super::MEDIA_BOTTOM_PADDING
+        );
+        assert_eq!(fmt.media[1].reserved_height, fmt.media[1].bottom_margin);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_fenced_code_blocks_with_utf16_syntax_tokens_and_respects_heading_collapse() {
+        let source = "# Section\n\n🚀\n\n```rs\nfn hi() {\n    let s = \"👋\";\n    let n = 42;\n}\n```";
+        let mut tracker = OccurrenceTracker::default();
+        let mut collapse = HeadingCollapseTracker::default();
+
+        // Caret outside code block: both opening and closing fences hidden, syntax tokens in UTF-16.
+        let (fmt, _, _, _, _, code_blocks) = markdown_formatting_with_collapse(
+            source,
+            0,
+            0,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+            &mut collapse,
+        );
+        assert_eq!(fmt.code_blocks.len(), 1);
+        assert_eq!(code_blocks.len(), 1);
+        assert!(!fmt.code_blocks[0].opening_active);
+        assert!(!fmt.code_blocks[0].closing_active);
+        assert_eq!(code_blocks[0].language, "rs");
+        assert_eq!(code_blocks[0].canonical_language, "rust");
+        assert_eq!(code_blocks[0].display_language, "Rust");
+        assert!(code_blocks[0].has_closing_fence);
+
+        // Verify UTF-16 token alignment after surrogate-pair emojis (`🚀` and `👋`).
+        let utf16_units: Vec<u16> = source.encode_utf16().collect();
+        let token_slices: Vec<(String, u8)> = fmt
+            .syntax_tokens
+            .iter()
+            .map(|tok| {
+                let s = String::from_utf16(&utf16_units[tok.start as usize..tok.end as usize])
+                    .expect("valid UTF-16 slice");
+                (s, tok.kind)
+            })
+            .collect();
+        assert!(token_slices.contains(&(String::from("fn"), notes_core::SyntaxTokenKind::Keyword as u8)));
+        assert!(token_slices.contains(&(String::from("hi"), notes_core::SyntaxTokenKind::Function as u8)));
+        assert!(token_slices.contains(&(String::from("\"👋\""), notes_core::SyntaxTokenKind::String as u8)));
+        assert!(token_slices.contains(&(String::from("42"), notes_core::SyntaxTokenKind::Number as u8)));
+
+        // Caret on opening fence activates opening fence only.
+        let open_pos = code_blocks[0].opening_start + 2;
+        let (fmt_open, _, _, _, _, _) = markdown_formatting_with_collapse(
+            source,
+            open_pos,
+            open_pos,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+            &mut collapse,
+        );
+        assert!(fmt_open.code_blocks[0].opening_active);
+        assert!(!fmt_open.code_blocks[0].closing_active);
+
+        // Collapsing the heading hides the code block and its syntax tokens.
+        let spans = notes_core::document_spans(source);
+        let sections = notes_core::heading_sections(source, &spans.headings);
+        collapse.collapsed_ids.insert(sections[0].id.clone());
+        let (fmt_collapsed, _, _, _, _, collapsed_cbs) = markdown_formatting_with_collapse(
+            source,
+            0,
+            0,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            None,
+            None,
+            &mut tracker,
+            &mut collapse,
+        );
+        assert!(fmt_collapsed.code_blocks.is_empty());
+        assert!(fmt_collapsed.syntax_tokens.is_empty());
+        assert!(collapsed_cbs.is_empty());
     }
 }
