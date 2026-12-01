@@ -1,4 +1,4 @@
-# Cross-platform notes app
+# HappyNotes
 
 A beautiful, free & open-source notes app to write what's on your mind and brainstorm freely.
 
