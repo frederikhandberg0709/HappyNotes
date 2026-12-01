@@ -1,6 +1,10 @@
 # Cross-platform notes app
 
-A local-first Markdown notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. The app will use a native UI and is designed for zero-spend development and distribution. The candidate stack is Rust and Qt Quick. The editor milestone includes a decision on Qt after hands-on testing on iOS and Android, with Makepad as the fallback.
+A beautiful, free & open-source notes app to write what's on your mind and brainstorm freely.
+
+---
+
+A local-first Markdown and Infinite Canvas notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. The app will use a native UI and is designed for zero-spend development and distribution. The candidate stack is Rust and Qt Quick. The editor milestone includes a decision on Qt after hands-on testing on iOS and Android, with Makepad as the fallback.
 
 The editor prototype styles `#` headings, bulleted, numbered, and checklist/checkbox lists (including nested lists), bold, italic, `==highlight==`, `~~strikethrough~~`, links, and GitHub Flavored Markdown tables on the editable surface. It hides syntax until the caret enters the span or the selection overlaps it. In `[example](https://example.com)`, the label stays visible and the destination appears for editing when the link is active. The editor also recognizes reference links, angle-bracket autolinks, and GitHub Flavored Markdown autolinks such as `www.example.com`. Tables stay rendered as interactive left-aligned grids (Obsidian-style) with in-cell live Markdown editing, arrow-key navigation into and out of cells, hover `+` buttons along the right and bottom edges to append columns and rows, and drag handles above each column to reorder columns.
 
