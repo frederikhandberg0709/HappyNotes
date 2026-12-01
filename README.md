@@ -2,6 +2,8 @@
 
 A beautiful, free & open-source notes app to write what's on your mind and brainstorm freely.
 
+**HappyNotes** is part of **<a href="https://happydiamond.world/" target="_blank">HAPPYDIAMOND</a>** where I'm building a **HAPPY WORLD**.
+
 ---
 
 A local-first Markdown and Infinite Canvas notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. The app will use a native UI and is designed for zero-spend development and distribution. The candidate stack is Rust and Qt Quick. The editor milestone includes a decision on Qt after hands-on testing on iOS and Android, with Makepad as the fallback.
