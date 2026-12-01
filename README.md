@@ -5,7 +5,7 @@ A beautiful, free & open-source notes app to write what's on your mind and brain
 ### Why HappyNotes?
 
 * **Text + Infinite Canvas**: Write down thoughts in Markdown files or zoom out onto an infinite canvas for brainstorming ideas and making moodboards.
-* **Just Files & Folders**: Everything is stored locally on your device as plain files and folders. No proprietary databases or cloud lock-in. You can back up your files and sync them any cloud provider (iCloud, Google Drive, etc.)
+* **Just Files & Folders**: Everything is stored locally on your device as plain files and folders. No proprietary databases or cloud lock-in. You can back up your files and sync them using any cloud provider (iCloud, Google Drive, etc.)
 * **100% free and open-source**: We encourage you to inspect the code and change it to fit your workflow.
 * **Privacy**: Your files belong to you - the app has absolutely Zero Tracking! No telemetry, no ads, no spying.
 
