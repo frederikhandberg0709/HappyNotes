@@ -2,7 +2,14 @@
 
 A beautiful, free & open-source notes app to write what's on your mind and brainstorm freely.
 
-**HappyNotes** is part of **<a href="https://happydiamond.world/" target="_blank">HAPPYDIAMOND</a>** where I'm building a **HAPPY WORLD**.
+### Why HappyNotes?
+
+* **Text + Infinite Canvas**: Capture quiet, linear thoughts in rich text or zoom out onto an endless canvas for moodboards and messy brainstorms.
+* **Built to Feel Good**: Thoughtful design that gets out of your way and makes organizing your life genuinely fun.
+* **Yours to Keep & Change**: 100% free and open-source. Inspect the code, change it to fit your workflow, and truly own your tools.
+* **Zero Tracking, Ever**: Your thoughts belong to you. No telemetry, no ads, no spying.
+
+**HappyNotes** is part of **[HAPPYDIAMOND](https://happydiamond.world/)** where I'm building a **HAPPY WORLD**.
 
 ---
 
