@@ -8,10 +8,56 @@
 #include <QStyleHints>
 #include <QtQml/qqml.h>
 
+#include <cmath>
+
 namespace {
 
 QPointer<AppearanceSettings> appearanceSettings;
 constexpr qreal defaultClickBackgroundOpacity = 0.04;
+constexpr auto primaryColorKey = "appearance/primaryColor";
+const QColor defaultPrimaryColor("#5139b5");
+
+QColor opaqueColor(QColor color)
+{
+    color = color.toRgb();
+    color.setAlpha(255);
+    return color;
+}
+
+QColor savedPrimaryColor(const QSettings &settings)
+{
+    const QColor color(settings.value(primaryColorKey).toString());
+    return color.isValid() ? opaqueColor(color) : defaultPrimaryColor;
+}
+
+qreal linearColorChannel(qreal channel)
+{
+    return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+}
+
+qreal luminance(const QColor &color)
+{
+    return 0.2126 * linearColorChannel(color.redF())
+        + 0.7152 * linearColorChannel(color.greenF())
+        + 0.0722 * linearColorChannel(color.blueF());
+}
+
+QColor contrastingAccent(const QColor &color, const QColor &background)
+{
+    const qreal backdrop = luminance(background);
+    const qreal toward = (backdrop + 0.05) / 0.05 >= 1.05 / (backdrop + 0.05) ? 0.0 : 1.0;
+    for (int step = 0; step < 20; ++step) {
+        const qreal mix = step / 20.0;
+        const QColor accent = QColor::fromRgbF(
+            color.redF() * (1 - mix) + toward * mix,
+            color.greenF() * (1 - mix) + toward * mix,
+            color.blueF() * (1 - mix) + toward * mix);
+        const qreal foreground = luminance(accent);
+        if ((qMax(foreground, backdrop) + 0.05) / (qMin(foreground, backdrop) + 0.05) >= 5.0)
+            return accent;
+    }
+    return toward == 0 ? Qt::black : Qt::white;
+}
 
 enum class LegacyMode { Light, Dark, Blur, Glass };
 
@@ -107,6 +153,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           "appearance/windowStyle", int(legacyWindowStyle(settings_))).toInt(), int(LiquidGlass)))),
       theme_(static_cast<Theme>(qBound(int(System), settings_.value(
           "appearance/theme", int(legacyTheme(settings_))).toInt(), int(Dark)))),
+      primaryColor_(savedPrimaryColor(settings_)),
       glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
       hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
       clickBackgroundOpacity_(boundedOpacity(
@@ -120,6 +167,12 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
         blurBackgroundOpacity_ = boundedOpacity(savedOpacity, blurBackgroundOpacity());
 
     applyColorScheme();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+        if (theme_ == System)
+            applyColorScheme();
+    }, Qt::QueuedConnection);
+#endif
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive)
             updateBackdrops();
@@ -148,6 +201,20 @@ void AppearanceSettings::setTheme(Theme theme)
     applyColorScheme();
     updateBackdrops();
     emit themeChanged();
+}
+
+void AppearanceSettings::setPrimaryColor(const QColor &color)
+{
+    if (!color.isValid())
+        return;
+    const QColor nextColor = opaqueColor(color);
+    if (primaryColor_ == nextColor)
+        return;
+
+    primaryColor_ = nextColor;
+    settings_.setValue(primaryColorKey, primaryColor_.name());
+    applyColorScheme();
+    emit primaryColorChanged();
 }
 
 qreal AppearanceSettings::blurBackgroundOpacity() const
@@ -229,12 +296,22 @@ void AppearanceSettings::applyColorScheme()
     // Clear any fallback palette before asking the platform for its colors.
     QGuiApplication::setPalette(QPalette());
     QGuiApplication::styleHints()->setColorScheme(scheme);
-    if (theme_ != System && isDark(QGuiApplication::palette()) != (theme_ == Dark))
-        QGuiApplication::setPalette(contrastPalette(theme_ == Dark));
+    const bool dark = isDark(QGuiApplication::palette());
 #else
-    QGuiApplication::setPalette(theme_ == System || isDark(systemPalette_) == (theme_ == Dark)
-        ? QPalette() : contrastPalette(theme_ == Dark));
+    QGuiApplication::setPalette(QPalette());
+    const bool dark = isDark(systemPalette_);
 #endif
+    QPalette palette = theme_ != System && dark != (theme_ == Dark)
+        ? contrastPalette(theme_ == Dark) : QPalette();
+    const QColor accent = contrastingAccent(primaryColor_, palette.color(QPalette::Window));
+    const QColor selectedText = luminance(accent) > 0.179 ? Qt::black : Qt::white;
+    palette.setColor(QPalette::Highlight, accent);
+    palette.setColor(QPalette::HighlightedText, selectedText);
+    palette.setColor(QPalette::Link, accent);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    palette.setColor(QPalette::Accent, accent);
+#endif
+    QGuiApplication::setPalette(palette);
 }
 
 void AppearanceSettings::watchWindow(QQuickWindow *window, bool hideNativeTitle)

@@ -1,282 +1,840 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Shapes
 import Notes.Editor
 
 AppearanceWindow {
     id: window
+
     title: qsTr("Settings")
-    width: 640
-    height: 355
-    minimumWidth: 560
-    minimumHeight: 295
+    width: 860
+    height: 610
+    minimumWidth: 660
+    minimumHeight: 380
     flags: Qt.Dialog
     hideNativeTitle: true
 
     required property string editorLayoutMode
     signal editorLayoutModeRequested(string mode)
 
+    enum Page { General, Appearance, MarkdownEditor, About }
+    property int currentPage: SettingsWindow.General
+    readonly property var pages: [
+        {
+            title: qsTr("General"),
+            icon: "M3 4H13 M3 8H13 M3 12H13 M6 2.5V5.5 M10 6.5V9.5 M6 10.5V13.5"
+        },
+        {
+            title: qsTr("Appearance"),
+            icon: "M11 8A3 3 0 1 1 5 8A3 3 0 1 1 11 8 M8 1.5V2.5 M8 13.5V14.5 M1.5 8H2.5 M13.5 8H14.5 M3.4 3.4L4.1 4.1 M11.9 11.9L12.6 12.6 M3.4 12.6L4.1 11.9 M11.9 4.1L12.6 3.4"
+        },
+        {
+            title: qsTr("Markdown Editor"),
+            icon: "M4 1.75H9.5L12.5 4.75V14.25H3.5V1.75Z M9.5 1.75V4.75H12.5 M5.75 8H10.25 M5.75 10.75H10.25"
+        },
+        {
+            title: qsTr("About"),
+            icon: "M14.25 8A6.25 6.25 0 1 1 1.75 8A6.25 6.25 0 1 1 14.25 8 M8 7.5V11 M8 5V5.25"
+        }
+    ]
+
+    readonly property var searchTerms: searchField.text.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    readonly property bool searching: searchTerms.length > 0
+    readonly property bool hasResults: groups.children.some(group => group.displayed)
+    readonly property bool dark: palette.base.g < 0.5
+    readonly property color ink: palette.windowText
+    readonly property color secondaryInk: Qt.alpha(ink, 0.73)
+    readonly property color accent: palette.highlight
+    readonly property color selectedBorder: Qt.alpha(
+        dark ? Qt.lighter(accent, 1.08) : Qt.darker(accent, 1.08), 0.24)
+    readonly property color rule: Qt.alpha(ink, 0.12)
+    readonly property color controlFill: Qt.alpha(ink, 0.055)
+
+    onCurrentPageChanged: scroller.contentY = 0
+
     Shortcut {
         sequences: [StandardKey.Close]
         onActivated: window.close()
     }
 
-    header: TabBar {
-        id: tabs
-        TabButton { text: qsTr("Appearance") }
-        TabButton { text: qsTr("Markdown Editor") }
+    Shortcut {
+        sequences: [StandardKey.Find]
+        onActivated: {
+            searchField.forceActiveFocus(Qt.ShortcutFocusReason)
+            searchField.selectAll()
+        }
     }
 
-    component SettingRow: RowLayout {
+    Shortcut {
+        sequence: "Escape"
+        enabled: searchField.length > 0
+        onActivated: searchField.clear()
+    }
+
+    component Glyph: Shape {
+        id: glyph
+
+        required property string path
+        required property color tint
+        implicitWidth: 16
+        implicitHeight: 16
+
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: glyph.tint
+            strokeWidth: 1.45
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: glyph.path }
+        }
+    }
+
+    component Metadata: Label {
+        color: window.secondaryInk
+        font.pixelSize: 13
+        wrapMode: Text.Wrap
+    }
+
+    component SettingsRows: ColumnLayout {
+        required property string searchContext
+        spacing: 0
+    }
+
+    component SettingsGroup: ColumnLayout {
+        id: group
+
+        required property int page
+        required property string title
+        default property alias settings: rows.data
+        readonly property string pageTitle: window.pages[page].title
+        readonly property bool displayed: (window.searching || window.currentPage === page)
+                                          && rows.children.some(row => row.matchesSearch)
+
+        visible: displayed
+        Layout.fillWidth: true
+        spacing: 9
+
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: 2
+            text: window.searching ? qsTr("%1 · %2").arg(group.pageTitle).arg(group.title) : group.title
+            color: window.ink
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.Heading
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: rows.implicitHeight + 2
+            radius: 11
+            color: Qt.alpha(window.palette.base, window.dark ? 0.74 : 0.84)
+            border.color: window.rule
+
+            SettingsRows {
+                id: rows
+                anchors.fill: parent
+                anchors.margins: 1
+                searchContext: group.pageTitle + " " + group.title
+            }
+        }
+    }
+
+    component SettingRow: Item {
         id: row
+
         required property string title
         required property string description
+        property string searchKeywords: ""
+        property bool available: true
+        property int controlWidth: 248
         default property alias controls: controlLayout.data
 
+        readonly property SettingsRows section: parent as SettingsRows
+        readonly property string searchText: [
+            section?.searchContext, title, description, searchKeywords
+        ].join(" ").toLowerCase()
+        readonly property bool matchesSearch: window.searching
+            ? window.searchTerms.every(term => searchText.includes(term))
+            : available
+
+        visible: matchesSearch
         Layout.fillWidth: true
-        spacing: 24
+        implicitHeight: rowLayout.implicitHeight + 28
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 4
-
-            Label {
-                Layout.fillWidth: true
-                text: row.title
-                font.weight: Font.Medium
-                wrapMode: Text.WordWrap
-            }
-
-            Label {
-                Layout.fillWidth: true
-                text: row.description
-                font.pixelSize: 11
-                color: palette.placeholderText
-                wrapMode: Text.WordWrap
-            }
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 15
+            anchors.rightMargin: 15
+            height: 1
+            color: window.rule
+            visible: row.section && row.section.children.find(item => item.matchesSearch) !== row
         }
 
-        RowLayout {
-            id: controlLayout
-            Layout.preferredWidth: 290
-            Layout.minimumWidth: 290
-            spacing: 8
+        GridLayout {
+            id: rowLayout
+            anchors.fill: parent
+            anchors.leftMargin: 15
+            anchors.rightMargin: 15
+            anchors.topMargin: 14
+            anchors.bottomMargin: 14
+            columns: width < row.controlWidth + 160 ? 1 : 2
+            columnSpacing: 18
+            rowSpacing: 10
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    Layout.fillWidth: true
+                    text: row.title
+                    font.pixelSize: 14
+                    font.weight: Font.Medium
+                    color: window.ink
+                    wrapMode: Text.Wrap
+                }
+
+                Metadata {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: row.description
+                }
+            }
+
+            RowLayout {
+                id: controlLayout
+                Layout.minimumWidth: row.controlWidth
+                Layout.preferredWidth: row.controlWidth
+                Layout.maximumWidth: row.controlWidth
+                Layout.alignment: rowLayout.columns === 1 ? Qt.AlignLeft : Qt.AlignRight
+                spacing: 9
+            }
         }
     }
 
-    component ChoiceButtons: RowLayout {
-        id: choices
+    component SettingsButton: Basic.Button {
+        id: button
+
+        hoverEnabled: true
+        padding: 8
+        implicitHeight: 32
+        font.pixelSize: 12
+        font.weight: Font.Medium
+
+        contentItem: Label {
+            text: button.text
+            font: button.font
+            color: button.enabled ? window.ink : window.secondaryInk
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        background: Rectangle {
+            radius: 6
+            color: button.down || button.hovered ? window.rule : window.controlFill
+            border.color: button.visualFocus ? window.accent : window.rule
+        }
+    }
+
+    component ChoiceMenu: SettingsButton {
+        id: choice
+
+        required property string label
         required property var labels
         required property int currentIndex
         signal activated(int index)
 
         Layout.fillWidth: true
-        spacing: 2
+        text: labels[currentIndex] ?? ""
+        Accessible.name: qsTr("%1, %2").arg(label).arg(text)
+        onClicked: options.popup(choice, 0, choice.height)
+        Keys.onDownPressed: options.popup(choice, 0, choice.height)
 
-        ButtonGroup { id: choiceGroup }
+        contentItem: RowLayout {
+            spacing: 6
 
-        Repeater {
-            model: choices.labels
-            delegate: Button {
-                required property int index
-                required property string modelData
-
+            Label {
                 Layout.fillWidth: true
-                text: modelData
-                checkable: true
-                checked: index === choices.currentIndex
-                ButtonGroup.group: choiceGroup
-                onClicked: choices.activated(index)
+                text: choice.text
+                font: choice.font
+                color: window.ink
+                elide: Text.ElideRight
+            }
+
+            Glyph {
+                tint: window.secondaryInk
+                path: "M5 6L8 3L11 6 M5 10L8 13L11 10"
+            }
+        }
+
+        Menu {
+            id: options
+
+            width: choice.width
+            popupType: Qt.platform.os === "osx" ? Popup.Native : Popup.Item
+
+            Instantiator {
+                model: choice.labels
+                onObjectAdded: (index, item) => options.insertItem(index, item)
+                onObjectRemoved: (index, item) => options.removeItem(item)
+
+                delegate: MenuItem {
+                    required property int index
+                    required property string modelData
+
+                    text: modelData
+                    checkable: true
+                    autoExclusive: true
+                    checked: index === choice.currentIndex
+                    onTriggered: choice.activated(index)
+                }
             }
         }
     }
 
-    StackLayout {
-        anchors.fill: parent
-        currentIndex: tabs.currentIndex
+    component ValueSlider: RowLayout {
+        id: sliderRow
 
-        ScrollView {
-            id: appearancePage
-            contentWidth: availableWidth
-            contentHeight: settingsRows.implicitHeight + 48
-            clip: true
+        required property string label
+        property alias from: slider.from
+        property alias to: slider.to
+        property alias stepSize: slider.stepSize
+        property alias snapMode: slider.snapMode
+        property alias value: slider.value
+        property int percentage: Math.round(value * 100)
+        signal moved()
+
+        Layout.fillWidth: true
+        spacing: 10
+
+        Slider {
+            id: slider
+
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Accessible.name: sliderRow.label
+            onMoved: sliderRow.moved()
+        }
+
+        Metadata {
+            Layout.minimumWidth: 44
+            Layout.preferredWidth: 44
+            Layout.maximumWidth: 44
+            horizontalAlignment: Text.AlignRight
+            text: qsTr("%1%").arg(sliderRow.percentage)
+        }
+    }
+
+    ColorDialog {
+        id: primaryColorDialog
+
+        title: qsTr("Choose Primary Color")
+        onAccepted: AppearanceSettings.primaryColor = selectedColor
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Rectangle {
+            Layout.fillHeight: true
+            Layout.preferredWidth: 204
+            color: Qt.alpha(window.palette.window, 0.64)
+
+            Rectangle {
+                anchors.fill: parent
+                color: Qt.alpha(window.accent, window.dark ? 0.035 : 0.025)
+            }
+
+            Rectangle {
+                anchors.right: parent.right
+                height: parent.height
+                width: 1
+                color: window.rule
+            }
 
             ColumnLayout {
-                id: settingsRows
-                width: appearancePage.availableWidth - 48
-                x: 24
-                y: 24
-                spacing: 18
+                anchors.fill: parent
+                anchors.margins: 16
+                anchors.topMargin: 22
+                spacing: 16
 
-                SettingRow {
-                    title: qsTr("Window style")
-                    description: qsTr("Controls the material used behind app windows.")
+                Label {
+                    Layout.leftMargin: 8
+                    color: window.ink
+                    text: window.title
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                    Accessible.role: Accessible.Heading
+                }
 
-                    ChoiceButtons {
-                        labels: [qsTr("Solid"), qsTr("Blur"), qsTr("Liquid Glass")]
-                        currentIndex: AppearanceSettings.windowStyle
-                        onActivated: index => AppearanceSettings.windowStyle = index
+                Basic.TextField {
+                    id: searchField
+
+                    Layout.fillWidth: true
+                    implicitHeight: 35
+                    leftPadding: 32
+                    rightPadding: clearButton.visible ? 32 : 9
+                    font.pixelSize: 13
+                    color: window.ink
+                    selectByMouse: true
+                    placeholderText: qsTr("Search settings")
+                    placeholderTextColor: window.secondaryInk
+                    Accessible.name: placeholderText
+                    onTextChanged: scroller.contentY = 0
+
+                    background: Rectangle {
+                        radius: 8
+                        color: window.controlFill
+                        border.color: searchField.activeFocus ? window.accent : window.rule
+                    }
+
+                    Glyph {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 9
+                        anchors.verticalCenter: parent.verticalCenter
+                        tint: window.secondaryInk
+                        path: "M10.8 6.6A4.2 4.2 0 1 1 2.4 6.6A4.2 4.2 0 1 1 10.8 6.6 M9.7 9.7L13.5 13.5"
+                    }
+
+                    Basic.ToolButton {
+                        id: clearButton
+
+                        visible: searchField.length > 0
+                        anchors.right: parent.right
+                        anchors.rightMargin: 3
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 27
+                        height: 27
+                        hoverEnabled: true
+                        Accessible.name: qsTr("Clear search")
+                        onClicked: {
+                            searchField.clear()
+                            searchField.forceActiveFocus()
+                        }
+
+                        background: Rectangle {
+                            radius: 6
+                            color: clearButton.hovered || clearButton.down ? window.rule : "transparent"
+                            border.color: clearButton.visualFocus ? window.accent : "transparent"
+                        }
+
+                        Glyph {
+                            anchors.centerIn: parent
+                            tint: window.secondaryInk
+                            path: "M4.5 4.5L11.5 11.5 M11.5 4.5L4.5 11.5"
+                        }
                     }
                 }
 
-                SettingRow {
-                    id: blurBackgroundRow
-                    title: qsTr("Theme background opacity")
-                    description: qsTr("Adjusts how much of the theme background color covers the backdrop.")
-                    visible: AppearanceSettings.windowStyle === AppearanceSettings.Blur
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
 
-                    Slider {
-                        id: blurBackgroundOpacity
-                        Layout.fillWidth: true
-                        Accessible.name: blurBackgroundRow.title
-                        value: AppearanceSettings.blurBackgroundOpacity
-                        stepSize: 0.01
-                        snapMode: Slider.SnapAlways
-                        onMoved: AppearanceSettings.blurBackgroundOpacity = value
-                    }
+                    Repeater {
+                        model: window.pages
+                        delegate: Basic.ItemDelegate {
+                            id: pageButton
 
-                    Label {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: qsTr("%1%").arg(Math.round(blurBackgroundOpacity.value * 100))
-                    }
-                }
+                            required property int index
+                            required property var modelData
 
-                SettingRow {
-                    title: qsTr("Glass tint")
-                    description: qsTr("Adjusts the dark tint strength for Liquid Glass windows.")
-                    visible: AppearanceSettings.windowStyle === AppearanceSettings.LiquidGlass
+                            readonly property real selectionAlpha: highlighted ? 0.12 : 0.0
+                            readonly property real interactionAlpha: down ? AppearanceSettings.pressedBackgroundOpacity
+                                : hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0
+                            readonly property real backgroundAlpha: selectionAlpha + (1.0 - selectionAlpha) * interactionAlpha
 
-                    Slider {
-                        id: glassTint
-                        Layout.fillWidth: true
-                        Accessible.name: qsTr("Glass tint")
-                        from: 0
-                        to: 1
-                        value: AppearanceSettings.glassTint
-                        onMoved: AppearanceSettings.glassTint = value
-                    }
+                            Layout.fillWidth: true
+                            implicitHeight: 39
+                            padding: 0
+                            hoverEnabled: true
+                            text: modelData.title
+                            highlighted: index === window.currentPage && !window.searching
+                            Accessible.selected: highlighted
+                            onClicked: {
+                                window.currentPage = index
+                                searchField.clear()
+                            }
 
-                    Label {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: qsTr("%1%").arg(Math.floor(glassTint.value * 100))
-                    }
-                }
+                            background: Item {}
 
-                SettingRow {
-                    title: qsTr("Hover background opacity")
-                    description: qsTr("Adjusts hover backgrounds for file rows, tabs, and navigation buttons.")
+                            contentItem: Item {
+                                scale: pageButton.down ? 0.97 : 1.0
+                                transformOrigin: Item.Center
 
-                    Slider {
-                        id: hoverOpacity
-                        Layout.fillWidth: true
-                        Accessible.name: qsTr("Hover background opacity")
-                        from: 0
-                        to: 1
-                        value: AppearanceSettings.hoverBackgroundOpacity
-                        onMoved: AppearanceSettings.hoverBackgroundOpacity = value
-                    }
+                                Behavior on scale {
+                                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                }
 
-                    Label {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: qsTr("%1%").arg(Math.round(hoverOpacity.value * 100))
-                    }
-                }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 8
+                                    color: Qt.alpha(pageButton.highlighted ? window.accent : window.ink,
+                                                    pageButton.backgroundAlpha)
+                                    border.width: pageButton.visualFocus || pageButton.highlighted ? 1 : 0
+                                    border.color: pageButton.visualFocus ? window.accent : window.selectedBorder
 
-                SettingRow {
-                    id: clickOpacityRow
-                    title: qsTr("Click background intensity")
-                    description: qsTr("Adds background tint while pressing a file row, tab, or navigation button.")
+                                    Behavior on color {
+                                        ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
+                                    }
+                                }
 
-                    Slider {
-                        id: clickOpacity
-                        Layout.fillWidth: true
-                        Accessible.name: clickOpacityRow.title
-                        stepSize: 0.01
-                        snapMode: Slider.SnapAlways
-                        value: AppearanceSettings.clickBackgroundOpacity
-                        onMoved: AppearanceSettings.clickBackgroundOpacity = value
-                    }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 8
+                                    spacing: 9
 
-                    Label {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: qsTr("%1%").arg(Math.round(clickOpacity.value * 100))
+                                    Glyph {
+                                        path: pageButton.modelData.icon
+                                        tint: pageButton.highlighted ? window.accent : window.secondaryInk
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: pageButton.text
+                                        color: pageButton.highlighted ? window.accent : window.ink
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                SettingRow {
-                    title: qsTr("Theme")
-                    description: qsTr("Chooses whether the app follows the system or uses a fixed theme.")
-
-                    ChoiceButtons {
-                        labels: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
-                        currentIndex: AppearanceSettings.theme
-                        onActivated: index => AppearanceSettings.theme = index
-                    }
-                }
+                Item { Layout.fillHeight: true }
             }
         }
 
         ScrollView {
-            id: markdownEditorPage
-            contentWidth: availableWidth
-            contentHeight: markdownEditorRows.implicitHeight + 48
+            Layout.fillWidth: true
+            Layout.fillHeight: true
             clip: true
 
-            ColumnLayout {
-                id: markdownEditorRows
-                width: markdownEditorPage.availableWidth - 48
-                x: 24
-                y: 24
-                spacing: 18
+            Flickable {
+                id: scroller
 
-                SettingRow {
-                    title: qsTr("Editor layout")
-                    description: qsTr("Use separate pages, one long page, or the full editor width.")
+                contentWidth: width
+                contentHeight: pageContent.implicitHeight + 56
+                boundsBehavior: Flickable.StopAtBounds
 
-                    ChoiceButtons {
-                        readonly property var modes: ["page", "singlePage", "continuous"]
-                        labels: [qsTr("Paginated"), qsTr("Single Page"), qsTr("Full Width")]
-                        currentIndex: modes.indexOf(window.editorLayoutMode)
-                        onActivated: index => window.editorLayoutModeRequested(modes[index])
-                    }
-                }
+                ColumnLayout {
+                    id: pageContent
 
-                SettingRow {
-                    id: textSizeRow
-                    title: qsTr("Font size")
-                    description: qsTr("Scale text in the Markdown editor.")
-
-                    Slider {
-                        id: textScale
-                        Layout.fillWidth: true
-                        Accessible.name: textSizeRow.title
-                        from: 0.75
-                        to: 2.0
-                        stepSize: 0.05
-                        snapMode: Slider.SnapAlways
-                        value: MarkdownEditorSettings.textScale
-                        onMoved: MarkdownEditorSettings.textScale = value
-                    }
+                    width: Math.min(scroller.width - 56, 730)
+                    x: Math.round((scroller.width - width) / 2)
+                    y: 28
+                    spacing: 24
 
                     Label {
-                        Layout.preferredWidth: 44
-                        horizontalAlignment: Text.AlignRight
-                        text: qsTr("%1%").arg(Math.round(textScale.value * 100))
+                        Layout.fillWidth: true
+                        color: window.ink
+                        text: window.searching ? qsTr("Search results") : window.pages[window.currentPage].title
+                        font.pixelSize: 27
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.Heading
                     }
-                }
 
-                SettingRow {
-                    title: qsTr("Default editing mode")
-                    description: qsTr("Choose how Markdown files open.")
+                    ColumnLayout {
+                        id: groups
 
-                    ChoiceButtons {
-                        labels: [qsTr("Live Preview"), qsTr("Source Mode")]
-                        currentIndex: MarkdownEditorSettings.defaultSourceMode ? 1 : 0
-                        onActivated: index => MarkdownEditorSettings.defaultSourceMode = index === 1
+                        visible: window.hasResults
+                        Layout.fillWidth: true
+                        spacing: 20
+
+                        SettingsGroup {
+                            page: SettingsWindow.General
+                            title: qsTr("Startup")
+
+                            SettingRow {
+                                id: loginRow
+                                title: qsTr("Open at login")
+                                description: qsTr("Launch HappyNotes when you sign in. Coming in a future release.")
+                                searchKeywords: qsTr("open on startup boot login item start automatically")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    enabled: false
+                                    Accessible.name: loginRow.title
+                                }
+                            }
+
+                            SettingRow {
+                                id: restoreRow
+                                title: qsTr("Restore previous windows")
+                                description: qsTr("HappyNotes reopens your last workspace and tabs. A preference is planned.")
+                                searchKeywords: qsTr("session reopen")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    enabled: false
+                                    checked: true
+                                    Accessible.name: restoreRow.title
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Appearance
+                            title: qsTr("Look and feel")
+
+                            SettingRow {
+                                id: themeRow
+                                title: qsTr("Theme")
+                                description: qsTr("Follow your system or choose a light or dark theme.")
+                                searchKeywords: themeChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: themeChoices
+                                    label: themeRow.title
+                                    labels: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
+                                    currentIndex: AppearanceSettings.theme
+                                    onActivated: index => AppearanceSettings.theme = index
+                                }
+                            }
+
+                            SettingRow {
+                                id: primaryColorRow
+                                title: qsTr("Primary color")
+                                description: qsTr("Choose the accent color used for highlights, links, and selections.")
+                                searchKeywords: qsTr("accent colour tint")
+
+                                SettingsButton {
+                                    id: colorButton
+
+                                    Layout.fillWidth: true
+                                    text: qsTr("Choose Color…")
+                                    Accessible.name: primaryColorRow.title
+                                    onClicked: {
+                                        primaryColorDialog.selectedColor = AppearanceSettings.primaryColor
+                                        primaryColorDialog.open()
+                                    }
+
+                                    contentItem: RowLayout {
+                                        spacing: 8
+
+                                        Rectangle {
+                                            implicitWidth: 16
+                                            implicitHeight: 16
+                                            radius: 4
+                                            color: AppearanceSettings.primaryColor
+                                            border.color: window.rule
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: colorButton.text
+                                            font: colorButton.font
+                                            color: window.ink
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                id: styleRow
+                                title: qsTr("Window style")
+                                description: qsTr("Choose the material behind app windows.")
+                                searchKeywords: styleChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: styleChoices
+                                    label: styleRow.title
+                                    labels: [qsTr("Solid"), qsTr("Blur"), qsTr("Liquid Glass")]
+                                    currentIndex: AppearanceSettings.windowStyle
+                                    onActivated: index => AppearanceSettings.windowStyle = index
+                                }
+                            }
+
+                            SettingRow {
+                                id: blurBackgroundRow
+                                title: qsTr("Theme background opacity")
+                                description: qsTr("Adjust how much theme color covers the Blur backdrop.")
+                                available: AppearanceSettings.windowStyle === AppearanceSettings.Blur
+
+                                ValueSlider {
+                                    label: blurBackgroundRow.title
+                                    value: AppearanceSettings.blurBackgroundOpacity
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    onMoved: AppearanceSettings.blurBackgroundOpacity = value
+                                }
+                            }
+
+                            SettingRow {
+                                id: glassTintRow
+                                title: qsTr("Glass tint")
+                                description: qsTr("Adjust the dark tint strength for Liquid Glass windows.")
+                                available: AppearanceSettings.windowStyle === AppearanceSettings.LiquidGlass
+
+                                ValueSlider {
+                                    label: glassTintRow.title
+                                    percentage: Math.floor(value * 100)
+                                    value: AppearanceSettings.glassTint
+                                    onMoved: AppearanceSettings.glassTint = value
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Appearance
+                            title: qsTr("Interaction feedback")
+
+                            SettingRow {
+                                id: hoverOpacityRow
+                                title: qsTr("Hover background opacity")
+                                description: qsTr("Adjust hover backgrounds for file rows, tabs, and navigation buttons.")
+                                searchKeywords: qsTr("pointer mouse")
+
+                                ValueSlider {
+                                    label: hoverOpacityRow.title
+                                    value: AppearanceSettings.hoverBackgroundOpacity
+                                    onMoved: AppearanceSettings.hoverBackgroundOpacity = value
+                                }
+                            }
+
+                            SettingRow {
+                                id: clickOpacityRow
+                                title: qsTr("Click background intensity")
+                                description: qsTr("Adjust the background tint while pressing a file row, tab, or navigation button.")
+                                searchKeywords: qsTr("pointer mouse")
+
+                                ValueSlider {
+                                    label: clickOpacityRow.title
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    value: AppearanceSettings.clickBackgroundOpacity
+                                    onMoved: AppearanceSettings.clickBackgroundOpacity = value
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.MarkdownEditor
+                            title: qsTr("Layout and text")
+
+                            SettingRow {
+                                id: layoutRow
+                                title: qsTr("Editor layout")
+                                description: qsTr("Use separate pages, one long page, or the full editor width.")
+                                searchKeywords: layoutChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: layoutChoices
+                                    label: layoutRow.title
+
+                                    readonly property var modes: ["page", "singlePage", "continuous"]
+                                    labels: [qsTr("Paginated"), qsTr("Single Page"), qsTr("Full Width")]
+                                    currentIndex: modes.indexOf(window.editorLayoutMode)
+                                    onActivated: index => window.editorLayoutModeRequested(modes[index])
+                                }
+                            }
+
+                            SettingRow {
+                                id: textSizeRow
+                                title: qsTr("Font size")
+                                description: qsTr("Scale text in the Markdown editor.")
+                                searchKeywords: qsTr("text size zoom typography")
+
+                                ValueSlider {
+                                    label: textSizeRow.title
+                                    from: 0.75
+                                    to: 2.0
+                                    stepSize: 0.05
+                                    snapMode: Slider.SnapAlways
+                                    value: MarkdownEditorSettings.textScale
+                                    onMoved: MarkdownEditorSettings.textScale = value
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.MarkdownEditor
+                            title: qsTr("Editing")
+
+                            SettingRow {
+                                id: editingRow
+                                title: qsTr("Default editing mode")
+                                description: qsTr("Choose how Markdown files open.")
+                                searchKeywords: editingChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: editingChoices
+                                    label: editingRow.title
+                                    labels: [qsTr("Live Preview"), qsTr("Source Mode")]
+                                    currentIndex: MarkdownEditorSettings.defaultSourceMode ? 1 : 0
+                                    onActivated: index => MarkdownEditorSettings.defaultSourceMode = index === 1
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.About
+                            title: qsTr("HappyNotes")
+
+                            SettingRow {
+                                title: qsTr("Version")
+                                description: ""
+                                searchKeywords: Qt.application.version
+                                controlWidth: 154
+
+                                Metadata {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignRight
+                                    text: Qt.application.version
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.About
+                            title: qsTr("Software updates")
+
+                            SettingRow {
+                                title: qsTr("Check for updates")
+                                description: qsTr("Update checks will be available in a future release.")
+                                searchKeywords: qsTr("upgrade release")
+                                controlWidth: 154
+
+                                SettingsButton {
+                                    Layout.fillWidth: true
+                                    enabled: false
+                                    text: qsTr("Check for Updates")
+                                }
+                            }
+
+                            SettingRow {
+                                id: automaticUpdatesRow
+                                title: qsTr("Automatic updates")
+                                description: qsTr("Keep HappyNotes up to date automatically. Coming in a future release.")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    enabled: false
+                                    Accessible.name: automaticUpdatesRow.title
+                                }
+                            }
+                        }
+                    }
+
+                    Metadata {
+                        Layout.fillWidth: true
+                        visible: !window.hasResults
+                        text: qsTr("No settings match your search. Try a different term.")
                     }
                 }
             }

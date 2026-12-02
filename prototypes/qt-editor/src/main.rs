@@ -14,10 +14,12 @@ use std::{
     },
 };
 
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() -> ExitCode {
     let mut app = QGuiApplication::new();
+    app.pin_mut()
+        .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
     window_manager::install_native_window_menu();
     window_manager::register_app_lifecycle_qml_types();
     window_manager::register_appearance_settings_qml_type();
