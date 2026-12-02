@@ -375,7 +375,6 @@ FocusScope {
 
     function finishSlide() {
         const index = slideTargetIndex
-        slideTargetIndex = -1
         if (index >= 0) {
             const side = Math.sign(index - mediaIndex)
             // Keep the arriving pixels in place while the main stage loads the new source.
@@ -383,6 +382,7 @@ FocusScope {
                 slideArrivalIndex = index
                 slideArrivalSide = side
             }
+            slideTargetIndex = -1
             showMedia(index, true)
             slideProgress = 0
             Qt.callLater(releaseSlideArrival)
@@ -1429,34 +1429,204 @@ FocusScope {
             color: "#e6e6e6"
             text: labelText
         }
+    }
 
-        Row {
-            id: positionDots
-            readonly property int reservedHeight: root.hasMediaSequence ? 12 : 0
-            readonly property int dotCount: Math.min(root.mediaItems.length,
-                Math.max(1, Math.floor((parent.width - 36) / 10)))
-            readonly property int activeDot: root.hasMediaSequence
-                ? Math.round(root.mediaIndex * (dotCount - 1) / (root.mediaItems.length - 1)) : 0
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 15
-            transform: Translate { x: -root.slideOffset }
-            spacing: 5
-            visible: root.hasMediaSequence && opacity > 0
-            opacity: 1 - root.zoomChromeProgress
-            Accessible.role: Accessible.StaticText
-            Accessible.name: qsTr("Media %1 of %2").arg(root.mediaIndex + 1).arg(root.mediaItems.length)
+    Item {
+        id: positionDots
+        parent: viewerContent
+        readonly property int reservedHeight: root.hasMediaSequence ? 12 : 0
+        readonly property int dotCount: root.hasMediaSequence ? root.mediaItems.length : 0
+        readonly property int dotWidth: 16
+        readonly property real availableWidth: Math.max(0, parent.width - 24)
+        readonly property bool overflowing: dotCount * dotWidth + 16 > availableWidth
+        readonly property int sidePadding: overflowing ? 24 : 8
+        readonly property int hoveredIndex: {
+            if (!railHover.containsMouse)
+                return -1
+            const x = railHover.mouseX - dotsView.x
+            if (x < 0 || x >= dotsView.width)
+                return -1
+            const index = Math.floor((x + dotsView.contentX - dotsView.originX) / dotWidth)
+            return index >= 0 && index < dotCount ? index : -1
+        }
+        property real reveal: railHover.containsMouse ? 1 : 0
 
-            Repeater {
-                model: root.hasMediaSequence ? positionDots.dotCount : 0
-                Rectangle {
-                    required property int index
-                    width: 5
-                    height: width
-                    radius: width / 2
-                    color: index === positionDots.activeDot ? "#ffffff" : "#767676"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 4
+        width: Math.min(availableWidth, dotCount * dotWidth + 2 * sidePadding)
+        height: 27 + 15 * reveal
+        z: 3
+        visible: root.hasMediaSequence && opacity > 0 && root.dismissGesture === ""
+        enabled: !root.inputBlocked && !closeAnimation.running && !imageStage.zoomed
+        opacity: 1 - root.zoomChromeProgress
+
+        Behavior on reveal {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 12
+            color: "#292929"
+            border.color: "#505050"
+            opacity: positionDots.reveal
+        }
+
+        MouseArea { anchors.fill: parent }
+
+        ListView {
+            id: dotsView
+            anchors.fill: parent
+            anchors.leftMargin: positionDots.sidePadding
+            anchors.rightMargin: positionDots.sidePadding
+            clip: true
+            orientation: ListView.Horizontal
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: positionDots.overflowing
+            keyNavigationEnabled: false
+            currentIndex: root.mediaIndex
+            model: positionDots.dotCount
+
+            delegate: Basic.Button {
+                id: dot
+                required property int index
+                readonly property bool selected: index === root.mediaIndex
+                readonly property var media: root.mediaItems[index]
+
+                width: positionDots.dotWidth
+                height: dotsView.height
+                padding: 0
+                focusPolicy: Qt.TabFocus
+                background: null
+                Accessible.name: qsTr("Media %1 of %2: %3").arg(index + 1)
+                    .arg(positionDots.dotCount).arg(media?.alt || media?.fileName || "")
+                Accessible.selected: selected
+                onClicked: {
+                    if (root.canNavigateByPointer && root.slideProgress === 0)
+                        root.slideTo(index, false)
+                }
+
+                contentItem: Item {
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 13.5 - height / 2 + 5 * positionDots.reveal
+                        width: dot.index === positionDots.hoveredIndex || dot.visualFocus ? 8 : 5
+                        height: width
+                        radius: width / 2
+                        color: dot.selected || dot.index === positionDots.hoveredIndex || dot.visualFocus
+                            ? "#ffffff" : "#929292"
+                        Behavior on width {
+                            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        }
+                    }
                 }
             }
+        }
+
+        Repeater {
+            model: positionDots.overflowing ? [-1, 1] : []
+
+            Basic.Button {
+                required property int modelData
+                anchors.left: modelData < 0 ? parent.left : undefined
+                anchors.right: modelData > 0 ? parent.right : undefined
+                width: positionDots.sidePadding
+                height: parent.height
+                padding: 0
+                background: null
+                focusPolicy: Qt.TabFocus
+                text: modelData < 0 ? "‹" : "›"
+                Accessible.name: modelData < 0 ? qsTr("Show previous media dots") : qsTr("Show more media dots")
+                enabled: modelData < 0 ? !dotsView.atXBeginning : !dotsView.atXEnd
+                onClicked: {
+                    const step = Math.max(positionDots.dotWidth,
+                        Math.floor(dotsView.width / positionDots.dotWidth) * positionDots.dotWidth)
+                    dotsView.contentX = Math.max(dotsView.originX, Math.min(
+                        dotsView.originX + dotsView.contentWidth - dotsView.width,
+                        dotsView.contentX + modelData * step))
+                }
+                contentItem: Basic.Label {
+                    text: parent.text
+                    color: parent.enabled ? "#ffffff" : "#767676"
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+
+        Item {
+            id: dotPreview
+            readonly property var media: root.mediaItems[positionDots.hoveredIndex]
+            readonly property string videoUrl: visible && media?.isVideo ? media.fileUrl : ""
+            property string posterKey: ""
+
+            function refreshPoster() {
+                posterKey = videoUrl
+                    ? navigationThumbnails.requestThumbnail(videoUrl, Screen.devicePixelRatio, true).cacheKey || ""
+                    : ""
+            }
+
+            onVideoUrlChanged: refreshPoster()
+            Connections {
+                target: navigationThumbnails
+                function onThumbnailUpdated(url) {
+                    if (url === dotPreview.videoUrl)
+                        dotPreview.refreshPoster()
+                }
+            }
+
+            anchors.bottom: parent.top
+            anchors.bottomMargin: 8
+            x: {
+                const center = dotsView.x + (positionDots.hoveredIndex + 0.5) * positionDots.dotWidth
+                    + dotsView.originX - dotsView.contentX
+                return Math.max(8 - parent.x, Math.min(center - width / 2,
+                    viewerContent.width - parent.x - width - 8))
+            }
+            width: Math.min(128, Math.max(0, viewerContent.width - 16))
+            height: 84
+            visible: !!media && positionDots.enabled && root.slideProgress === 0 && !slideAnimation.running
+                && !dotsView.moving
+            opacity: positionDots.reveal
+            Accessible.ignored: true
+
+            Image {
+                id: dotPreviewImage
+                anchors.fill: parent
+                anchors.margins: 4
+                source: dotPreview.visible && dotPreview.media && !dotPreview.media.isVideo
+                    ? dotPreview.media.fileUrl : ""
+                sourceSize.width: Math.max(1, Math.ceil(width * Screen.devicePixelRatio))
+                sourceSize.height: Math.max(1, Math.ceil(height * Screen.devicePixelRatio))
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                autoTransform: true
+            }
+            RoundedMediaImage {
+                anchors.fill: parent
+                anchors.margins: 4
+                store: navigationThumbnails
+                cacheKey: dotPreview.posterKey
+                preserveAspectFit: true
+                cornerRadius: 4
+            }
+            Basic.Label {
+                anchors.centerIn: parent
+                visible: dotPreview.media?.isVideo ? dotPreview.posterKey === ""
+                                                    : dotPreviewImage.status === Image.Error
+                text: dotPreview.media?.isVideo ? "▶" : qsTr("Preview unavailable")
+                color: "#ffffff"
+            }
+        }
+
+        MouseArea {
+            id: railHover
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            hoverEnabled: true
+            cursorShape: positionDots.hoveredIndex >= 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
     }
 
@@ -1469,7 +1639,10 @@ FocusScope {
             id: preview
             required property int modelData
             readonly property bool arriving: root.slideArrivalSide === modelData
-            readonly property var media: root.mediaItems[arriving ? root.slideArrivalIndex : root.mediaIndex + modelData]
+            readonly property int targetIndex: root.slideTargetIndex >= 0
+                && Math.sign(root.slideTargetIndex - root.mediaIndex) === modelData
+                ? root.slideTargetIndex : root.mediaIndex + modelData
+            readonly property var media: root.mediaItems[arriving ? root.slideArrivalIndex : targetIndex]
             readonly property string title: media?.alt || media?.fileName || ""
             readonly property bool previewReady: media?.isVideo ? posterKey !== "" : slideImage.status === Image.Ready
             readonly property string videoUrl: visible && media?.isVideo ? media.fileUrl : ""
@@ -1496,7 +1669,7 @@ FocusScope {
             height: parent.height
             z: 1
             visible: !!media && (arriving || root.slideProgress * modelData < 0
-                                 || root.slideTargetIndex === root.mediaIndex + modelData)
+                                 || root.slideTargetIndex === targetIndex)
             Accessible.ignored: true
 
             Image {
@@ -1563,7 +1736,7 @@ FocusScope {
                 && targetIndex >= 0 && targetIndex < root.mediaItems.length ? root.mediaItems[targetIndex] : null
             anchors.left: modelData < 0 ? parent.left : undefined
             anchors.right: modelData > 0 ? parent.right : undefined
-            width: Math.min(88, parent.width / 2)
+            width: Math.min(132, parent.width / 2)
             height: parent.height
             visible: root.canNavigateByPointer && root.slideProgress === 0 && media !== null
             z: 2
@@ -1572,13 +1745,12 @@ FocusScope {
 
             Basic.Button {
                 id: thumbnail
+                property real reveal: edgeHover.hovered ? 1 : 0
                 readonly property string videoUrl: visible && edge.media?.isVideo ? edge.media.fileUrl : ""
-                property string posterKey: ""
+                property var poster: null
 
                 function refreshVideoThumbnail() {
-                    posterKey = videoUrl
-                        ? navigationThumbnails.requestThumbnail(videoUrl, Screen.devicePixelRatio, true).cacheKey || ""
-                        : ""
+                    poster = videoUrl ? navigationThumbnails.requestThumbnail(videoUrl, Screen.devicePixelRatio, true) : null
                 }
 
                 onVideoUrlChanged: refreshVideoThumbnail()
@@ -1591,10 +1763,20 @@ FocusScope {
                 }
 
                 anchors.centerIn: parent
-                width: Math.min(64, edge.width)
-                height: 48
-                visible: edgeHover.hovered
-                padding: 3
+                width: Math.min(108, edge.width * 0.82)
+                height: Math.min(88, edge.height * 0.75)
+                visible: edgeHover.hovered || reveal > 0
+                enabled: edgeHover.hovered
+                hoverEnabled: true
+                padding: 0
+                opacity: reveal
+                transform: Translate {
+                    x: edge.modelData * (1 - thumbnail.reveal) * (edge.width + thumbnail.width) / 2
+                }
+                Behavior on reveal {
+                    enabled: edge.visible
+                    NumberAnimation { duration: 210; easing.type: Easing.OutCubic }
+                }
                 focusPolicy: Qt.NoFocus
                 Accessible.name: edge.modelData < 0
                     ? qsTr("Previous media: %1").arg(edge.media?.alt || edge.media?.fileName || "")
@@ -1605,18 +1787,18 @@ FocusScope {
                 }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                background: Rectangle {
-                    radius: 8
-                    color: thumbnail.down ? "#181818" : "#282828"
-                    border.color: "#777777"
-                }
+                background: null
                 contentItem: Item {
+                    scale: thumbnail.down ? 0.95 : thumbnail.hovered ? 1.07 : 1
+                    Behavior on scale {
+                        NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                    }
                     Image {
                         id: thumbnailImage
                         anchors.fill: parent
                         source: thumbnail.visible && edge.media && !edge.media.isVideo ? edge.media.fileUrl : ""
-                        sourceSize.width: 128
-                        sourceSize.height: 96
+                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+                        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
                         autoTransform: true
@@ -1624,14 +1806,14 @@ FocusScope {
                     RoundedMediaImage {
                         anchors.fill: parent
                         store: navigationThumbnails
-                        cacheKey: thumbnail.posterKey
+                        cacheKey: thumbnail.poster?.cacheKey || ""
                         preserveAspectFit: true
-                        cornerRadius: 4
+                        cornerRadius: 0
                     }
                     Label {
                         anchors.centerIn: parent
-                        visible: edge.media?.isVideo || thumbnailImage.status !== Image.Ready
-                        text: edge.media?.isVideo ? "▶" : edge.modelData < 0 ? "‹" : "›"
+                        visible: edge.media?.isVideo ? thumbnail.poster?.status === "failed" : thumbnailImage.status === Image.Error
+                        text: edge.modelData < 0 ? "‹" : "›"
                         color: "#ffffff"
                         style: Text.Outline
                         styleColor: "#333333"
