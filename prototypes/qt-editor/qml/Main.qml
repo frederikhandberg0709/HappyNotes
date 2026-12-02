@@ -38,7 +38,7 @@ QtObject {
             modalBlocked: tabHost.modalBlocked
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
             workspaceDirectory: tabHost.workspaceDirectory
-            showsPage: tabHost.showsPageOutline
+            editorLayoutMode: tabHost.editorLayoutMode
             baseFontSize: tabHost.font.pointSize
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
@@ -310,17 +310,10 @@ QtObject {
     }
 
     function setEditorLayoutMode(mode) {
-        const normalized = mode === "page" ? "page" : "continuous"
-        if (editorLayoutMode === normalized)
+        if (editorLayoutMode === mode)
             return
-        editorLayoutMode = normalized
-        windowManager.setEditorLayoutMode(normalized)
-        const ids = Object.keys(editorWindows)
-        for (let i = 0; i < ids.length; ++i) {
-            const win = editorWindows[ids[i]]
-            if (win)
-                win.editorLayoutMode = normalized
-        }
+        editorLayoutMode = mode
+        windowManager.setEditorLayoutMode(mode)
     }
 
     function sortedEditorWindowIds() {
@@ -558,7 +551,7 @@ QtObject {
         const win = editorWindowComponent.createObject(app, {
             windowId: windowId,
             tabViewFactory: app,
-            editorLayoutMode: app.editorLayoutMode,
+            editorLayoutMode: Qt.binding(() => app.editorLayoutMode),
             windowMenuEntries: app.windowMenuEntries
         })
         if (!win) {
@@ -774,7 +767,7 @@ QtObject {
 
     function restoreSessionOrLaunch() {
         const session = windowManager.loadRestorableSession()
-        const savedLayout = (session && session.editorLayoutMode === "continuous") ? "continuous" : "page"
+        const savedLayout = session?.editorLayoutMode ?? "page"
         const savedWindows = (session && session.windows) ? session.windows : []
 
         windowManager.setRestoringSession(true)

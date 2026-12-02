@@ -21,7 +21,7 @@ AppearanceWindow {
 
     property int windowId: 0
     property string editorLayoutMode: "page"
-    readonly property bool showsPageOutline: editorLayoutMode === "page"
+    readonly property bool showsPageOutline: editorLayoutMode !== "continuous"
     property var windowMenuEntries: []
     property url workspaceFolder
     property var workspace: null
@@ -142,15 +142,10 @@ AppearanceWindow {
     signal bringAllToFrontRequested()
     signal activateWindowRequested(int windowId, bool isLaunch)
 
-    function requestEditorLayoutMode(mode) {
-        const normalized = mode === "page" ? "page" : "continuous"
-        editorLayoutMode = normalized
-        editorLayoutModeRequested(normalized)
-    }
-
     onEditorLayoutModeChanged: {
-        continuousLayoutAction.checked = (editorLayoutMode === "continuous")
-        pageOutlineLayoutAction.checked = (editorLayoutMode === "page")
+        paginatedLayoutAction.checked = (editorLayoutMode === "page")
+        singlePageLayoutAction.checked = (editorLayoutMode === "singlePage")
+        fullWidthLayoutAction.checked = (editorLayoutMode === "continuous")
     }
 
     ActionGroup {
@@ -1768,22 +1763,31 @@ AppearanceWindow {
             }
             MenuSeparator {}
             Action {
-                id: continuousLayoutAction
-                text: qsTr("&Continuous Layout")
-                checkable: true
-                checked: window.editorLayoutMode === "continuous"
-                ActionGroup.group: editorLayoutActionGroup
-                enabled: window.active && !window.modalBlocked
-                onTriggered: window.requestEditorLayoutMode("continuous")
-            }
-            Action {
-                id: pageOutlineLayoutAction
-                text: qsTr("&Page Layout")
+                id: paginatedLayoutAction
+                text: qsTr("&Paginated")
                 checkable: true
                 checked: window.editorLayoutMode === "page"
                 ActionGroup.group: editorLayoutActionGroup
                 enabled: window.active && !window.modalBlocked
-                onTriggered: window.requestEditorLayoutMode("page")
+                onTriggered: window.editorLayoutModeRequested("page")
+            }
+            Action {
+                id: singlePageLayoutAction
+                text: qsTr("&Single Page")
+                checkable: true
+                checked: window.editorLayoutMode === "singlePage"
+                ActionGroup.group: editorLayoutActionGroup
+                enabled: window.active && !window.modalBlocked
+                onTriggered: window.editorLayoutModeRequested("singlePage")
+            }
+            Action {
+                id: fullWidthLayoutAction
+                text: qsTr("&Full Width")
+                checkable: true
+                checked: window.editorLayoutMode === "continuous"
+                ActionGroup.group: editorLayoutActionGroup
+                enabled: window.active && !window.modalBlocked
+                onTriggered: window.editorLayoutModeRequested("continuous")
             }
         }
         HelpMenu {

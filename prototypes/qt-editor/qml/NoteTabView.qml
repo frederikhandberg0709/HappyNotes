@@ -12,7 +12,9 @@ Item {
     property real topInset: 0
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
-    property bool showsPage: false
+    property string editorLayoutMode: "page"
+    readonly property bool showsPage: editorLayoutMode !== "continuous"
+    readonly property bool isPaginated: editorLayoutMode === "page"
     property real baseFontSize: 13
     property bool sourceMode: false
     property bool windowActive: false
@@ -174,8 +176,7 @@ Item {
         Qt.callLater(editor.refreshMarkdown)
     }
 
-    onShowsPageChanged: {
-        editor.tableHeights = ({})
+    onEditorLayoutModeChanged: {
         Qt.callLater(function() {
             editor.refreshMarkdown()
             const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
@@ -233,14 +234,14 @@ Item {
         ScrollBar.vertical: editorScrollBar
 
         Repeater {
-            model: root.showsPage ? editor.pageCount : 0
+            model: root.showsPage ? (root.isPaginated ? editor.pageCount : 1) : 0
 
             Rectangle {
                 required property int index
                 x: root.pageX
                 y: root.pageTopMargin + index * root.pageHeight
                 width: root.pageWidth
-                height: root.pageHeight - root.pageGap
+                height: root.isPaginated ? root.pageHeight - root.pageGap : editor.height
                 radius: 20
                 color: editor.palette.base
                 border.color: Qt.alpha(editor.palette.text, 0.08)
@@ -265,17 +266,21 @@ Item {
         T.TextArea {
             id: editor
             implicitWidth: contentWidth + leftPadding + rightPadding
-            implicitHeight: contentHeight + topPadding + bottomPadding
+            implicitHeight: (inputMethodComposing ? contentHeight : documentHeight) + topPadding + bottomPadding
             x: root.showsPage ? root.pageX : 0
             y: root.showsPage ? root.pageTopMargin : 0
             width: root.showsPage ? root.pageWidth : editorScrollView.width
-            height: root.showsPage
+            height: root.isPaginated
                 ? pageCount * root.pageHeight - root.pageGap
-                : Math.max(editorScrollView.height, implicitHeight)
+                : Math.max(minimumEditorHeight, implicitHeight)
 
             readonly property real textLeft: leftPadding + textMargin
             readonly property real textWidth: width - textLeft - rightPadding - textMargin
-            property int pageCount: 1
+            readonly property real minimumEditorHeight: root.showsPage
+                ? Math.max(120, editorScrollView.height - root.pageTopMargin - root.pageBottomMargin)
+                : editorScrollView.height
+            readonly property int pageCount: Math.max(1, Math.ceil(documentHeight / root.pageHeight))
+            property real documentHeight: 0
 
             color: palette.text
             font.pointSize: Math.max(1, root.baseFontSize * MarkdownEditorSettings.textScale)
@@ -1589,7 +1594,7 @@ Item {
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
                         root.workspaceDirectory)
-                    pageCount = inspector.layoutDocumentPages(textDocument, root.showsPage ? root.pageHeight : -1)
+                    documentHeight = inspector.layoutDocument(textDocument, root.isPaginated ? root.pageHeight : -1)
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []

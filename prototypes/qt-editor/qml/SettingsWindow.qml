@@ -213,12 +213,13 @@ AppearanceWindow {
 
                 SettingRow {
                     title: qsTr("Editor layout")
-                    description: qsTr("Use separate pages or one continuous scroll.")
+                    description: qsTr("Use separate pages, one long page, or the full editor width.")
 
                     ChoiceButtons {
-                        labels: [qsTr("Page Layout"), qsTr("Continuous Layout")]
-                        currentIndex: window.editorLayoutMode === "page" ? 0 : 1
-                        onActivated: index => window.editorLayoutModeRequested(index === 0 ? "page" : "continuous")
+                        readonly property var modes: ["page", "singlePage", "continuous"]
+                        labels: [qsTr("Paginated"), qsTr("Single Page"), qsTr("Full Width")]
+                        currentIndex: modes.indexOf(window.editorLayoutMode)
+                        onActivated: index => window.editorLayoutModeRequested(modes[index])
                     }
                 }
 

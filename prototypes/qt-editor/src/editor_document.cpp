@@ -1892,17 +1892,18 @@ void installOverscrollFilter(const QVariant &item)
     new EditorOverscrollFilter(quickItem);
 }
 
-int layoutDocumentPages(const QVariant &document, double pageHeight)
+double layoutDocument(const QVariant &document, double pageHeight)
 {
     auto *doc = editorDocument(document);
     if (!doc)
-        return 1;
+        return 0;
 
     // TextEdit resets the page height when its wrap width changes.
     const QSizeF size(doc->textWidth(), pageHeight);
     if (doc->pageSize() != size)
         doc->setPageSize(size);
-    return pageHeight > 0 ? std::max(1, doc->pageCount()) : 1;
+    // TextEdit's cached contentHeight can lag when only the page height changes.
+    return doc->size().height();
 }
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,

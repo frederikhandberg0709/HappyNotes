@@ -98,10 +98,9 @@ impl Default for SavedSession {
 }
 
 pub fn normalize_layout_mode(mode: &str) -> String {
-    if mode == "continuous" {
-        "continuous".into()
-    } else {
-        "page".into()
+    match mode {
+        "singlePage" | "continuous" => mode.into(),
+        _ => "page".into(),
     }
 }
 
@@ -885,6 +884,16 @@ mod tests {
                 .editor_layout_mode,
             "continuous"
         );
+    }
+
+    #[test]
+    fn round_trips_single_page_layout() {
+        let session = SavedSession {
+            editor_layout_mode: "singlePage".into(),
+            ..SavedSession::default()
+        };
+        let parsed = parse_session(&serialize_session(&session)).expect("saved session");
+        assert_eq!(resolve_restorable_session(parsed), session);
     }
 
     #[test]

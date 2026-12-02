@@ -177,8 +177,8 @@ mod ffi {
         fn install_context_menu_filter(item: &QVariant);
         #[cxx_name = "installOverscrollFilter"]
         fn install_overscroll_filter(item: &QVariant);
-        #[cxx_name = "layoutDocumentPages"]
-        fn layout_document_pages(document: &QVariant, page_height: f64) -> i32;
+        #[cxx_name = "layoutDocument"]
+        fn layout_document(document: &QVariant, page_height: f64) -> f64;
 
         #[cxx_name = "applyMarkdownFormatting"]
         fn apply_markdown_formatting(
@@ -721,9 +721,8 @@ mod ffi {
         ) -> bool;
 
         #[qinvokable]
-        #[cxx_name = "layoutDocumentPages"]
-        fn layout_document_pages(self: &SpanInspector, document: &QVariant, page_height: f64)
-            -> i32;
+        #[cxx_name = "layoutDocument"]
+        fn layout_document(self: &SpanInspector, document: &QVariant, page_height: f64) -> f64;
 
         #[qinvokable]
         #[cxx_name = "updateMarkdown"]
@@ -1914,8 +1913,8 @@ impl ffi::SpanInspector {
         true
     }
 
-    fn layout_document_pages(&self, document: &QVariant, page_height: f64) -> i32 {
-        ffi::layout_document_pages(document, page_height)
+    fn layout_document(&self, document: &QVariant, page_height: f64) -> f64 {
+        ffi::layout_document(document, page_height)
     }
 
     #[allow(clippy::too_many_arguments)]
