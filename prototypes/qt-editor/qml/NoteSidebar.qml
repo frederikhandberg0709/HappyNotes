@@ -2090,7 +2090,6 @@ Pane {
                                 baseName: delegateItem.baseName
                                 visibleExtension: delegateItem.visibleExtension
                                 elideMode: Text.ElideMiddle
-                                font.bold: delegateItem.opened
                                 slideActive: delegateItem.effectiveHovered
                                              && !delegateItem.isPressed
                                              && !sidebar.contextMenuOpen
