@@ -123,6 +123,7 @@ fn main() {
     let mut builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
             .qml_file("qml/AppearanceWindow.qml")
+            .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")

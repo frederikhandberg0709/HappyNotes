@@ -7,6 +7,9 @@ ToolButton {
 
     readonly property color glyphColor: Qt.alpha(palette.windowText, hovered ? 0.9 : 0.65)
     property real visualScale: down ? 0.94 : 1.0
+    required property var tooltipHost
+    required property string tooltipSource
+    property bool tooltipAllowed: true
 
     implicitWidth: 34
     implicitHeight: 29
@@ -15,9 +18,17 @@ ToolButton {
     hoverEnabled: true
 
     Accessible.name: checked ? qsTr("Hide Files Sidebar") : qsTr("Show Files Sidebar")
-    ToolTip.visible: hovered && enabled
-    ToolTip.delay: 450
-    ToolTip.text: Accessible.name
+
+    ButtonTooltip {
+        anchorItem: sidebarToggle
+        hoverHost: sidebarToggle.tooltipHost
+        hoverSource: sidebarToggle.tooltipSource
+        hoverKey: "button:sidebar-toggle"
+        hovered: sidebarToggle.tooltipAllowed && sidebarToggle.visible && sidebarToggle.enabled
+                 && sidebarToggle.hovered && !sidebarToggle.down
+        text: sidebarToggle.Accessible.name
+        shortcut: sidebarToggle.action ? sidebarToggle.action.shortcut : null
+    }
 
     HoverHandler {
         cursorShape: Qt.PointingHandCursor

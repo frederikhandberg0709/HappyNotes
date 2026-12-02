@@ -1,0 +1,105 @@
+import QtQuick
+
+Rectangle {
+    id: tooltip
+
+    required property Item anchorItem
+    required property var hoverHost
+    required property string hoverSource
+    required property string hoverKey
+    required property string text
+    property var shortcut
+    property bool hovered: false
+    property bool shown: false
+    property string displayedText
+
+    // Track the anchor through the window's moving and clipped layout items.
+    readonly property point anchorPosition: {
+        let x = 0;
+        let y = 0;
+        for (let item = anchorItem; item && item !== parent; item = item.parent) {
+            x += item.x;
+            y += item.y;
+        }
+        return Qt.point(x, y);
+    }
+
+    onHoveredChanged: {
+        if (hoverHost)
+            hoverHost.updateButtonTooltipHover(tooltip);
+    }
+
+    onShownChanged: {
+        if (shown)
+            displayedText = text;
+    }
+
+    parent: anchorItem.Window.window ? anchorItem.Window.window.contentItem : null
+    z: 1001
+    x: parent ? Math.round(Math.max(8, Math.min(anchorPosition.x + (anchorItem.width - width) / 2,
+                                                 parent.width - width - 8))) : 0
+    y: Math.round(anchorPosition.y + anchorItem.height + 5)
+    width: tooltipRow.implicitWidth + 20
+    height: Math.max(28, tooltipRow.implicitHeight + 8)
+    radius: height / 2
+    color: palette.window.hslLightness < 0.5 ? "#0e0e10" : "#1c1c1e"
+    border.color: Qt.alpha("white", 0.12)
+    enabled: false
+    visible: shown || opacity > 0
+    transformOrigin: Item.Top
+    opacity: shown ? 1 : 0
+    scale: shown ? 1 : 0.96
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: tooltip.shown ? 130 : 100
+            easing.type: tooltip.shown ? Easing.OutCubic : Easing.InQuad
+        }
+    }
+
+    Behavior on scale {
+        NumberAnimation {
+            duration: tooltip.shown ? 130 : 100
+            easing.type: tooltip.shown ? Easing.OutCubic : Easing.InQuad
+        }
+    }
+
+    Shortcut {
+        id: shortcutDisplay
+        sequence: tooltip.shortcut || ""
+        enabled: false
+    }
+
+    Row {
+        id: tooltipRow
+        anchors.centerIn: parent
+        spacing: 7
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: tooltip.displayedText
+            textFormat: Text.PlainText
+            color: "#f5f5f7"
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
+
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: shortcutLabel.text.length > 0
+            width: shortcutLabel.implicitWidth + 12
+            height: shortcutLabel.implicitHeight + 4
+            radius: height / 2
+            color: Qt.alpha("white", 0.14)
+
+            Text {
+                id: shortcutLabel
+                anchors.centerIn: parent
+                text: shortcutDisplay.nativeText
+                textFormat: Text.PlainText
+                color: "#f5f5f7"
+                font.pixelSize: 11
+            }
+        }
+    }
+}

@@ -190,9 +190,9 @@ pub struct TooltipLayout {
     pub arrow_center_y: f64,
 }
 
-/// Returns whether a sidebar entry or tab kind currently supports hover previews or tooltips.
+/// Returns whether the target kind supports a timed hover overlay.
 pub fn supports_hover_preview_kind(kind: &str) -> bool {
-    matches!(kind, "image" | "video" | "folder")
+    matches!(kind, "image" | "video" | "folder" | "button-tooltip")
 }
 
 /// Exact port of AppKit's `ImagePreviewOverlayUtility.calculatePreviewSize(for:)`.
@@ -942,10 +942,11 @@ mod tests {
     }
 
     #[test]
-    fn supports_image_video_and_folder_kinds_and_shares_acceleration_between_them() {
+    fn shares_hover_acceleration_between_previews_and_tooltips() {
         assert!(supports_hover_preview_kind("image"));
         assert!(supports_hover_preview_kind("video"));
         assert!(supports_hover_preview_kind("folder"));
+        assert!(supports_hover_preview_kind("button-tooltip"));
         assert!(!supports_hover_preview_kind("markdown"));
         assert!(!supports_hover_preview_kind("note"));
         assert!(!supports_hover_preview_kind("empty"));
@@ -1001,6 +1002,19 @@ mod tests {
                 dismiss_current: false,
             }
         );
+        assert!(state.mark_preview_shown("tab:7"));
+
+        let enter_button = state.hover_enter("button:new-tab", "button-tooltip", 3100);
+        assert_eq!(
+            enter_button,
+            HoverEnterDecision {
+                should_schedule: true,
+                delay_ms: ACCELERATED_HOVER_DELAY_MS,
+                dismiss_current: true,
+            }
+        );
+        assert!(state.mark_preview_shown("button:new-tab"));
+        assert!(state.hover_exit("button:new-tab", 3300).should_dismiss);
     }
 
     #[test]

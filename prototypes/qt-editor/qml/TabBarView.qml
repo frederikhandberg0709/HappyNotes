@@ -13,6 +13,7 @@ Item {
     property bool modelInitialized: false
     property int activePreviewTabId: 0
     property Action sidebarAction
+    property Action newTabAction
     property real sidebarOpenProgress: 0
     readonly property bool anyContextMenuOpen:
         fileTabContextMenu.visible || plainTabContextMenu.visible
@@ -661,6 +662,9 @@ Item {
     SidebarToggleButton {
         id: sidebarToggle
         action: root.sidebarAction
+        tooltipHost: root.editorHost
+        tooltipSource: "tab"
+        tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
         opacity: action ? 1 - root.sidebarOpenProgress : 0
         visible: opacity > 0
         enabled: action !== null && action.enabled && !action.checked
@@ -1368,9 +1372,16 @@ Item {
                     }
                 }
 
-                ToolTip.visible: !root.dragActive && addMouse.containsMouse
-                ToolTip.delay: 450
-                ToolTip.text: qsTr("New Tab")
+                ButtonTooltip {
+                    anchorItem: addMouse
+                    hoverHost: root.editorHost
+                    hoverSource: "tab"
+                    hoverKey: "button:new-tab"
+                    hovered: addMouse.visible && addMouse.containsMouse && !addMouse.pressed
+                             && !root.dragActive && !root.anyContextMenuOpen && !tabFlickable.moving
+                    text: addTabButton.Accessible.name
+                    shortcut: root.newTabAction ? root.newTabAction.shortcut : null
+                }
             }
         }
     }

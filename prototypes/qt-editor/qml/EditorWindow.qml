@@ -217,6 +217,8 @@ AppearanceWindow {
     function isPreviewTargetStillEligible(target) {
         if (!target || !target.anchorItem || !window.active || window.modalBlocked)
             return false;
+        if (target.kind === "button-tooltip")
+            return target.anchorItem.hovered;
         if (target.source === "sidebar") {
             return window.sidebarReady && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
         }
@@ -258,6 +260,8 @@ AppearanceWindow {
     function hideActiveOverlay(preview, immediate) {
         if (preview && preview.kind === "folder")
             folderTooltipOverlay.hideTooltip(!!immediate);
+        else if (preview && preview.kind === "button-tooltip")
+            preview.anchorItem.shown = false;
         else
             hoverPreviewOverlay.hideOverlay(!!immediate);
     }
@@ -407,6 +411,8 @@ AppearanceWindow {
             tabPreviewController.dismiss(now, !!recordAcceleration);
             hoverPreviewOverlay.hideOverlay(!!immediate);
             folderTooltipOverlay.hideTooltip(!!immediate);
+            if (activePreview && activePreview.kind === "button-tooltip")
+                hideActiveOverlay(activePreview, immediate);
             activePreview = null;
             return;
         }
@@ -464,6 +470,15 @@ AppearanceWindow {
         if (target.kind === "folder") {
             pendingPreview = null;
             presentFolderTooltip(target, true);
+            return;
+        }
+
+        if (target.kind === "button-tooltip") {
+            pendingPreview = null;
+            if (previewControllerFor(target.source).markPreviewShown(target.key)) {
+                activePreview = target;
+                target.anchorItem.shown = true;
+            }
             return;
         }
 
@@ -527,6 +542,13 @@ AppearanceWindow {
         if (!tabId)
             return;
         handleHoverExited("tab", "tab:" + tabId);
+    }
+
+    function updateButtonTooltipHover(tooltip) {
+        if (tooltip.hovered)
+            handleHoverEntered(tooltip.hoverSource, tooltip.hoverKey, "", "button-tooltip", 0, tooltip, "");
+        else
+            handleHoverExited(tooltip.hoverSource, tooltip.hoverKey);
     }
 
     function tabsEqual(first, second) {
@@ -1449,6 +1471,7 @@ AppearanceWindow {
                 onTriggered: window.launchWindowRequested()
             }
             Action {
+                id: newTabMenuAction
                 text: qsTr("New &Tab")
                 shortcut: "Ctrl+T"
                 enabled: window.active && !window.modalBlocked
@@ -2170,6 +2193,7 @@ AppearanceWindow {
 
     NoteSidebar {
         id: noteSidebar
+        editorHost: window
         // Slide the sidebar through the viewport at its full width so its contents stay laid out.
         parent: sidebarViewport
         anchors.right: parent.right
@@ -2380,6 +2404,7 @@ AppearanceWindow {
             height: 40
             z: 10
             sidebarAction: window.workspace !== null ? toggleSidebarAction : null
+            newTabAction: newTabMenuAction
             sidebarOpenProgress: sidebarViewport.openProgress
             tabs: window.tabsList
             isHomeSelected: tabManager.isHomeSelected
