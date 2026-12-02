@@ -69,8 +69,11 @@ AppearanceWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: searchField.length > 0
-        onActivated: searchField.clear()
+        enabled: searchField.activeFocus || searchField.length > 0
+        onActivated: {
+            searchField.clear()
+            searchField.focus = false
+        }
     }
 
     component Glyph: Shape {
@@ -373,6 +376,19 @@ AppearanceWindow {
                 Accessible.name: qsTr("Reset %1 to theme default").arg(shadeSlider.label)
                 enabled: shadeSlider.shade !== AppearanceSettings.ThemeShade
                 onClicked: shadeSlider.shadeSelected(AppearanceSettings.ThemeShade)
+            }
+        }
+    }
+
+    Item {
+        anchors.fill: parent
+        z: 1
+
+        PointHandler {
+            onActiveChanged: {
+                if (active && searchField.activeFocus
+                        && !searchField.contains(searchField.mapFromItem(null, point.scenePosition)))
+                    searchField.focus = false
             }
         }
     }
