@@ -422,6 +422,7 @@ AppearanceWindow {
                     rightPadding: clearButton.visible ? 32 : 9
                     font.pixelSize: 13
                     color: window.ink
+                    hoverEnabled: true
                     selectByMouse: true
                     placeholderText: qsTr("Search settings")
                     placeholderTextColor: window.secondaryInk
@@ -430,8 +431,13 @@ AppearanceWindow {
 
                     background: Rectangle {
                         radius: 8
-                        color: window.controlFill
+                        color: searchField.hovered || clearButton.hovered
+                               ? Qt.alpha(window.ink, 0.10) : window.controlFill
                         border.color: searchField.activeFocus ? window.accent : window.rule
+
+                        Behavior on color {
+                            ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
+                        }
                     }
 
                     Glyph {
