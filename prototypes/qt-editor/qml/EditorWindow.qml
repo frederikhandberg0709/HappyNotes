@@ -26,6 +26,7 @@ AppearanceWindow {
     property url workspaceFolder
     property var workspace: null
     property string workspaceDirectory: ""
+    property bool sidebarShown: true
     property bool allowClose: false
     property bool closedNotified: false
     property var lastNormalGeometry: null
@@ -365,7 +366,7 @@ AppearanceWindow {
     }
 
     function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge) {
-        if (!window.active || window.modalBlocked || !anchorItem)
+        if (!window.active || window.modalBlocked || sidebarResizeHandle.pressed || !anchorItem)
             return
         if (source === "sidebar" && (!noteSidebar.visible || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
             return
@@ -1829,6 +1830,17 @@ AppearanceWindow {
                 onTriggered: window.editorLayoutModeRequested("continuous")
             }
         }
+        Menu {
+            title: qsTr("&View")
+
+            Action {
+                text: qsTr("Show &Files Sidebar")
+                checkable: true
+                checked: window.sidebarShown && window.workspace !== null
+                enabled: window.active && !window.modalBlocked && window.workspace !== null
+                onTriggered: window.sidebarShown = checked
+            }
+        }
         HelpMenu {
             targetWindow: window
             modalBlocked: window.modalBlocked
@@ -2172,13 +2184,16 @@ AppearanceWindow {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: visible ? Math.min(240, window.width * 0.36) : 0
-        visible: window.workspace !== null
+        width: visible ? sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth
+            || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth
+            || sidebarDivider.defaultSidebarWidth) : 0
+        visible: window.sidebarShown && window.workspace !== null
         localNote: workspaceNote
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
         onVisibleChanged: {
             if (!visible) {
+                sidebarResetAnimation.stop()
                 noteSidebar.cancelDrag()
                 window.dismissHoverPreview("sidebar", true, false)
             }
@@ -2210,11 +2225,102 @@ AppearanceWindow {
 
     Rectangle {
         id: sidebarDivider
+        readonly property int defaultSidebarWidth: Math.min(240, Math.round(parent.width * 0.36))
+        readonly property int minimumSidebarWidth: Math.min(160, Math.round(parent.width * 0.30))
+        readonly property int maximumSidebarWidth:
+            Math.min(480, Math.max(defaultSidebarWidth, Math.floor(parent.width - width - 320)))
+        property real resetStartWidth: 0
+        property real resetProgress: 1
+        readonly property real resetWidth: resetProgress < 1
+            ? resetStartWidth + (defaultSidebarWidth - resetStartWidth) * resetProgress : 0
+
+        function boundedWidth(width) {
+            return Math.max(minimumSidebarWidth, Math.min(maximumSidebarWidth, width))
+        }
+
         anchors.left: noteSidebar.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: noteSidebar.visible ? 1 : 0
-        color: window.palette.mid
+        z: 1
+        color: Qt.tint(window.palette.mid, Qt.alpha(window.palette.highlight,
+            sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0)))
+
+        Behavior on color {
+            ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+
+        NumberAnimation {
+            id: sidebarResetAnimation
+            target: sidebarDivider
+            property: "resetProgress"
+            from: 0
+            to: 1
+            duration: 220
+            easing.type: Easing.OutCubic
+            onStopped: sidebarDivider.resetProgress = 1
+        }
+
+        MouseArea {
+            id: sidebarResizeHandle
+            property real pressX: 0
+            property int pressWidth: 0
+            property int dragWidth: 0
+
+            anchors.fill: parent
+            anchors.leftMargin: -4
+            anchors.rightMargin: -4
+            visible: noteSidebar.visible
+            enabled: window.active && !window.modalBlocked && !noteSidebar.contextMenuOpen
+                && !noteSidebar.dragActive && !tabBar.dragActive
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: Qt.SplitHCursor
+
+            onPressed: mouse => {
+                if (sidebarResetAnimation.running)
+                    sidebarResetAnimation.pause()
+                pressX = mapToItem(window.contentItem, mouse.x, mouse.y).x
+                pressWidth = Math.round(noteSidebar.width)
+                window.dismissHoverPreview("all", true, false)
+            }
+
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return
+
+                // Use a stationary coordinate space as the handle moves with the divider.
+                const delta = mapToItem(window.contentItem, mouse.x, mouse.y).x - pressX
+                if (dragWidth === 0 && Math.abs(delta) < 3)
+                    return
+
+                dragWidth = sidebarDivider.boundedWidth(Math.round(pressWidth + delta))
+                sidebarResetAnimation.stop()
+            }
+
+            onReleased: {
+                if (dragWidth > 0 && dragWidth !== pressWidth)
+                    AppearanceSettings.preferredSidebarWidth = dragWidth
+                dragWidth = 0
+                if (sidebarResetAnimation.paused)
+                    sidebarResetAnimation.resume()
+            }
+
+            onCanceled: {
+                dragWidth = 0
+                if (sidebarResetAnimation.paused)
+                    sidebarResetAnimation.resume()
+            }
+
+            onDoubleClicked: {
+                const startWidth = noteSidebar.width
+                sidebarResetAnimation.stop()
+                sidebarDivider.resetStartWidth = startWidth
+                sidebarDivider.resetProgress = 0
+                AppearanceSettings.preferredSidebarWidth = 0
+                sidebarResetAnimation.start()
+            }
+        }
     }
 
     Item {

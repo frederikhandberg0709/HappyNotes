@@ -22,6 +22,7 @@ constexpr auto lightPanelShadeKey = "appearance/lightPanelBackgroundShade";
 constexpr auto panelOpacityKey = "appearance/panelBackgroundOpacity";
 constexpr qreal defaultPanelOpacity = 0.65;
 constexpr auto primaryColorKey = "appearance/primaryColor";
+constexpr auto preferredSidebarWidthKey = "appearance/preferredSidebarWidth";
 const QColor defaultPrimaryColor("#5139b5");
 
 QColor opaqueColor(QColor color)
@@ -210,6 +211,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       clickBackgroundOpacity_(boundedOpacity(
           settings_.value("appearance/clickBackgroundOpacity", defaultClickBackgroundOpacity).toDouble(),
           defaultClickBackgroundOpacity)),
+      preferredSidebarWidth_(qMax(0, settings_.value(preferredSidebarWidthKey).toInt())),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);
@@ -244,6 +246,20 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
         if (state == Qt::ApplicationActive)
             updateBackdrops();
     });
+}
+
+void AppearanceSettings::setPreferredSidebarWidth(int width)
+{
+    width = qMax(0, width);
+    if (preferredSidebarWidth_ == width)
+        return;
+
+    preferredSidebarWidth_ = width;
+    if (width > 0)
+        settings_.setValue(preferredSidebarWidthKey, width);
+    else
+        settings_.remove(preferredSidebarWidthKey);
+    emit preferredSidebarWidthChanged();
 }
 
 void AppearanceSettings::setWindowStyle(WindowStyle style)
