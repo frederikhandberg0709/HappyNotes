@@ -548,6 +548,11 @@ void AppearanceSettings::watchWindow(QQuickWindow *window, bool hideNativeTitle)
     if (!window || windows_.contains(window))
         return;
 
+    // A new Qt Quick window can start with the platform palette even when
+    // the saved application palette is already set. Sync it before showing.
+    QEvent paletteChange(QEvent::ApplicationPaletteChange);
+    QCoreApplication::sendEvent(window, &paletteChange);
+
     windows_.insert(window, hideNativeTitle);
     window->installEventFilter(this);
     connect(window, &QObject::destroyed, this, [this, window] { windows_.remove(window); });
