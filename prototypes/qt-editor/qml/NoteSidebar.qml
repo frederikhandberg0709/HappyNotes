@@ -1864,9 +1864,12 @@ Pane {
                         (fileContextMenu.visible || folderContextMenu.visible)
                         && sidebar.contextMenuItem !== null
                         && sidebar.contextMenuItem.url === url
-                    readonly property real bgAlpha: highlighted
-                        ? (isPressed ? 0.20 : 0.12)
-                        : (isPressed ? 0.10 : (effectiveHovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0))
+                    readonly property real selectionAlpha: isMultiSelected ? 0.20 : (highlighted ? 0.12 : 0.0)
+                    readonly property real hoverAlpha: effectiveHovered || isPressed
+                        ? AppearanceSettings.hoverBackgroundOpacity : 0.0
+                    readonly property real interactionAlpha: isPressed
+                        ? hoverAlpha + (1.0 - hoverAlpha) * 0.04 : hoverAlpha
+                    readonly property real bgAlpha: selectionAlpha + (1.0 - selectionAlpha) * interactionAlpha
 
                     function toEntry() {
                         return {
@@ -1963,9 +1966,8 @@ Pane {
                             radius: 6
                             color: delegateItem.isDropTarget
                                 ? Qt.alpha(delegateItem.palette.highlight, 0.26)
-                                : (delegateItem.isMultiSelected
-                                   ? Qt.alpha(delegateItem.palette.highlight, delegateItem.isPressed ? 0.30 : 0.20)
-                                   : Qt.alpha(delegateItem.palette.windowText, delegateItem.bgAlpha))
+                                : Qt.alpha(delegateItem.isMultiSelected ? delegateItem.palette.highlight : delegateItem.palette.windowText,
+                                           delegateItem.bgAlpha)
                             border.width: delegateItem.isDropTarget || delegateItem.contextMenuOpen
                                 ? 1.5
                                 : ((delegateItem.isMultiSelected || delegateItem.highlighted) ? 1 : 0)

@@ -59,6 +59,13 @@ Item {
         id: tabModel
     }
 
+    function tabBackgroundAlpha(selected: bool, hovered: bool, pressed: bool): real {
+        const baseAlpha = selected ? 0.12 : 0.0
+        const hoverAlpha = hovered || pressed ? AppearanceSettings.hoverBackgroundOpacity : 0.0
+        const interactionAlpha = pressed ? hoverAlpha + (1.0 - hoverAlpha) * 0.04 : hoverAlpha
+        return baseAlpha + (1.0 - baseAlpha) * interactionAlpha
+    }
+
     function nonClosingTabItems() {
         const items = []
         for (let i = 0; i < tabRepeater.count; ++i) {
@@ -705,9 +712,7 @@ Item {
 
                 readonly property bool hovered: homeMouse.containsMouse
                 readonly property bool pressed: homeMouse.containsPress
-                readonly property real bgAlpha: root.isHomeSelected
-                    ? (pressed ? 0.20 : 0.12)
-                    : (pressed ? 0.10 : (hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0))
+                readonly property real bgAlpha: root.tabBackgroundAlpha(root.isHomeSelected, hovered, pressed)
 
                 Accessible.role: Accessible.PageTab
                 Accessible.name: qsTr("Home")
@@ -832,9 +837,7 @@ Item {
                     readonly property bool showCloseButton: hovered || (selected && !tabModified)
                     readonly property real bgAlpha: isDragged
                         ? (selected ? 0.18 : 0.12)
-                        : (selected
-                            ? (pressed ? 0.20 : 0.12)
-                            : (pressed ? 0.10 : (hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0)))
+                        : root.tabBackgroundAlpha(selected, hovered, pressed)
                     readonly property real targetWidth: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
                     readonly property real mouseAreaX: Math.round((width - targetWidth) / 2)
 
