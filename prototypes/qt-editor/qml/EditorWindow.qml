@@ -10,13 +10,13 @@ AppearanceWindow {
     height: 480
     visible: false
     title: {
-        const wsSuffix = (workspace && workspace.name) ? " — " + workspace.name : ""
-        let prefix = qsTr("Home")
+        const wsSuffix = (workspace && workspace.name) ? " — " + workspace.name : "";
+        let prefix = qsTr("Home");
         if (!tabManager.isHomeSelected && activeTabInfo) {
-            const mod = activeTabInfo.modified ? "*" : ""
-            prefix = mod + (activeTabInfo.displayTitle || activeTabInfo.title || qsTr("Untitled"))
+            const mod = activeTabInfo.modified ? "*" : "";
+            prefix = mod + (activeTabInfo.displayTitle || activeTabInfo.title || qsTr("Untitled"));
         }
-        return prefix + wsSuffix + " — " + qsTr("Markdown Editor Prototype")
+        return prefix + wsSuffix + " — " + qsTr("Markdown Editor Prototype");
     }
 
     property int windowId: 0
@@ -46,89 +46,82 @@ AppearanceWindow {
     property var activeTabInfo: null
     property var activeTabView: null
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
-    readonly property string activeFileUrl:
-        (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
-    readonly property bool activeTabIsEmpty:
-        !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
-    readonly property bool modalBlocked:
-        mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened
-        || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
-        || helpDialogs.anyOpened
+    readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
+    readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
+    readonly property bool modalBlocked: mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || helpDialogs.anyOpened
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
     property var pendingPreview: null
     property var activePreview: null
-    readonly property string activeSidebarPreviewUrl:
-        (activePreview && activePreview.source === "sidebar") ? activePreview.url : ""
-    readonly property int activeTabPreviewId:
-        (activePreview && activePreview.source === "tab") ? activePreview.tabId : 0
+    readonly property string activeSidebarPreviewUrl: (activePreview && activePreview.source === "sidebar") ? activePreview.url : ""
+    readonly property int activeTabPreviewId: (activePreview && activePreview.source === "tab") ? activePreview.tabId : 0
 
     onModalBlockedChanged: {
         if (modalBlocked) {
-            noteSidebar.cancelDrag()
-            tabBar.cancelDrag(false)
-            dismissHoverPreview("all", true, false)
+            noteSidebar.cancelDrag();
+            tabBar.cancelDrag(false);
+            dismissHoverPreview("all", true, false);
         }
     }
 
     onXChanged: recordNormalGeometry()
     onYChanged: recordNormalGeometry()
     onWidthChanged: {
-        repositionActivePreview()
-        recordNormalGeometry()
+        repositionActivePreview();
+        recordNormalGeometry();
     }
     onHeightChanged: {
-        repositionActivePreview()
-        recordNormalGeometry()
+        repositionActivePreview();
+        recordNormalGeometry();
     }
     onVisibilityChanged: recordNormalGeometry()
 
     function recordNormalGeometry() {
         if (!window.visible || window.visibility !== Window.Windowed)
-            return
-        const w = Math.round(window.width)
-        const h = Math.round(window.height)
+            return;
+        const w = Math.round(window.width);
+        const h = Math.round(window.height);
         if (w < 320 || h < 240)
-            return
-        const nextX = Math.round(window.x)
-        const nextY = Math.round(window.y)
-        if (lastNormalGeometry
-                && lastNormalGeometry.x === nextX
-                && lastNormalGeometry.y === nextY
-                && lastNormalGeometry.width === w
-                && lastNormalGeometry.height === h) {
-            return
+            return;
+        const nextX = Math.round(window.x);
+        const nextY = Math.round(window.y);
+        if (lastNormalGeometry && lastNormalGeometry.x === nextX && lastNormalGeometry.y === nextY && lastNormalGeometry.width === w && lastNormalGeometry.height === h) {
+            return;
         }
-        lastNormalGeometry = { x: nextX, y: nextY, width: w, height: h }
+        lastNormalGeometry = {
+            x: nextX,
+            y: nextY,
+            width: w,
+            height: h
+        };
         if (windowId > 0)
-            geometrySessionChanged(windowId, true, nextX, nextY, w, h)
+            geometrySessionChanged(windowId, true, nextX, nextY, w, h);
     }
 
     function currentNormalGeometry() {
-        if (window.visible && window.visibility === Window.Windowed
-                && window.width >= 320 && window.height >= 240) {
+        if (window.visible && window.visibility === Window.Windowed && window.width >= 320 && window.height >= 240) {
             return {
                 x: Math.round(window.x),
                 y: Math.round(window.y),
                 width: Math.round(window.width),
                 height: Math.round(window.height)
-            }
+            };
         }
-        return lastNormalGeometry
+        return lastNormalGeometry;
     }
 
     function currentTabsSessionJson() {
-        return tabManager.serializeSessionTabs()
+        return tabManager.serializeSessionTabs();
     }
 
     function hasModifiedTabs() {
-        syncAllModifiedStates()
-        const modifiedIds = tabManager.modifiedTabIds() || []
-        return modifiedIds.length > 0
+        syncAllModifiedStates();
+        const modifiedIds = tabManager.modifiedTabIds() || [];
+        return modifiedIds.length > 0;
     }
 
     signal newWindowRequested(int sourceWindowId)
-    signal launchWindowRequested()
+    signal launchWindowRequested
     signal openFileInNewWindowRequested(int sourceWindowId, var entry)
     signal itemRenamedGlobally(int sourceWindowId, string oldUrl, string newUrl, string newName, bool isDir)
     signal itemsMovedGlobally(int sourceWindowId, var movedItems)
@@ -138,15 +131,15 @@ AppearanceWindow {
     signal windowClosed(int windowId)
     signal tabsSessionChanged(int windowId, string tabsJson)
     signal geometrySessionChanged(int windowId, bool hasGeometry, int x, int y, int width, int height)
-    signal quitRequested()
+    signal quitRequested
     signal editorLayoutModeRequested(string mode)
-    signal bringAllToFrontRequested()
+    signal bringAllToFrontRequested
     signal activateWindowRequested(int windowId, bool isLaunch)
 
     onEditorLayoutModeChanged: {
-        paginatedLayoutAction.checked = (editorLayoutMode === "page")
-        singlePageLayoutAction.checked = (editorLayoutMode === "singlePage")
-        fullWidthLayoutAction.checked = (editorLayoutMode === "continuous")
+        paginatedLayoutAction.checked = (editorLayoutMode === "page");
+        singlePageLayoutAction.checked = (editorLayoutMode === "singlePage");
+        fullWidthLayoutAction.checked = (editorLayoutMode === "continuous");
     }
 
     ActionGroup {
@@ -154,14 +147,22 @@ AppearanceWindow {
         exclusive: true
     }
 
-    TabManager { id: tabManager }
-    LocalNote { id: workspaceNote }
-    HoverPreviewController { id: sidebarPreviewController }
-    HoverPreviewController { id: tabPreviewController }
+    TabManager {
+        id: tabManager
+    }
+    LocalNote {
+        id: workspaceNote
+    }
+    HoverPreviewController {
+        id: sidebarPreviewController
+    }
+    HoverPreviewController {
+        id: tabPreviewController
+    }
     MediaImageStore {
         id: previewThumbnailStore
-        onThumbnailUpdated: function(fileUrl) {
-            window.handlePreviewThumbnailUpdated(fileUrl)
+        onThumbnailUpdated: function (fileUrl) {
+            window.handlePreviewThumbnailUpdated(fileUrl);
         }
     }
     Timer {
@@ -179,169 +180,141 @@ AppearanceWindow {
         id: workspaceWatcher
         onChanged: {
             if (window.workspace !== null && window.workspaceFolder.toString().length > 0)
-                window.refreshFolder(window.workspaceFolder, false, true)
+                window.refreshFolder(window.workspaceFolder, false, true);
         }
     }
 
     Connections {
         target: tabManager
         function onRevisionChanged() {
-            window.syncTabState()
+            window.syncTabState();
         }
     }
 
     onActiveChanged: {
         if (active) {
             if (windowId > 0)
-                windowActivated(windowId)
+                windowActivated(windowId);
             if (workspace !== null && workspaceFolder.toString().length > 0)
-                refreshFolder(workspaceFolder, false, true)
+                refreshFolder(workspaceFolder, false, true);
         } else {
-            noteSidebar.cancelDrag()
-            dismissHoverPreview("all", true, false)
+            noteSidebar.cancelDrag();
+            dismissHoverPreview("all", true, false);
         }
     }
 
     function syncDragCursor() {
-        const sidebarClosedHand = !noteSidebar.isMobilePlatform
-            && noteSidebar.dragActive
-            && !noteSidebar.dropTargetForbidden
-        tabManager.setDragCursorActive(tabBar.dragActive || sidebarClosedHand)
+        const sidebarClosedHand = !noteSidebar.isMobilePlatform && noteSidebar.dragActive && !noteSidebar.dropTargetForbidden;
+        tabManager.setDragCursorActive(tabBar.dragActive || sidebarClosedHand);
     }
 
     function previewControllerFor(source) {
-        return source === "tab" ? tabPreviewController : sidebarPreviewController
+        return source === "tab" ? tabPreviewController : sidebarPreviewController;
     }
 
     function isPreviewTargetStillEligible(target) {
         if (!target || !target.anchorItem || !window.active || window.modalBlocked)
-            return false
+            return false;
         if (target.source === "sidebar") {
-            return noteSidebar.visible && !noteSidebar.dragActive
-                && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered
+            return noteSidebar.visible && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
         }
         if (target.source === "tab") {
-            return tabBar.visible && !tabBar.dragActive
-                && !!target.anchorItem.hovered
-                && !target.anchorItem.selected
-                && !target.anchorItem.closing
+            return tabBar.visible && !tabBar.dragActive && !!target.anchorItem.hovered && !target.anchorItem.selected && !target.anchorItem.closing;
         }
-        return false
+        return false;
     }
 
     function anchorRectForPreviewTarget(target) {
         if (!target || !target.anchorItem)
-            return null
+            return null;
         if (target.source === "sidebar") {
             if (!noteSidebar.visible || noteSidebar.dragActive || !noteSidebar.rowVisibleInList(target.anchorItem))
-                return null
-            const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0)
+                return null;
+            const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0);
             return {
                 x: noteSidebar.x,
                 y: mapped.y,
                 width: noteSidebar.width,
                 height: target.anchorItem.height
-            }
+            };
         }
         if (target.source === "tab") {
-            if (!tabBar.visible || tabBar.dragActive
-                    || target.anchorItem.closing || target.anchorItem.selected
-                    || !tabBar.tabVisibleInBar(target.anchorItem)) {
-                return null
+            if (!tabBar.visible || tabBar.dragActive || target.anchorItem.closing || target.anchorItem.selected || !tabBar.tabVisibleInBar(target.anchorItem)) {
+                return null;
             }
-            const mapped = target.anchorItem.mapToItem(
-                window.contentItem, target.anchorItem.mouseAreaX, 0)
+            const mapped = target.anchorItem.mapToItem(window.contentItem, target.anchorItem.mouseAreaX, 0);
             return {
                 x: mapped.x,
                 y: mapped.y,
                 width: target.anchorItem.targetWidth,
                 height: target.anchorItem.height
-            }
+            };
         }
-        return null
+        return null;
     }
 
     function hideActiveOverlay(preview, immediate) {
         if (preview && preview.kind === "folder")
-            folderTooltipOverlay.hideTooltip(!!immediate)
+            folderTooltipOverlay.hideTooltip(!!immediate);
         else
-            hoverPreviewOverlay.hideOverlay(!!immediate)
+            hoverPreviewOverlay.hideOverlay(!!immediate);
     }
 
     function repositionActivePreview() {
         if (!activePreview)
-            return
+            return;
         if (activePreview.kind === "folder") {
             if (!folderTooltipOverlay.isOpen)
-                return
-            const tooltipAnchor = anchorRectForPreviewTarget(activePreview)
+                return;
+            const tooltipAnchor = anchorRectForPreviewTarget(activePreview);
             if (!tooltipAnchor) {
-                dismissHoverPreview(activePreview.source, true, false)
-                return
+                dismissHoverPreview(activePreview.source, true, false);
+                return;
             }
-            const layout = sidebarPreviewController.tooltipPosition(
-                tooltipAnchor.x, tooltipAnchor.y, tooltipAnchor.width, tooltipAnchor.height,
-                activePreview.width, activePreview.height,
-                window.width, window.height,
-                folderTooltipOverlay.cornerRadius, folderTooltipOverlay.arrowHalfHeight
-            )
-            folderTooltipOverlay.updateLayout(
-                activePreview.width, activePreview.height,
-                layout.x, layout.y,
-                layout.arrowSide, layout.arrowCenterY
-            )
-            return
+            const layout = sidebarPreviewController.tooltipPosition(tooltipAnchor.x, tooltipAnchor.y, tooltipAnchor.width, tooltipAnchor.height, activePreview.width, activePreview.height, window.width, window.height, folderTooltipOverlay.cornerRadius, folderTooltipOverlay.arrowHalfHeight);
+            folderTooltipOverlay.updateLayout(activePreview.width, activePreview.height, layout.x, layout.y, layout.arrowSide, layout.arrowCenterY);
+            return;
         }
         if (!hoverPreviewOverlay.isOpen)
-            return
-        const anchor = anchorRectForPreviewTarget(activePreview)
+            return;
+        const anchor = anchorRectForPreviewTarget(activePreview);
         if (!anchor) {
-            dismissHoverPreview(activePreview.source, true, false)
-            return
+            dismissHoverPreview(activePreview.source, true, false);
+            return;
         }
-        const controller = previewControllerFor(activePreview.source)
-        const pos = controller.overlayPosition(
-            anchor.x, anchor.y, anchor.width, anchor.height,
-            activePreview.width, activePreview.height,
-            window.width, window.height,
-            activePreview.preferredEdge
-        )
-        hoverPreviewOverlay.updatePosition(pos.x, pos.y)
+        const controller = previewControllerFor(activePreview.source);
+        const pos = controller.overlayPosition(anchor.x, anchor.y, anchor.width, anchor.height, activePreview.width, activePreview.height, window.width, window.height, activePreview.preferredEdge);
+        hoverPreviewOverlay.updatePosition(pos.x, pos.y);
     }
 
     function formatFolderTooltipSummary(fileCount, folderCount) {
-        const files = Math.max(0, Number(fileCount) || 0)
-        const folders = Math.max(0, Number(folderCount) || 0)
-        const filesLabel = files === 1 ? qsTr("1 file") : qsTr("%1 files").arg(files)
-        const foldersLabel = folders === 1 ? qsTr("1 folder") : qsTr("%1 folders").arg(folders)
-        return qsTr("%1, %2").arg(filesLabel).arg(foldersLabel)
+        const files = Math.max(0, Number(fileCount) || 0);
+        const folders = Math.max(0, Number(folderCount) || 0);
+        const filesLabel = files === 1 ? qsTr("1 file") : qsTr("%1 files").arg(files);
+        const foldersLabel = folders === 1 ? qsTr("1 folder") : qsTr("%1 folders").arg(folders);
+        return qsTr("%1, %2").arg(filesLabel).arg(foldersLabel);
     }
 
     function presentFolderTooltip(target, recordShown) {
         if (!isPreviewTargetStillEligible(target))
-            return
-        const controller = previewControllerFor(target.source)
+            return;
+        const controller = previewControllerFor(target.source);
         if (recordShown && !controller.markPreviewShown(target.key))
-            return
-        const anchor = anchorRectForPreviewTarget(target)
+            return;
+        const anchor = anchorRectForPreviewTarget(target);
         if (!anchor) {
-            dismissHoverPreview(target.source, true, false)
-            return
+            dismissHoverPreview(target.source, true, false);
+            return;
         }
-        const stats = workspaceNote.folderStats(target.url)
+        const stats = workspaceNote.folderStats(target.url);
         if (!stats || stats.error) {
-            dismissHoverPreview(target.source, true, false)
-            return
+            dismissHoverPreview(target.source, true, false);
+            return;
         }
-        const summary = formatFolderTooltipSummary(stats.fileCount, stats.folderCount)
-        const measured = folderTooltipOverlay.measureSize(summary)
-        const layout = controller.tooltipPosition(
-            anchor.x, anchor.y, anchor.width, anchor.height,
-            measured.width, measured.height,
-            window.width, window.height,
-            folderTooltipOverlay.cornerRadius, folderTooltipOverlay.arrowHalfHeight
-        )
-        hoverPreviewOverlay.hideOverlay(true)
+        const summary = formatFolderTooltipSummary(stats.fileCount, stats.folderCount);
+        const measured = folderTooltipOverlay.measureSize(summary);
+        const layout = controller.tooltipPosition(anchor.x, anchor.y, anchor.width, anchor.height, measured.width, measured.height, window.width, window.height, folderTooltipOverlay.cornerRadius, folderTooltipOverlay.arrowHalfHeight);
+        hoverPreviewOverlay.hideOverlay(true);
         activePreview = {
             source: target.source,
             key: target.key,
@@ -352,46 +325,34 @@ AppearanceWindow {
             preferredEdge: target.preferredEdge,
             width: measured.width,
             height: measured.height
-        }
-        folderTooltipOverlay.showTooltip(
-            target.url,
-            summary,
-            measured.width,
-            measured.height,
-            layout.x,
-            layout.y,
-            layout.arrowSide,
-            layout.arrowCenterY
-        )
+        };
+        folderTooltipOverlay.showTooltip(target.url, summary, measured.width, measured.height, layout.x, layout.y, layout.arrowSide, layout.arrowCenterY);
     }
 
     function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge) {
         if (!window.active || window.modalBlocked || sidebarResizeHandle.pressed || !anchorItem)
-            return
+            return;
         if (source === "sidebar" && (!noteSidebar.visible || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
-            return
+            return;
         if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
-            return
-
-        const otherSource = source === "tab" ? "sidebar" : "tab"
-        if ((pendingPreview && pendingPreview.source === otherSource)
-                || (activePreview && activePreview.source === otherSource)) {
-            dismissHoverPreview(otherSource, false, true)
+            return;
+        const otherSource = source === "tab" ? "sidebar" : "tab";
+        if ((pendingPreview && pendingPreview.source === otherSource) || (activePreview && activePreview.source === otherSource)) {
+            dismissHoverPreview(otherSource, false, true);
         }
 
-        const controller = previewControllerFor(source)
-        const decision = controller.hoverEnter(key || "", kind || "", Date.now())
-        hoverPreviewTimer.stop()
-        hoverPreviewLoadingTimer.stop()
+        const controller = previewControllerFor(source);
+        const decision = controller.hoverEnter(key || "", kind || "", Date.now());
+        hoverPreviewTimer.stop();
+        hoverPreviewLoadingTimer.stop();
 
-        if (pendingPreview && pendingPreview.source === source
-                && pendingPreview.kind === "video" && pendingPreview.url !== (url || "")) {
-            previewThumbnailStore.cancelVideoThumbnails()
+        if (pendingPreview && pendingPreview.source === source && pendingPreview.kind === "video" && pendingPreview.url !== (url || "")) {
+            previewThumbnailStore.cancelVideoThumbnails();
         }
 
         if (decision.dismissCurrent && activePreview && activePreview.source === source) {
-            hideActiveOverlay(activePreview, false)
-            activePreview = null
+            hideActiveOverlay(activePreview, false);
+            activePreview = null;
         }
 
         if (decision.shouldSchedule) {
@@ -403,86 +364,80 @@ AppearanceWindow {
                 tabId: tabId || 0,
                 anchorItem: anchorItem,
                 preferredEdge: preferredEdge || "right"
-            }
-            hoverPreviewTimer.interval = Math.max(1, decision.delayMs)
-            hoverPreviewTimer.restart()
-        } else if (pendingPreview && pendingPreview.source === source
-                   && pendingPreview.key !== (key || "")) {
+            };
+            hoverPreviewTimer.interval = Math.max(1, decision.delayMs);
+            hoverPreviewTimer.restart();
+        } else if (pendingPreview && pendingPreview.source === source && pendingPreview.key !== (key || "")) {
             if (pendingPreview.kind === "video")
-                previewThumbnailStore.cancelVideoThumbnails()
-            pendingPreview = null
+                previewThumbnailStore.cancelVideoThumbnails();
+            pendingPreview = null;
         }
     }
 
     function handleHoverExited(source, key) {
         if (!key)
-            return
-        const controller = previewControllerFor(source)
-        const decision = controller.hoverExit(key, Date.now())
+            return;
+        const controller = previewControllerFor(source);
+        const decision = controller.hoverExit(key, Date.now());
         if (decision.cancelTimer && pendingPreview && pendingPreview.source === source) {
-            hoverPreviewTimer.stop()
-            hoverPreviewLoadingTimer.stop()
+            hoverPreviewTimer.stop();
+            hoverPreviewLoadingTimer.stop();
             if (pendingPreview.kind === "video")
-                previewThumbnailStore.cancelVideoThumbnails()
-            pendingPreview = null
+                previewThumbnailStore.cancelVideoThumbnails();
+            pendingPreview = null;
         }
         if (decision.shouldDismiss && activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
-                previewThumbnailStore.cancelVideoThumbnails()
-            hideActiveOverlay(activePreview, false)
-            activePreview = null
+                previewThumbnailStore.cancelVideoThumbnails();
+            hideActiveOverlay(activePreview, false);
+            activePreview = null;
         }
     }
 
     function dismissHoverPreview(source, immediate, recordAcceleration) {
-        const now = Date.now()
+        const now = Date.now();
         if (source === "all") {
-            hoverPreviewTimer.stop()
-            hoverPreviewLoadingTimer.stop()
-            previewThumbnailStore.cancelVideoThumbnails()
-            pendingPreview = null
-            sidebarPreviewController.dismiss(now, !!recordAcceleration)
-            tabPreviewController.dismiss(now, !!recordAcceleration)
-            hoverPreviewOverlay.hideOverlay(!!immediate)
-            folderTooltipOverlay.hideTooltip(!!immediate)
-            activePreview = null
-            return
+            hoverPreviewTimer.stop();
+            hoverPreviewLoadingTimer.stop();
+            previewThumbnailStore.cancelVideoThumbnails();
+            pendingPreview = null;
+            sidebarPreviewController.dismiss(now, !!recordAcceleration);
+            tabPreviewController.dismiss(now, !!recordAcceleration);
+            hoverPreviewOverlay.hideOverlay(!!immediate);
+            folderTooltipOverlay.hideTooltip(!!immediate);
+            activePreview = null;
+            return;
         }
 
-        previewControllerFor(source).dismiss(now, !!recordAcceleration)
+        previewControllerFor(source).dismiss(now, !!recordAcceleration);
         if (pendingPreview && pendingPreview.source === source) {
-            hoverPreviewTimer.stop()
-            hoverPreviewLoadingTimer.stop()
+            hoverPreviewTimer.stop();
+            hoverPreviewLoadingTimer.stop();
             if (pendingPreview.kind === "video")
-                previewThumbnailStore.cancelVideoThumbnails()
-            pendingPreview = null
+                previewThumbnailStore.cancelVideoThumbnails();
+            pendingPreview = null;
         }
         if (activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
-                previewThumbnailStore.cancelVideoThumbnails()
-            hideActiveOverlay(activePreview, immediate)
-            activePreview = null
+                previewThumbnailStore.cancelVideoThumbnails();
+            hideActiveOverlay(activePreview, immediate);
+            activePreview = null;
         }
     }
 
     function presentHoverPreview(target, status, cacheKey, width, height) {
         if (!isPreviewTargetStillEligible(target))
-            return
-        const controller = previewControllerFor(target.source)
+            return;
+        const controller = previewControllerFor(target.source);
         if (!controller.markPreviewShown(target.key))
-            return
-        const anchor = anchorRectForPreviewTarget(target)
+            return;
+        const anchor = anchorRectForPreviewTarget(target);
         if (!anchor) {
-            dismissHoverPreview(target.source, true, false)
-            return
+            dismissHoverPreview(target.source, true, false);
+            return;
         }
-        const pos = controller.overlayPosition(
-            anchor.x, anchor.y, anchor.width, anchor.height,
-            width, height,
-            window.width, window.height,
-            target.preferredEdge
-        )
-        folderTooltipOverlay.hideTooltip(true)
+        const pos = controller.overlayPosition(anchor.x, anchor.y, anchor.width, anchor.height, width, height, window.width, window.height, target.preferredEdge);
+        folderTooltipOverlay.hideTooltip(true);
         activePreview = {
             source: target.source,
             key: target.key,
@@ -493,751 +448,716 @@ AppearanceWindow {
             preferredEdge: target.preferredEdge,
             width: width,
             height: height
-        }
-        hoverPreviewOverlay.showOverlay(
-            target.source + ":" + target.key,
-            target.kind,
-            status,
-            cacheKey,
-            width,
-            height,
-            pos.x,
-            pos.y
-        )
+        };
+        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y);
     }
 
     function triggerHoverPreview() {
-        const target = pendingPreview
+        const target = pendingPreview;
         if (!isPreviewTargetStillEligible(target)) {
-            pendingPreview = null
-            return
+            pendingPreview = null;
+            return;
         }
 
         if (target.kind === "folder") {
-            pendingPreview = null
-            presentFolderTooltip(target, true)
-            return
+            pendingPreview = null;
+            presentFolderTooltip(target, true);
+            return;
         }
 
         if (target.kind === "image" || target.kind === "video") {
-            const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-            const res = previewThumbnailStore.requestThumbnail(
-                target.url, dpr, target.kind === "video")
+            const dpr = window.screen ? window.screen.devicePixelRatio : 1.0;
+            const res = previewThumbnailStore.requestThumbnail(target.url, dpr, target.kind === "video");
             if (res.status === "ready") {
-                presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight)
+                presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight);
             } else if (res.status === "failed") {
-                presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight)
+                presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight);
             } else {
                 // Fast local decodes finish in a few milliseconds; delay showing
                 // the loading spinner briefly to avoid an unnecessary placeholder flash.
-                hoverPreviewLoadingTimer.restart()
+                hoverPreviewLoadingTimer.restart();
             }
         }
     }
 
     function showHoverLoadingPlaceholder() {
-        const target = pendingPreview
+        const target = pendingPreview;
         if (!isPreviewTargetStillEligible(target))
-            return
-        presentHoverPreview(target, "loading", "", 200, 250)
+            return;
+        presentHoverPreview(target, "loading", "", 200, 250);
     }
 
     function handlePreviewThumbnailUpdated(fileUrl) {
         if (!fileUrl)
-            return
-        const target = (pendingPreview && pendingPreview.url === fileUrl)
-            ? pendingPreview
-            : ((activePreview && activePreview.url === fileUrl) ? activePreview : null)
+            return;
+        const target = (pendingPreview && pendingPreview.url === fileUrl) ? pendingPreview : ((activePreview && activePreview.url === fileUrl) ? activePreview : null);
         if (!target)
-            return
-
-        hoverPreviewLoadingTimer.stop()
+            return;
+        hoverPreviewLoadingTimer.stop();
         if (!isPreviewTargetStillEligible(target))
-            return
-
-        const dpr = window.screen ? window.screen.devicePixelRatio : 1.0
-        const res = previewThumbnailStore.requestThumbnail(
-            fileUrl, dpr, target.kind === "video")
+            return;
+        const dpr = window.screen ? window.screen.devicePixelRatio : 1.0;
+        const res = previewThumbnailStore.requestThumbnail(fileUrl, dpr, target.kind === "video");
         if (res.status === "ready") {
-            presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight)
+            presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight);
         } else if (res.status === "failed") {
-            presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight)
+            presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight);
         }
     }
 
     function handleSidebarRowHoverEntered(entry, rowItem) {
         if (!entry)
-            return
-        handleHoverEntered(
-            "sidebar",
-            entry.url || "",
-            entry.url || "",
-            entry.isDir ? "folder" : (entry.kind || ""),
-            0,
-            rowItem,
-            "right"
-        )
+            return;
+        handleHoverEntered("sidebar", entry.url || "", entry.url || "", entry.isDir ? "folder" : (entry.kind || ""), 0, rowItem, "right");
     }
 
     function handleSidebarRowHoverExited(url) {
-        handleHoverExited("sidebar", url)
+        handleHoverExited("sidebar", url);
     }
 
     function handleTabHoverEntered(tabInfo, tabItem) {
         if (!tabInfo || !tabInfo.tabId)
-            return
-        handleHoverEntered(
-            "tab",
-            "tab:" + tabInfo.tabId,
-            tabInfo.url || "",
-            tabInfo.kind || "",
-            tabInfo.tabId,
-            tabItem,
-            "below"
-        )
+            return;
+        handleHoverEntered("tab", "tab:" + tabInfo.tabId, tabInfo.url || "", tabInfo.kind || "", tabInfo.tabId, tabItem, "below");
     }
 
     function handleTabHoverExited(tabId) {
         if (!tabId)
-            return
-        handleHoverExited("tab", "tab:" + tabId)
+            return;
+        handleHoverExited("tab", "tab:" + tabId);
     }
 
     function tabsEqual(first, second) {
         if (!first || !second || first.length !== second.length)
-            return false
+            return false;
         for (let i = 0; i < first.length; ++i) {
-            const a = first[i]
-            const b = second[i]
-            if (a.id !== b.id
-                    || a.kind !== b.kind
-                    || a.title !== b.title
-                    || a.baseName !== b.baseName
-                    || a.visibleExtension !== b.visibleExtension
-                    || a.displayTitle !== b.displayTitle
-                    || a.fileUrl !== b.fileUrl
-                    || !!a.modified !== !!b.modified)
-                return false
+            const a = first[i];
+            const b = second[i];
+            if (a.id !== b.id || a.kind !== b.kind || a.title !== b.title || a.baseName !== b.baseName || a.visibleExtension !== b.visibleExtension || a.displayTitle !== b.displayTitle || a.fileUrl !== b.fileUrl || !!a.modified !== !!b.modified)
+                return false;
         }
-        return true
+        return true;
     }
 
     function syncTabState() {
-        const nextTabs = tabManager.tabs() || []
+        const nextTabs = tabManager.tabs() || [];
         if (!tabsEqual(tabsList, nextTabs))
-            tabsList = nextTabs
-        recentFilesList = tabManager.recentFiles() || []
-        activeTabInfo = tabManager.isHomeSelected ? null : (tabManager.selectedTab() || null)
+            tabsList = nextTabs;
+        recentFilesList = tabManager.recentFiles() || [];
+        activeTabInfo = tabManager.isHomeSelected ? null : (tabManager.selectedTab() || null);
 
-        const selectedId = tabManager.isHomeSelected ? 0 : tabManager.selectedTabId
-        const keys = Object.keys(tabViews)
+        const selectedId = tabManager.isHomeSelected ? 0 : tabManager.selectedTabId;
+        const keys = Object.keys(tabViews);
         for (let i = 0; i < keys.length; ++i) {
-            const key = keys[i]
-            const view = tabViews[key]
+            const key = keys[i];
+            const view = tabViews[key];
             if (!view)
-                continue
-            const isCurrent = selectedId > 0 && Number(key) === selectedId
-            view.visible = isCurrent
-            view.isCurrentTab = isCurrent
+                continue;
+            const isCurrent = selectedId > 0 && Number(key) === selectedId;
+            view.visible = isCurrent;
+            view.isCurrentTab = isCurrent;
         }
 
-        activeTabView = (selectedId > 0 && tabViews[selectedId]) ? tabViews[selectedId] : null
+        activeTabView = (selectedId > 0 && tabViews[selectedId]) ? tabViews[selectedId] : null;
         if (windowId > 0)
-            tabsSessionChanged(windowId, tabManager.serializeSessionTabs())
+            tabsSessionChanged(windowId, tabManager.serializeSessionTabs());
     }
 
     function syncAllModifiedStates() {
-        const keys = Object.keys(tabViews)
+        const keys = Object.keys(tabViews);
         for (let i = 0; i < keys.length; ++i) {
-            const view = tabViews[keys[i]]
+            const view = tabViews[keys[i]];
             if (view && view.isNoteTab) {
-                view.updateModified()
-                tabManager.setTabModified(view.tabId, view.modified)
+                view.updateModified();
+                tabManager.setTabModified(view.tabId, view.modified);
             }
         }
     }
 
     function destroyTabView(tabId) {
-        const view = tabViews[tabId]
+        const view = tabViews[tabId];
         if (!view)
-            return
-        delete tabViews[tabId]
+            return;
+        delete tabViews[tabId];
         if (activeTabView === view)
-            activeTabView = null
-        view.visible = false
-        view.destroy()
+            activeTabView = null;
+        view.visible = false;
+        view.destroy();
     }
 
     function destroyAllTabViews() {
-        const keys = Object.keys(tabViews)
+        const keys = Object.keys(tabViews);
         for (let i = 0; i < keys.length; ++i) {
-            const view = tabViews[keys[i]]
+            const view = tabViews[keys[i]];
             if (view) {
-                view.visible = false
-                view.destroy()
+                view.visible = false;
+                view.destroy();
             }
         }
-        tabViews = ({})
-        activeTabView = null
+        tabViews = ({});
+        activeTabView = null;
     }
 
     function showTabMedia(url, alt, name, isVideo) {
-        mediaViewer.openMedia(url, alt, name, !!isVideo)
+        mediaViewer.openMedia(url, alt, name, !!isVideo);
     }
 
     function revealSavedTabFile(url) {
         if (workspace && workspaceFolder.toString().length > 0) {
-            refreshFolder(workspaceFolder, false, true)
-            noteSidebar.revealFile(url, true)
+            refreshFolder(workspaceFolder, false, true);
+            noteSidebar.revealFile(url, true);
         }
     }
 
     function createNoteTabView(tabId) {
-        return tabViewFactory.createTabView("note", window, tabId)
+        return tabViewFactory.createTabView("note", window, tabId);
     }
 
     function createImageTabView(tabId, fileUrl, fileName) {
-        return tabViewFactory.createTabView("image", window, tabId, fileUrl, fileName)
+        return tabViewFactory.createTabView("image", window, tabId, fileUrl, fileName);
     }
 
     function createVideoTabView(tabId, fileUrl, fileName) {
-        return tabViewFactory.createTabView("video", window, tabId, fileUrl, fileName)
+        return tabViewFactory.createTabView("video", window, tabId, fileUrl, fileName);
     }
 
     function moveTabTo(target, tabId, index) {
         if (target === window || !target || closedNotified || target.closedNotified)
-            return false
-        const view = tabViews[tabId]
+            return false;
+        const view = tabViews[tabId];
         if (view && view.isNoteTab) {
-            view.updateModified()
-            tabManager.setTabModified(tabId, view.modified)
+            view.updateModified();
+            tabManager.setTabModified(tabId, view.modified);
         }
 
-        const newId = target.tabRegistry.importTab(tabManager, tabId, index)
+        const newId = target.tabRegistry.importTab(tabManager, tabId, index);
         if (newId <= 0)
-            return false
+            return false;
 
-        delete tabViews[tabId]
+        delete tabViews[tabId];
         if (view) {
-            view.visible = false
-            view.isCurrentTab = false
-            view.parent = target.tabViewContainer
-            view.tabId = newId
-            view.tabHost = target
-            target.tabViews[newId] = view
+            view.visible = false;
+            view.isCurrentTab = false;
+            view.parent = target.tabViewContainer;
+            view.tabId = newId;
+            view.tabHost = target;
+            target.tabViews[newId] = view;
         }
-        tabManager.closeTab(tabId)
-        target.syncTabState()
-        return true
+        tabManager.closeTab(tabId);
+        target.syncTabState();
+        return true;
     }
 
     function refreshFolder(url, resetExpansion, silent) {
-        const result = workspaceNote.listFolder(url)
+        const result = workspaceNote.listFolder(url);
         if (result.error) {
             if (!silent)
-                showFileError(qsTr("Could not read folder"), result.error)
-            return false
+                showFileError(qsTr("Could not read folder"), result.error);
+            return false;
         }
-        workspace = result
-        workspaceDirectory = workspaceNote.workspaceDirectory()
-        noteSidebar.setWorkspace(result, !!resetExpansion)
+        workspace = result;
+        workspaceDirectory = workspaceNote.workspaceDirectory();
+        noteSidebar.setWorkspace(result, !!resetExpansion);
         if (activePreview && activePreview.kind === "folder" && folderTooltipOverlay.isOpen)
-            presentFolderTooltip(activePreview, false)
-        return true
+            presentFolderTooltip(activePreview, false);
+        return true;
     }
 
     function openFolder(url) {
         if (!refreshFolder(url, true, false))
-            return false
+            return false;
 
-        workspaceFolder = url
-        openDialog.currentFolder = url
-        saveDialog.currentFolder = url
+        workspaceFolder = url;
+        openDialog.currentFolder = url;
+        saveDialog.currentFolder = url;
         if (windowId > 0)
-            folderChanged(windowId, url)
-        noteSidebar.focusFiles()
-        return true
+            folderChanged(windowId, url);
+        noteSidebar.focusFiles();
+        return true;
     }
 
     function openEmptyTab() {
         if (modalBlocked)
-            return
-        tabManager.openEmptyTab()
+            return;
+        tabManager.openEmptyTab();
     }
 
     function startBlankNoteInCurrentEmptyTab() {
         if (!activeTabIsEmpty || !activeTabInfo)
-            return
-        const tabId = activeTabInfo.id
+            return;
+        const tabId = activeTabInfo.id;
         if (!tabManager.convertEmptyTabToUntitled(tabId, qsTr("Untitled")))
-            return
-        const view = createNoteTabView(tabId)
+            return;
+        const view = createNoteTabView(tabId);
         if (!view)
-            return
-        tabViews[tabId] = view
-        syncTabState()
-        Qt.callLater(view.focusEditor)
+            return;
+        tabViews[tabId] = view;
+        syncTabState();
+        Qt.callLater(view.focusEditor);
     }
 
     function restoreSessionTabs(savedTabs, selectedTabIndex) {
-        const list = savedTabs || []
-        const restoredEntries = []
+        const list = savedTabs || [];
+        const restoredEntries = [];
 
         for (let i = 0; i < list.length; ++i) {
-            const item = list[i]
+            const item = list[i];
             if (!item || !item.kind)
-                continue
-
+                continue;
             if (item.kind === "empty") {
-                const tabId = tabManager.openEmptyTab()
+                const tabId = tabManager.openEmptyTab();
                 if (tabId > 0)
-                    restoredEntries.push({ origIndex: i, tabId: tabId })
+                    restoredEntries.push({
+                        origIndex: i,
+                        tabId: tabId
+                    });
             } else if (item.kind === "untitled") {
-                const tabId = tabManager.openUntitledTab(item.title || qsTr("Untitled"))
-                const view = tabId > 0 ? createNoteTabView(tabId) : null
+                const tabId = tabManager.openUntitledTab(item.title || qsTr("Untitled"));
+                const view = tabId > 0 ? createNoteTabView(tabId) : null;
                 if (view) {
-                    tabViews[tabId] = view
-                    restoredEntries.push({ origIndex: i, tabId: tabId })
+                    tabViews[tabId] = view;
+                    restoredEntries.push({
+                        origIndex: i,
+                        tabId: tabId
+                    });
                 } else if (tabId > 0) {
-                    tabManager.closeTab(tabId)
+                    tabManager.closeTab(tabId);
                 }
             } else if (item.kind === "image" && item.fileUrl && item.fileUrl.length > 0) {
-                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "image")
+                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "image");
                 if (res && res.tabId > 0) {
                     if (!tabViews[res.tabId]) {
-                        const info = tabManager.tabById(res.tabId)
-                        const view = createImageTabView(
-                            res.tabId,
-                            info ? info.fileUrl : item.fileUrl,
-                            info ? info.title : (item.title || "")
-                        )
+                        const info = tabManager.tabById(res.tabId);
+                        const view = createImageTabView(res.tabId, info ? info.fileUrl : item.fileUrl, info ? info.title : (item.title || ""));
                         if (view)
-                            tabViews[res.tabId] = view
+                            tabViews[res.tabId] = view;
                     }
-                    restoredEntries.push({ origIndex: i, tabId: res.tabId })
+                    restoredEntries.push({
+                        origIndex: i,
+                        tabId: res.tabId
+                    });
                 }
             } else if (item.kind === "video" && item.fileUrl && item.fileUrl.length > 0) {
-                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "video")
+                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "video");
                 if (res && res.tabId > 0) {
                     if (!tabViews[res.tabId]) {
-                        const info = tabManager.tabById(res.tabId)
-                        const view = createVideoTabView(
-                            res.tabId,
-                            info ? info.fileUrl : item.fileUrl,
-                            info ? info.title : (item.title || "")
-                        )
+                        const info = tabManager.tabById(res.tabId);
+                        const view = createVideoTabView(res.tabId, info ? info.fileUrl : item.fileUrl, info ? info.title : (item.title || ""));
                         if (view)
-                            tabViews[res.tabId] = view
+                            tabViews[res.tabId] = view;
                     }
-                    restoredEntries.push({ origIndex: i, tabId: res.tabId })
+                    restoredEntries.push({
+                        origIndex: i,
+                        tabId: res.tabId
+                    });
                 }
             } else if (item.kind === "note" && item.fileUrl && item.fileUrl.length > 0) {
-                const existingId = tabManager.findTabIdByUrl(item.fileUrl)
+                const existingId = tabManager.findTabIdByUrl(item.fileUrl);
                 if (existingId > 0) {
-                    restoredEntries.push({ origIndex: i, tabId: existingId })
-                    continue
+                    restoredEntries.push({
+                        origIndex: i,
+                        tabId: existingId
+                    });
+                    continue;
                 }
-                const view = createNoteTabView(0)
+                const view = createNoteTabView(0);
                 if (!view)
-                    continue
+                    continue;
                 if (!view.loadFile(item.fileUrl, true)) {
-                    view.destroy()
-                    continue
+                    view.destroy();
+                    continue;
                 }
-                const res = tabManager.appendFileTab(view.noteUrl, view.noteName, "note")
+                const res = tabManager.appendFileTab(view.noteUrl, view.noteName, "note");
                 if (!res || !res.tabId) {
-                    view.destroy()
-                    continue
+                    view.destroy();
+                    continue;
                 }
                 if (res.reusedExisting && tabViews[res.tabId]) {
-                    view.destroy()
-                    restoredEntries.push({ origIndex: i, tabId: res.tabId })
-                    continue
+                    view.destroy();
+                    restoredEntries.push({
+                        origIndex: i,
+                        tabId: res.tabId
+                    });
+                    continue;
                 }
-                view.tabId = res.tabId
-                tabViews[res.tabId] = view
-                restoredEntries.push({ origIndex: i, tabId: res.tabId })
+                view.tabId = res.tabId;
+                tabViews[res.tabId] = view;
+                restoredEntries.push({
+                    origIndex: i,
+                    tabId: res.tabId
+                });
             }
         }
 
         if (selectedTabIndex >= 0 && restoredEntries.length > 0) {
-            let targetTabId = 0
+            let targetTabId = 0;
             for (let i = 0; i < restoredEntries.length; ++i) {
                 if (restoredEntries[i].origIndex === selectedTabIndex) {
-                    targetTabId = restoredEntries[i].tabId
-                    break
+                    targetTabId = restoredEntries[i].tabId;
+                    break;
                 }
             }
             if (targetTabId <= 0) {
                 for (let i = restoredEntries.length - 1; i >= 0; --i) {
                     if (restoredEntries[i].origIndex < selectedTabIndex) {
-                        targetTabId = restoredEntries[i].tabId
-                        break
+                        targetTabId = restoredEntries[i].tabId;
+                        break;
                     }
                 }
             }
             if (targetTabId <= 0)
-                targetTabId = restoredEntries[0].tabId
-            selectTabById(targetTabId)
+                targetTabId = restoredEntries[0].tabId;
+            selectTabById(targetTabId);
         } else {
-            selectHomeTab()
+            selectHomeTab();
         }
-        syncTabState()
+        syncTabState();
     }
 
     function requestOpenFile(entry) {
         if (!entry || !entry.url)
-            return
+            return;
         if (entry.kind === "image") {
-            openImageInTab(entry.url, entry.name || "")
-            return
+            openImageInTab(entry.url, entry.name || "");
+            return;
         }
         if (entry.kind === "video") {
-            openVideoInTab(entry.url, entry.name || "")
-            return
+            openVideoInTab(entry.url, entry.name || "");
+            return;
         }
-        openNoteInTab(entry.url)
+        openNoteInTab(entry.url);
     }
 
     function openVideoInTab(url, name) {
         if (mediaViewer.opened)
-            mediaViewer.close()
+            mediaViewer.close();
 
-        const existingId = tabManager.findTabIdByUrl(url)
+        const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
-            tabManager.selectTab(existingId)
-            return true
+            tabManager.selectTab(existingId);
+            return true;
         }
 
-        const res = tabManager.openFileTab(url, name || "", "video")
+        const res = tabManager.openFileTab(url, name || "", "video");
         if (!res || !res.tabId)
-            return false
+            return false;
 
         if (!tabViews[res.tabId]) {
-            const info = tabManager.tabById(res.tabId)
-            const view = createVideoTabView(
-                res.tabId,
-                info ? info.fileUrl : url,
-                info ? info.title : (name || "")
-            )
+            const info = tabManager.tabById(res.tabId);
+            const view = createVideoTabView(res.tabId, info ? info.fileUrl : url, info ? info.title : (name || ""));
             if (view)
-                tabViews[res.tabId] = view
+                tabViews[res.tabId] = view;
         }
-        syncTabState()
-        return true
+        syncTabState();
+        return true;
     }
 
     function openImageInTab(url, name) {
         if (mediaViewer.opened)
-            mediaViewer.close()
+            mediaViewer.close();
 
-        const existingId = tabManager.findTabIdByUrl(url)
+        const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
-            tabManager.selectTab(existingId)
-            return true
+            tabManager.selectTab(existingId);
+            return true;
         }
 
-        const res = tabManager.openFileTab(url, name || "", "image")
+        const res = tabManager.openFileTab(url, name || "", "image");
         if (!res || !res.tabId)
-            return false
+            return false;
 
         if (!tabViews[res.tabId]) {
-            const info = tabManager.tabById(res.tabId)
-            const view = createImageTabView(
-                res.tabId,
-                info ? info.fileUrl : url,
-                info ? info.title : (name || "")
-            )
+            const info = tabManager.tabById(res.tabId);
+            const view = createImageTabView(res.tabId, info ? info.fileUrl : url, info ? info.title : (name || ""));
             if (view)
-                tabViews[res.tabId] = view
+                tabViews[res.tabId] = view;
         }
-        syncTabState()
-        return true
+        syncTabState();
+        return true;
     }
 
     function openNoteInTab(url) {
         if (mediaViewer.opened)
-            mediaViewer.close()
+            mediaViewer.close();
 
-        const existingId = tabManager.findTabIdByUrl(url)
+        const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
-            tabManager.selectTab(existingId)
+            tabManager.selectTab(existingId);
             if (tabViews[existingId] && tabViews[existingId].isNoteTab)
-                Qt.callLater(tabViews[existingId].focusEditor)
-            return true
+                Qt.callLater(tabViews[existingId].focusEditor);
+            return true;
         }
 
-        const view = createNoteTabView(0)
+        const view = createNoteTabView(0);
         if (!view)
-            return false
+            return false;
         if (!view.loadFile(url)) {
-            view.destroy()
-            return false
+            view.destroy();
+            return false;
         }
 
-        const res = tabManager.openFileTab(view.noteUrl, view.noteName, "note")
+        const res = tabManager.openFileTab(view.noteUrl, view.noteName, "note");
         if (!res || !res.tabId) {
-            view.destroy()
-            return false
+            view.destroy();
+            return false;
         }
 
         // If another tab already matched after canonicalization, reuse it cleanly.
         if (res.reusedExisting && tabViews[res.tabId]) {
-            view.destroy()
-            syncTabState()
+            view.destroy();
+            syncTabState();
             if (tabViews[res.tabId].isNoteTab)
-                Qt.callLater(tabViews[res.tabId].focusEditor)
-            return true
+                Qt.callLater(tabViews[res.tabId].focusEditor);
+            return true;
         }
 
-        view.tabId = res.tabId
-        tabViews[res.tabId] = view
-        syncTabState()
-        Qt.callLater(view.focusEditor)
-        return true
+        view.tabId = res.tabId;
+        tabViews[res.tabId] = view;
+        syncTabState();
+        Qt.callLater(view.focusEditor);
+        return true;
     }
 
     function selectHomeTab() {
         if (mediaViewer.opened)
-            mediaViewer.close()
-        tabManager.selectHome()
+            mediaViewer.close();
+        tabManager.selectHome();
     }
 
     function selectTabById(tabId) {
         if (mediaViewer.opened)
-            mediaViewer.close()
+            mediaViewer.close();
         if (!tabManager.selectTab(tabId))
-            return
+            return;
         if (activeNoteView)
-            Qt.callLater(activeNoteView.focusEditor)
+            Qt.callLater(activeNoteView.focusEditor);
     }
 
     function performCloseTab(tabId) {
         if (mediaViewer.opened)
-            mediaViewer.close()
-        const result = tabManager.closeTab(tabId)
-        destroyTabView(tabId)
-        syncTabState()
+            mediaViewer.close();
+        const result = tabManager.closeTab(tabId);
+        destroyTabView(tabId);
+        syncTabState();
         if (result && result.closed && activeNoteView)
-            Qt.callLater(activeNoteView.focusEditor)
+            Qt.callLater(activeNoteView.focusEditor);
     }
 
     function requestCloseTab(tabId, afterClose) {
-        const view = tabViews[tabId]
+        const view = tabViews[tabId];
         if (view && view.isNoteTab) {
-            view.updateModified()
-            tabManager.setTabModified(tabId, view.modified)
+            view.updateModified();
+            tabManager.setTabModified(tabId, view.modified);
             if (view.modified) {
-                tabManager.selectTab(tabId)
-                unsavedDialog.targetTabId = tabId
-                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
-                unsavedDialog.onProceed = function() {
-                    performCloseTab(tabId)
+                tabManager.selectTab(tabId);
+                unsavedDialog.targetTabId = tabId;
+                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+                unsavedDialog.onProceed = function () {
+                    performCloseTab(tabId);
                     if (afterClose)
-                        afterClose()
-                }
-                unsavedDialog.onCancel = null
-                unsavedDialog.open()
-                return
+                        afterClose();
+                };
+                unsavedDialog.onCancel = null;
+                unsavedDialog.open();
+                return;
             }
         }
-        performCloseTab(tabId)
+        performCloseTab(tabId);
         if (afterClose)
-            afterClose()
+            afterClose();
     }
 
     function requestCloseTabsSequence(tabIds, index) {
         if (!tabIds || index >= tabIds.length)
-            return
-        const tabId = tabIds[index]
+            return;
+        const tabId = tabIds[index];
         if (!tabManager.tabById(tabId)) {
-            requestCloseTabsSequence(tabIds, index + 1)
-            return
+            requestCloseTabsSequence(tabIds, index + 1);
+            return;
         }
-        requestCloseTab(tabId, function() {
-            requestCloseTabsSequence(tabIds, index + 1)
-        })
+        requestCloseTab(tabId, function () {
+            requestCloseTabsSequence(tabIds, index + 1);
+        });
     }
 
     function requestCloseOtherTabs(keepTabId) {
-        const ids = tabManager.otherTabIds(keepTabId) || []
-        requestCloseTabsSequence(ids, 0)
+        const ids = tabManager.otherTabIds(keepTabId) || [];
+        requestCloseTabsSequence(ids, 0);
     }
 
     function requestCloseAllTabs() {
-        const ids = tabManager.allTabIds() || []
-        requestCloseTabsSequence(ids, 0)
+        const ids = tabManager.allTabIds() || [];
+        requestCloseTabsSequence(ids, 0);
     }
 
     function requestOpenTabInNewWindow(tabId) {
-        const info = tabManager.tabById(tabId)
+        const info = tabManager.tabById(tabId);
         if (!info || !info.fileUrl || info.fileUrl.length === 0)
-            return
-
-        const finishMoveToNewWindow = function() {
-            const latest = tabManager.tabById(tabId)
+            return;
+        const finishMoveToNewWindow = function () {
+            const latest = tabManager.tabById(tabId);
             if (!latest || !latest.fileUrl || latest.fileUrl.length === 0)
-                return
+                return;
             window.openFileInNewWindowRequested(window.windowId, {
                 url: latest.fileUrl,
                 name: latest.title || "",
                 kind: latest.kind || "note"
-            })
-            performCloseTab(tabId)
-        }
+            });
+            performCloseTab(tabId);
+        };
 
-        const view = tabViews[tabId]
+        const view = tabViews[tabId];
         if (view && view.isNoteTab) {
-            view.updateModified()
-            tabManager.setTabModified(tabId, view.modified)
+            view.updateModified();
+            tabManager.setTabModified(tabId, view.modified);
             if (view.modified) {
-                tabManager.selectTab(tabId)
-                unsavedDialog.targetTabId = tabId
-                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
-                unsavedDialog.onProceed = finishMoveToNewWindow
-                unsavedDialog.onCancel = null
-                unsavedDialog.open()
-                return
+                tabManager.selectTab(tabId);
+                unsavedDialog.targetTabId = tabId;
+                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+                unsavedDialog.onProceed = finishMoveToNewWindow;
+                unsavedDialog.onCancel = null;
+                unsavedDialog.open();
+                return;
             }
         }
 
-        finishMoveToNewWindow()
+        finishMoveToNewWindow();
     }
 
     function revealTabInFileManager(tabId) {
-        const info = tabManager.tabById(tabId)
+        const info = tabManager.tabById(tabId);
         if (!info || !info.fileUrl || info.fileUrl.length === 0)
-            return
-        revealUrlInFileManager(info.fileUrl)
+            return;
+        revealUrlInFileManager(info.fileUrl);
     }
 
     function revealUrlInFileManager(url) {
         if (!url || url.toString().length === 0)
-            return
-        const err = workspaceNote.revealInFileManager(url)
+            return;
+        const err = workspaceNote.revealInFileManager(url);
         if (err && err.length > 0)
-            showFileError(qsTr("Could not reveal item"), err)
+            showFileError(qsTr("Could not reveal item"), err);
     }
 
     function copyFileToClipboard(entry) {
         if (!entry || !entry.url)
-            return
-        const err = workspaceNote.copyFileToClipboard(entry.url)
+            return;
+        const err = workspaceNote.copyFileToClipboard(entry.url);
         if (err && err.length > 0)
-            showFileError(qsTr("Could not copy file"), err)
+            showFileError(qsTr("Could not copy file"), err);
     }
 
     function copyPathToClipboard(url) {
         if (!url)
-            return
-        const path = workspaceNote.localFilePath(url)
+            return;
+        const path = workspaceNote.localFilePath(url);
         if (path && path.length > 0)
-            workspaceNote.copyTextToClipboard(path)
+            workspaceNote.copyTextToClipboard(path);
     }
 
     function createMarkdownFileInFolder(folderUrl) {
         if (!folderUrl)
-            return
-        const result = workspaceNote.createMarkdownFile(folderUrl)
+            return;
+        const result = workspaceNote.createMarkdownFile(folderUrl);
         if (!result || result.error) {
-            showFileError(qsTr("Could not create file"), (result && result.error) || qsTr("An error occurred."))
-            return
+            showFileError(qsTr("Could not create file"), (result && result.error) || qsTr("An error occurred."));
+            return;
         }
         if (noteSidebar.folderUrl.length > 0 && folderUrl !== noteSidebar.folderUrl)
-            noteSidebar.expandFolder(folderUrl, false)
+            noteSidebar.expandFolder(folderUrl, false);
         if (workspace !== null && workspaceFolder.toString().length > 0)
-            refreshFolder(workspaceFolder, false, true)
-        openNoteInTab(result.url)
-        noteSidebar.selectUrl(result.url)
-        openRenameDialog(result)
+            refreshFolder(workspaceFolder, false, true);
+        openNoteInTab(result.url);
+        noteSidebar.selectUrl(result.url);
+        openRenameDialog(result);
     }
 
     function createFolderInFolder(parentUrl) {
         if (!parentUrl)
-            return
-        const result = workspaceNote.createFolder(parentUrl)
+            return;
+        const result = workspaceNote.createFolder(parentUrl);
         if (!result || result.error) {
-            showFileError(qsTr("Could not create folder"), (result && result.error) || qsTr("An error occurred."))
-            return
+            showFileError(qsTr("Could not create folder"), (result && result.error) || qsTr("An error occurred."));
+            return;
         }
         if (noteSidebar.folderUrl.length > 0 && parentUrl !== noteSidebar.folderUrl)
-            noteSidebar.expandFolder(parentUrl, false)
+            noteSidebar.expandFolder(parentUrl, false);
         if (workspace !== null && workspaceFolder.toString().length > 0)
-            refreshFolder(workspaceFolder, false, true)
-        noteSidebar.selectUrl(result.url)
-        openRenameDialog(result)
+            refreshFolder(workspaceFolder, false, true);
+        noteSidebar.selectUrl(result.url);
+        openRenameDialog(result);
     }
 
     function duplicateSidebarItem(entry) {
         if (!entry || !entry.url)
-            return
-        const result = workspaceNote.duplicateItem(entry.url)
+            return;
+        const result = workspaceNote.duplicateItem(entry.url);
         if (!result || result.error) {
-            showFileError(qsTr("Could not duplicate"), (result && result.error) || qsTr("An error occurred."))
-            return
+            showFileError(qsTr("Could not duplicate"), (result && result.error) || qsTr("An error occurred."));
+            return;
         }
         if (workspace !== null && workspaceFolder.toString().length > 0)
-            refreshFolder(workspaceFolder, false, true)
-        noteSidebar.selectUrl(result.url)
+            refreshFolder(workspaceFolder, false, true);
+        noteSidebar.selectUrl(result.url);
     }
 
     function openRenameDialog(entry) {
         if (!entry || !entry.url)
-            return
-        renameDialog.openForItem(entry)
+            return;
+        renameDialog.openForItem(entry);
     }
 
     function openTrashConfirmDialog(entry) {
         if (!entry || !entry.url)
-            return
-        trashConfirmDialog.targetUrl = entry.url
-        trashConfirmDialog.targetName = entry.name || ""
-        trashConfirmDialog.isDir = !!entry.isDir
-        trashConfirmDialog.open()
+            return;
+        trashConfirmDialog.targetUrl = entry.url;
+        trashConfirmDialog.targetName = entry.name || "";
+        trashConfirmDialog.isDir = !!entry.isDir;
+        trashConfirmDialog.open();
     }
 
     function performTrashItem(targetUrl, isDir) {
         if (!targetUrl)
-            return
-        const result = workspaceNote.trashItem(targetUrl)
+            return;
+        const result = workspaceNote.trashItem(targetUrl);
         if (!result || result.error) {
-            showFileError(qsTr("Could not move to Trash"), (result && result.error) || qsTr("An error occurred."))
-            return
+            showFileError(qsTr("Could not move to Trash"), (result && result.error) || qsTr("An error occurred."));
+            return;
         }
-        const resolvedUrl = result.url || targetUrl
-        const resolvedIsDir = result.isDir !== undefined ? !!result.isDir : !!isDir
-        applyItemTrashed(resolvedUrl, resolvedIsDir)
-        itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir)
+        const resolvedUrl = result.url || targetUrl;
+        const resolvedIsDir = result.isDir !== undefined ? !!result.isDir : !!isDir;
+        applyItemTrashed(resolvedUrl, resolvedIsDir);
+        itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir);
     }
 
     function applyItemRelocation(oldUrl, newUrl, newName, isDir) {
         if (!oldUrl || !newUrl)
-            return
+            return;
         if (isDir) {
-            noteSidebar.relocateExpandedFolder(oldUrl, newUrl)
-            const relocated = tabManager.relocateFolder(oldUrl, newUrl) || []
+            noteSidebar.relocateExpandedFolder(oldUrl, newUrl);
+            const relocated = tabManager.relocateFolder(oldUrl, newUrl) || [];
             for (let i = 0; i < relocated.length; ++i) {
-                const tab = relocated[i]
-                const view = tabViews[tab.id]
+                const tab = relocated[i];
+                const view = tabViews[tab.id];
                 if (!view)
-                    continue
+                    continue;
                 if (view.isNoteTab) {
-                    view.relocateFile(tab.fileUrl)
+                    view.relocateFile(tab.fileUrl);
                 } else {
-                    view.fileUrl = tab.fileUrl
-                    view.fileName = tab.title
+                    view.fileUrl = tab.fileUrl;
+                    view.fileName = tab.title;
                 }
             }
         } else {
-            const relocated = tabManager.relocateFile(oldUrl, newUrl, newName)
+            const relocated = tabManager.relocateFile(oldUrl, newUrl, newName);
             if (relocated && relocated.id) {
-                const view = tabViews[relocated.id]
+                const view = tabViews[relocated.id];
                 if (view) {
                     if (view.isNoteTab) {
-                        view.relocateFile(relocated.fileUrl)
+                        view.relocateFile(relocated.fileUrl);
                     } else {
-                        view.fileUrl = relocated.fileUrl
-                        view.fileName = relocated.title
+                        view.fileUrl = relocated.fileUrl;
+                        view.fileName = relocated.title;
                     }
                 }
             }
@@ -1246,242 +1166,239 @@ AppearanceWindow {
 
     function applyItemRenamed(oldUrl, newUrl, newName, isDir) {
         if (!oldUrl || !newUrl)
-            return
-        applyItemRelocation(oldUrl, newUrl, newName, isDir)
+            return;
+        applyItemRelocation(oldUrl, newUrl, newName, isDir);
         if (workspace !== null && workspaceFolder.toString().length > 0)
-            refreshFolder(workspaceFolder, false, true)
+            refreshFolder(workspaceFolder, false, true);
     }
 
     function applyItemsMoved(movedItems) {
         if (!movedItems || !movedItems.length)
-            return
+            return;
         for (let i = 0; i < movedItems.length; ++i) {
-            const item = movedItems[i]
+            const item = movedItems[i];
             if (!item || !item.oldUrl || !item.url)
-                continue
-            applyItemRelocation(item.oldUrl, item.url, item.name || "", !!item.isDir)
+                continue;
+            applyItemRelocation(item.oldUrl, item.url, item.name || "", !!item.isDir);
         }
         if (workspace !== null && workspaceFolder.toString().length > 0)
-            refreshFolder(workspaceFolder, false, true)
+            refreshFolder(workspaceFolder, false, true);
     }
 
     function moveSidebarItems(sourceUrls, destinationFolderUrl, wasMultiSelection) {
         if (!sourceUrls || !sourceUrls.length || !destinationFolderUrl)
-            return
-        const result = workspaceNote.moveItems(sourceUrls, destinationFolderUrl)
-        const moved = (result && result.moved) ? result.moved : []
+            return;
+        const result = workspaceNote.moveItems(sourceUrls, destinationFolderUrl);
+        const moved = (result && result.moved) ? result.moved : [];
         if (moved.length > 0) {
             if (noteSidebar.folderUrl.length > 0 && destinationFolderUrl !== noteSidebar.folderUrl)
-                noteSidebar.expandFolder(destinationFolderUrl, false, false)
-            applyItemsMoved(moved)
-            itemsMovedGlobally(window.windowId, moved)
+                noteSidebar.expandFolder(destinationFolderUrl, false, false);
+            applyItemsMoved(moved);
+            itemsMovedGlobally(window.windowId, moved);
 
             if (noteSidebar.mobileSelectionMode) {
-                noteSidebar.exitMobileSelectionMode()
+                noteSidebar.exitMobileSelectionMode();
             } else if (wasMultiSelection || moved.length > 1) {
-                const newUrls = []
+                const newUrls = [];
                 for (let i = 0; i < moved.length; ++i) {
                     if (moved[i] && moved[i].url)
-                        newUrls.push(moved[i].url)
+                        newUrls.push(moved[i].url);
                 }
-                noteSidebar.setSelectedUrls(newUrls)
+                noteSidebar.setSelectedUrls(newUrls);
                 if (newUrls.length > 0)
-                    noteSidebar.selectUrl(newUrls[0])
+                    noteSidebar.selectUrl(newUrls[0]);
             } else if (moved[0] && moved[0].url) {
-                noteSidebar.selectUrl(moved[0].url)
+                noteSidebar.selectUrl(moved[0].url);
             }
         }
         if (result && result.error && result.error.length > 0)
-            showFileError(qsTr("Could not move items"), result.error)
+            showFileError(qsTr("Could not move items"), result.error);
     }
 
     function applyItemTrashed(targetUrl, isDir) {
         if (!targetUrl)
-            return
-        const affectedTabIds = tabManager.handleItemTrashed(targetUrl, !!isDir) || []
+            return;
+        const affectedTabIds = tabManager.handleItemTrashed(targetUrl, !!isDir) || [];
         for (let i = 0; i < affectedTabIds.length; ++i)
-            performCloseTab(affectedTabIds[i])
+            performCloseTab(affectedTabIds[i]);
         if (workspace !== null && workspaceFolder.toString().length > 0)
-            refreshFolder(workspaceFolder, false, true)
+            refreshFolder(workspaceFolder, false, true);
     }
 
     function requestSaveForTab(tabId, afterSave, onCancel) {
-        const view = tabViews[tabId]
+        const view = tabViews[tabId];
         if (!view || !view.isNoteTab) {
             if (onCancel)
-                onCancel()
-            return
+                onCancel();
+            return;
         }
         if (!view.noteName) {
-            saveDialog.targetTabId = tabId
-            saveDialog.afterSave = afterSave || null
-            saveDialog.onCancel = onCancel || null
-            saveDialog.open()
+            saveDialog.targetTabId = tabId;
+            saveDialog.afterSave = afterSave || null;
+            saveDialog.onCancel = onCancel || null;
+            saveDialog.open();
         } else if (view.saveNote()) {
             if (afterSave)
-                afterSave()
+                afterSave();
         } else if (onCancel) {
-            onCancel()
+            onCancel();
         }
     }
 
     function requestSaveActive(afterSave) {
         if (!activeNoteView)
-            return
-        requestSaveForTab(activeNoteView.tabId, afterSave)
+            return;
+        requestSaveForTab(activeNoteView.tabId, afterSave);
     }
 
     function handleCloseShortcut() {
         if (unsavedDialog.opened || closeWindowConfirmDialog.opened || errorDialog.visible)
-            return
+            return;
         if (mediaViewer.opened) {
-            mediaViewer.close()
-            return
+            mediaViewer.close();
+            return;
         }
 
-        syncAllModifiedStates()
-        const action = tabManager.closeShortcutAction()
+        syncAllModifiedStates();
+        const action = tabManager.closeShortcutAction();
         if (action === "close_tab") {
-            requestCloseTab(tabManager.selectedTabId)
+            requestCloseTab(tabManager.selectedTabId);
         } else if (action === "confirm_close_window") {
-            openCloseWindowConfirmation()
+            openCloseWindowConfirmation();
         } else {
-            window.close()
+            window.close();
         }
     }
 
     function openCloseWindowConfirmation() {
-        const count = tabManager.tabCount
-        const modCount = tabManager.modifiedTabCount()
-        let msg = count === 1
-            ? qsTr("This window has 1 open tab. Are you sure you want to close it?")
-            : qsTr("This window has %1 open tabs. Are you sure you want to close it?").arg(count)
+        const count = tabManager.tabCount;
+        const modCount = tabManager.modifiedTabCount();
+        let msg = count === 1 ? qsTr("This window has 1 open tab. Are you sure you want to close it?") : qsTr("This window has %1 open tabs. Are you sure you want to close it?").arg(count);
         if (modCount === 1)
-            msg += "\n" + qsTr("1 tab has unsaved changes.")
+            msg += "\n" + qsTr("1 tab has unsaved changes.");
         else if (modCount > 1)
-            msg += "\n" + qsTr("%1 tabs have unsaved changes.").arg(modCount)
+            msg += "\n" + qsTr("%1 tabs have unsaved changes.").arg(modCount);
 
-        closeWindowConfirmDialog.messageText = msg
-        closeWindowConfirmDialog.open()
+        closeWindowConfirmDialog.messageText = msg;
+        closeWindowConfirmDialog.open();
     }
 
     function promptUnsavedTabsForWindowClose(modifiedIds, index) {
         if (!modifiedIds || index >= modifiedIds.length) {
-            allowClose = true
-            Qt.callLater(function() { window.close() })
-            return
+            allowClose = true;
+            Qt.callLater(function () {
+                window.close();
+            });
+            return;
         }
-        const tabId = modifiedIds[index]
-        const view = tabViews[tabId]
+        const tabId = modifiedIds[index];
+        const view = tabViews[tabId];
         if (!view || !view.isNoteTab) {
-            promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
-            return
+            promptUnsavedTabsForWindowClose(modifiedIds, index + 1);
+            return;
         }
-        view.updateModified()
+        view.updateModified();
         if (!view.modified) {
-            promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
-            return
+            promptUnsavedTabsForWindowClose(modifiedIds, index + 1);
+            return;
         }
-        tabManager.selectTab(tabId)
-        unsavedDialog.targetTabId = tabId
-        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
-        unsavedDialog.onProceed = function() {
-            promptUnsavedTabsForWindowClose(modifiedIds, index + 1)
-        }
-        unsavedDialog.onCancel = null
-        unsavedDialog.open()
+        tabManager.selectTab(tabId);
+        unsavedDialog.targetTabId = tabId;
+        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+        unsavedDialog.onProceed = function () {
+            promptUnsavedTabsForWindowClose(modifiedIds, index + 1);
+        };
+        unsavedDialog.onCancel = null;
+        unsavedDialog.open();
     }
 
     function promptUnsavedTabsForQuit(onApproved, onCancelled) {
-        syncAllModifiedStates()
-        const modifiedIds = tabManager.modifiedTabIds() || []
-        promptUnsavedTabsForQuitStep(modifiedIds, 0, onApproved, onCancelled)
+        syncAllModifiedStates();
+        const modifiedIds = tabManager.modifiedTabIds() || [];
+        promptUnsavedTabsForQuitStep(modifiedIds, 0, onApproved, onCancelled);
     }
 
     function promptUnsavedTabsForQuitStep(modifiedIds, index, onApproved, onCancelled) {
         if (!modifiedIds || index >= modifiedIds.length) {
             if (onApproved)
-                onApproved()
-            return
+                onApproved();
+            return;
         }
-        const tabId = modifiedIds[index]
-        const view = tabViews[tabId]
+        const tabId = modifiedIds[index];
+        const view = tabViews[tabId];
         if (!view || !view.isNoteTab) {
-            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled)
-            return
+            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled);
+            return;
         }
-        view.updateModified()
+        view.updateModified();
         if (!view.modified) {
-            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled)
-            return
+            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled);
+            return;
         }
-        tabManager.selectTab(tabId)
-        unsavedDialog.targetTabId = tabId
-        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled")
-        unsavedDialog.onProceed = function() {
-            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled)
-        }
-        unsavedDialog.onCancel = function() {
+        tabManager.selectTab(tabId);
+        unsavedDialog.targetTabId = tabId;
+        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+        unsavedDialog.onProceed = function () {
+            promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled);
+        };
+        unsavedDialog.onCancel = function () {
             if (onCancelled)
-                onCancelled()
-        }
-        unsavedDialog.open()
+                onCancelled();
+        };
+        unsavedDialog.open();
     }
 
     function showFileError(heading, message) {
-        errorDialog.title = heading
-        errorDialog.text = message
-        errorDialog.open()
+        errorDialog.title = heading;
+        errorDialog.text = message;
+        errorDialog.open();
     }
 
     Shortcut {
         sequence: "Ctrl+Shift+M"
-        enabled: window.active && !window.modalBlocked &&
-            window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
-        onActivated: window.activeNoteView.setDisplayMode(
-            window.activeNoteView.sourceMode ? "live" : "source")
+        enabled: window.active && !window.modalBlocked && window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
+        onActivated: window.activeNoteView.setDisplayMode(window.activeNoteView.sourceMode ? "live" : "source")
     }
 
     function canFormatEditor() {
-        return window.active && activeNoteView !== null && activeNoteView.canFormat
-               && !modalBlocked && !noteSidebar.activeFocus
+        return window.active && activeNoteView !== null && activeNoteView.canFormat && !modalBlocked && !noteSidebar.activeFocus;
     }
 
     Component.onCompleted: {
         if (Qt.platform.os !== "osx") {
-            const menu = windowMenuComponent.createObject(appMenuBar)
+            const menu = windowMenuComponent.createObject(appMenuBar);
             if (menu)
-                appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 1), menu)
-            const sep = quitSeparatorComponent.createObject(fileMenu)
+                appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 1), menu);
+            const sep = quitSeparatorComponent.createObject(fileMenu);
             if (sep)
-                fileMenu.addItem(sep)
-            const quitAction = quitActionComponent.createObject(fileMenu)
+                fileMenu.addItem(sep);
+            const quitAction = quitActionComponent.createObject(fileMenu);
             if (quitAction)
-                fileMenu.addAction(quitAction)
+                fileMenu.addAction(quitAction);
         }
-        syncTabState()
+        syncTabState();
     }
 
-    onClosing: function(event) {
-        syncAllModifiedStates()
+    onClosing: function (event) {
+        syncAllModifiedStates();
         if (!allowClose) {
-            const modifiedIds = tabManager.modifiedTabIds() || []
+            const modifiedIds = tabManager.modifiedTabIds() || [];
             if (modifiedIds.length > 0) {
-                event.accepted = false
-                promptUnsavedTabsForWindowClose(modifiedIds, 0)
-                return
+                event.accepted = false;
+                promptUnsavedTabsForWindowClose(modifiedIds, 0);
+                return;
             }
         }
         if (!closedNotified) {
-            closedNotified = true
-            noteSidebar.cancelDrag()
-            tabBar.cancelDrag(false)
-            dismissHoverPreview("all", true, false)
+            closedNotified = true;
+            noteSidebar.cancelDrag();
+            tabBar.cancelDrag(false);
+            dismissHoverPreview("all", true, false);
             if (mediaViewer.opened)
-                mediaViewer.close()
-            workspaceWatcher.clear()
-            destroyAllTabViews()
-            windowClosed(windowId)
+                mediaViewer.close();
+            workspaceWatcher.clear();
+            destroyAllTabViews();
+            windowClosed(windowId);
         }
     }
 
@@ -1544,10 +1461,10 @@ AppearanceWindow {
                 enabled: window.active && window.activeNoteView !== null && !window.modalBlocked
                 onTriggered: {
                     if (!window.activeNoteView)
-                        return
-                    saveDialog.targetTabId = window.activeNoteView.tabId
-                    saveDialog.afterSave = null
-                    saveDialog.open()
+                        return;
+                    saveDialog.targetTabId = window.activeNoteView.tabId;
+                    saveDialog.afterSave = null;
+                    saveDialog.open();
                 }
             }
             MenuSeparator {}
@@ -1565,8 +1482,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+2"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(1)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(1);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1574,8 +1492,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+3"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(2)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(2);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1583,8 +1502,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+4"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(3)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(3);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1592,8 +1512,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+5"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(4)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(4);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1601,8 +1522,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+6"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(5)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(5);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1610,8 +1532,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+7"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(6)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(6);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1619,8 +1542,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+8"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(7)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(7);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1628,8 +1552,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+9"
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
-                        tabManager.switchToShortcutIndex(8)
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToShortcutIndex(8);
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 MenuSeparator {}
@@ -1638,8 +1563,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+Alt+Left"
                     enabled: window.active && !window.modalBlocked && tabManager.tabCount > 0
                     onTriggered: {
-                        tabManager.switchToPreviousTab()
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToPreviousTab();
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
                 Action {
@@ -1647,8 +1573,9 @@ AppearanceWindow {
                     shortcut: "Ctrl+Alt+Right"
                     enabled: window.active && !window.modalBlocked && tabManager.tabCount > 0
                     onTriggered: {
-                        tabManager.switchToNextTab()
-                        if (window.activeNoteView) Qt.callLater(window.activeNoteView.focusEditor)
+                        tabManager.switchToNextTab();
+                        if (window.activeNoteView)
+                            Qt.callLater(window.activeNoteView.focusEditor);
                     }
                 }
             }
@@ -1671,10 +1598,11 @@ AppearanceWindow {
 
             Menu {
                 title: qsTr("Display &Mode")
-                enabled: window.active && !window.modalBlocked &&
-                    window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
+                enabled: window.active && !window.modalBlocked && window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
 
-                ActionGroup { id: displayModeActions }
+                ActionGroup {
+                    id: displayModeActions
+                }
 
                 Action {
                     ActionGroup.group: displayModeActions
@@ -1707,45 +1635,52 @@ AppearanceWindow {
                     text: qsTr("&Bold")
                     shortcut: StandardKey.Bold
                     enabled: window.canFormatEditor()
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBold()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.toggleBold()
                 }
                 Action {
                     text: qsTr("&Italic")
                     shortcut: StandardKey.Italic
                     enabled: window.canFormatEditor()
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleItalic()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.toggleItalic()
                 }
                 MenuSeparator {}
                 Action {
                     text: qsTr("Bulleted &List")
                     shortcut: "Ctrl+Shift+8"
                     enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleBulletList()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.toggleBulletList()
                 }
                 Action {
                     text: qsTr("&Numbered List")
                     shortcut: "Ctrl+Shift+7"
                     enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleNumberedList()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.toggleNumberedList()
                 }
                 Action {
                     text: qsTr("&Checklist")
                     shortcut: "Ctrl+Shift+9"
                     enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleChecklist()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.toggleChecklist()
                 }
                 Action {
                     text: qsTr("Toggle Check&box")
                     shortcut: "Ctrl+L"
                     enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.toggleTaskCompletion()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.toggleTaskCompletion()
                 }
                 MenuSeparator {}
                 Action {
                     text: qsTr("Code &Block")
                     shortcut: "Ctrl+Alt+C"
                     enabled: window.canFormatEditor() && window.activeNoteView && !window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.insertCodeBlock()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.insertCodeBlock()
                 }
             }
             Menu {
@@ -1755,50 +1690,59 @@ AppearanceWindow {
                     text: qsTr("&Insert Table")
                     shortcut: "Ctrl+Alt+T"
                     enabled: window.canFormatEditor()
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.insertTable()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.insertTable()
                 }
                 MenuSeparator {}
                 Action {
                     text: qsTr("Add Row &Above")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowAbove()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableAddRowAbove()
                 }
                 Action {
                     text: qsTr("Add Row &Below")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddRowBelow()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableAddRowBelow()
                 }
                 Action {
                     text: qsTr("&Delete Row")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteRow()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableDeleteRow()
                 }
                 MenuSeparator {}
                 Action {
                     text: qsTr("Add Column &Left")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnLeft()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableAddColumnLeft()
                 }
                 Action {
                     text: qsTr("Add Column &Right")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableAddColumnRight()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableAddColumnRight()
                 }
                 Action {
                     text: qsTr("Delete &Column")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteColumn()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableDeleteColumn()
                 }
                 MenuSeparator {}
                 Action {
                     text: qsTr("&Format Table")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.formatTable()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.formatTable()
                 }
                 Action {
                     text: qsTr("Delete Table")
                     enabled: window.canFormatEditor() && window.activeNoteView && window.activeNoteView.inTable
-                    onTriggered: if (window.activeNoteView) window.activeNoteView.tableDeleteTable()
+                    onTriggered: if (window.activeNoteView)
+                        window.activeNoteView.tableDeleteTable()
                 }
             }
             MenuSeparator {}
@@ -1862,8 +1806,8 @@ AppearanceWindow {
             modalBlocked: window.modalBlocked
             windowList: window.windowMenuEntries
             onBringAllToFrontRequested: window.bringAllToFrontRequested()
-            onActivateWindowRequested: function(targetId, isLaunch) {
-                window.activateWindowRequested(targetId, isLaunch)
+            onActivateWindowRequested: function (targetId, isLaunch) {
+                window.activateWindowRequested(targetId, isLaunch);
             }
         }
     }
@@ -1894,16 +1838,16 @@ AppearanceWindow {
         title: qsTr("Open File")
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         onAccepted: {
-            const kind = workspaceNote.fileKind(selectedFile)
-            let opened = false
+            const kind = workspaceNote.fileKind(selectedFile);
+            let opened = false;
             if (kind === "image")
-                opened = window.openImageInTab(selectedFile, "")
+                opened = window.openImageInTab(selectedFile, "");
             else if (kind === "video")
-                opened = window.openVideoInTab(selectedFile, "")
+                opened = window.openVideoInTab(selectedFile, "");
             else
-                opened = window.openNoteInTab(selectedFile)
+                opened = window.openNoteInTab(selectedFile);
             if (opened)
-                saveDialog.currentFolder = currentFolder
+                saveDialog.currentFolder = currentFolder;
         }
     }
 
@@ -1918,27 +1862,27 @@ AppearanceWindow {
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         defaultSuffix: "md"
         onRejected: {
-            const cancel = onCancel
-            targetTabId = 0
-            afterSave = null
-            onCancel = null
+            const cancel = onCancel;
+            targetTabId = 0;
+            afterSave = null;
+            onCancel = null;
             if (cancel)
-                Qt.callLater(cancel)
+                Qt.callLater(cancel);
         }
         onAccepted: {
-            const tabId = targetTabId
-            const proceed = afterSave
-            const cancel = onCancel
-            targetTabId = 0
-            afterSave = null
-            onCancel = null
-            const view = window.tabViews[tabId]
+            const tabId = targetTabId;
+            const proceed = afterSave;
+            const cancel = onCancel;
+            targetTabId = 0;
+            afterSave = null;
+            onCancel = null;
+            const view = window.tabViews[tabId];
             if (view && view.isNoteTab && view.saveNote(selectedFile)) {
-                openDialog.currentFolder = currentFolder
+                openDialog.currentFolder = currentFolder;
                 if (proceed)
-                    proceed()
+                    proceed();
             } else if (cancel) {
-                Qt.callLater(cancel)
+                Qt.callLater(cancel);
             }
         }
     }
@@ -1958,33 +1902,31 @@ AppearanceWindow {
         closePolicy: Popup.CloseOnEscape
 
         Label {
-            text: unsavedDialog.targetTitle.length > 0
-                  ? qsTr("“%1” has unsaved changes.").arg(unsavedDialog.targetTitle)
-                  : qsTr("This note has unsaved changes.")
+            text: unsavedDialog.targetTitle.length > 0 ? qsTr("“%1” has unsaved changes.").arg(unsavedDialog.targetTitle) : qsTr("This note has unsaved changes.")
         }
 
         onAccepted: {
-            const tabId = targetTabId
-            const proceed = onProceed
-            const cancel = onCancel
-            onProceed = null
-            onCancel = null
-            Qt.callLater(window.requestSaveForTab, tabId, proceed, cancel)
+            const tabId = targetTabId;
+            const proceed = onProceed;
+            const cancel = onCancel;
+            onProceed = null;
+            onCancel = null;
+            Qt.callLater(window.requestSaveForTab, tabId, proceed, cancel);
         }
         onDiscarded: {
-            const proceed = onProceed
-            onProceed = null
-            onCancel = null
-            close()
+            const proceed = onProceed;
+            onProceed = null;
+            onCancel = null;
+            close();
             if (proceed)
-                Qt.callLater(proceed)
+                Qt.callLater(proceed);
         }
         onRejected: {
-            const cancel = onCancel
-            onProceed = null
-            onCancel = null
+            const cancel = onCancel;
+            onProceed = null;
+            onCancel = null;
             if (cancel)
-                Qt.callLater(cancel)
+                Qt.callLater(cancel);
         }
     }
 
@@ -2001,9 +1943,9 @@ AppearanceWindow {
         closePolicy: Popup.CloseOnEscape
 
         Component.onCompleted: {
-            const okButton = standardButton(Dialog.Ok)
+            const okButton = standardButton(Dialog.Ok);
             if (okButton)
-                okButton.text = qsTr("Close Window")
+                okButton.text = qsTr("Close Window");
         }
 
         Label {
@@ -2013,7 +1955,9 @@ AppearanceWindow {
         }
 
         onAccepted: {
-            Qt.callLater(function() { window.close() })
+            Qt.callLater(function () {
+                window.close();
+            });
         }
     }
 
@@ -2034,49 +1978,47 @@ AppearanceWindow {
         closePolicy: Popup.CloseOnEscape
 
         function openForItem(entry) {
-            targetUrl = entry.url || ""
-            isDir = !!entry.isDir
-            originalName = entry.name || ""
-            errorMessage = ""
+            targetUrl = entry.url || "";
+            isDir = !!entry.isDir;
+            originalName = entry.name || "";
+            errorMessage = "";
             if (isDir) {
-                extensionSuffix = ""
-                visibleExtensionSuffix = ""
-                renameField.text = originalName
+                extensionSuffix = "";
+                visibleExtensionSuffix = "";
+                renameField.text = originalName;
             } else {
-                const parts = workspaceNote.splitFileName(originalName)
-                extensionSuffix = (parts && parts.extension) ? parts.extension : ""
-                visibleExtensionSuffix = (parts && parts.visibleExtension) ? parts.visibleExtension : ""
-                renameField.text = (parts && parts.baseName !== undefined) ? parts.baseName : originalName
+                const parts = workspaceNote.splitFileName(originalName);
+                extensionSuffix = (parts && parts.extension) ? parts.extension : "";
+                visibleExtensionSuffix = (parts && parts.visibleExtension) ? parts.visibleExtension : "";
+                renameField.text = (parts && parts.baseName !== undefined) ? parts.baseName : originalName;
             }
-            open()
-            Qt.callLater(function() {
-                renameField.forceActiveFocus()
-                renameField.selectAll()
-            })
+            open();
+            Qt.callLater(function () {
+                renameField.forceActiveFocus();
+                renameField.selectAll();
+            });
         }
 
         function attemptCommit() {
-            const trimmed = renameField.text.trim()
+            const trimmed = renameField.text.trim();
             if (trimmed.length === 0)
-                return
-            const fullName = (!isDir && extensionSuffix.length > 0)
-                ? (trimmed + "." + extensionSuffix)
-                : trimmed
-            const result = workspaceNote.renameItem(targetUrl, fullName)
+                return;
+            const fullName = (!isDir && extensionSuffix.length > 0) ? (trimmed + "." + extensionSuffix) : trimmed;
+            const result = workspaceNote.renameItem(targetUrl, fullName);
             if (!result || result.error) {
-                errorMessage = (result && result.error) || qsTr("Could not rename item.")
-                return
+                errorMessage = (result && result.error) || qsTr("Could not rename item.");
+                return;
             }
-            const oldUrl = result.oldUrl || targetUrl
-            const newUrl = result.url || targetUrl
-            const newName = result.name || fullName
-            const itemIsDir = result.isDir !== undefined ? !!result.isDir : isDir
-            const unchanged = !!result.unchanged
-            accept()
+            const oldUrl = result.oldUrl || targetUrl;
+            const newUrl = result.url || targetUrl;
+            const newName = result.name || fullName;
+            const itemIsDir = result.isDir !== undefined ? !!result.isDir : isDir;
+            const unchanged = !!result.unchanged;
+            accept();
             if (!unchanged) {
-                window.applyItemRenamed(oldUrl, newUrl, newName, itemIsDir)
-                window.itemRenamedGlobally(window.windowId, oldUrl, newUrl, newName, itemIsDir)
-                noteSidebar.selectUrl(newUrl)
+                window.applyItemRenamed(oldUrl, newUrl, newName, itemIsDir);
+                window.itemRenamedGlobally(window.windowId, oldUrl, newUrl, newName, itemIsDir);
+                noteSidebar.selectUrl(newUrl);
             }
         }
 
@@ -2145,24 +2087,22 @@ AppearanceWindow {
         closePolicy: Popup.CloseOnEscape
 
         Component.onCompleted: {
-            const okButton = standardButton(Dialog.Ok)
+            const okButton = standardButton(Dialog.Ok);
             if (okButton)
-                okButton.text = qsTr("Move to Trash")
+                okButton.text = qsTr("Move to Trash");
         }
 
         Label {
             width: parent.width
-            text: trashConfirmDialog.isDir
-                ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(trashConfirmDialog.targetName)
-                : qsTr("Are you sure you want to move “%1” to the Trash?").arg(trashConfirmDialog.targetName)
+            text: trashConfirmDialog.isDir ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(trashConfirmDialog.targetName) : qsTr("Are you sure you want to move “%1” to the Trash?").arg(trashConfirmDialog.targetName)
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
         }
 
         onAccepted: {
-            const url = targetUrl
-            const dir = isDir
-            Qt.callLater(window.performTrashItem, url, dir)
+            const url = targetUrl;
+            const dir = isDir;
+            Qt.callLater(window.performTrashItem, url, dir);
         }
     }
 
@@ -2175,7 +2115,7 @@ AppearanceWindow {
         id: mediaViewer
         onViewerClosed: {
             if (window.activeNoteView)
-                window.activeNoteView.restoreSelectionAfterViewer()
+                window.activeNoteView.restoreSelectionAfterViewer();
         }
     }
 
@@ -2184,20 +2124,18 @@ AppearanceWindow {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: visible ? sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth
-            || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth
-            || sidebarDivider.defaultSidebarWidth) : 0
+        width: visible ? sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth) : 0
         visible: window.sidebarShown && window.workspace !== null
         localNote: workspaceNote
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
         onVisibleChanged: {
             if (!visible) {
-                sidebarResetAnimation.stop()
-                noteSidebar.cancelDrag()
-                window.dismissHoverPreview("sidebar", true, false)
+                sidebarResetAnimation.stop();
+                noteSidebar.cancelDrag();
+                window.dismissHoverPreview("sidebar", true, false);
             }
-            window.repositionActivePreview()
+            window.repositionActivePreview();
         }
         onWidthChanged: window.repositionActivePreview()
         onDragActiveChanged: window.syncDragCursor()
@@ -2215,39 +2153,37 @@ AppearanceWindow {
         onCreateFolderRequested: parentUrl => window.createFolderInFolder(parentUrl)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onCopyPathRequested: url => window.copyPathToClipboard(url)
-        onMoveItemsRequested: (sourceUrls, destinationFolderUrl, wasMultiSelection) =>
-            window.moveSidebarItems(sourceUrls, destinationFolderUrl, wasMultiSelection)
+        onMoveItemsRequested: (sourceUrls, destinationFolderUrl, wasMultiSelection) => window.moveSidebarItems(sourceUrls, destinationFolderUrl, wasMultiSelection)
         onRowHoverEntered: (entry, rowItem) => window.handleSidebarRowHoverEntered(entry, rowItem)
         onRowHoverExited: url => window.handleSidebarRowHoverExited(url)
-        onHoverPreviewDismissRequested: (immediate, recordAcceleration) =>
-            window.dismissHoverPreview("sidebar", immediate, recordAcceleration)
+        onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("sidebar", immediate, recordAcceleration)
     }
 
     Rectangle {
         id: sidebarDivider
         readonly property int defaultSidebarWidth: Math.min(240, Math.round(parent.width * 0.36))
         readonly property int minimumSidebarWidth: Math.min(160, Math.round(parent.width * 0.30))
-        readonly property int maximumSidebarWidth:
-            Math.min(480, Math.max(defaultSidebarWidth, Math.floor(parent.width - width - 320)))
+        readonly property int maximumSidebarWidth: Math.min(480, Math.max(defaultSidebarWidth, Math.floor(parent.width - width - 320)))
         property real resetStartWidth: 0
         property real resetProgress: 1
-        readonly property real resetWidth: resetProgress < 1
-            ? resetStartWidth + (defaultSidebarWidth - resetStartWidth) * resetProgress : 0
+        readonly property real resetWidth: resetProgress < 1 ? resetStartWidth + (defaultSidebarWidth - resetStartWidth) * resetProgress : 0
 
         function boundedWidth(width) {
-            return Math.max(minimumSidebarWidth, Math.min(maximumSidebarWidth, width))
+            return Math.max(minimumSidebarWidth, Math.min(maximumSidebarWidth, width));
         }
 
         anchors.left: noteSidebar.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: noteSidebar.visible ? 1 : 0
+        width: noteSidebar.visible ? 2 : 0
         z: 1
-        color: Qt.tint(window.palette.mid, Qt.alpha(window.palette.highlight,
-            sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0)))
+        color: Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor, sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0)))
 
         Behavior on color {
-            ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
+            ColorAnimation {
+                duration: 140
+                easing.type: Easing.OutCubic
+            }
         }
 
         NumberAnimation {
@@ -2271,54 +2207,52 @@ AppearanceWindow {
             anchors.leftMargin: -4
             anchors.rightMargin: -4
             visible: noteSidebar.visible
-            enabled: window.active && !window.modalBlocked && !noteSidebar.contextMenuOpen
-                && !noteSidebar.dragActive && !tabBar.dragActive
+            enabled: window.active && !window.modalBlocked && !noteSidebar.contextMenuOpen && !noteSidebar.dragActive && !tabBar.dragActive
             hoverEnabled: true
             preventStealing: true
             cursorShape: Qt.SplitHCursor
 
             onPressed: mouse => {
                 if (sidebarResetAnimation.running)
-                    sidebarResetAnimation.pause()
-                pressX = mapToItem(window.contentItem, mouse.x, mouse.y).x
-                pressWidth = Math.round(noteSidebar.width)
-                window.dismissHoverPreview("all", true, false)
+                    sidebarResetAnimation.pause();
+                pressX = mapToItem(window.contentItem, mouse.x, mouse.y).x;
+                pressWidth = Math.round(noteSidebar.width);
+                window.dismissHoverPreview("all", true, false);
             }
 
             onPositionChanged: mouse => {
                 if (!pressed)
-                    return
+                    return;
 
                 // Use a stationary coordinate space as the handle moves with the divider.
-                const delta = mapToItem(window.contentItem, mouse.x, mouse.y).x - pressX
+                const delta = mapToItem(window.contentItem, mouse.x, mouse.y).x - pressX;
                 if (dragWidth === 0 && Math.abs(delta) < 3)
-                    return
-
-                dragWidth = sidebarDivider.boundedWidth(Math.round(pressWidth + delta))
-                sidebarResetAnimation.stop()
+                    return;
+                dragWidth = sidebarDivider.boundedWidth(Math.round(pressWidth + delta));
+                sidebarResetAnimation.stop();
             }
 
             onReleased: {
                 if (dragWidth > 0 && dragWidth !== pressWidth)
-                    AppearanceSettings.preferredSidebarWidth = dragWidth
-                dragWidth = 0
+                    AppearanceSettings.preferredSidebarWidth = dragWidth;
+                dragWidth = 0;
                 if (sidebarResetAnimation.paused)
-                    sidebarResetAnimation.resume()
+                    sidebarResetAnimation.resume();
             }
 
             onCanceled: {
-                dragWidth = 0
+                dragWidth = 0;
                 if (sidebarResetAnimation.paused)
-                    sidebarResetAnimation.resume()
+                    sidebarResetAnimation.resume();
             }
 
             onDoubleClicked: {
-                const startWidth = noteSidebar.width
-                sidebarResetAnimation.stop()
-                sidebarDivider.resetStartWidth = startWidth
-                sidebarDivider.resetProgress = 0
-                AppearanceSettings.preferredSidebarWidth = 0
-                sidebarResetAnimation.start()
+                const startWidth = noteSidebar.width;
+                sidebarResetAnimation.stop();
+                sidebarDivider.resetStartWidth = startWidth;
+                sidebarDivider.resetProgress = 0;
+                AppearanceSettings.preferredSidebarWidth = 0;
+                sidebarResetAnimation.start();
             }
         }
     }
@@ -2381,11 +2315,7 @@ AppearanceWindow {
             z: 5
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
-            tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline
-                                ? Qt.tint(window.palette.window,
-                                    Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity))
-                                : window.palette.window,
-                                AppearanceSettings.translucent ? 0.38 : 1)
+            tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline ? Qt.tint(window.palette.window, Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity)) : window.palette.window, AppearanceSettings.translucent ? 0.38 : 1)
         }
 
         Item {
@@ -2418,8 +2348,7 @@ AppearanceWindow {
             onRevealTabInFileManagerRequested: tabId => window.revealTabInFileManager(tabId)
             onTabHoverEntered: (tabInfo, tabItem) => window.handleTabHoverEntered(tabInfo, tabItem)
             onTabHoverExited: tabId => window.handleTabHoverExited(tabId)
-            onHoverPreviewDismissRequested: (immediate, recordAcceleration) =>
-                window.dismissHoverPreview("tab", immediate, recordAcceleration)
+            onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("tab", immediate, recordAcceleration)
         }
     }
 
