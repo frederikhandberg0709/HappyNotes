@@ -8,7 +8,9 @@
 #include <QStyleHints>
 #include <QtQml/qqml.h>
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace {
 
@@ -24,19 +26,53 @@ constexpr qreal defaultPanelOpacity = 0.65;
 constexpr auto primaryColorKey = "appearance/primaryColor";
 constexpr auto preferredSidebarWidthKey = "appearance/preferredSidebarWidth";
 constexpr auto sidebarShownKey = "appearance/sidebarShown";
-const QColor defaultPrimaryColor("#5139b5");
+constexpr QRgb defaultPrimaryColor = 0xff4275d6;
+constexpr QRgb grayscale = 0xff777777;
+struct PrimaryColorPreset {
+    const char *name;
+    QRgb color;
+};
+constexpr PrimaryColorPreset primaryPresets[] = {
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Blue"), defaultPrimaryColor},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Cyan"), 0xff18a5bf},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Green"), 0xff299760},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Pink"), 0xffd54d92},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Purple"), 0xff5139b5},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Orange"), 0xffe27832},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Red"), 0xffd54a54},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Yellow"), 0xffe6b52e},
+    {QT_TRANSLATE_NOOP("AppearanceSettings", "Grayscale"), grayscale},
+};
 
-QColor opaqueColor(QColor color)
+QColor closestPrimaryColor(const QColor &color)
 {
-    color = color.toRgb();
-    color.setAlpha(255);
-    return color;
+    if (!color.isValid())
+        return QColor::fromRgb(defaultPrimaryColor);
+
+    if (color.red() == color.green() && color.green() == color.blue())
+        return QColor::fromRgb(grayscale);
+
+    const QRgb rgb = color.rgb();
+    const auto distance = [rgb](QRgb preset) {
+        const int red = qRed(rgb) - qRed(preset);
+        const int green = qGreen(rgb) - qGreen(preset);
+        const int blue = qBlue(rgb) - qBlue(preset);
+        return red * red + green * green + blue * blue;
+    };
+    const auto closest = std::min_element(std::begin(primaryPresets), std::end(primaryPresets),
+        [&distance](const auto &first, const auto &second) {
+            return distance(first.color) < distance(second.color);
+        });
+    return QColor::fromRgb(closest->color);
 }
 
-QColor savedPrimaryColor(const QSettings &settings)
+QColor loadPrimaryColor(QSettings &settings)
 {
-    const QColor color(settings.value(primaryColorKey).toString());
-    return color.isValid() ? opaqueColor(color) : defaultPrimaryColor;
+    const QVariant saved = settings.value(primaryColorKey);
+    const QColor color = closestPrimaryColor(QColor(saved.toString()));
+    if (saved.isValid() && saved.toString() != color.name())
+        settings.setValue(primaryColorKey, color.name());
+    return color;
 }
 
 int minimumShade(bool dark) { return dark ? 0 : 224; }
@@ -206,7 +242,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       theme_(static_cast<Theme>(qBound(int(System), settings_.value(
           "appearance/theme", int(legacyTheme(settings_))).toInt(), int(Dark)))),
       panelBackgroundOpacity_(defaultPanelOpacity),
-      primaryColor_(savedPrimaryColor(settings_)),
+      primaryColor_(loadPrimaryColor(settings_)),
       glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
       hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
       clickBackgroundOpacity_(boundedOpacity(
@@ -341,7 +377,7 @@ void AppearanceSettings::setPrimaryColor(const QColor &color)
 {
     if (!color.isValid())
         return;
-    const QColor nextColor = opaqueColor(color);
+    const QColor nextColor = closestPrimaryColor(color);
     if (primaryColor_ == nextColor)
         return;
 
@@ -349,6 +385,18 @@ void AppearanceSettings::setPrimaryColor(const QColor &color)
     settings_.setValue(primaryColorKey, primaryColor_.name());
     applyPalette();
     emit primaryColorChanged();
+}
+
+QVariantList AppearanceSettings::primaryColorPresets() const
+{
+    QVariantList presets;
+    for (const auto &preset : primaryPresets) {
+        presets.append(QVariantMap{
+            {QStringLiteral("name"), tr(preset.name)},
+            {QStringLiteral("color"), QColor::fromRgb(preset.color)},
+        });
+    }
+    return presets;
 }
 
 qreal AppearanceSettings::blurBackgroundOpacity() const
@@ -466,6 +514,8 @@ void AppearanceSettings::applyPalette()
     palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, selectedText);
     palette.setColor(QPalette::Link, accent);
+    if (primaryColor_.rgb() == grayscale)
+        palette.setColor(QPalette::LinkVisited, accent);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     palette.setColor(QPalette::Accent, accent);
 #endif

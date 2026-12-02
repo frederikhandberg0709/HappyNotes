@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Notes.Editor
@@ -378,13 +377,6 @@ AppearanceWindow {
         }
     }
 
-    ColorDialog {
-        id: primaryColorDialog
-
-        title: qsTr("Choose Primary Color")
-        onAccepted: AppearanceSettings.primaryColor = selectedColor
-    }
-
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -705,36 +697,49 @@ AppearanceWindow {
                                 id: primaryColorRow
                                 title: qsTr("Primary color")
                                 description: qsTr("Choose the accent color used for highlights, links, and selections.")
-                                searchKeywords: qsTr("accent colour tint")
+                                searchKeywords: qsTr("accent colour tint gray grey monochrome") + " "
+                                                + AppearanceSettings.primaryColorPresets.map(preset => preset.name).join(" ")
 
-                                SettingsButton {
-                                    id: colorButton
+                                RowLayout {
+                                    spacing: 4
 
-                                    Layout.fillWidth: true
-                                    text: qsTr("Choose Color…")
-                                    Accessible.name: primaryColorRow.title
-                                    onClicked: {
-                                        primaryColorDialog.selectedColor = AppearanceSettings.primaryColor
-                                        primaryColorDialog.open()
-                                    }
+                                    Repeater {
+                                        model: AppearanceSettings.primaryColorPresets
 
-                                    contentItem: RowLayout {
-                                        spacing: 8
+                                        Basic.RadioButton {
+                                            id: swatch
 
-                                        Rectangle {
-                                            implicitWidth: 16
-                                            implicitHeight: 16
-                                            radius: 4
-                                            color: AppearanceSettings.primaryColor
-                                            border.color: window.rule
-                                        }
+                                            required property var modelData
+                                            implicitWidth: 24
+                                            implicitHeight: 32
+                                            padding: 0
+                                            hoverEnabled: true
+                                            checked: Qt.colorEqual(AppearanceSettings.primaryColor, modelData.color)
+                                            Accessible.name: modelData.name
+                                            ToolTip.text: modelData.name
+                                            ToolTip.delay: 450
+                                            ToolTip.visible: hovered
+                                            onClicked: AppearanceSettings.primaryColor = modelData.color
 
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: colorButton.text
-                                            font: colorButton.font
-                                            color: window.ink
-                                            elide: Text.ElideRight
+                                            indicator: Rectangle {
+                                                anchors.centerIn: parent
+                                                width: 24
+                                                height: 24
+                                                radius: width / 2
+                                                color: "transparent"
+                                                border.width: swatch.visualFocus ? 2 : 1
+                                                border.color: swatch.checked || swatch.visualFocus ? window.ink
+                                                    : swatch.hovered ? window.rule : "transparent"
+
+                                                Rectangle {
+                                                    anchors.centerIn: parent
+                                                    width: 18
+                                                    height: 18
+                                                    radius: width / 2
+                                                    color: swatch.modelData.color
+                                                    border.color: Qt.alpha(window.ink, 0.18)
+                                                }
+                                            }
                                         }
                                     }
                                 }

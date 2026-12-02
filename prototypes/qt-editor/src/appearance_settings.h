@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QSettings>
 #include <QString>
+#include <QVariantList>
 
 #include <optional>
 
@@ -27,6 +28,7 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(int maximumBackgroundShade READ maximumBackgroundShade NOTIFY darkThemeChanged)
     Q_PROPERTY(qreal panelBackgroundOpacity READ panelBackgroundOpacity WRITE setPanelBackgroundOpacity NOTIFY panelBackgroundOpacityChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor WRITE setPrimaryColor NOTIFY primaryColorChanged)
+    Q_PROPERTY(QVariantList primaryColorPresets READ primaryColorPresets CONSTANT)
     Q_PROPERTY(qreal blurBackgroundOpacity READ blurBackgroundOpacity WRITE setBlurBackgroundOpacity NOTIFY backdropChanged)
     Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
     Q_PROPERTY(qreal hoverBackgroundOpacity READ hoverBackgroundOpacity WRITE setHoverBackgroundOpacity NOTIFY hoverBackgroundOpacityChanged)
@@ -64,6 +66,7 @@ public:
     void setPanelBackgroundOpacity(qreal opacity);
     QColor primaryColor() const { return primaryColor_; }
     void setPrimaryColor(const QColor &color);
+    QVariantList primaryColorPresets() const;
     qreal blurBackgroundOpacity() const;
     void setBlurBackgroundOpacity(qreal opacity);
     qreal glassTint() const { return glassTint_; }
