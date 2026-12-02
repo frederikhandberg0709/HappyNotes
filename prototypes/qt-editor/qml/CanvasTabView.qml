@@ -29,6 +29,7 @@ FocusScope {
     property real offsetX: 0
     property real offsetY: 0
     property real zoom: 1
+    property real animatedZoom: 1
     readonly property real minimumZoom: 0.02
     readonly property real maximumZoom: 8
     property bool initialFitPending: false
@@ -114,8 +115,11 @@ FocusScope {
             viewport.forceActiveFocus()
     }
 
-    function zoomAt(factor, x, y) {
-        const next = Math.max(minimumZoom, Math.min(maximumZoom, zoom * factor))
+    function boundedZoom(scale) {
+        return Math.max(minimumZoom, Math.min(maximumZoom, scale))
+    }
+
+    function applyZoomAt(next, x, y) {
         if (next === zoom)
             return
         const ratio = next / zoom
@@ -124,13 +128,31 @@ FocusScope {
         zoom = next
     }
 
+    function zoomAt(factor, x, y) {
+        zoomAnimation.stop()
+        applyZoomAt(boundedZoom(zoom * factor), x, y)
+    }
+
     function centerZoom(factor) {
         zoomAt(factor, viewport.width / 2, viewport.height / 2)
+    }
+
+    function animateCenterZoom(factor) {
+        // Repeated shortcuts step from the pending destination while animating from the visible zoom.
+        const destination = zoomAnimation.running ? zoomAnimation.to : zoom
+        const next = boundedZoom(destination * factor)
+        if (next === destination)
+            return
+        zoomAnimation.stop()
+        zoomAnimation.from = zoom
+        zoomAnimation.to = next
+        zoomAnimation.start()
     }
 
     function fitContent() {
         if (viewport.width < 1 || viewport.height < 1)
             return
+        zoomAnimation.stop()
         initialFitPending = false
         if (!cards.length) {
             zoom = 1
@@ -247,6 +269,28 @@ FocusScope {
             spaceHeld = false
         }
     }
+    onCommandEnabledChanged: if (!commandEnabled) zoomAnimation.stop()
+    onAnimatedZoomChanged: applyZoomAt(animatedZoom, viewport.width / 2, viewport.height / 2)
+
+    NumberAnimation {
+        id: zoomAnimation
+        target: root
+        property: "animatedZoom"
+        duration: 180
+        easing.type: Easing.OutCubic
+    }
+
+    Shortcut {
+        sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
+        enabled: root.commandEnabled && !panArea.pressed
+        onActivated: root.animateCenterZoom(1.25)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+-"
+        enabled: root.commandEnabled && !panArea.pressed
+        onActivated: root.animateCenterZoom(1 / 1.25)
+    }
 
     Shortcut {
         sequences: [StandardKey.Undo]
@@ -315,6 +359,7 @@ FocusScope {
                     || event.device.type === PointerDevice.TouchPad)
                 const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
                 if (trackpadScroll && !zoomGesture) {
+                    zoomAnimation.stop()
                     root.offsetX += event.pixelDelta.x
                     root.offsetY += event.pixelDelta.y
                 } else {
@@ -370,6 +415,7 @@ FocusScope {
             cursorShape: panning ? Qt.ClosedHandCursor : Qt.OpenHandCursor
             property point previousPoint
             onPressed: mouse => {
+                zoomAnimation.stop()
                 root.focusEditor()
                 if (mouse.button === Qt.LeftButton && !root.spaceHeld)
                     root.selectedId = ""
