@@ -17,6 +17,10 @@ Item {
     readonly property bool isPaginated: editorLayoutMode === "page"
     property real baseFontSize: 13
     property bool sourceMode: false
+    property real modeSwitchScrollY: -1
+    readonly property bool canSwitchDisplayMode: !editor.inputMethodComposing
+        && !editorTap.pressed && !editor.activeTableIsComposing()
+    readonly property bool switchingDisplayMode: modeSwitchScrollY >= 0
     property bool windowActive: false
     property bool modalBlocked: false
     property real devicePixelRatio: 1.0
@@ -68,6 +72,8 @@ Item {
         }
 
         noteGeneration += 1
+        modeSwitchScrollY = -1
+        editor.suppressCaretReveal = false
         sourceMode = MarkdownEditorSettings.defaultSourceMode
         mediaStore.setNoteGeneration(noteGeneration)
         inspector.resetMediaState()
@@ -144,6 +150,64 @@ Item {
 
     function refreshMarkdown() {
         editor.refreshMarkdown()
+    }
+
+    function toggleSourceMode() {
+        if (!canSwitchDisplayMode)
+            return
+
+        editorScrollView.cancelFlick()
+        if (!switchingDisplayMode)
+            modeSwitchScrollY = Math.max(0, editorScrollView.contentY)
+        editor.suppressCaretReveal = true
+
+        const table = editor.activeTableData()
+        const tableView = table && tableRepeater.itemAt(editor.activeTableIndex)
+        const cellSelection = tableView ? tableView.currentCellSelection() : null
+        const backwards = editor.selectionStart !== editor.selectionEnd &&
+            editor.cursorPosition === editor.selectionStart
+        let start = backwards ? editor.selectionEnd : editor.selectionStart
+        let end = editor.cursorPosition
+        if (cellSelection) {
+            const mapped = inspector.sourceTableSelection(
+                editor.text, table.start, editor.activeTableRow, editor.activeTableCol,
+                cellSelection.start, cellSelection.end)
+            start = mapped && mapped.start !== undefined ? mapped.start : editor.activeCellDocumentPos()
+            end = mapped && mapped.end !== undefined ? mapped.end : start
+        }
+
+        if (codeLanguagePopup.opened)
+            codeLanguagePopup.close()
+        editor.clearActiveTableCell()
+        sourceMode = !sourceMode
+        const previewCell = sourceMode ? null : inspector.prepareLivePreview(editor.text, start, end)
+
+        editor.forceActiveFocus()
+        if (start === end) {
+            editor.cursorPosition = end
+            editor.deselect()
+        } else {
+            editor.select(start, end)
+        }
+        editor.previousCursorPosition = end
+        editor.refreshMarkdown()
+
+        if (previewCell && previewCell.tableIndex !== undefined) {
+            editor.enterTableCell(previewCell.tableIndex, previewCell.row, previewCell.col,
+                                  "selection", 0, 0, previewCell)
+        }
+        // Table delegates can report new heights after being rebuilt.
+        Qt.callLater(finishDisplayModeSwitch)
+    }
+
+    function finishDisplayModeSwitch() {
+        if (!switchingDisplayMode)
+            return
+
+        editor.refreshMarkdown()
+        const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
+        editorScrollView.contentY = Math.min(modeSwitchScrollY, maxY)
+        modeSwitchScrollY = -1
     }
 
     function toggleBold() { editor.toggleBold() }
@@ -249,7 +313,8 @@ Item {
         }
 
         function ensureVisible(r) {
-            if (!editor.activeFocus || editor.text.length !== editor.length || r.height <= 0)
+            if (editor.suppressCaretReveal || !editor.activeFocus
+                    || editor.text.length !== editor.length || r.height <= 0)
                 return
             const docY = editor.y + r.y
             const maxContentY = Math.max(0, contentHeight - height)
@@ -318,6 +383,7 @@ Item {
                 property int codeBlockLayoutVersion: 0
                 property var availableCodeLanguages: []
                 property int previousCursorPosition: 0
+                property bool suppressCaretReveal: false
                 property bool repairingCollapsedCursor: false
                 property var renderedMedia: []
                 property var mediaHeights: ({})
@@ -432,6 +498,11 @@ Item {
                     return renderedTables[activeTableIndex]
                 }
 
+                function activeTableIsComposing() {
+                    const table = tableRepeater.itemAt(activeTableIndex)
+                    return table ? table.activeCellIsComposing() : false
+                }
+
                 function activeCellDocumentPos() {
                     const tbl = activeTableData()
                     if (!tbl || !tbl.cells)
@@ -442,8 +513,8 @@ Item {
                     return tbl.start
                 }
 
-                function enterTableCell(tableIdx, row, col, mode, clickX, clickY) {
-                    if (tableIdx < 0 || tableIdx >= renderedTables.length)
+                function enterTableCell(tableIdx, row, col, mode, clickX, clickY, selection) {
+                    if (root.sourceMode || tableIdx < 0 || tableIdx >= renderedTables.length)
                         return
                     if (selectionStart !== selectionEnd)
                         deselect()
@@ -455,8 +526,11 @@ Item {
                     activeTableCol = clampedCol
                     Qt.callLater(function() {
                         const item = tableRepeater.itemAt(tableIdx)
-                        if (item)
-                            item.focusCell(clampedRow, clampedCol, mode || "end", clickX || 0, clickY || 0)
+                        if (!root.sourceMode && item && activeTableIndex === tableIdx
+                                && activeTableRow === clampedRow && activeTableCol === clampedCol) {
+                            item.focusCell(clampedRow, clampedCol, mode || "end",
+                                           clickX || 0, clickY || 0, selection)
+                        }
                     })
                 }
 
@@ -1476,7 +1550,7 @@ Item {
                         return
                     }
 
-                    if (event.key === Qt.Key_Space && modifiers === Qt.AltModifier) {
+                    if (!root.sourceMode && event.key === Qt.Key_Space && modifiers === Qt.AltModifier) {
                         if (activateCurrentMedia()) {
                             event.accepted = true
                             return
@@ -1494,7 +1568,7 @@ Item {
                             insertLineAbove()
                             return
                         }
-                        if (modifiers === Qt.NoModifier) {
+                        if (!root.sourceMode && modifiers === Qt.NoModifier) {
                             if (applyTextEdit(() => inspector.listEnter(textDocument, selectionStart, selectionEnd))) {
                                 event.accepted = true
                                 return
@@ -1504,7 +1578,7 @@ Item {
                                 return
                             }
                         }
-                        if (modifiers === Qt.ShiftModifier) {
+                        if (!root.sourceMode && modifiers === Qt.ShiftModifier) {
                             if (applyTextEdit(() => inspector.listShiftEnter(textDocument, selectionStart, selectionEnd))) {
                                 event.accepted = true
                                 return
@@ -1512,7 +1586,7 @@ Item {
                         }
                     }
 
-                    if (event.key === Qt.Key_Tab && modifiers === Qt.NoModifier) {
+                    if (!root.sourceMode && event.key === Qt.Key_Tab && modifiers === Qt.NoModifier) {
                         const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
                         const tabRes = inspector.listTab(textDocument, selectionStart, selectionEnd, false)
                         if (tabRes && tabRes.handled) {
@@ -1527,9 +1601,9 @@ Item {
                         }
                     }
 
-                    if ((event.key === Qt.Key_Backtab
+                    if (!root.sourceMode && ((event.key === Qt.Key_Backtab
                             && (modifiers === Qt.NoModifier || modifiers === Qt.ShiftModifier))
-                            || (event.key === Qt.Key_Tab && modifiers === Qt.ShiftModifier)) {
+                            || (event.key === Qt.Key_Tab && modifiers === Qt.ShiftModifier))) {
                         const cursorAtStart = selectionStart !== selectionEnd && cursorPosition === selectionStart
                         const tabRes = inspector.listTab(textDocument, selectionStart, selectionEnd, true)
                         if (tabRes && tabRes.handled) {
@@ -1544,7 +1618,7 @@ Item {
                         }
                     }
 
-                    if (event.key === Qt.Key_Backspace && modifiers === Qt.NoModifier && !hasSelection) {
+                    if (!root.sourceMode && event.key === Qt.Key_Backspace && modifiers === Qt.NoModifier && !hasSelection) {
                         if (applyTextEdit(() => inspector.listBackspace(textDocument, cursorPosition))) {
                             event.accepted = true
                             return
@@ -1562,7 +1636,7 @@ Item {
                     }
 
                     const start = inspector.visualLineStart(textDocument, cursorPosition)
-                    const listContentStart = inspector.listLineContentStart(text, cursorPosition)
+                    const listContentStart = root.sourceMode ? -1 : inspector.listLineContentStart(text, cursorPosition)
                     const deleteStart = (listContentStart >= 0 && listContentStart > start)
                         ? listContentStart
                         : start
@@ -1599,6 +1673,11 @@ Item {
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []
                     renderedCodeBlocks = (overlayResult && overlayResult.codeBlocks) ? overlayResult.codeBlocks : []
+                    if (root.sourceMode) {
+                        renderedMedia = []
+                        mediaMetrics = ({})
+                        return
+                    }
                     const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
 
                     const availableMediaWidth = Math.max(50, editor.textWidth)
@@ -1668,7 +1747,7 @@ Item {
                     if (activeFocus) {
                         clearActiveTableCell()
                         // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
-                        if (!root.sourceMode && selectionStart === selectionEnd) {
+                        if (!root.sourceMode && !root.switchingDisplayMode && selectionStart === selectionEnd) {
                             const cell = inspector.cellAtPosition(text, cursorPosition)
                             if (cell && cell.tableIndex !== undefined)
                                 enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
@@ -1694,6 +1773,7 @@ Item {
                     if (text === lastSyncedText)
                         return
                     lastSyncedText = text
+                    suppressCaretReveal = false
                     syncUndoState()
                     const collapseChanged = !root.sourceMode && inspector.reconcileCollapsedState(text)
                     if (!syncingFromTableCell) {
@@ -1706,7 +1786,12 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
                 onCursorPositionChanged: {
-                    if (!root.sourceMode && !repairingCollapsedCursor && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd
+                    if (!root.switchingDisplayMode && suppressCaretReveal) {
+                        suppressCaretReveal = false
+                        Qt.callLater(editorScrollView.ensureVisible, cursorRectangle)
+                    }
+                    if (!root.sourceMode && !root.switchingDisplayMode && !repairingCollapsedCursor
+                            && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd
                             && text === lastSyncedText && text.length === length) {
                         const repaired = inspector.repairCollapsedCaret(
                             textDocument, cursorPosition, previousCursorPosition)

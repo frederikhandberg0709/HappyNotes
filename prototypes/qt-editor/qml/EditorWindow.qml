@@ -1660,6 +1660,17 @@ AppearanceWindow {
         Menu {
             title: qsTr("&Markdown")
 
+            Action {
+                text: qsTr("&Source Mode")
+                shortcut: "Ctrl+Shift+M"
+                checkable: true
+                checked: window.activeNoteView !== null && window.activeNoteView.sourceMode
+                enabled: window.active && !window.modalBlocked &&
+                    window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
+                onTriggered: window.activeNoteView.toggleSourceMode()
+            }
+            MenuSeparator {}
+
             Menu {
                 title: qsTr("F&ormat")
 

@@ -18,9 +18,9 @@ use notes_core::{
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
     table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
-    unescape_cell_text, ArrowDirection, CollapseArrowDirection, ColumnSide, ContextMenuTarget,
-    DocumentSpans, HeadingId, HeadingSection, InlineFormat, InlineKind, LineInsertPosition,
-    ListKind, ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
+    unescape_cell_text, unescaped_cell_chars, ArrowDirection, CollapseArrowDirection, ColumnSide,
+    ContextMenuTarget, DocumentSpans, HeadingId, HeadingSection, InlineFormat, InlineKind,
+    LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
     ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
 };
 
@@ -476,6 +476,27 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "cellAtPosition"]
         fn cell_at_position(self: &SpanInspector, source: &QString, position: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "sourceTableSelection"]
+        fn source_table_selection(
+            self: &SpanInspector,
+            source: &QString,
+            table_start: i32,
+            row: i32,
+            col: i32,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "prepareLivePreview"]
+        fn prepare_live_preview(
+            self: Pin<&mut SpanInspector>,
+            source: &QString,
+            start: i32,
+            end: i32,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "positionBeforeTable"]
@@ -988,6 +1009,30 @@ impl HeadingCollapseTracker {
         self.previous_sections.extend_from_slice(new_sections);
         self.has_previous = true;
         changed
+    }
+
+    fn expand_for_selection(
+        &mut self,
+        source_len: usize,
+        sections: &[HeadingSection],
+        selection: &Range<usize>,
+    ) {
+        let previous_count = self.collapsed_ids.len();
+        for section in sections {
+            let contains_selection = if selection.is_empty() {
+                is_offset_hidden_by_collapse(
+                    selection.start, source_len, std::slice::from_ref(&section.body),
+                )
+            } else {
+                selection.start < section.body.end && section.body.start < selection.end
+            };
+            if contains_selection {
+                self.collapsed_ids.remove(&section.id);
+            }
+        }
+        if self.collapsed_ids.len() != previous_count {
+            self.persist();
+        }
     }
 
     fn toggle(
@@ -1635,6 +1680,104 @@ impl ffi::SpanInspector {
                 return QVariant::from(&map);
             }
             visible_idx += 1;
+        }
+        QVariant::default()
+    }
+
+    fn source_table_selection(
+        &self,
+        source: &QString,
+        table_start: i32,
+        row: i32,
+        col: i32,
+        start: i32,
+        end: i32,
+    ) -> QVariant {
+        let source = String::from(source);
+        let Some(table_start) = byte_offset(&source, table_start) else {
+            return QVariant::default();
+        };
+        let spans = document_spans(&source);
+        let Some(row) = spans
+            .tables
+            .iter()
+            .find(|table| table.source.start == table_start)
+            .and_then(|table| table.all_rows().nth(row as usize))
+        else {
+            return QVariant::default();
+        };
+        let Some(cell) = row.cells.get(col as usize) else {
+            let caret = source[..row.cell_edit_offset(col as usize)]
+                .encode_utf16()
+                .count() as i32;
+            return selection_variant(caret, caret);
+        };
+        let base = source[..cell.content.start].encode_utf16().count() as i32;
+        let offsets = table_cell_offsets(&source[cell.content.clone()]);
+        let to_source = |position| {
+            offsets
+                .iter()
+                .rev()
+                .find(|(_, editable)| *editable <= position)
+                .map_or(base, |(raw, _)| base + raw)
+        };
+        selection_variant(to_source(start), to_source(end))
+    }
+
+    fn prepare_live_preview(
+        mut self: Pin<&mut Self>,
+        source: &QString,
+        start: i32,
+        end: i32,
+    ) -> QVariant {
+        let source = String::from(source);
+        let Some((start, end)) = byte_offset(&source, start).zip(byte_offset(&source, end)) else {
+            return QVariant::default();
+        };
+        let selection = start.min(end)..start.max(end);
+        let spans = document_spans(&source);
+        let sections = heading_sections(&source, &spans.headings);
+        let mut rust = self.as_mut().rust_mut();
+        let tracker = &mut rust.heading_collapse;
+        tracker.reconcile(&source, &sections);
+        tracker.expand_for_selection(source.len(), &sections, &selection);
+
+        let collapsed = collapsed_body_ranges(&sections, &tracker.collapsed_ids);
+        let tables = spans
+            .tables
+            .iter()
+            .filter(|table| !is_range_hidden_by_collapse(&table.source, &collapsed));
+        for (index, table) in tables.enumerate() {
+            if selection.start < table.source.start || selection.end > table.source.end {
+                continue;
+            }
+            for (row_index, row) in table.all_rows().enumerate() {
+                for (col_index, cell) in row.cells.iter().enumerate() {
+                    if selection.start < cell.content.start || selection.end > cell.content.end {
+                        continue;
+                    }
+                    let offsets = table_cell_offsets(&source[cell.content.clone()]);
+                    let to_cell = |byte| {
+                        let raw = source[cell.content.start..byte].encode_utf16().count() as i32;
+                        offsets
+                            .iter()
+                            .rev()
+                            .find(|(offset, _)| *offset <= raw)
+                            .map_or(0, |(_, editable)| *editable)
+                    };
+                    let mut map = VariantMap::default();
+                    for (key, value) in [
+                        ("tableIndex", index as i32),
+                        ("row", row_index as i32),
+                        ("col", col_index as i32),
+                        ("start", to_cell(start)),
+                        ("end", to_cell(end)),
+                    ] {
+                        map.insert(QString::from(key), QVariant::from(&value));
+                    }
+                    return QVariant::from(&map);
+                }
+            }
         }
         QVariant::default()
     }
@@ -3087,6 +3230,21 @@ struct Utf16TextEdit {
     selection_end: i32,
 }
 
+/// UTF-16 boundaries shared by the table cell editor and the source document.
+fn table_cell_offsets(raw: &str) -> Vec<(i32, i32)> {
+    let mut previous_raw_end = 0;
+    let mut raw_pos = 0;
+    let mut cell_pos = 0;
+    std::iter::once((0, 0))
+        .chain(unescaped_cell_chars(raw).map(|(raw_end, ch)| {
+            raw_pos += raw[previous_raw_end..raw_end].encode_utf16().count() as i32;
+            previous_raw_end = raw_end;
+            cell_pos += ch.len_utf16() as i32;
+            (raw_pos, cell_pos)
+        }))
+        .collect()
+}
+
 fn selection_variant(start: i32, end: i32) -> QVariant {
     let mut selection = VariantMap::default();
     selection.insert(QString::from("start"), QVariant::from(&start));
@@ -3244,7 +3402,8 @@ mod tests {
         heading_tap_position, insert_line_utf16, markdown_formatting,
         markdown_formatting_with_collapse, markdown_formatting_with_overlays,
         markdown_formatting_with_tables, move_paragraph_utf16, parse_keyed_heights,
-        text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw, HeadingCollapseTracker,
+        table_cell_offsets, text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw,
+        HeadingCollapseTracker,
         OccurrenceTracker, Utf16TextEdit,
     };
     use notes_core::{
@@ -3310,6 +3469,16 @@ mod tests {
         assert!(inline_selected.hidden.is_empty());
         assert_eq!(inline_selected.headings, inactive.headings);
         assert_eq!(inline_selected.italic, inactive.italic);
+    }
+
+    #[test]
+    fn table_cell_selection_offsets_preserve_escaped_markup_and_unicode() {
+        let raw = r"😀\|<br />`<br>`";
+        assert_eq!(
+            table_cell_offsets(raw),
+            vec![(0, 0), (2, 2), (4, 3), (10, 4), (11, 5), (12, 6),
+                 (13, 7), (14, 8), (15, 9), (16, 10)]
+        );
     }
 
     #[test]

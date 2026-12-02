@@ -41,8 +41,8 @@ pub use tables::{
     position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_alignment,
-    table_set_cell, table_tab, unescape_cell_text, ArrowDirection, ColumnSide, TableAlignment,
-    TableCell, TableEntry, TableLocation, TableNavigation, TableRow, TableSpan,
+    table_set_cell, table_tab, unescape_cell_text, unescaped_cell_chars, ArrowDirection, ColumnSide,
+    TableAlignment, TableCell, TableEntry, TableLocation, TableNavigation, TableRow, TableSpan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

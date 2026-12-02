@@ -629,28 +629,32 @@ fn push_html_escaped(out: &mut String, ch: char) {
 /// Convert raw Markdown table cell content into editable cell text
 /// (`\|` -> `|`, `<br>` outside code spans -> `\n`).
 pub fn unescape_cell_text(raw: &str) -> String {
-    let code_spans = find_code_spans(raw, 0..raw.len());
-    let in_code = |idx: usize| code_spans.iter().any(|(full, _)| full.contains(&idx));
     let mut out = String::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        if !in_code(i) {
-            if let Some(br_len) = match_html_br(&raw[i..]) {
-                out.push('\n');
-                i += br_len;
-                continue;
+    out.extend(unescaped_cell_chars(raw).map(|(_, ch)| ch));
+    out
+}
+
+/// Iterate editable cell characters and the source byte offset immediately after each one.
+pub fn unescaped_cell_chars(raw: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let code_spans = find_code_spans(raw, 0..raw.len());
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        let rest = raw.get(offset..)?;
+        if !code_spans.iter().any(|(full, _)| full.contains(&offset)) {
+            if let Some(len) = match_html_br(rest) {
+                offset += len;
+                return Some((offset, '\n'));
             }
         }
-        if raw[i..].starts_with(r"\|") {
-            out.push('|');
-            i += 2;
-            continue;
-        }
-        let ch = raw[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
+        let (ch, len) = if rest.starts_with(r"\|") {
+            ('|', 2)
+        } else {
+            let ch = rest.chars().next()?;
+            (ch, ch.len_utf8())
+        };
+        offset += len;
+        Some((offset, ch))
+    })
 }
 
 /// Convert editable cell text back into safe GFM Markdown table cell content

@@ -1,9 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Notes.Editor
 
 Item {
     id: root
+
+    // Keep cell presentation scans separate from the note's collapse and media state.
+    SpanInspector { id: cellInspector }
 
     property var tableData: null
     property var spanInspector: null
@@ -199,15 +203,25 @@ Item {
         return cellRepeater.itemAt(idx)
     }
 
-    function focusCell(row, col, mode, clickX, clickY) {
+    function activeCellIsComposing() {
+        const item = cellItemAt(activeRow, activeCol)
+        return item ? item.inputMethodComposing : false
+    }
+
+    function currentCellSelection() {
+        const item = cellItemAt(activeRow, activeCol)
+        return item ? item.editableSelection() : null
+    }
+
+    function focusCell(row, col, mode, clickX, clickY, selection) {
         const item = cellItemAt(row, col)
         if (item) {
-            item.activateEditor(mode || "end", clickX || 0, clickY || 0)
+            item.activateEditor(mode || "end", clickX || 0, clickY || 0, selection)
         } else {
             Qt.callLater(function() {
                 const retry = cellItemAt(row, col)
                 if (retry)
-                    retry.activateEditor(mode || "end", clickX || 0, clickY || 0)
+                    retry.activateEditor(mode || "end", clickX || 0, clickY || 0, selection)
             })
         }
     }
@@ -404,7 +418,18 @@ Item {
                         }
                     }
 
-                    function activateEditor(mode, clickX, clickY) {
+                    readonly property bool inputMethodComposing: cellEditor.inputMethodComposing
+
+                    function editableSelection() {
+                        const cursor = cellEditor.cursorPosition
+                        return {
+                            start: cursor === cellEditor.selectionStart
+                                ? cellEditor.selectionEnd : cellEditor.selectionStart,
+                            end: cursor
+                        }
+                    }
+
+                    function activateEditor(mode, clickX, clickY, selection) {
                         if (!cellData)
                             return
                         if (root.spanInspector)
@@ -424,7 +449,14 @@ Item {
                             cellEditor.handleContextMenu(pt.x, pt.y, scenePt.x, scenePt.y, true)
                             return
                         }
-                        if (mode === "start") {
+                        if (mode === "selection") {
+                            if (selection.start === selection.end) {
+                                cellEditor.cursorPosition = selection.end
+                                cellEditor.deselect()
+                            } else {
+                                cellEditor.select(selection.start, selection.end)
+                            }
+                        } else if (mode === "start") {
                             cellEditor.deselect()
                             cellEditor.cursorPosition = 0
                         } else if (mode === "all") {
@@ -569,7 +601,7 @@ Item {
                         }
 
                         function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
-                            if (!cellBox.isActive || !root.spanInspector || inputMethodComposing)
+                            if (!cellBox.isActive || inputMethodComposing)
                                 return
                             if (fromPointer) {
                                 const caretPos = positionAt(localX, localY)
@@ -608,9 +640,10 @@ Item {
                                 return
                             formattedSelectionStart = selectionStart
                             formattedSelectionEnd = selectionEnd
-                            root.spanInspector.updateMarkdown(
-                                textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                                root.markerColor, root.linkColor, "")
+                            cellInspector.updateMarkdown(
+                                textDocument, text, formattedSelectionStart, formattedSelectionEnd, false,
+                                root.markerColor, root.linkColor, palette.base.hslLightness < 0.5,
+                                "", "", "", "")
                         }
 
                         function applyCellFormat(bold) {
@@ -632,7 +665,9 @@ Item {
                         }
 
                         onTextChanged: {
-                            if (!cellBox.isActive || loadingCell || !cellBox.cellData)
+                            // QTextDocument also signals textChanged for formatting-only updates.
+                            if (!cellBox.isActive || loadingCell || !cellBox.cellData
+                                    || text === root.liveActiveCellText)
                                 return
                             root.liveActiveCellText = text
                             root.recomputeColumnWidths()
