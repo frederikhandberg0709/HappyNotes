@@ -23,6 +23,7 @@ constexpr auto panelOpacityKey = "appearance/panelBackgroundOpacity";
 constexpr qreal defaultPanelOpacity = 0.65;
 constexpr auto primaryColorKey = "appearance/primaryColor";
 constexpr auto preferredSidebarWidthKey = "appearance/preferredSidebarWidth";
+constexpr auto sidebarShownKey = "appearance/sidebarShown";
 const QColor defaultPrimaryColor("#5139b5");
 
 QColor opaqueColor(QColor color)
@@ -212,6 +213,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           settings_.value("appearance/clickBackgroundOpacity", defaultClickBackgroundOpacity).toDouble(),
           defaultClickBackgroundOpacity)),
       preferredSidebarWidth_(qMax(0, settings_.value(preferredSidebarWidthKey).toInt())),
+      sidebarShown_(settings_.value(sidebarShownKey, true).toBool()),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);
@@ -260,6 +262,16 @@ void AppearanceSettings::setPreferredSidebarWidth(int width)
     else
         settings_.remove(preferredSidebarWidthKey);
     emit preferredSidebarWidthChanged();
+}
+
+void AppearanceSettings::setSidebarShown(bool shown)
+{
+    if (sidebarShown_ == shown)
+        return;
+
+    sidebarShown_ = shown;
+    settings_.setValue(sidebarShownKey, shown);
+    emit sidebarShownChanged();
 }
 
 void AppearanceSettings::setWindowStyle(WindowStyle style)

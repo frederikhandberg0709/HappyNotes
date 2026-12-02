@@ -12,6 +12,7 @@ Item {
     property int contextMenuTabId: 0
     property bool modelInitialized: false
     property int activePreviewTabId: 0
+    property Action sidebarAction
     readonly property bool anyContextMenuOpen:
         fileTabContextMenu.visible || plainTabContextMenu.visible
 
@@ -656,10 +657,22 @@ Item {
         Qt.callLater(revealSelectedTab)
     }
 
+    SidebarToggleButton {
+        id: sidebarToggle
+        action: root.sidebarAction
+        visible: action !== null
+        anchors.left: parent.left
+        anchors.leftMargin: 10
+        anchors.verticalCenter: parent.verticalCenter
+    }
+
     Flickable {
         id: tabFlickable
         property real lastContentX: 0
-        anchors.fill: parent
+        anchors.left: sidebarToggle.visible ? sidebarToggle.right : parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         anchors.leftMargin: 10
         anchors.rightMargin: 10
         anchors.topMargin: 0
@@ -677,6 +690,7 @@ Item {
                 root.hoverPreviewDismissRequested(false, true)
             }
         }
+        onWidthChanged: Qt.callLater(root.revealSelectedTab)
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad

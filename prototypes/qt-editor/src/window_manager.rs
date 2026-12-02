@@ -157,6 +157,10 @@ mod ffi {
         ) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "setWindowSidebarShown"]
+        fn set_window_sidebar_shown(self: Pin<&mut WindowManager>, window_id: i32, shown: bool);
+
+        #[qinvokable]
         #[cxx_name = "setWindowGeometry"]
         fn set_window_geometry(
             self: Pin<&mut WindowManager>,
@@ -236,6 +240,7 @@ struct WindowRecord {
     tabs: Vec<SavedTab>,
     selected_tab_index: Option<usize>,
     geometry: Option<SavedWindowGeometry>,
+    sidebar_shown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,6 +343,7 @@ impl WindowRegistry {
                 tabs: record.tabs.clone(),
                 selected_tab_index: record.selected_tab_index,
                 geometry: record.geometry.clone(),
+                sidebar_shown: record.sidebar_shown,
             });
         }
 
@@ -384,6 +390,17 @@ impl WindowRegistry {
             self.persist_if_live();
         }
         Some(true)
+    }
+
+    fn set_window_sidebar_shown(&mut self, window_id: u64, shown: bool) {
+        let Some(record) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        if record.sidebar_shown == shown {
+            return;
+        }
+        record.sidebar_shown = shown;
+        self.persist_if_live();
     }
 
     fn set_editor_layout_mode(&mut self, mode: &str) -> bool {
@@ -439,6 +456,7 @@ impl WindowRegistry {
                 tabs: Vec::new(),
                 selected_tab_index: None,
                 geometry: None,
+                sidebar_shown: true,
             },
         );
         self.active_window_id = Some(id);
@@ -939,6 +957,10 @@ impl ffi::WindowManager {
                     .and_then(|p| path_url(Path::new(p)))
                     .unwrap_or_default();
                 win_map.insert(QString::from("folderUrl"), QVariant::from(&folder_url));
+                win_map.insert(
+                    QString::from("sidebarShown"),
+                    QVariant::from(&win.sidebar_shown),
+                );
 
                 let selected_tab_index = win
                     .selected_tab_index
@@ -1041,6 +1063,15 @@ impl ffi::WindowManager {
             .registry
             .set_window_geometry(id, geometry, persist_now)
             .is_some()
+    }
+
+    fn set_window_sidebar_shown(mut self: Pin<&mut Self>, window_id: i32, shown: bool) {
+        if let Ok(id) = u64::try_from(window_id) {
+            self.as_mut()
+                .rust_mut()
+                .registry
+                .set_window_sidebar_shown(id, shown);
+        }
     }
 
     fn set_editor_layout_mode(mut self: Pin<&mut Self>, mode: &QString) {
@@ -1315,6 +1346,10 @@ mod tests {
                 }),
                 true,
             );
+            reg.set_window_sidebar_shown(w2.id, false);
+            let saved = reg.load_restorable_session();
+            assert!(saved.windows[0].sidebar_shown);
+            assert!(!saved.windows[1].sidebar_shown);
 
             // User explicitly closes window 1 before quitting.
             assert!(reg.unregister_window(w1.id));
@@ -1339,6 +1374,7 @@ mod tests {
             assert_eq!(restored.windows[0].tabs[0].kind, SavedTabKind::Empty);
             assert_eq!(restored.windows[0].tabs[1].kind, SavedTabKind::Note);
             assert_eq!(restored.windows[0].selected_tab_index, Some(1));
+            assert!(!restored.windows[0].sidebar_shown);
             assert_eq!(
                 restored.windows[0].geometry,
                 Some(SavedWindowGeometry {

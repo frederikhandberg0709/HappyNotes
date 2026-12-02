@@ -7,6 +7,7 @@ Pane {
     id: sidebar
 
     property var localNote: null
+    property Action sidebarAction
     property string folderName: ""
     property string folderUrl: ""
     property var rootEntries: []
@@ -1480,6 +1481,13 @@ Pane {
                                     sidebar.mobileSelectionMode = true
                             }
                         }
+                    }
+
+                    SidebarToggleButton {
+                        action: sidebar.sidebarAction
+                        visible: action !== null
+                        opacity: sidebar.enabled ? 1 : 0
+                        Layout.alignment: Qt.AlignVCenter
                     }
                 }
             }

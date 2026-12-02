@@ -27,6 +27,8 @@ AppearanceWindow {
     property var workspace: null
     property string workspaceDirectory: ""
     property bool sidebarShown: true
+    readonly property bool sidebarOpen: sidebarShown && workspace !== null
+    readonly property bool sidebarReady: sidebarOpen && sidebarViewport.openProgress === 1 && noteSidebar.visible
     property bool allowClose: false
     property bool closedNotified: false
     property var lastNormalGeometry: null
@@ -216,7 +218,7 @@ AppearanceWindow {
         if (!target || !target.anchorItem || !window.active || window.modalBlocked)
             return false;
         if (target.source === "sidebar") {
-            return noteSidebar.visible && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
+            return window.sidebarReady && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
         }
         if (target.source === "tab") {
             return tabBar.visible && !tabBar.dragActive && !!target.anchorItem.hovered && !target.anchorItem.selected && !target.anchorItem.closing;
@@ -228,11 +230,11 @@ AppearanceWindow {
         if (!target || !target.anchorItem)
             return null;
         if (target.source === "sidebar") {
-            if (!noteSidebar.visible || noteSidebar.dragActive || !noteSidebar.rowVisibleInList(target.anchorItem))
+            if (!window.sidebarReady || noteSidebar.dragActive || !noteSidebar.rowVisibleInList(target.anchorItem))
                 return null;
             const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0);
             return {
-                x: noteSidebar.x,
+                x: sidebarViewport.x,
                 y: mapped.y,
                 width: noteSidebar.width,
                 height: target.anchorItem.height
@@ -332,7 +334,7 @@ AppearanceWindow {
     function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge) {
         if (!window.active || window.modalBlocked || sidebarResizeHandle.pressed || !anchorItem)
             return;
-        if (source === "sidebar" && (!noteSidebar.visible || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
+        if (source === "sidebar" && (!window.sidebarReady || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
             return;
         if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
             return;
@@ -672,8 +674,20 @@ AppearanceWindow {
         saveDialog.currentFolder = url;
         if (windowId > 0)
             folderChanged(windowId, url);
-        noteSidebar.focusFiles();
+        if (sidebarOpen)
+            noteSidebar.focusFiles();
         return true;
+    }
+
+    function setSidebarShown(shown) {
+        if (!shown) {
+            if (noteSidebar.activeFocus && activeNoteView)
+                activeNoteView.focusEditor();
+            noteSidebar.cancelDrag();
+        }
+        dismissHoverPreview("all", true, false);
+        sidebarShown = shown;
+        AppearanceSettings.sidebarShown = shown;
     }
 
     function openEmptyTab() {
@@ -1778,11 +1792,12 @@ AppearanceWindow {
             title: qsTr("&View")
 
             Action {
+                id: toggleSidebarAction
                 text: qsTr("Show &Files Sidebar")
                 checkable: true
-                checked: window.sidebarShown && window.workspace !== null
+                checked: window.sidebarOpen
                 enabled: window.active && !window.modalBlocked && window.workspace !== null
-                onTriggered: window.sidebarShown = checked
+                onTriggered: window.setSidebarShown(checked)
             }
         }
         HelpMenu {
@@ -2119,25 +2134,39 @@ AppearanceWindow {
         }
     }
 
-    NoteSidebar {
-        id: noteSidebar
+    Item {
+        id: sidebarViewport
+        property real openProgress: window.sidebarOpen ? 1 : 0
+
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: visible ? sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth) : 0
-        visible: window.sidebarShown && window.workspace !== null
+        width: noteSidebar.width * openProgress
+        visible: width > 0
+        clip: true
+
+        Behavior on openProgress {
+            enabled: window.visible && window.workspace !== null
+            NumberAnimation {
+                duration: 200
+                easing.type: Easing.InOutCubic
+            }
+        }
+    }
+
+    NoteSidebar {
+        id: noteSidebar
+        // Slide the sidebar through the viewport at its full width so its contents stay laid out.
+        parent: sidebarViewport
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth)
+        enabled: window.sidebarOpen
+        sidebarAction: toggleSidebarAction
         localNote: workspaceNote
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
-        onVisibleChanged: {
-            if (!visible) {
-                sidebarResetAnimation.stop();
-                noteSidebar.cancelDrag();
-                window.dismissHoverPreview("sidebar", true, false);
-            }
-            window.repositionActivePreview();
-        }
-        onWidthChanged: window.repositionActivePreview()
         onDragActiveChanged: window.syncDragCursor()
         onDropTargetForbiddenChanged: window.syncDragCursor()
         onFileRequested: entry => window.requestOpenFile(entry)
@@ -2161,9 +2190,10 @@ AppearanceWindow {
 
     Rectangle {
         id: sidebarDivider
+        readonly property int dividerWidth: 2
         readonly property int defaultSidebarWidth: Math.min(240, Math.round(parent.width * 0.36))
         readonly property int minimumSidebarWidth: Math.min(160, Math.round(parent.width * 0.30))
-        readonly property int maximumSidebarWidth: Math.min(480, Math.max(defaultSidebarWidth, Math.floor(parent.width - width - 320)))
+        readonly property int maximumSidebarWidth: Math.min(480, Math.max(defaultSidebarWidth, Math.floor(parent.width - dividerWidth - 320)))
         property real resetStartWidth: 0
         property real resetProgress: 1
         readonly property real resetWidth: resetProgress < 1 ? resetStartWidth + (defaultSidebarWidth - resetStartWidth) * resetProgress : 0
@@ -2172,10 +2202,10 @@ AppearanceWindow {
             return Math.max(minimumSidebarWidth, Math.min(maximumSidebarWidth, width));
         }
 
-        anchors.left: noteSidebar.right
+        anchors.left: sidebarViewport.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: noteSidebar.visible ? 2 : 0
+        width: dividerWidth * sidebarViewport.openProgress
         z: 1
         color: Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor, sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0)))
 
@@ -2206,7 +2236,7 @@ AppearanceWindow {
             anchors.fill: parent
             anchors.leftMargin: -4
             anchors.rightMargin: -4
-            visible: noteSidebar.visible
+            visible: window.sidebarReady
             enabled: window.active && !window.modalBlocked && !noteSidebar.contextMenuOpen && !noteSidebar.dragActive && !tabBar.dragActive
             hoverEnabled: true
             preventStealing: true
@@ -2263,6 +2293,7 @@ AppearanceWindow {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
+        onXChanged: window.repositionActivePreview()
 
         Item {
             id: tabContentContainer
@@ -2332,6 +2363,7 @@ AppearanceWindow {
             anchors.top: parent.top
             height: 40
             z: 10
+            sidebarAction: window.workspace !== null && !window.sidebarOpen ? toggleSidebarAction : null
             tabs: window.tabsList
             isHomeSelected: tabManager.isHomeSelected
             selectedTabId: tabManager.selectedTabId

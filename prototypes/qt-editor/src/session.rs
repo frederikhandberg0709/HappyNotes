@@ -76,6 +76,7 @@ pub struct SavedWindow {
     pub tabs: Vec<SavedTab>,
     pub selected_tab_index: Option<usize>,
     pub geometry: Option<SavedWindowGeometry>,
+    pub sidebar_shown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +234,7 @@ pub fn resolve_restorable_session(session: SavedSession) -> SavedSession {
             tabs: surviving_tabs,
             selected_tab_index: remapped_tab_index,
             geometry: valid_geometry,
+            sidebar_shown: win.sidebar_shown,
         });
     }
 
@@ -343,6 +345,8 @@ pub fn serialize_session(session: &SavedSession) -> String {
             }
             None => out.push_str("null"),
         }
+        out.push_str(",\"sidebarShown\":");
+        out.push_str(if win.sidebar_shown { "true" } else { "false" });
         out.push_str(",\"tabs\":[");
         for (j, tab) in win.tabs.iter().enumerate() {
             if j > 0 {
@@ -410,6 +414,10 @@ pub fn parse_session(input: &str) -> Option<SavedSession> {
             tabs: tabs_state.tabs,
             selected_tab_index: tabs_state.selected_tab_index,
             geometry,
+            sidebar_shown: !matches!(
+                find_field(win_entries, "sidebarShown"),
+                Some(JsonValue::Bool(false))
+            ),
         });
     }
 
@@ -838,6 +846,7 @@ mod tests {
                         },
                     ],
                     selected_tab_index: Some(3),
+                    sidebar_shown: false,
                     geometry: Some(SavedWindowGeometry {
                         x: -1280,
                         y: 42,
@@ -850,6 +859,7 @@ mod tests {
                     tabs: vec![],
                     selected_tab_index: None,
                     geometry: None,
+                    sidebar_shown: true,
                 },
             ],
         };
@@ -867,6 +877,13 @@ mod tests {
             parse_session(r#"{"version": 999, "windows": []}"#),
             None
         );
+    }
+
+    #[test]
+    fn shows_sidebar_for_a_legacy_window_without_saved_visibility() {
+        let session =
+            parse_session(r#"{"version":1,"windows":[{"tabs":[]}]}"#).expect("legacy session");
+        assert!(session.windows[0].sidebar_shown);
     }
 
     #[test]
@@ -919,6 +936,7 @@ mod tests {
                     width: 900,
                     height: 600,
                 }),
+                sidebar_shown: true,
             }],
         };
 
@@ -960,12 +978,14 @@ mod tests {
                     }],
                     selected_tab_index: Some(0),
                     geometry: None,
+                    sidebar_shown: true,
                 },
                 // Window 1: valid folder, 0 tabs (Home selected) -> should survive.
                 SavedWindow {
                     folder_path: Some(folder_a.to_string_lossy().into_owned()),
                     tabs: vec![],
                     selected_tab_index: None,
+                    sidebar_shown: false,
                     geometry: Some(SavedWindowGeometry {
                         x: 50,
                         y: 60,
@@ -995,6 +1015,7 @@ mod tests {
                     ],
                     selected_tab_index: Some(2),
                     geometry: None,
+                    sidebar_shown: true,
                 },
                 // Window 3: folderless window with 1 missing + 1 empty tab, selected=0 -> remaps to 0 (empty).
                 SavedWindow {
@@ -1013,6 +1034,7 @@ mod tests {
                     ],
                     selected_tab_index: Some(0),
                     geometry: None,
+                    sidebar_shown: true,
                 },
             ],
         };
@@ -1030,6 +1052,8 @@ mod tests {
         );
         assert!(resolved.windows[0].tabs.is_empty());
         assert_eq!(resolved.windows[0].selected_tab_index, None);
+        assert!(!resolved.windows[0].sidebar_shown);
+        assert!(resolved.windows[1].sidebar_shown);
 
         // Window 1 (formerly 2): missing tab dropped, selected index 2 -> 1 (photo.png).
         assert_eq!(resolved.windows[1].tabs.len(), 2);

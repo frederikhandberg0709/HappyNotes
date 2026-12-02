@@ -33,6 +33,7 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(qreal clickBackgroundOpacity READ clickBackgroundOpacity WRITE setClickBackgroundOpacity NOTIFY clickBackgroundOpacityChanged)
     Q_PROPERTY(qreal pressedBackgroundOpacity READ pressedBackgroundOpacity NOTIFY pressedBackgroundOpacityChanged)
     Q_PROPERTY(int preferredSidebarWidth READ preferredSidebarWidth WRITE setPreferredSidebarWidth NOTIFY preferredSidebarWidthChanged)
+    Q_PROPERTY(bool sidebarShown READ sidebarShown WRITE setSidebarShown NOTIFY sidebarShownChanged)
     Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
     Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY backdropChanged)
 
@@ -75,6 +76,8 @@ public:
     // Zero selects the editor window's responsive default.
     int preferredSidebarWidth() const { return preferredSidebarWidth_; }
     void setPreferredSidebarWidth(int width);
+    bool sidebarShown() const { return sidebarShown_; }
+    void setSidebarShown(bool shown);
     bool translucent() const { return windowStyle_ != Solid; }
     qreal backgroundOpacity() const;
 
@@ -93,6 +96,7 @@ signals:
     void clickBackgroundOpacityChanged();
     void pressedBackgroundOpacityChanged();
     void preferredSidebarWidthChanged();
+    void sidebarShownChanged();
     void backdropChanged();
     void openRequested();
 
@@ -127,6 +131,7 @@ private:
     qreal hoverBackgroundOpacity_;
     qreal clickBackgroundOpacity_;
     int preferredSidebarWidth_;
+    bool sidebarShown_;
     bool nativeBlurAvailable_;
 };
 

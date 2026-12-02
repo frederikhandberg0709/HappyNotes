@@ -551,6 +551,7 @@ QtObject {
 
         const win = editorWindowComponent.createObject(app, {
             windowId: windowId,
+            sidebarShown: opts.sidebarShown ?? AppearanceSettings.sidebarShown,
             tabViewFactory: app,
             editorLayoutMode: Qt.binding(() => app.editorLayoutMode),
             windowMenuEntries: app.windowMenuEntries
@@ -607,6 +608,10 @@ QtObject {
         win.tabsSessionChanged.connect(function(id, tabsJson) {
             windowManager.setWindowTabs(id, tabsJson)
         })
+        win.sidebarShownChanged.connect(function() {
+            windowManager.setWindowSidebarShown(windowId, win.sidebarShown)
+        })
+        windowManager.setWindowSidebarShown(windowId, win.sidebarShown)
         win.geometrySessionChanged.connect(function(id, hasGeometry, x, y, width, height) {
             if (windowManager.setWindowGeometry(id, hasGeometry, x, y, width, height, false))
                 geometryPersistTimer.restart()
@@ -785,6 +790,7 @@ QtObject {
         for (let i = 0; i < savedWindows.length; ++i) {
             const entry = savedWindows[i]
             const win = openEditorWindow(entry.folderUrl || "", {
+                sidebarShown: entry.sidebarShown,
                 savedTabs: entry.tabs || [],
                 selectedTabIndex: entry.selectedTabIndex !== undefined ? entry.selectedTabIndex : -1,
                 geometry: entry.hasGeometry ? entry : null,
