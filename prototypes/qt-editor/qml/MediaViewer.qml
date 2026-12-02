@@ -18,6 +18,8 @@ Popup {
     property bool dismissing: false
     property point swipeTotal: Qt.point(0, 0)
     property int swipeAxis: 0
+    property bool scrollPansImage: false
+    property bool pinchingImage: false
     readonly property real swipeDeadZone: 12
     readonly property real swipeThreshold: Math.max(96, Math.min(150, height * 0.22))
     readonly property real pinchThreshold: 0.22
@@ -73,7 +75,8 @@ Popup {
     }
 
     function beginDismissGesture(gesture) {
-        if (!gestureInputEnabled || (dismissGesture !== "" && !settleAnimation.running))
+        if (!gestureInputEnabled || pinchingImage || imageStage.zoomed
+                || (dismissGesture !== "" && !settleAnimation.running))
             return
         resetDismissGesture()
         dismissGesture = gesture
@@ -93,13 +96,24 @@ Popup {
         updateDismissProgress(Math.sign(distance) * progress, trackpad)
     }
 
-    function updatePinch(scale) {
-        if (dismissGesture !== "pinch" || dismissing)
+    function updatePinch(pinch) {
+        if (!gestureInputEnabled || settleAnimation.running)
             return
-        const progress = Math.max(0, 1 - scale) / pinchThreshold
-        updateDismissProgress(progress, true)
-        if (progress >= maxInteractiveProgress)
-            finishDismissGesture("pinch", false)
+
+        if (pinchingImage || (dismissGesture === "pinch" && imageStage.canZoom && pinch.scale > 1)) {
+            const factor = pinchingImage ? pinch.scale / pinch.previousScale : pinch.scale
+            if (!pinchingImage) {
+                resetDismissGesture()
+                pinchingImage = true
+            }
+            const focusPoint = viewerContent.mapToItem(imageStage, pinch.center)
+            imageStage.zoomAt(imageStage.zoom * factor, focusPoint)
+        } else if (dismissGesture === "pinch") {
+            const progress = Math.max(0, 1 - pinch.scale) / pinchThreshold
+            updateDismissProgress(progress, true)
+            if (progress >= maxInteractiveProgress)
+                finishDismissGesture("pinch", false)
+        }
     }
 
     function finishDismissGesture(gesture, canceled) {
@@ -208,6 +222,8 @@ Popup {
 
     function openMedia(url, alt, name, video) {
         resetDismissGesture()
+        pinchingImage = false
+        imageStage.resetZoom()
         releaseVideoPlayback()
         mediaUrl = url || ""
         altText = alt || ""
@@ -228,6 +244,8 @@ Popup {
 
     onClosed: {
         resetDismissGesture()
+        pinchingImage = false
+        imageStage.resetZoom()
         releaseVideoPlayback()
         mediaUrl = ""
         altText = ""
@@ -304,11 +322,15 @@ Popup {
         }
 
         onPinchStarted: function(pinch) {
-            root.beginDismissGesture("pinch")
-            root.updatePinch(pinch.scale)
+            if (root.gestureInputEnabled && imageStage.zoomed)
+                root.pinchingImage = true
+            else
+                root.beginDismissGesture("pinch")
+            root.updatePinch(pinch)
         }
-        onPinchUpdated: pinch => root.updatePinch(pinch.scale)
+        onPinchUpdated: pinch => root.updatePinch(pinch)
         onPinchFinished: function(pinch) {
+            root.pinchingImage = false
             // A canceled touch pinch reports its starting scale.
             root.finishDismissGesture("pinch", pinch.scale >= 1)
         }
@@ -319,10 +341,17 @@ Popup {
             enabled: root.gestureInputEnabled
 
             onScrollStarted: {
+                root.scrollPansImage = imageStage.zoomed
                 root.swipeTotal = Qt.point(0, 0)
                 root.swipeAxis = 0
             }
             onScrollMoved: function(dx, dy) {
+                if (root.pinchingImage)
+                    return
+                if (root.scrollPansImage) {
+                    imageStage.panBy(dx, dy)
+                    return
+                }
                 const x = root.swipeTotal.x + dx
                 const y = root.swipeTotal.y + dy
                 root.swipeTotal = Qt.point(x, y)
@@ -340,7 +369,7 @@ Popup {
         DragHandler {
             target: null
             acceptedDevices: PointerDevice.TouchScreen
-            enabled: root.gestureInputEnabled
+            enabled: root.gestureInputEnabled && !imageStage.zoomed && !root.pinchingImage
             xAxis.enabled: false
             onActiveChanged: {
                 if (active)
@@ -370,43 +399,142 @@ Popup {
         opacity: 1 - Math.max(0, root.dismissAmount - 1) / (root.dismissalEnd - 1)
 
         // Image mode
-        Image {
-            id: fullImage
+        Item {
+            id: imageStage
+            property real zoom: 1
+            property point offset: Qt.point(0, 0)
+            readonly property real clickZoom: 2
+            readonly property real maxZoom: 6
+            readonly property bool canZoom: !root.isVideo && fullImage.status === Image.Ready
+            readonly property bool zoomed: zoom > 1
+
             visible: !root.isVideo
             anchors.fill: parent
             anchors.topMargin: 24
             anchors.bottomMargin: captionFooter.visible ? 56 : 24
             anchors.leftMargin: 24
             anchors.rightMargin: 24
-            source: (root.opened && !root.isVideo) ? root.mediaUrl : ""
-            autoTransform: true
-            asynchronous: true
-            cache: false
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            mipmap: true
-            Accessible.role: Accessible.Graphic
-            Accessible.name: root.altText.length > 0 ? root.altText : root.fileName
+            clip: true
 
-            // Catch clicks on the image and let the surrounding backdrop dismiss.
-            MouseArea {
-                anchors.centerIn: parent
-                width: fullImage.paintedWidth
-                height: fullImage.paintedHeight
+            function resetZoom() {
+                zoom = 1
+                offset = Qt.point(0, 0)
             }
-        }
 
-        BusyIndicator {
-            anchors.centerIn: fullImage
-            running: root.opened && !root.isVideo && fullImage.status === Image.Loading
-            visible: running
-        }
+            function boundedOffset(x, y, scale) {
+                // Allow enough offset to anchor a point even at the edge of the fitted image.
+                const extra = (scale - 1) / 2
+                const limitX = fullImage.paintedWidth * extra
+                const limitY = fullImage.paintedHeight * extra
+                return Qt.point(Math.max(-limitX, Math.min(limitX, x)),
+                                Math.max(-limitY, Math.min(limitY, y)))
+            }
 
-        Label {
-            anchors.centerIn: fullImage
-            visible: root.opened && !root.isVideo && fullImage.status === Image.Error
-            text: qsTr("Unable to display image.")
-            color: "#ffffff"
+            function zoomAt(requestedZoom, focusPoint) {
+                const nextZoom = Math.max(1, Math.min(maxZoom, requestedZoom))
+                if (nextZoom === 1) {
+                    resetZoom()
+                    return
+                }
+                if (!canZoom || nextZoom === zoom)
+                    return
+
+                const ratio = nextZoom / zoom
+                const fromCenterX = focusPoint.x - width / 2
+                const fromCenterY = focusPoint.y - height / 2
+                offset = boundedOffset(fromCenterX + (offset.x - fromCenterX) * ratio,
+                                       fromCenterY + (offset.y - fromCenterY) * ratio, nextZoom)
+                zoom = nextZoom
+            }
+
+            function panAxis(position, delta, paintedSize, viewportSize) {
+                const limit = Math.max(0, (paintedSize * zoom - viewportSize) / 2)
+                // Let panning bring an edge exposed by focal zoom back into bounds without a jump.
+                return Math.max(Math.min(-limit, position),
+                                Math.min(Math.max(limit, position), position + delta))
+            }
+
+            function panBy(dx, dy) {
+                if (!zoomed)
+                    return
+                offset = Qt.point(panAxis(offset.x, dx, fullImage.paintedWidth, width),
+                                  panAxis(offset.y, dy, fullImage.paintedHeight, height))
+            }
+
+            Image {
+                id: fullImage
+                x: imageStage.offset.x
+                y: imageStage.offset.y
+                width: imageStage.width
+                height: imageStage.height
+                scale: imageStage.zoom
+                source: (root.opened && !root.isVideo) ? root.mediaUrl : ""
+                autoTransform: true
+                asynchronous: true
+                cache: false
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+                Accessible.role: Accessible.Graphic
+                Accessible.name: root.altText.length > 0 ? root.altText : root.fileName
+
+                onPaintedGeometryChanged: {
+                    if (imageStage.zoomed)
+                        imageStage.offset = imageStage.boundedOffset(x, y, imageStage.zoom)
+                }
+
+                MouseArea {
+                    property point pressPoint
+                    property point lastPoint
+                    property bool dragging: false
+
+                    anchors.centerIn: parent
+                    width: fullImage.paintedWidth
+                    height: fullImage.paintedHeight
+                    enabled: imageStage.canZoom
+                    cursorShape: pressed && dragging && imageStage.zoomed ? Qt.ClosedHandCursor
+                               : imageStage.zoomed ? Qt.OpenHandCursor : Qt.PointingHandCursor
+
+                    onPressed: function(mouse) {
+                        pressPoint = mapToItem(imageStage, mouse.x, mouse.y)
+                        lastPoint = pressPoint
+                        dragging = false
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (!pressed || !root.gestureInputEnabled || root.pinchingImage)
+                            return
+                        const point = mapToItem(imageStage, mouse.x, mouse.y)
+                        if (!dragging && Math.hypot(point.x - pressPoint.x, point.y - pressPoint.y)
+                                < Qt.styleHints.startDragDistance)
+                            return
+                        dragging = true
+                        imageStage.panBy(point.x - lastPoint.x, point.y - lastPoint.y)
+                        lastPoint = point
+                    }
+                    onClicked: function(mouse) {
+                        if (dragging || !root.gestureInputEnabled || root.pinchingImage
+                                || root.dismissGesture !== "")
+                            return
+                        if (imageStage.zoomed)
+                            imageStage.resetZoom()
+                        else
+                            imageStage.zoomAt(imageStage.clickZoom, mapToItem(imageStage, mouse.x, mouse.y))
+                    }
+                }
+            }
+
+            BusyIndicator {
+                anchors.centerIn: parent
+                running: root.opened && fullImage.status === Image.Loading
+                visible: running
+            }
+
+            Label {
+                anchors.centerIn: parent
+                visible: root.opened && fullImage.status === Image.Error
+                text: qsTr("Unable to display image.")
+                color: "#ffffff"
+            }
         }
 
         // Video mode
