@@ -1433,6 +1433,14 @@ AppearanceWindow {
         errorDialog.open()
     }
 
+    Shortcut {
+        sequence: "Ctrl+Shift+M"
+        enabled: window.active && !window.modalBlocked &&
+            window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
+        onActivated: window.activeNoteView.setDisplayMode(
+            window.activeNoteView.sourceMode ? "live" : "source")
+    }
+
     function canFormatEditor() {
         return window.active && activeNoteView !== null && activeNoteView.canFormat
                && !modalBlocked && !noteSidebar.activeFocus
@@ -1660,14 +1668,34 @@ AppearanceWindow {
         Menu {
             title: qsTr("&Markdown")
 
-            Action {
-                text: qsTr("&Source Mode")
-                shortcut: "Ctrl+Shift+M"
-                checkable: true
-                checked: window.activeNoteView !== null && window.activeNoteView.sourceMode
+            Menu {
+                title: qsTr("Display &Mode")
                 enabled: window.active && !window.modalBlocked &&
                     window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
-                onTriggered: window.activeNoteView.toggleSourceMode()
+
+                ActionGroup { id: displayModeActions }
+
+                Action {
+                    ActionGroup.group: displayModeActions
+                    text: qsTr("&Live Preview")
+                    checkable: true
+                    checked: window.activeNoteView !== null && window.activeNoteView.displayMode === "live"
+                    onTriggered: window.activeNoteView.setDisplayMode("live")
+                }
+                Action {
+                    ActionGroup.group: displayModeActions
+                    text: qsTr("&Source Mode")
+                    checkable: true
+                    checked: window.activeNoteView !== null && window.activeNoteView.sourceMode
+                    onTriggered: window.activeNoteView.setDisplayMode("source")
+                }
+                Action {
+                    ActionGroup.group: displayModeActions
+                    text: qsTr("&Reading")
+                    checkable: true
+                    checked: window.activeNoteView !== null && window.activeNoteView.readingMode
+                    onTriggered: window.activeNoteView.setDisplayMode("reading")
+                }
             }
             MenuSeparator {}
 

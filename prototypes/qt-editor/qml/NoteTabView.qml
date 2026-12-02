@@ -16,8 +16,12 @@ Item {
     readonly property bool showsPage: editorLayoutMode !== "continuous"
     readonly property bool isPaginated: editorLayoutMode === "page"
     property real baseFontSize: 13
-    property bool sourceMode: false
+    property string displayMode: "live"
+    readonly property bool sourceMode: displayMode === "source"
+    readonly property bool readingMode: displayMode === "reading"
     property real modeSwitchScrollY: -1
+    property int modeSwitchPosition: -1
+    property real modeSwitchLineOffset: 0
     readonly property bool canSwitchDisplayMode: !editor.inputMethodComposing
         && !editorTap.pressed && !editor.activeTableIsComposing()
     readonly property bool switchingDisplayMode: modeSwitchScrollY >= 0
@@ -37,6 +41,7 @@ Item {
     signal fileError(string heading, string message)
     signal mediaViewerRequested(string fileUrl, string altText, string fileName, bool isVideo)
     signal fileSavedAs(string fileUrl)
+    signal noteLinkRequested(string fileUrl)
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
@@ -46,7 +51,10 @@ Item {
             if (generation !== root.noteGeneration)
                 return
             editor.mediaCacheRevision += 1
-            Qt.callLater(editor.refreshMarkdown)
+            if (root.readingMode && !root.switchingDisplayMode && root.isCurrentTab)
+                root.preserveScrollForLayout()
+            else
+                Qt.callLater(editor.refreshMarkdown)
         }
     }
 
@@ -74,7 +82,7 @@ Item {
         noteGeneration += 1
         modeSwitchScrollY = -1
         editor.suppressCaretReveal = false
-        sourceMode = MarkdownEditorSettings.defaultSourceMode
+        displayMode = MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
         mediaStore.setNoteGeneration(noteGeneration)
         inspector.resetMediaState()
 
@@ -90,6 +98,7 @@ Item {
         editor.mediaHeights = ({})
         editor.mediaMetrics = ({})
         editor.renderedMedia = []
+        editor.renderedMath = []
         if (editor.text === result.source)
             editor.text = result.source.length ? "" : "\n"
         editor.text = result.source
@@ -140,6 +149,13 @@ Item {
         return true
     }
 
+    function openReadingLink(url) {
+        if (/^(https?:|mailto:)/i.test(url))
+            Qt.openUrlExternally(url)
+        else if (/^file:.*\.(md|markdown|txt)$/i.test(url) && url !== noteUrl)
+            noteLinkRequested(url)
+    }
+
     function focusEditor() {
         editor.forceActiveFocus()
     }
@@ -152,13 +168,29 @@ Item {
         editor.refreshMarkdown()
     }
 
-    function toggleSourceMode() {
-        if (!canSwitchDisplayMode)
+    function captureScrollAnchor() {
+        modeSwitchScrollY = Math.max(0, editorScrollView.contentY)
+        const visibleY = modeSwitchScrollY + topInset - editor.y
+        modeSwitchPosition = -1
+        if (modeSwitchScrollY > 0 && visibleY >= editor.positionToRectangle(0).y) {
+            modeSwitchPosition = editor.positionAt(editor.textLeft, visibleY)
+            const line = editor.positionToRectangle(modeSwitchPosition)
+            modeSwitchLineOffset = Math.max(0, visibleY - line.y)
+        }
+    }
+
+    function preserveScrollForLayout() {
+        captureScrollAnchor()
+        Qt.callLater(finishDisplayModeSwitch)
+    }
+
+    function setDisplayMode(mode) {
+        if (!canSwitchDisplayMode || mode === displayMode)
             return
 
         editorScrollView.cancelFlick()
         if (!switchingDisplayMode)
-            modeSwitchScrollY = Math.max(0, editorScrollView.contentY)
+            captureScrollAnchor()
         editor.suppressCaretReveal = true
 
         const table = editor.activeTableData()
@@ -179,8 +211,8 @@ Item {
         if (codeLanguagePopup.opened)
             codeLanguagePopup.close()
         editor.clearActiveTableCell()
-        sourceMode = !sourceMode
-        const previewCell = sourceMode ? null : inspector.prepareLivePreview(editor.text, start, end)
+        displayMode = mode
+        const previewCell = mode === "live" ? inspector.prepareLivePreview(editor.text, start, end) : null
 
         editor.forceActiveFocus()
         if (start === end) {
@@ -206,7 +238,12 @@ Item {
 
         editor.refreshMarkdown()
         const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
-        editorScrollView.contentY = Math.min(modeSwitchScrollY, maxY)
+        let targetY = modeSwitchScrollY
+        if (modeSwitchPosition >= 0) {
+            const line = editor.positionToRectangle(modeSwitchPosition)
+            targetY = editor.y + line.y + Math.min(modeSwitchLineOffset, Math.max(0, line.height - 1)) - topInset
+        }
+        editorScrollView.contentY = Math.max(0, Math.min(targetY, maxY))
         modeSwitchScrollY = -1
     }
 
@@ -263,7 +300,7 @@ Item {
         Math.max(0, (editorScrollView.width - pageWidth) / 2)
 
     Component.onCompleted: {
-        sourceMode = MarkdownEditorSettings.defaultSourceMode
+        displayMode = MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
         mediaStore.setNoteGeneration(noteGeneration)
         note.rememberSource(editor.textDocument)
     }
@@ -313,7 +350,7 @@ Item {
         }
 
         function ensureVisible(r) {
-            if (editor.suppressCaretReveal || !editor.activeFocus
+            if (root.readingMode || editor.suppressCaretReveal || !editor.activeFocus
                     || editor.text.length !== editor.length || r.height <= 0)
                 return
             const docY = editor.y + r.y
@@ -386,6 +423,8 @@ Item {
                 property bool suppressCaretReveal: false
                 property bool repairingCollapsedCursor: false
                 property var renderedMedia: []
+                property var renderedMath: []
+                property var readingDecorations: []
                 property var mediaHeights: ({})
                 property var mediaMetrics: ({})
                 property int mediaCacheRevision: 0
@@ -406,12 +445,18 @@ Item {
                 readonly property bool mediaInteractionAllowed:
                     root.windowActive && root.isCurrentTab && !root.modalBlocked
 
-                Accessible.name: qsTr("Markdown source")
+                Accessible.name: root.readingMode ? qsTr("Markdown document") : qsTr("Markdown source")
+                readOnly: root.readingMode
+                cursorVisible: !readOnly && activeFocus
                 selectByMouse: true
                 persistentSelection: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: ""
+
+                function copyReadingSelection() {
+                    inspector.copyReadingSelection(textDocument, selectionStart, selectionEnd)
+                }
 
                 function syncUndoState() {
                     customCanUndo = inspector.canUndoDocument(textDocument)
@@ -514,7 +559,7 @@ Item {
                 }
 
                 function enterTableCell(tableIdx, row, col, mode, clickX, clickY, selection) {
-                    if (root.sourceMode || tableIdx < 0 || tableIdx >= renderedTables.length)
+                    if (readOnly || root.sourceMode || tableIdx < 0 || tableIdx >= renderedTables.length)
                         return
                     if (selectionStart !== selectionEnd)
                         deselect()
@@ -526,7 +571,7 @@ Item {
                     activeTableCol = clampedCol
                     Qt.callLater(function() {
                         const item = tableRepeater.itemAt(tableIdx)
-                        if (!root.sourceMode && item && activeTableIndex === tableIdx
+                        if (!readOnly && !root.sourceMode && item && activeTableIndex === tableIdx
                                 && activeTableRow === clampedRow && activeTableCol === clampedCol) {
                             item.focusCell(clampedRow, clampedCol, mode || "end",
                                            clickX || 0, clickY || 0, selection)
@@ -712,6 +757,7 @@ Item {
 
                                     Canvas {
                                         id: langChevron
+                                        visible: !editor.readOnly
                                         width: 8
                                         height: 6
                                         anchors.verticalCenter: parent.verticalCenter
@@ -970,6 +1016,7 @@ Item {
                             visible: currentTable !== null
                             tableData: currentTable
                             spanInspector: inspector
+                            readingMode: root.readingMode
                             baseFont: editor.font
                             markerColor: editor.markdownMarkerColor
                             linkColor: editor.markdownLinkColor
@@ -985,12 +1032,15 @@ Item {
                                ? editor.positionToRectangle(currentTable.start).y
                                : 0
 
+                            onReadingLinkActivated: link => root.openReadingLink(
+                                inspector.resolveReadingLink(link, root.noteUrl))
+
                             onCellActivated: function(row, col, mode, clickX, clickY) {
                                 editor.enterTableCell(index, row, col, mode, clickX, clickY)
                             }
 
                             onCellTextEdited: function(row, col, newText) {
-                                if (!currentTable)
+                                if (editor.readOnly || !currentTable)
                                     return
                                 editor.syncingFromTableCell = true
                                 inspector.setTableCell(editor.textDocument, currentTable.start, row, col, newText)
@@ -999,7 +1049,7 @@ Item {
                             }
 
                             onAppendColumnRequested: {
-                                if (!currentTable)
+                                if (editor.readOnly || !currentTable)
                                     return
                                 const res = inspector.tableAppendColumn(editor.textDocument, currentTable.start)
                                 if (res && res.col !== undefined) {
@@ -1009,7 +1059,7 @@ Item {
                             }
 
                             onAppendRowRequested: {
-                                if (!currentTable)
+                                if (editor.readOnly || !currentTable)
                                     return
                                 const res = inspector.tableAppendRow(editor.textDocument, currentTable.start)
                                 if (res && res.row !== undefined) {
@@ -1019,7 +1069,7 @@ Item {
                             }
 
                             onMoveColumnRequested: function(fromCol, toCol) {
-                                if (!currentTable)
+                                if (editor.readOnly || !currentTable)
                                     return
                                 const wasActive = (editor.activeTableIndex === index)
                                 let nextCol = editor.activeTableCol
@@ -1090,6 +1140,7 @@ Item {
                         model: editor.renderedMedia.length
 
                         RenderedMedia {
+                            id: media
                             readonly property var currentMedia: editor.renderedMedia[index] || null
                             readonly property var currentMetrics:
                                 currentMedia ? (editor.mediaMetrics[currentMedia.occurrenceId] || null) : null
@@ -1101,13 +1152,37 @@ Item {
                             fileUrl: currentMedia ? currentMedia.fileUrl : ""
                             fileName: currentMedia ? currentMedia.fileName : ""
                             altText: currentMedia ? currentMedia.alt : ""
-                            isReady: currentMetrics !== null && currentMetrics.status === "ready"
+                            readonly property bool hasLocalPreview: currentMetrics !== null
+                                && currentMetrics.status === "ready"
+                            remote: root.readingMode && !isVideo && /^https?:/i.test(fileUrl)
+                            videoPlaceholder: root.readingMode && isVideo && !!fileUrl && !hasLocalPreview
+                            availableWidth: Math.max(50, editor.textWidth)
+                            isReady: videoPlaceholder || (remote ? remoteReady : hasLocalPreview)
                             isVideo: currentMedia ? !!currentMedia.isVideo : false
-                            mediaWidth: currentMetrics ? (currentMetrics.mediaWidth || 0) : 0
-                            mediaHeight: currentMetrics ? (currentMetrics.mediaHeight || 0) : 0
-                            captionHeight: currentMetrics ? (currentMetrics.captionHeight || 0) : 0
+                            mediaWidth: videoPlaceholder ? Math.min(availableWidth, 480)
+                                : remote ? remoteWidth : currentMetrics ? (currentMetrics.mediaWidth || 0) : 0
+                            mediaHeight: videoPlaceholder ? mediaWidth * 9 / 16
+                                : remote ? remoteHeight : currentMetrics ? (currentMetrics.mediaHeight || 0) : 0
+                            captionHeight: remote || videoPlaceholder ? (altText.length > 0 ? 24 : 0)
+                                : currentMetrics ? (currentMetrics.captionHeight || 0) : 0
                             captionFontSize: currentMetrics ? (currentMetrics.captionFontSize || 13) : 13
-                            totalHeight: currentMetrics ? (currentMetrics.totalHeight || 0) : 0
+                            totalHeight: remote || videoPlaceholder ? mediaHeight + captionHeight
+                                : currentMetrics ? (currentMetrics.totalHeight || 0) : 0
+                            onTotalHeightChanged: syncPreviewHeight()
+                            onIsReadyChanged: syncPreviewHeight()
+                            onOccurrenceIdChanged: syncPreviewHeight()
+
+                            function syncPreviewHeight() {
+                                if (!root.readingMode || (!remote && !videoPlaceholder) || !occurrenceId)
+                                    return
+                                const height = isReady ? Math.max(1, Math.ceil(totalHeight)) : 30
+                                if (editor.mediaHeights[occurrenceId] === height)
+                                    return
+                                if (!root.switchingDisplayMode && root.isCurrentTab)
+                                    root.preserveScrollForLayout()
+                                editor.mediaHeights[occurrenceId] = height
+                                Qt.callLater(editor.refreshMarkdown)
+                            }
                             baseFont: editor.font
                             captionColor: editor.markdownMarkerColor
                             viewportItem: editorScrollView
@@ -1121,14 +1196,89 @@ Item {
                                 const topY = editor.positionToRectangle(currentMedia.paragraphStart).y
                                 if (!currentMedia.active)
                                     return topY
-                                const srcHeight = inspector.mediaSourceHeight(
-                                    editor.textDocument, currentMedia.paragraphStart)
-                                return topY + srcHeight + 8
+                                if (!root.readingMode)
+                                    return topY + 8 + inspector.mediaSourceHeight(
+                                        editor.textDocument, currentMedia.paragraphStart)
+                                const lastLine = editor.positionToRectangle(currentMedia.paragraphEnd)
+                                return lastLine.y + lastLine.height + 8 + currentMedia.stackOffset
+                            }
+
+                            Label {
+                                visible: root.readingMode && media.currentMedia && !media.isReady
+                                // RenderedMedia may not have a decoded image yet, but Reading
+                                // keeps a stable placeholder in the space reserved for it.
+                                parent: media.parent
+                                x: media.x
+                                y: media.y
+                                height: 30
+                                width: Math.max(50, editor.textWidth)
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                                color: editor.palette.placeholderText
+                                text: {
+                                    const name = media.altText || media.fileName
+                                    const missing = media.remoteFailed || !media.fileUrl ||
+                                        (media.currentMetrics && media.currentMetrics.status === "failed")
+                                    const status = missing ? qsTr("Media unavailable") : qsTr("Loading media…")
+                                    return name ? qsTr("%1 · %2").arg(name).arg(status) : status
+                                }
                             }
 
                             onActivateRequested: function(_occId, url, alt, name, isVideo) {
                                 editor.openMediaViewer(url, alt, name, isVideo)
                             }
+                        }
+                    }
+                }
+
+                Repeater {
+                    model: editor.readingDecorations.length
+
+                    Rectangle {
+                        required property int index
+                        readonly property var decoration: editor.readingDecorations[index]
+                        readonly property bool rule: decoration.kind === "rule"
+                        readonly property rect firstLine: editor.mediaLayoutVersion >= 0
+                            ? editor.positionToRectangle(decoration.start) : Qt.rect(0, 0, 0, 0)
+                        readonly property rect lastLine: editor.mediaLayoutVersion >= 0
+                            ? editor.positionToRectangle(decoration.end) : Qt.rect(0, 0, 0, 0)
+                        x: editor.textLeft - (rule ? 0 : 10)
+                        y: firstLine.y + (rule ? 8 : 0)
+                        width: rule ? editor.textWidth : 2
+                        height: rule ? 1 : Math.max(firstLine.height, lastLine.y + lastLine.height - firstLine.y)
+                        color: Qt.alpha(editor.palette.text, 0.22)
+                    }
+                }
+
+                Repeater {
+                    model: editor.renderedMath.length
+
+                    Item {
+                        required property int index
+                        readonly property var formula: editor.renderedMath[index]
+                        readonly property bool validFormula: formula && formula.url !== undefined
+                        readonly property real scaleToFit: validFormula
+                            ? Math.min(1, editor.textWidth / Math.max(1, formula.width)) : 1
+                        x: editor.textLeft
+                        y: editor.mediaLayoutVersion >= 0 && editor.contentHeight >= 0 && formula
+                            ? editor.positionToRectangle(formula.start).y : 0
+                        width: editor.textWidth
+                        height: validFormula ? Math.ceil(formula.height * scaleToFit) : 28
+
+                        Image {
+                            anchors.centerIn: parent
+                            visible: parent.validFormula
+                            width: parent.validFormula ? parent.formula.width * parent.scaleToFit : 0
+                            height: parent.height
+                            source: parent.validFormula ? parent.formula.url : ""
+                            fillMode: Image.PreserveAspectFit
+                            Accessible.name: qsTr("Math formula")
+                        }
+                        Label {
+                            anchors.centerIn: parent
+                            visible: !parent.validFormula
+                            text: qsTr("Unable to render formula")
+                            color: editor.palette.placeholderText
                         }
                     }
                 }
@@ -1157,10 +1307,23 @@ Item {
                 TapHandler {
                     id: editorTap
                     acceptedModifiers: Qt.NoModifier
-                    onSingleTapped: Qt.callLater(editor.adjustHeadingTap, editor.formattedSelectionStart,
-                                                editor.formattedSelectionEnd)
+                    onSingleTapped: function(eventPoint) {
+                        if (root.readingMode) {
+                            if (editor.selectionStart !== editor.selectionEnd)
+                                return
+                            const point = eventPoint.position
+                            const position = editor.positionAt(point.x, point.y)
+                            const rect = editor.positionToRectangle(position)
+                            const url = inspector.readingLinkAt(editor.textDocument, editor.text, root.noteUrl,
+                                position, point.x, point.y, rect.x, rect.y, rect.height)
+                            root.openReadingLink(url)
+                            return
+                        }
+                        Qt.callLater(editor.adjustHeadingTap, editor.formattedSelectionStart,
+                                     editor.formattedSelectionEnd)
+                    }
                     onPressedChanged: {
-                        if (!pressed)
+                        if (!pressed && !root.readingMode)
                             Qt.callLater(editor.refreshMarkdown)
                     }
                 }
@@ -1173,6 +1336,7 @@ Item {
                     canUndo: editor.customCanUndo
                     canRedo: editor.customCanRedo
                     allowListActions: true
+                    copySelection: root.readingMode ? editor.copyReadingSelection : null
                     onUndoTriggered: editor.performUndo()
                     onRedoTriggered: editor.performRedo()
                     onBoldTriggered: editor.toggleBold()
@@ -1260,7 +1424,7 @@ Item {
                 }
 
                 function adjustHeadingTap(previousStart, previousEnd) {
-                    if (!root.sourceMode && activeFocus && !inputMethodComposing && selectionStart === selectionEnd) {
+                    if (!readOnly && !root.sourceMode && activeFocus && !inputMethodComposing && selectionStart === selectionEnd) {
                         const position = inspector.headingTapPosition(text, cursorPosition, previousStart, previousEnd)
                         if (position !== cursorPosition)
                             cursorPosition = position
@@ -1409,6 +1573,8 @@ Item {
                 }
 
                 function insertTable() {
+                    if (readOnly || inputMethodComposing)
+                        return
                     const pos = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
                     const endPos = activeTableIndex >= 0 ? pos : selectionEnd
                     const result = inspector.insertTable(textDocument, pos, endPos, 3, 2)
@@ -1425,6 +1591,8 @@ Item {
                 }
 
                 function applyTableMenuEdit(run) {
+                    if (readOnly || inputMethodComposing)
+                        return
                     const pos = activeCellDocumentPos()
                     const result = run(pos)
                     if (!result || result.start === undefined)
@@ -1487,8 +1655,13 @@ Item {
                         return
                     }
 
-                    if (readOnly)
+                    if (readOnly) {
+                        if (event.matches(StandardKey.Copy)) {
+                            event.accepted = true
+                            copyReadingSelection()
+                        }
                         return
+                    }
 
                     if (event.matches(StandardKey.Cut) && selectionStart === selectionEnd) {
                         event.accepted = true
@@ -1659,22 +1832,24 @@ Item {
                     if (editorTap.pressed || inputMethodComposing)
                         return
 
-                    formattedSelectionStart = activeFocus ? selectionStart : -1
-                    formattedSelectionEnd = activeFocus ? selectionEnd : -1
+                    formattedSelectionStart = activeFocus && !readOnly ? selectionStart : -1
+                    formattedSelectionEnd = activeFocus && !readOnly ? selectionEnd : -1
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                        root.sourceMode, markdownMarkerColor, markdownLinkColor, isDarkMode,
+                        root.sourceMode, root.readingMode, markdownMarkerColor, markdownLinkColor, isDarkMode,
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
                         root.workspaceDirectory)
                     documentHeight = inspector.layoutDocument(textDocument, root.isPaginated ? root.pageHeight : -1)
+                    readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []
                     renderedCodeBlocks = (overlayResult && overlayResult.codeBlocks) ? overlayResult.codeBlocks : []
                     if (root.sourceMode) {
                         renderedMedia = []
+                        renderedMath = []
                         mediaMetrics = ({})
                         return
                     }
@@ -1686,9 +1861,35 @@ Item {
                     const activeOccIds = ({})
                     let heightsChanged = false
 
+                    if (root.readingMode) {
+                        const pixelSize = font.pixelSize > 0 ? font.pixelSize : font.pointSize * 96 / 72
+                        const formulas = inspector.readingMath(text, pixelSize, color)
+                        const collapsedHeadings = renderedHeadings.filter(heading => heading.collapsed)
+                        const visibleFormulas = []
+                        for (const formula of formulas) {
+                            if (collapsedHeadings.some(heading => formula.start >= heading.bodyStart
+                                                       && formula.start < heading.bodyEnd))
+                                continue
+                            visibleFormulas.push(formula)
+                            activeOccIds[formula.key] = true
+                            const scale = formula.url === undefined ? 1
+                                : Math.min(1, editor.textWidth / Math.max(1, formula.width))
+                            const height = formula.url === undefined ? 28 : Math.max(1, Math.ceil(formula.height * scale))
+                            if (mediaHeights[formula.key] !== height) {
+                                mediaHeights[formula.key] = height
+                                heightsChanged = true
+                            }
+                        }
+                        renderedMath = visibleFormulas
+                    } else {
+                        renderedMath = []
+                    }
+
                     for (let i = 0; i < mediaList.length; ++i) {
                         const item = mediaList[i]
                         activeOccIds[item.occurrenceId] = true
+                        if (root.readingMode && !item.freshnessKey)
+                            continue
                         const res = mediaStore.requestMedia(
                             item.fileUrl,
                             item.freshnessKey,
@@ -1700,9 +1901,12 @@ Item {
                             dpr,
                             !!item.isVideo)
                         nextMetrics[item.occurrenceId] = res
-                        const nextH = (res && res.status === "ready" && res.totalHeight > 0)
-                                      ? Math.ceil(res.totalHeight)
-                                      : 0
+                        let nextH = 0
+                        if (res && res.status === "ready" && res.totalHeight > 0)
+                            nextH = Math.ceil(res.totalHeight)
+                        else if (root.readingMode)
+                            nextH = item.isVideo ? Math.ceil(Math.min(availableMediaWidth, 480) * 9 / 16
+                                + (item.alt.length ? 24 : 0)) : 30
                         const prevH = mediaHeights[item.occurrenceId] || 0
                         if (Math.abs(nextH - prevH) > 0) {
                             if (nextH > 0)
@@ -1747,7 +1951,7 @@ Item {
                     if (activeFocus) {
                         clearActiveTableCell()
                         // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
-                        if (!root.sourceMode && !root.switchingDisplayMode && selectionStart === selectionEnd) {
+                        if (!readOnly && !root.sourceMode && !root.switchingDisplayMode && selectionStart === selectionEnd) {
                             const cell = inspector.cellAtPosition(text, cursorPosition)
                             if (cell && cell.tableIndex !== undefined)
                                 enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
@@ -1786,11 +1990,13 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
                 onCursorPositionChanged: {
+                    if (root.readingMode)
+                        return
                     if (!root.switchingDisplayMode && suppressCaretReveal) {
                         suppressCaretReveal = false
                         Qt.callLater(editorScrollView.ensureVisible, cursorRectangle)
                     }
-                    if (!root.sourceMode && !root.switchingDisplayMode && !repairingCollapsedCursor
+                    if (!readOnly && !root.sourceMode && !root.switchingDisplayMode && !repairingCollapsedCursor
                             && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd
                             && text === lastSyncedText && text.length === length) {
                         const repaired = inspector.repairCollapsedCaret(
@@ -1812,8 +2018,8 @@ Item {
                     previousCursorPosition = cursorPosition
                     Qt.callLater(refreshMarkdown)
                 }
-                onSelectionStartChanged: Qt.callLater(refreshMarkdown)
-                onSelectionEndChanged: Qt.callLater(refreshMarkdown)
+                onSelectionStartChanged: if (!root.readingMode) Qt.callLater(refreshMarkdown)
+                onSelectionEndChanged: if (!root.readingMode) Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
                 onIsDarkModeChanged: Qt.callLater(refreshMarkdown)

@@ -18,9 +18,11 @@ Item {
     property int activeRow: -1
     property int activeCol: -1
     property int syncToken: 0
+    property bool readingMode: false
     property bool canUndo: false
     property bool canRedo: false
 
+    signal readingLinkActivated(string link)
     signal cellActivated(int row, int col, string mode, real clickX, real clickY)
     signal cellTextEdited(int row, int col, string text)
     signal appendColumnRequested()
@@ -34,9 +36,9 @@ Item {
     signal tableActionRequested(string action)
     signal measuredHeightChanged(string tableKey, int height)
 
-    readonly property int topAreaHeight: 16
-    readonly property int rightButtonWidth: 24
-    readonly property int bottomButtonHeight: 22
+    readonly property int topAreaHeight: readingMode ? 0 : 16
+    readonly property int rightButtonWidth: readingMode ? 0 : 24
+    readonly property int bottomButtonHeight: readingMode ? 0 : 22
     readonly property int columnCount: tableData ? Math.max(1, tableData.columns) : 1
     readonly property int rowCount: tableData ? Math.max(1, tableData.rowCount) : 1
 
@@ -65,8 +67,8 @@ Item {
         && tableHover.point.position.x >= 0
         && tableHover.point.position.x <= tableGrid.width + 4
 
-    readonly property bool showRightAdd: (nearRightEdge || rightBtnMouse.containsMouse) && !isDraggingColumn
-    readonly property bool showBottomAdd: (nearBottomEdge || bottomBtnMouse.containsMouse) && !isDraggingColumn
+    readonly property bool showRightAdd: !readingMode && (nearRightEdge || rightBtnMouse.containsMouse) && !isDraggingColumn
+    readonly property bool showBottomAdd: !readingMode && (nearBottomEdge || bottomBtnMouse.containsMouse) && !isDraggingColumn
     readonly property int hoveredCol: {
         if (!tableHover.hovered)
             return -1
@@ -288,7 +290,7 @@ Item {
                 height: 13
                 radius: 3
                 opacity: showHandle ? 1.0 : 0.0
-                visible: opacity > 0
+                visible: !root.readingMode && opacity > 0
                 color: isDragged
                        ? Qt.alpha(palette.highlight, 0.25)
                        : (activeHover ? root.buttonHoverBackground : "transparent")
@@ -389,7 +391,7 @@ Item {
                     readonly property int cellCol: cellData ? cellData.col : 0
                     readonly property bool isHeader: cellData ? cellData.isHeader : false
                     readonly property bool isActive:
-                        cellData !== null
+                        !root.readingMode && cellData !== null
                         && root.activeRow === cellRow
                         && root.activeCol === cellCol
                     readonly property bool isDraggedCol: root.dragFromCol === cellCol
@@ -407,7 +409,7 @@ Item {
                     color: isDraggedCol ? root.dragColumnTint : root.cellBackground
 
                     ContextMenu.onRequested: function(position) {
-                        if (!cellBox.cellData)
+                        if (root.readingMode || !cellBox.cellData)
                             return
                         if (cellBox.isActive) {
                             const pt = cellBox.mapToItem(cellEditor, position.x, position.y)
@@ -488,7 +490,7 @@ Item {
                     // Rendered cell display when not actively editing this cell.
                     Text {
                         id: cellText
-                        visible: !cellBox.isActive
+                        visible: !root.readingMode && !cellBox.isActive
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
@@ -502,9 +504,26 @@ Item {
                         horizontalAlignment: Text.AlignLeft
                     }
 
+                    Loader {
+                        active: root.readingMode
+                        anchors.left: cellText.left
+                        anchors.right: cellText.right
+                        anchors.verticalCenter: cellText.verticalCenter
+                        sourceComponent: TextEdit {
+                            text: cellText.text
+                            textFormat: TextEdit.RichText
+                            font: cellText.font
+                            color: cellText.color
+                            wrapMode: TextEdit.Wrap
+                            readOnly: true
+                            selectByMouse: true
+                            onLinkActivated: link => root.readingLinkActivated(link)
+                        }
+                    }
+
                     MouseArea {
                         anchors.fill: parent
-                        visible: !cellBox.isActive
+                        visible: !root.readingMode && !cellBox.isActive
                         cursorShape: Qt.IBeamCursor
                         onClicked: function(mouse) {
                             if (!cellBox.cellData)
@@ -641,13 +660,13 @@ Item {
                             formattedSelectionStart = selectionStart
                             formattedSelectionEnd = selectionEnd
                             cellInspector.updateMarkdown(
-                                textDocument, text, formattedSelectionStart, formattedSelectionEnd, false,
+                                textDocument, text, formattedSelectionStart, formattedSelectionEnd, false, false,
                                 root.markerColor, root.linkColor, palette.base.hslLightness < 0.5,
                                 "", "", "", "")
                         }
 
                         function applyCellFormat(bold) {
-                            if (!root.spanInspector || inputMethodComposing)
+                            if (root.readingMode || !root.spanInspector || inputMethodComposing)
                                 return
                             const result = bold
                                 ? root.spanInspector.toggleBold(textDocument, selectionStart, selectionEnd)
@@ -841,7 +860,7 @@ Item {
         width: root.rightButtonWidth
         height: tableGrid.height
         opacity: root.showRightAdd ? 1.0 : 0.0
-        visible: opacity > 0
+        visible: !root.readingMode && opacity > 0
         color: rightBtnMouse.containsMouse ? root.buttonHoverBackground : root.cellBackground
         border.width: 1
         border.color: root.borderColor
@@ -876,7 +895,7 @@ Item {
         width: tableGrid.width
         height: root.bottomButtonHeight
         opacity: root.showBottomAdd ? 1.0 : 0.0
-        visible: opacity > 0
+        visible: !root.readingMode && opacity > 0
         color: bottomBtnMouse.containsMouse ? root.buttonHoverBackground : root.cellBackground
         border.width: 1
         border.color: root.borderColor

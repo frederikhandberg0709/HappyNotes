@@ -8,6 +8,7 @@ Menu {
     property bool canUndo: target ? target.canUndo : false
     property bool canRedo: target ? target.canRedo : false
     property bool allowListActions: false
+    property var copySelection: null
 
     signal undoTriggered()
     signal redoTriggered()
@@ -48,7 +49,7 @@ Menu {
     MenuItem {
         text: qsTr("&Copy")
         enabled: root.hasSelection
-        onTriggered: root.target.copy()
+        onTriggered: root.copySelection ? root.copySelection() : root.target.copy()
     }
     MenuItem {
         text: qsTr("&Paste")

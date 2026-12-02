@@ -150,6 +150,7 @@ fn main() {
             .qml_file("qml/WindowMenu.qml"),
     )
     .qrc(shaders_qrc)
+    .qrc_resources(["assets/hidden-syntax.ttf"])
     .qt_module("Multimedia")
     .qt_module("Network")
     .qt_module("Quick")

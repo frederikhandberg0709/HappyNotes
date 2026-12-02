@@ -9,6 +9,7 @@ mod formatting;
 mod headings;
 mod lists;
 mod media;
+mod reading;
 mod syntax;
 mod tables;
 
@@ -32,13 +33,14 @@ pub use lists::{
     ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
 pub use media::{MediaSpan, MediaSyntax};
+pub use reading::{reading_spans, ReadingSpans};
 pub use syntax::{
     canonical_language_id, highlight_code, language_display_name, resolve_language, LanguageInfo,
     SyntaxToken, SyntaxTokenKind, SUPPORTED_LANGUAGES,
 };
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,
-    position_before_table, render_cell_html, render_cell_plain_text, table_add_column,
+    position_before_table, render_cell_html, render_cell_html_with_links, render_cell_plain_text, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_alignment,
     table_set_cell, table_tab, unescape_cell_text, unescaped_cell_chars, ArrowDirection, ColumnSide,

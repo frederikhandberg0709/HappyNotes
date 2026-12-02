@@ -232,6 +232,16 @@ DocumentUndoController *ensureUndoController(QTextDocument *doc)
     return new DocumentUndoController(doc);
 }
 
+const QString &hiddenSyntaxFamily()
+{
+    static const QString family = [] {
+        const int id = QFontDatabase::addApplicationFont(
+            QStringLiteral(":/qt/qml/Notes/Editor/assets/hidden-syntax.ttf"));
+        return QFontDatabase::applicationFontFamilies(id).value(0);
+    }();
+    return family;
+}
+
 class MarkdownHighlighter : public QSyntaxHighlighter {
 public:
     explicit MarkdownHighlighter(QTextDocument *doc)
@@ -245,7 +255,7 @@ public:
     }
 
     void update(const FormattingRanges &ranges, const QColor &markerColor,
-                const QColor &linkColor, bool darkMode)
+                const QColor &linkColor, bool darkMode, bool readingMode)
     {
         const auto baseFont = document()->defaultFont();
         const qreal documentMargin = document()->documentMargin();
@@ -271,12 +281,13 @@ public:
                               && markerColor == markerColor_
                               && linkColor == linkColor_
                               && darkMode == darkMode_
+                              && readingMode == readingMode_
                               && baseFont == baseFont_
                               && documentMargin == documentMargin_;
         if (sameData)
             return;
 
-        if (baseFont != baseFont_)
+        if (baseFont != baseFont_ || readingMode != readingMode_)
             spacerFontCache_.clear();
 
         headings_.assign(ranges.headings.begin(), ranges.headings.end());
@@ -299,6 +310,7 @@ public:
         markerColor_ = markerColor;
         linkColor_ = linkColor;
         darkMode_ = darkMode;
+        readingMode_ = readingMode;
         baseFont_ = baseFont;
         documentMargin_ = documentMargin;
         lastBlockCount_ = blockCount;
@@ -616,13 +628,30 @@ private:
         }
     }
 
+    QFont hiddenSyntaxFont() const
+    {
+        if (!readingMode_)
+            return baseFont_;
+
+        // Qt Quick paints selected glyphs with the selection foreground, even
+        // if the highlighter made them transparent. Use an outline-free font
+        // for markers and block spacers so selection can't expose raw syntax.
+        const auto &family = hiddenSyntaxFamily();
+        QFont font = baseFont_;
+        if (!family.isEmpty()) {
+            font.setFamily(family);
+            font.setStyleStrategy(QFont::NoFontMerging);
+        }
+        return font;
+    }
+
     QTextCharFormat hiddenCharFormat() const
     {
         QTextCharFormat hidden;
         hidden.setForeground(Qt::transparent);
         // Keep the actual source characters in the document for native undo
         // and input methods, while minimizing the space used by their glyphs.
-        QFont markerFont = baseFont_;
+        QFont markerFont = hiddenSyntaxFont();
         markerFont.setPixelSize(1);
         markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
         hidden.setFont(markerFont);
@@ -633,7 +662,7 @@ private:
     {
         QTextCharFormat hidden;
         hidden.setForeground(Qt::transparent);
-        QFont markerFont = baseFont_;
+        QFont markerFont = hiddenSyntaxFont();
         markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
         markerFont.setStretch(1);
         hidden.setFont(markerFont);
@@ -808,7 +837,7 @@ private:
         if (it != spacerFontCache_.end())
             return it->second;
 
-        QFont font = baseFont_;
+        QFont font = hiddenSyntaxFont();
         font.setLetterSpacing(QFont::PercentageSpacing, 1);
         font.setStretch(1);
         if (targetPx <= 1) {
@@ -1025,6 +1054,7 @@ private:
     QColor markerColor_;
     QColor linkColor_;
     bool darkMode_ = false;
+    bool readingMode_ = false;
     QFont baseFont_;
     qreal documentMargin_ = 0;
     int lastBlockCount_ = -1;
@@ -1072,6 +1102,39 @@ void setClipboardText(const QString &text)
 {
     if (auto *clipboard = QGuiApplication::clipboard())
         clipboard->setText(text);
+}
+
+void copyReadingSelection(const QVariant &document, std::int32_t start, std::int32_t end)
+{
+    auto *doc = editorDocument(document);
+    const auto &family = hiddenSyntaxFamily();
+    if (!doc || start < 0 || end <= start || end >= doc->characterCount() || family.isEmpty())
+        return;
+
+    QStringList lines;
+    for (QTextBlock block = doc->findBlock(start);
+         block.isValid() && block.position() <= end;
+         block = block.next()) {
+        if (!block.isVisible())
+            continue;
+        const QString text = block.text();
+        int from = std::clamp(start - block.position(), 0, static_cast<int>(text.size()));
+        const int to = std::clamp(end - block.position(), from, static_cast<int>(text.size()));
+        QString line;
+        for (const auto &run : block.layout()->formats()) {
+            if (run.format.fontFamilies().toStringList().value(0) != family)
+                continue;
+            const int hiddenStart = std::clamp(run.start, from, to);
+            line += text.mid(from, hiddenStart - from);
+            from = std::clamp(run.start + run.length, hiddenStart, to);
+        }
+        line += text.mid(from, to - from);
+        if (!line.isEmpty() || text.isEmpty() || from == 0)
+            lines.append(line);
+    }
+    const QString selected = lines.join(u'\n');
+    if (!selected.isEmpty())
+        setClipboardText(selected);
 }
 
 void initDocumentUndo(const QVariant &document)
@@ -1919,7 +1982,7 @@ double layoutDocument(const QVariant &document, double pageHeight)
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
                              const QColor &markerColor, const QColor &linkColor,
-                             bool darkMode)
+                             bool darkMode, bool readingMode)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
@@ -1929,12 +1992,12 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {
-            highlighter->update(ranges, markerColor, linkColor, darkMode);
+            highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode);
             return;
         }
     }
     auto *highlighter = new MarkdownHighlighter(textDocument);
-    highlighter->update(ranges, markerColor, linkColor, darkMode);
+    highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode);
 }
 
 void setClosedHandOverrideCursor(bool active)

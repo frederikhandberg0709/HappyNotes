@@ -13,8 +13,8 @@ use notes_core::{
     format_table, heading_sections, highlight_code, insert_code_block, insert_new_line,
     insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace,
     list_enter, list_line_content_start, list_shift_enter, list_tab, move_paragraph,
-    position_after_table, position_before_table, reconcile_collapsed_on_edit, render_cell_html,
-    render_cell_plain_text, repair_collapsed_caret, set_code_block_language, table_add_column,
+    position_after_table, position_before_table, reading_spans, reconcile_collapsed_on_edit,
+    render_cell_html_with_links, render_cell_plain_text, repair_collapsed_caret, set_code_block_language, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
     table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
@@ -22,7 +22,7 @@ use notes_core::{
     CodeBlockSpan, ContextMenuTarget, DocumentSpans, HeadingId, HeadingSection, HeadingSpan,
     InlineFormat, InlineKind, InlineSpan,
     LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
-    ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
+    ParagraphMoveDirection, ReadingSpans, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
 };
 
 use crate::{
@@ -146,6 +146,8 @@ mod ffi {
         ) -> bool;
         #[cxx_name = "setClipboardText"]
         fn set_clipboard_text(text: &QString);
+        #[cxx_name = "copyReadingSelection"]
+        fn copy_reading_selection(document: &QVariant, start: i32, end: i32);
         #[cxx_name = "initDocumentUndo"]
         fn init_document_undo(document: &QVariant);
         #[cxx_name = "resetDocumentUndo"]
@@ -190,6 +192,7 @@ mod ffi {
             marker_color: &QColor,
             link_color: &QColor,
             dark_mode: bool,
+            reading_mode: bool,
         );
     }
 
@@ -757,6 +760,7 @@ mod ffi {
             start: i32,
             end: i32,
             source_mode: bool,
+            reading_mode: bool,
             marker_color: &QColor,
             link_color: &QColor,
             dark_mode: bool,
@@ -765,6 +769,33 @@ mod ffi {
             note_dir: &QString,
             workspace_dir: &QString,
         ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "copyReadingSelection"]
+        fn copy_reading_selection(self: &SpanInspector, document: &QVariant, start: i32, end: i32);
+
+        #[qinvokable]
+        #[cxx_name = "readingLinkAt"]
+        fn reading_link_at(
+            self: &SpanInspector,
+            document: &QVariant,
+            source: &QString,
+            note_url: &QString,
+            position: i32,
+            x: f64,
+            y: f64,
+            caret_x: f64,
+            caret_y: f64,
+            caret_height: f64,
+        ) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "resolveReadingLink"]
+        fn resolve_reading_link(self: &SpanInspector, url: &QString, note_url: &QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "readingMath"]
+        fn reading_math(self: Pin<&mut SpanInspector>, source: &QString, size: f64, ink: &QColor) -> QVariant;
     }
 }
 
@@ -1100,6 +1131,8 @@ fn note_key_from_url_qstring(url: &QString) -> Option<String> {
 #[derive(Default)]
 pub struct SpanInspectorRust {
     source_formatting: Option<(QString, MarkdownFormatting)>,
+    reading_spans: Option<(QString, ReadingSpans)>,
+    reading_math_cache: Option<(QString, f64, QColor, QVariant)>,
     media_tracker: OccurrenceTracker,
     heading_collapse: HeadingCollapseTracker,
 }
@@ -2064,6 +2097,99 @@ impl ffi::SpanInspector {
         ffi::layout_document(document, page_height)
     }
 
+    fn copy_reading_selection(&self, document: &QVariant, start: i32, end: i32) {
+        ffi::copy_reading_selection(document, start, end);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn reading_link_at(
+        &self,
+        document: &QVariant,
+        source: &QString,
+        note_url: &QString,
+        position: i32,
+        x: f64,
+        y: f64,
+        caret_x: f64,
+        caret_y: f64,
+        caret_height: f64,
+    ) -> QString {
+        let rust = self.rust();
+        let Some((cached_source, spans)) = rust.reading_spans.as_ref() else {
+            return QString::default();
+        };
+        if source != cached_source {
+            return QString::default();
+        }
+        let hit = ffi::hit_test_document(document, position, x, y, caret_x, caret_y, caret_height);
+        if !hit.on_text {
+            return QString::default();
+        }
+        let source = String::from(source);
+        let Some(byte) = byte_offset(&source, hit.position) else {
+            return QString::default();
+        };
+        let url = if let Some((_, url)) = spans.links.iter().find(|(range, _)| range.contains(&byte)) {
+            QUrl::from(url)
+        } else {
+            let Some(link) = document_spans(&source).links.into_iter()
+                .find(|link| link.label.contains(&byte)) else {
+                return QString::default();
+            };
+            let text = &source[link.label];
+            if text.starts_with("www.") {
+                QUrl::from(&format!("https://{text}"))
+            } else {
+                QUrl::from(text)
+            }
+        };
+        resolved_reading_url(note_url, &url)
+    }
+
+    fn resolve_reading_link(&self, url: &QString, note_url: &QString) -> QString {
+        resolved_reading_url(note_url, &QUrl::from(url))
+    }
+
+    fn reading_math(mut self: Pin<&mut Self>, source: &QString, size: f64, ink: &QColor) -> QVariant {
+        let mut rust = self.as_mut().rust_mut();
+        if let Some((cached, cached_size, cached_ink, result)) = &rust.reading_math_cache {
+            if cached == source && *cached_size == size && cached_ink == ink {
+                return result.clone();
+            }
+        }
+        let mut result = QList::<QVariant>::default();
+        let Some((cached, spans)) = &rust.reading_spans else {
+            return QVariant::from(&result);
+        };
+        if cached != source {
+            return QVariant::from(&result);
+        }
+        let source_text = String::from(source);
+        let color = [ink.red() as u8, ink.green() as u8, ink.blue() as u8, ink.alpha() as u8];
+        for block in &spans.math_blocks {
+            let start = source_text[..block.source.start].encode_utf16().count() as i32;
+            let mut item = VariantMap::default();
+            item.insert(QString::from("start"), QVariant::from(&start));
+            item.insert(
+                QString::from("key"),
+                QVariant::from(&QString::from(&format!("math{start}"))),
+            );
+            if let Ok(picture) = leaf_math::typeset(&block.tex, true, size, color) {
+                let url = QUrl::from(&QString::from(&format!(
+                    "data:image/svg+xml,{}",
+                    encode_svg_data(&picture.svg)
+                )));
+                item.insert(QString::from("url"), QVariant::from(&url));
+                item.insert(QString::from("width"), QVariant::from(&picture.px_width(size)));
+                item.insert(QString::from("height"), QVariant::from(&picture.px_height(size)));
+            }
+            result.append(QVariant::from(&item));
+        }
+        let result = QVariant::from(&result);
+        rust.reading_math_cache = Some((source.clone(), size, ink.clone(), result.clone()));
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         mut self: Pin<&mut Self>,
@@ -2072,6 +2198,7 @@ impl ffi::SpanInspector {
         start: i32,
         end: i32,
         source_mode: bool,
+        reading_mode: bool,
         marker_color: &QColor,
         link_color: &QColor,
         dark_mode: bool,
@@ -2095,11 +2222,13 @@ impl ffi::SpanInspector {
                 marker_color,
                 link_color,
                 dark_mode,
+                false,
             );
             return QVariant::default();
         }
 
         self.as_mut().rust_mut().source_formatting = None;
+        let source_key = source;
         let source = String::from(source);
         let heights = parse_keyed_heights(&String::from(table_heights));
         let media_h = parse_keyed_heights(&String::from(media_heights));
@@ -2124,6 +2253,14 @@ impl ffi::SpanInspector {
         ) = {
             let mut rust = self.as_mut().rust_mut();
             let rust = &mut *rust;
+            if reading_mode
+                && rust.reading_spans.as_ref().is_none_or(|(cached, _)| cached != source_key)
+            {
+                rust.reading_spans = Some((source_key.clone(), reading_spans(&source)));
+            }
+            let reading = rust.reading_spans.as_ref()
+                .filter(|_| reading_mode)
+                .map(|(_, spans)| spans);
             markdown_formatting_with_collapse(
                 &source,
                 start,
@@ -2135,6 +2272,7 @@ impl ffi::SpanInspector {
                 workspace_dir_path,
                 &mut rust.media_tracker,
                 &mut rust.heading_collapse,
+                reading,
             )
         };
         ffi::apply_markdown_formatting(
@@ -2143,8 +2281,10 @@ impl ffi::SpanInspector {
             marker_color,
             link_color,
             dark_mode,
+            reading_mode,
         );
         let mut response = VariantMap::default();
+        response.insert(QString::from("readingDecorations"), QVariant::from(&ranges.reading_decorations));
         response.insert(
             QString::from("tables"),
             rendered_tables_variant(&rendered_tables),
@@ -2241,6 +2381,98 @@ impl ffi::SpanInspector {
     }
 }
 
+fn resolved_reading_url(note_url: &QString, url: &QUrl) -> QString {
+    let url = QUrl::from(note_url).resolved(url);
+    QString::from(url.to_encoded().to_string())
+}
+
+fn encode_svg_data(svg: &str) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(svg.len());
+    for byte in svg.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+fn apply_reading_formatting(
+    source: &str,
+    spans: &ReadingSpans,
+    media_heights: &HashMap<String, i32>,
+    ranges: &mut MarkdownFormatting,
+) {
+    let position = |byte| source[..byte].encode_utf16().count() as i32;
+    let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
+    for code in spans.inline_code.iter().cloned() {
+        let markup = &source[code.clone()];
+        let opening = markup.bytes().take_while(|&b| b == b'`').count();
+        let closing = markup.bytes().rev().take_while(|&b| b == b'`').count();
+        let body = qt_range(code.start + opening..code.end - closing);
+        ranges.inline_code.extend([body.start, body.end]);
+        ranges.add_markers(false, [
+            qt_range(code.start..code.start + opening),
+            qt_range(code.end - closing..code.end),
+        ]);
+    }
+
+    for heading in &spans.headings {
+        ranges.add_heading(heading, false, &qt_range);
+    }
+    ranges.add_markers(false, spans.hidden_markers.iter().cloned().map(qt_range));
+    for hidden in &spans.hidden_blocks {
+        let prefix = source[..hidden.start].rsplit(['\r', '\n']).next().unwrap();
+        let range = qt_range(hidden.start - prefix.len()..hidden.end);
+        ranges.collapsed_ranges.extend([range.start, range.end]);
+    }
+
+    for (kind, blocks) in [("quote", &spans.quotes), ("rule", &spans.rules)] {
+        for block in blocks {
+            let range = qt_range(block.clone());
+            if ranges.collapsed_ranges.chunks_exact(2)
+                .any(|hidden| (hidden[0]..hidden[1]).contains(&range.start)) {
+                continue;
+            }
+            if kind == "rule" {
+                ranges.media.push(ffi::MediaBlockFormat {
+                    start: range.start,
+                    end: range.end,
+                    active: false,
+                    reserved_height: 18,
+                    top_margin: 4,
+                    bottom_margin: 4,
+                });
+            }
+            let mut item = VariantMap::default();
+            item.insert(QString::from("kind"), QVariant::from(&QString::from(kind)));
+            item.insert(QString::from("start"), QVariant::from(&range.start));
+            let end = source[..block.end].trim_end_matches(['\r', '\n']).len();
+            item.insert(QString::from("end"), QVariant::from(&position(end)));
+            ranges.reading_decorations.append(QVariant::from(&item));
+        }
+    }
+
+    for block in &spans.math_blocks {
+        let range = qt_range(block.source.clone());
+        if ranges.collapsed_ranges.chunks_exact(2)
+            .any(|hidden| (hidden[0]..hidden[1]).contains(&range.start)) {
+            continue;
+        }
+        let height = media_heights.get(&format!("math{}", range.start)).copied().unwrap_or(28);
+        ranges.media.push(ffi::MediaBlockFormat {
+            start: range.start,
+            end: range.end,
+            active: false,
+            reserved_height: height,
+            top_margin: MEDIA_TOP_PADDING,
+            bottom_margin: MEDIA_BOTTOM_PADDING,
+        });
+    }
+}
+
 #[derive(Default)]
 struct MarkdownFormatting {
     headings: Vec<ffi::HeadingFormat>,
@@ -2260,6 +2492,7 @@ struct MarkdownFormatting {
     revealed: Vec<i32>,
     hidden: Vec<i32>,
     collapsed_ranges: Vec<i32>,
+    reading_decorations: QList<QVariant>,
 }
 
 impl MarkdownFormatting {
@@ -2439,6 +2672,7 @@ struct RenderedMedia {
     uuid: String,
     requested_width: f64,
     reserved_height: i32,
+    stack_offset: i32,
 }
 
 fn parse_keyed_heights(encoded: &str) -> HashMap<String, i32> {
@@ -2510,6 +2744,7 @@ fn rendered_media_variant(items: &[RenderedMedia]) -> QVariant {
             QString::from("reservedHeight"),
             QVariant::from(&item.reserved_height),
         );
+        map.insert(QString::from("stackOffset"), QVariant::from(&item.stack_offset));
         list.append(QVariant::from(&map));
     }
     QVariant::from(&list)
@@ -2730,6 +2965,7 @@ fn markdown_formatting_with_overlays(
         workspace_dir,
         tracker,
         &mut collapse,
+        None,
     );
     (ranges, tables, media, list_markers)
 }
@@ -2882,6 +3118,7 @@ fn markdown_formatting_with_collapse(
     workspace_dir: Option<&Path>,
     tracker: &mut OccurrenceTracker,
     collapse_tracker: &mut HeadingCollapseTracker,
+    reading: Option<&ReadingSpans>,
 ) -> (
     MarkdownFormatting,
     Vec<RenderedTable>,
@@ -2890,9 +3127,13 @@ fn markdown_formatting_with_collapse(
     Vec<RenderedHeading>,
     Vec<RenderedCodeBlock>,
 ) {
-    let selection = byte_offset(source, start)
-        .zip(byte_offset(source, end))
-        .map(|(start, end)| start..end);
+    let selection = if reading.is_some() {
+        None
+    } else {
+        byte_offset(source, start)
+            .zip(byte_offset(source, end))
+            .map(|(start, end)| start..end)
+    };
     let mut ranges = MarkdownFormatting::default();
     let mut rendered_tables = Vec::new();
     let mut rendered_media = Vec::new();
@@ -2992,68 +3233,100 @@ fn markdown_formatting_with_collapse(
             range,
             link_color_hex,
             &position,
+            reading.map_or(&[], |spans| spans.links.as_slice()),
         ));
     }
 
-    let occurrence_ids = tracker.assign_ids(source, &spans.media);
-    for (media, occurrence_id) in spans.media.iter().zip(occurrence_ids) {
+    let mut media_spans = spans.media.clone();
+    if let Some(reading) = reading {
+        media_spans.extend(reading.inline_media.iter().filter(|media|
+            !spans.tables.iter().any(|table| table.source.contains(&media.source.start))
+        ).cloned());
+        media_spans.sort_by_key(|media| media.source.start);
+    }
+    let occurrence_ids = tracker.assign_ids(source, &media_spans);
+    let mut inline_reservations: HashMap<i32, usize> = HashMap::new();
+    for (media, occurrence_id) in media_spans.iter().zip(occurrence_ids) {
         if is_range_hidden_by_collapse(&media.paragraph, &collapsed_byte_ranges) {
             continue;
         }
         let is_wiki = media.syntax == MediaSyntax::Wiki;
-        let active = selection
+        let inline = reading.is_some()
+            && source[media.paragraph.clone()].trim() != &source[media.source.clone()];
+        let active = inline || selection
             .as_ref()
             .is_some_and(|selection| media.is_active(selection));
         let resolved_path =
             resolve_local_media_path(&media.reference, is_wiki, note_dir, workspace_dir);
 
-        if is_wiki && (active || resolved_path.is_none()) {
+        if reading.is_none() && is_wiki && (active || resolved_path.is_none()) {
             if let Some(target) = media.editable_target().map(&qt_range) {
                 ranges.links.extend([target.start, target.end]);
             }
             ranges.add_markers(true, media.delimiters().into_iter().map(&qt_range));
         }
 
-        let Some(resolved_path) = resolved_path else {
-            continue;
+        let resolved = resolved_path.as_ref().and_then(|path| {
+            let url = path_url(path)?;
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            Some((String::from(&url), file_freshness_key(path)?, name, is_video_path(path)))
+        });
+        let (file_url, freshness_key, file_name, is_video) = match resolved {
+            Some(info) => info,
+            None if reading.is_some() => {
+                let url = QUrl::from(&media.reference);
+                if url.scheme().is_some_and(|scheme| matches!(String::from(&scheme).as_str(), "http" | "https")) {
+                    let path = String::from(&url.path());
+                    let path = Path::new(&path);
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    (url.to_string(), String::new(), name, is_video_path(path))
+                } else {
+                    (String::new(), String::new(), String::new(), false)
+                }
+            }
+            None => continue,
         };
-        let Some(freshness_key) = file_freshness_key(&resolved_path) else {
-            continue;
-        };
-        let Some(file_url) = path_url(&resolved_path).map(|u| String::from(&u)) else {
-            continue;
-        };
-        let file_name = resolved_path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
 
         let src_range = qt_range(media.source.clone());
         let para_range = qt_range(media.paragraph.clone());
-        let preview_total_height = media_heights.get(&occurrence_id).copied().unwrap_or(0);
-        let (reserved_height, top_margin, bottom_margin) = if preview_total_height > 0 {
+        let preview_height = media_heights.get(&occurrence_id).copied()
+            .unwrap_or(if reading.is_some() { 30 } else { 0 });
+        if inline {
+            ranges.add_markers(false, [src_range.clone()]);
+        }
+
+        let (reserved_height, top_margin, bottom_margin) = if preview_height > 0 {
             if active {
-                let bottom = MEDIA_REVEALED_GAP + preview_total_height + MEDIA_BOTTOM_PADDING;
-                (bottom, MEDIA_TOP_PADDING, bottom)
+                let bottom = MEDIA_REVEALED_GAP + preview_height + MEDIA_BOTTOM_PADDING;
+                (bottom, if inline { 0 } else { MEDIA_TOP_PADDING }, bottom)
             } else {
-                (preview_total_height, MEDIA_TOP_PADDING, MEDIA_BOTTOM_PADDING)
+                (preview_height, MEDIA_TOP_PADDING, MEDIA_BOTTOM_PADDING)
             }
         } else {
             (0, 0, 0)
         };
 
+        let mut stack_offset = 0;
         if reserved_height > 0 {
-            ranges.media.push(ffi::MediaBlockFormat {
-                start: para_range.start,
-                end: para_range.end,
-                active,
-                reserved_height,
-                top_margin,
-                bottom_margin,
-            });
+            if let Some(index) = inline_reservations.get(&para_range.start).copied().filter(|_| inline) {
+                let block: &mut ffi::MediaBlockFormat = &mut ranges.media[index];
+                stack_offset = block.bottom_margin - MEDIA_REVEALED_GAP;
+                block.bottom_margin += preview_height + MEDIA_BOTTOM_PADDING;
+                block.reserved_height = block.bottom_margin;
+            } else {
+                if inline {
+                    inline_reservations.insert(para_range.start, ranges.media.len());
+                }
+                ranges.media.push(ffi::MediaBlockFormat {
+                    start: para_range.start,
+                    end: para_range.end,
+                    active,
+                    reserved_height,
+                    top_margin,
+                    bottom_margin,
+                });
+            }
         }
-
-        let is_video = is_video_path(&resolved_path);
 
         rendered_media.push(RenderedMedia {
             occurrence_id,
@@ -3070,8 +3343,9 @@ fn markdown_formatting_with_collapse(
             freshness_key,
             alt: media.alt.clone(),
             uuid: media.uuid.clone().unwrap_or_default(),
-            requested_width: media.requested_width.unwrap_or(0.0),
             reserved_height,
+            stack_offset,
+            requested_width: media.requested_width.unwrap_or(0.0),
         });
     }
 
@@ -3230,6 +3504,9 @@ fn markdown_formatting_with_collapse(
             ranges.links.extend([styled_range.start, styled_range.end]);
         }
     }
+    if let Some(reading) = reading {
+        apply_reading_formatting(source, reading, media_heights, &mut ranges);
+    }
     (
         ranges,
         rendered_tables,
@@ -3240,6 +3517,7 @@ fn markdown_formatting_with_collapse(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_rendered_table(
     source: &str,
     table: &notes_core::TableSpan,
@@ -3248,6 +3526,7 @@ fn build_rendered_table(
     qt_range: Range<i32>,
     link_color_hex: &str,
     position: &impl Fn(usize) -> i32,
+    links: &[(Range<usize>, String)],
 ) -> RenderedTable {
     let cols = table.column_count();
     let row_count = 1 + table.rows.len();
@@ -3256,7 +3535,7 @@ fn build_rendered_table(
         for col_idx in 0..cols {
             let (html, raw_text, plain_text) = match row.cells.get(col_idx) {
                 Some(cell) => (
-                    render_cell_html(source, cell, spans, link_color_hex),
+                    render_cell_html_with_links(source, cell, spans, link_color_hex, links),
                     unescape_cell_text(&source[cell.content.clone()]),
                     render_cell_plain_text(source, cell, spans),
                 ),
@@ -3518,6 +3797,50 @@ mod tests {
         collapsed_body_ranges, document_spans, format_table, heading_sections, insert_table,
         InlineFormat, LineInsertPosition, ParagraphDuplicateDirection, ParagraphMoveDirection,
     };
+
+    #[test]
+    fn reading_mode_keeps_markup_hidden_during_selection_and_reserves_rendered_blocks() {
+        let source = concat!(
+            "# Reading 😀\n\n",
+            "**Bold** and `code` with [a link][target].\n\n",
+            "[target]: https://example.com\n\n",
+            "$$\n\\frac{1}{2}\n$$\n\n",
+            "before ![image](missing.png) after\n",
+        );
+        let spans = notes_core::reading_spans(source);
+        let mut tracker = OccurrenceTracker::default();
+        let mut collapse = HeadingCollapseTracker::default();
+        let (formatting, _, media, _, _, _) = markdown_formatting_with_collapse(
+            source,
+            0,
+            source.encode_utf16().count() as i32,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#000000",
+            None,
+            None,
+            &mut tracker,
+            &mut collapse,
+            Some(&spans),
+        );
+        let hidden: Vec<&str> = formatting.hidden.chunks_exact(2)
+            .map(|r| &source[byte_offset(source, r[0]).unwrap()..byte_offset(source, r[1]).unwrap()])
+            .collect();
+        assert!(formatting.revealed.is_empty());
+        assert!(hidden.contains(&"# "));
+        assert!(hidden.contains(&"**"));
+        assert!(hidden.contains(&"`"));
+        assert!(hidden.contains(&"][target]"));
+        assert!(hidden.contains(&"![image](missing.png)"));
+        assert_eq!(formatting.collapsed_ranges.len(), 2);
+        assert_eq!(formatting.media.len(), 2);
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].alt, "image");
+        assert!(media[0].active);
+        let formula = leaf_math::typeset(&spans.math_blocks[0].tex, true, 16.0, [0, 0, 0, 255])
+            .expect("display math typesets as SVG");
+        assert!(formula.px_width(16.0) > 0.0 && formula.px_height(16.0) > 0.0);
+    }
 
     #[test]
     fn source_mode_styles_markdown_without_hiding_syntax_or_reserving_overlay_space() {
@@ -4553,6 +4876,7 @@ mod tests {
             Some(&dir),
             &mut media_tracker,
             &mut collapse,
+            None,
         );
         assert!(fmt0.collapsed_ranges.is_empty());
         assert_eq!(tables0.len(), 2);
@@ -4590,6 +4914,7 @@ mod tests {
             Some(&dir),
             &mut media_tracker,
             &mut collapse,
+            None,
         );
         assert_eq!(fmt1.collapsed_ranges.len(), 2);
         assert_eq!(tables1.len(), 1);
@@ -4635,6 +4960,7 @@ mod tests {
             Some(&dir),
             &mut media_tracker,
             &mut reopened,
+            None,
         );
         assert_eq!(tables2.len(), 2);
         assert_eq!(media2.len(), 1);
@@ -4766,6 +5092,7 @@ mod tests {
             None,
             &mut tracker,
             &mut collapse,
+            None,
         );
         assert_eq!(fmt.code_blocks.len(), 1);
         assert_eq!(code_blocks.len(), 1);
@@ -4805,6 +5132,7 @@ mod tests {
             None,
             &mut tracker,
             &mut collapse,
+            None,
         );
         assert!(fmt_open.code_blocks[0].opening_active);
         assert!(!fmt_open.code_blocks[0].closing_active);
@@ -4824,6 +5152,7 @@ mod tests {
             None,
             &mut tracker,
             &mut collapse,
+            None,
         );
         assert!(fmt_collapsed.code_blocks.is_empty());
         assert!(fmt_collapsed.syntax_tokens.is_empty());

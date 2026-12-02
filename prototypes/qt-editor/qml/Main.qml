@@ -45,6 +45,7 @@ QtObject {
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
             onMediaViewerRequested: (url, alt, name, video) => tabHost.showTabMedia(url, alt, name, video)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
+            onNoteLinkRequested: url => tabHost.openNoteInTab(url)
         }
     }
     readonly property Component imageTabComponent: Component {

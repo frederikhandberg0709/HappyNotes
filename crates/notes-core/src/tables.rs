@@ -385,6 +385,16 @@ pub fn render_cell_html(
     spans: &DocumentSpans,
     link_color: &str,
 ) -> String {
+    render_cell_html_with_links(source, cell, spans, link_color, &[])
+}
+
+pub fn render_cell_html_with_links(
+    source: &str,
+    cell: &TableCell,
+    spans: &DocumentSpans,
+    link_color: &str,
+    links: &[(Range<usize>, String)],
+) -> String {
     let range = &cell.content;
     if range.is_empty() {
         return String::new();
@@ -475,8 +485,12 @@ pub fn render_cell_html(
         }
 
         let current_flags = flags[i];
+        let link = (current_flags & LINK != 0)
+            .then(|| links.iter().find(|(range, _)| range.contains(&(base + i))))
+            .flatten();
+        let run_limit = link.map_or(len, |(range, _)| range.end - base);
         let mut run = String::new();
-        while i < len && !hidden[i] && flags[i] == current_flags {
+        while i < len && i < run_limit && !hidden[i] && flags[i] == current_flags {
             if (current_flags & CODE) == 0 && match_html_br(&text[i..]).is_some() {
                 break;
             }
@@ -499,7 +513,13 @@ pub fn render_cell_html(
         if (current_flags & HIGHLIGHT) != 0 {
             out.push_str(r#"<span style="background-color: rgba(255, 196, 32, 0.4);">"#);
         }
-        if (current_flags & LINK) != 0 {
+        if let Some((_, url)) = link {
+            out.push_str(r#"<a href=""#);
+            for ch in url.chars() {
+                push_html_escaped(&mut out, ch);
+            }
+            out.push_str(&format!(r#"" style="color: {link_color};">"#));
+        } else if (current_flags & LINK) != 0 {
             out.push_str(&format!(
                 r#"<span style="color: {link_color}; text-decoration: underline;">"#
             ));
@@ -532,7 +552,9 @@ pub fn render_cell_html(
         if (current_flags & CODE) != 0 {
             out.push_str("</code>");
         }
-        if (current_flags & LINK) != 0 {
+        if link.is_some() {
+            out.push_str("</a>");
+        } else if (current_flags & LINK) != 0 {
             out.push_str("</span>");
         }
         if (current_flags & HIGHLIGHT) != 0 {

@@ -14,6 +14,15 @@ Item {
     property string altText: ""
     property bool isReady: false
     property bool isVideo: false
+    property bool remote: false
+    property bool videoPlaceholder: false
+    property real availableWidth: 0
+    readonly property bool remoteReady: remote && remoteImage.status === Image.Ready
+    readonly property bool remoteFailed: remote && remoteImage.status === Image.Error
+    readonly property real remoteWidth: Math.min(availableWidth, remoteImage.sourceSize.width,
+        360 * remoteImage.sourceSize.width / Math.max(1, remoteImage.sourceSize.height))
+    readonly property real remoteHeight:
+        remoteWidth * remoteImage.sourceSize.height / Math.max(1, remoteImage.sourceSize.width)
     property real mediaWidth: 0
     property real mediaHeight: 0
     property real captionHeight: 0
@@ -198,6 +207,7 @@ Item {
 
         RoundedMediaImage {
             id: roundedImage
+            visible: !root.remote && !root.videoPlaceholder
             x: 0
             y: 0
             width: root.mediaWidth
@@ -206,6 +216,24 @@ Item {
             cacheKey: root.cacheKey
             cornerRadius: 10
             revision: root.cacheRevision
+        }
+
+        Image {
+            id: remoteImage
+            visible: root.remote && !root.isVideo
+            width: root.mediaWidth
+            height: root.mediaHeight
+            source: root.remote && !root.isVideo ? root.fileUrl : ""
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+        }
+
+        Rectangle {
+            visible: root.videoPlaceholder
+            width: root.mediaWidth
+            height: root.mediaHeight
+            radius: 10
+            color: palette.mid
         }
 
         Text {
