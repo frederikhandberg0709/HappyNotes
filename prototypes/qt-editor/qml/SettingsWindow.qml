@@ -116,6 +116,29 @@ AppearanceWindow {
                 }
 
                 SettingRow {
+                    id: blurBackgroundRow
+                    title: qsTr("Theme background opacity")
+                    description: qsTr("Adjusts how much of the theme background color covers the backdrop.")
+                    visible: AppearanceSettings.windowStyle === AppearanceSettings.Blur
+
+                    Slider {
+                        id: blurBackgroundOpacity
+                        Layout.fillWidth: true
+                        Accessible.name: blurBackgroundRow.title
+                        value: AppearanceSettings.blurBackgroundOpacity
+                        stepSize: 0.01
+                        snapMode: Slider.SnapAlways
+                        onMoved: AppearanceSettings.blurBackgroundOpacity = value
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 44
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("%1%").arg(Math.round(blurBackgroundOpacity.value * 100))
+                    }
+                }
+
+                SettingRow {
                     title: qsTr("Glass tint")
                     description: qsTr("Adjusts the dark tint strength for Liquid Glass windows.")
                     visible: AppearanceSettings.windowStyle === AppearanceSettings.LiquidGlass

@@ -110,6 +110,11 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
+    bool hasSavedOpacity = false;
+    const qreal savedOpacity = settings_.value("appearance/blurBackgroundOpacity").toDouble(&hasSavedOpacity);
+    if (hasSavedOpacity && qIsFinite(savedOpacity))
+        blurBackgroundOpacity_ = boundedOpacity(savedOpacity, blurBackgroundOpacity());
+
     applyColorScheme();
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive)
@@ -141,6 +146,22 @@ void AppearanceSettings::setTheme(Theme theme)
     emit themeChanged();
 }
 
+qreal AppearanceSettings::blurBackgroundOpacity() const
+{
+    return blurBackgroundOpacity_.value_or(nativeBlurAvailable_ ? 0.36 : 0.86);
+}
+
+void AppearanceSettings::setBlurBackgroundOpacity(qreal opacity)
+{
+    opacity = boundedOpacity(opacity, blurBackgroundOpacity());
+    if (blurBackgroundOpacity_ == opacity)
+        return;
+
+    blurBackgroundOpacity_ = opacity;
+    settings_.setValue("appearance/blurBackgroundOpacity", opacity);
+    emit backdropChanged();
+}
+
 void AppearanceSettings::setGlassTint(qreal tint)
 {
     tint = boundedOpacity(tint, 0.5);
@@ -170,7 +191,7 @@ qreal AppearanceSettings::backgroundOpacity() const
     if (!translucent())
         return 1.0;
     if (windowStyle_ == Blur)
-        return nativeBlurAvailable_ ? 0.36 : 0.86;
+        return blurBackgroundOpacity();
     if (nativeLiquidGlassAvailable())
         return 0.12;
 

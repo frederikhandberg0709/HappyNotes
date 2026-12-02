@@ -7,6 +7,8 @@
 #include <QSettings>
 #include <QString>
 
+#include <optional>
+
 class QQuickWindow;
 class QWindow;
 
@@ -17,6 +19,7 @@ class AppearanceSettings : public QObject {
     Q_OBJECT
     Q_PROPERTY(WindowStyle windowStyle READ windowStyle WRITE setWindowStyle NOTIFY windowStyleChanged)
     Q_PROPERTY(Theme theme READ theme WRITE setTheme NOTIFY themeChanged)
+    Q_PROPERTY(qreal blurBackgroundOpacity READ blurBackgroundOpacity WRITE setBlurBackgroundOpacity NOTIFY backdropChanged)
     Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
     Q_PROPERTY(qreal hoverBackgroundOpacity READ hoverBackgroundOpacity WRITE setHoverBackgroundOpacity NOTIFY hoverBackgroundOpacityChanged)
     Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
@@ -35,6 +38,8 @@ public:
     void setWindowStyle(WindowStyle style);
     Theme theme() const { return theme_; }
     void setTheme(Theme theme);
+    qreal blurBackgroundOpacity() const;
+    void setBlurBackgroundOpacity(qreal opacity);
     qreal glassTint() const { return glassTint_; }
     void setGlassTint(qreal tint);
     qreal hoverBackgroundOpacity() const { return hoverBackgroundOpacity_; }
@@ -67,6 +72,7 @@ private:
     QHash<QWindow *, bool> windows_;
     WindowStyle windowStyle_;
     Theme theme_;
+    std::optional<qreal> blurBackgroundOpacity_;
     qreal glassTint_;
     qreal hoverBackgroundOpacity_;
     bool nativeBlurAvailable_;
