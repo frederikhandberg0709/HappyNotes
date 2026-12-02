@@ -1816,12 +1816,17 @@ AppearanceWindow {
         }
     }
 
-    MouseArea {
+    Item {
         anchors.fill: parent
         z: 1100
-        acceptedButtons: Qt.BackButton | Qt.ForwardButton
-        enabled: window.active && !window.modalBlocked
-        onClicked: mouse => window.requestHistoryNavigation(mouse.button === Qt.ForwardButton, 0)
+
+        // Keep history clicks above the content without taking over its hover cursor.
+        TapHandler {
+            acceptedButtons: Qt.BackButton | Qt.ForwardButton
+            enabled: window.active && !window.modalBlocked
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            onTapped: (eventPoint, button) => window.requestHistoryNavigation(button === Qt.ForwardButton, 0)
+        }
     }
 
     NativeDialogs.FolderDialog {
