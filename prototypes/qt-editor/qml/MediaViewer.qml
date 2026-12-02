@@ -12,6 +12,19 @@ Popup {
     property string fileName: ""
     property bool isVideo: false
 
+    property string dismissGesture: ""
+    property real dismissProgress: 0
+    property bool dismissArmed: false
+    property bool dismissing: false
+    property point swipeTotal: Qt.point(0, 0)
+    property int swipeAxis: 0
+    readonly property real swipeDeadZone: 12
+    readonly property real swipeThreshold: Math.max(96, Math.min(150, height * 0.22))
+    readonly property real pinchThreshold: 0.22
+    readonly property real dismissalEnd: 2.8
+    readonly property real dismissAmount: Math.abs(dismissProgress)
+    readonly property bool gestureInputEnabled: opened && !dismissing && !isScrubbing && !isDraggingVolume
+
     // Video playback & control bar state (mirrors AppKit MediaFocusView + CustomVideoControlsView).
     property bool isScrubbing: false
     property bool wasPlayingBeforeScrub: false
@@ -49,6 +62,48 @@ Popup {
     focus: true
     dim: false
     closePolicy: Popup.CloseOnEscape
+
+    function resetDismissGesture() {
+        settleAnimation.stop()
+        dismissGesture = ""
+        dismissProgress = 0
+        dismissArmed = false
+        dismissing = false
+    }
+
+    function beginDismissGesture(gesture) {
+        if (!gestureInputEnabled || (dismissGesture !== "" && !settleAnimation.running))
+            return
+        resetDismissGesture()
+        dismissGesture = gesture
+    }
+
+    function updateDismissProgress(progress, trackpad) {
+        // A little hysteresis keeps the haptic from chattering at the boundary.
+        const wasArmed = dismissArmed && Math.sign(progress) === Math.sign(dismissProgress)
+        dismissArmed = Math.abs(progress) >= (wasArmed ? 0.9 : 1)
+        dismissProgress = Math.max(-1.7, Math.min(1.7, progress))
+        if (trackpad && dismissArmed && !wasArmed)
+            trackpadScroll.thresholdHaptic()
+    }
+
+    function updateSwipe(distance, trackpad) {
+        const progress = Math.max(0, Math.abs(distance) - swipeDeadZone) / (swipeThreshold - swipeDeadZone)
+        updateDismissProgress(Math.sign(distance) * progress, trackpad)
+    }
+
+    function finishDismissGesture(gesture, canceled) {
+        if (!opened || dismissGesture !== gesture || settleAnimation.running)
+            return
+        dismissing = dismissArmed && !canceled
+        if (dismissProgress === 0) {
+            resetDismissGesture()
+            return
+        }
+        settleAnimation.to = dismissing ? Math.sign(dismissProgress) * dismissalEnd : 0
+        settleAnimation.duration = dismissing ? 180 : 260
+        settleAnimation.start()
+    }
 
     function formatTime(ms) {
         const totalSeconds = Math.max(0, Math.floor(ms / 1000))
@@ -142,6 +197,7 @@ Popup {
     }
 
     function openMedia(url, alt, name, video) {
+        resetDismissGesture()
         releaseVideoPlayback()
         mediaUrl = url || ""
         altText = alt || ""
@@ -156,11 +212,12 @@ Popup {
             videoPlayer.play()
             playPauseBtn.forceActiveFocus()
         } else {
-            closeButton.forceActiveFocus()
+            viewerContent.forceActiveFocus()
         }
     }
 
     onClosed: {
+        resetDismissGesture()
         releaseVideoPlayback()
         mediaUrl = ""
         altText = ""
@@ -201,7 +258,8 @@ Popup {
     }
 
     background: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.86)
+        color: "black"
+        opacity: 0.86 * Math.max(0, 1 - root.dismissAmount / root.dismissalEnd)
 
         MouseArea {
             anchors.fill: parent
@@ -209,7 +267,20 @@ Popup {
         }
     }
 
-    contentItem: Item {
+    NumberAnimation {
+        id: settleAnimation
+        target: root
+        property: "dismissProgress"
+        easing.type: Easing.OutCubic
+        onFinished: {
+            if (root.dismissing)
+                root.close()
+            else
+                root.resetDismissGesture()
+        }
+    }
+
+    contentItem: PinchArea {
         id: viewerContent
         anchors.fill: parent
         focus: true
@@ -222,12 +293,82 @@ Popup {
             }
         }
 
+        onPinchStarted: function(pinch) {
+            root.beginDismissGesture("pinch")
+            if (root.dismissGesture === "pinch")
+                root.updateDismissProgress(Math.max(0, 1 - pinch.scale) / root.pinchThreshold, true)
+        }
+        onPinchUpdated: function(pinch) {
+            if (root.dismissGesture === "pinch")
+                root.updateDismissProgress(Math.max(0, 1 - pinch.scale) / root.pinchThreshold, true)
+        }
+        onPinchFinished: function(pinch) {
+            // A canceled touch pinch reports its starting scale.
+            root.finishDismissGesture("pinch", pinch.scale >= 1)
+        }
+
+        MediaViewerScroll {
+            id: trackpadScroll
+            window: root.parent ? root.parent.Window.window : null
+            enabled: root.gestureInputEnabled
+
+            onScrollStarted: {
+                root.swipeTotal = Qt.point(0, 0)
+                root.swipeAxis = 0
+            }
+            onScrollMoved: function(dx, dy) {
+                const x = root.swipeTotal.x + dx
+                const y = root.swipeTotal.y + dy
+                root.swipeTotal = Qt.point(x, y)
+                if (root.swipeAxis === 0 && Math.max(Math.abs(x), Math.abs(y)) > root.swipeDeadZone) {
+                    root.swipeAxis = Math.abs(y) >= 1.2 * Math.abs(x) ? Qt.Vertical : Qt.Horizontal
+                    if (root.swipeAxis === Qt.Vertical)
+                        root.beginDismissGesture("scroll")
+                }
+                if (root.swipeAxis === Qt.Vertical && root.dismissGesture === "scroll")
+                    root.updateSwipe(y, true)
+            }
+            onScrollFinished: canceled => root.finishDismissGesture("scroll", canceled)
+        }
+
+        DragHandler {
+            target: null
+            acceptedDevices: PointerDevice.TouchScreen
+            enabled: root.gestureInputEnabled
+            xAxis.enabled: false
+            onActiveChanged: {
+                if (active)
+                    root.beginDismissGesture("touchSwipe")
+            }
+            onTranslationChanged: {
+                if (active && root.dismissGesture === "touchSwipe")
+                    root.updateSwipe(activeTranslation.y, false)
+            }
+            onGrabChanged: function(transition, point) {
+                if (transition === PointerDevice.UngrabExclusive)
+                    root.finishDismissGesture("touchSwipe", point.state !== EventPoint.Released)
+            }
+            onCanceled: root.finishDismissGesture("touchSwipe", true)
+        }
+    }
+
+    Item {
+        anchors.fill: parent
+        // Resist small movements and follow more closely beyond the dismissal threshold.
+        transform: Translate {
+            y: root.dismissGesture === "pinch" ? 0
+               : root.dismissProgress * root.swipeThreshold * (0.36 + 0.24 * root.dismissAmount)
+        }
+        scale: root.dismissGesture === "pinch" ? 1 - 0.17 * root.dismissAmount
+                                              : 1 - 0.035 * root.dismissAmount
+        opacity: 1 - Math.max(0, root.dismissAmount - 1) / (root.dismissalEnd - 1)
+
         // Image mode
         Image {
             id: fullImage
             visible: !root.isVideo
             anchors.fill: parent
-            anchors.topMargin: 52
+            anchors.topMargin: 24
             anchors.bottomMargin: captionFooter.visible ? 56 : 24
             anchors.leftMargin: 24
             anchors.rightMargin: 24
@@ -241,12 +382,11 @@ Popup {
             Accessible.role: Accessible.Graphic
             Accessible.name: root.altText.length > 0 ? root.altText : root.fileName
 
+            // Catch clicks on the image and let the surrounding backdrop dismiss.
             MouseArea {
                 anchors.centerIn: parent
                 width: fullImage.paintedWidth
                 height: fullImage.paintedHeight
-                // Consume clicks directly on the image so only backdrop clicks dismiss.
-                onClicked: function(mouse) { mouse.accepted = true }
             }
         }
 
@@ -268,7 +408,7 @@ Popup {
             id: videoStage
             visible: root.isVideo
             anchors.fill: parent
-            anchors.topMargin: 52
+            anchors.topMargin: 24
             anchors.bottomMargin: captionFooter.visible ? 56 : 24
             anchors.leftMargin: 24
             anchors.rightMargin: 24
@@ -310,7 +450,7 @@ Popup {
                 width: hasRenderedFrame ? videoOutput.contentRect.width : fallbackW
                 height: hasRenderedFrame ? videoOutput.contentRect.height : fallbackH
 
-                // Consume clicks on the video frame (preventing backdrop dismiss) and toggle touch controls.
+                // Tapping the video frame toggles touch controls.
                 MouseArea {
                     anchors.fill: parent
                     onClicked: function(mouse) {
@@ -775,17 +915,6 @@ Popup {
                       : qsTr("Unable to play video.")
                 color: "#ffffff"
             }
-        }
-
-        Button {
-            id: closeButton
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: 16
-            text: qsTr("Close")
-            activeFocusOnTab: true
-            Accessible.name: root.isVideo ? qsTr("Close video viewer") : qsTr("Close image viewer")
-            onClicked: root.close()
         }
 
         Label {

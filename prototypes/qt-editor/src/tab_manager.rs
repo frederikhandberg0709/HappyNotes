@@ -28,9 +28,9 @@ mod ffi {
         #[cxx_name = "setClosedHandOverrideCursor"]
         fn set_closed_hand_override_cursor(active: bool);
 
-        include!("tab_drag_feedback.h");
-        #[cxx_name = "performTabDragHaptic"]
-        fn perform_tab_drag_haptic(snapped: bool);
+        include!("trackpad_feedback.h");
+        #[cxx_name = "performTrackpadHaptic"]
+        fn perform_trackpad_haptic(alignment: bool);
     }
 
     extern "RustQt" {
@@ -1302,7 +1302,7 @@ impl ffi::TabManager {
     }
 
     fn tab_drag_haptic(&self, snapped: bool) {
-        ffi::perform_tab_drag_haptic(snapped);
+        ffi::perform_trackpad_haptic(snapped);
     }
 
     fn switch_to_shortcut_index(mut self: Pin<&mut Self>, index: i32) {

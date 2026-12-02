@@ -1,16 +1,16 @@
-#include "tab_drag_feedback.h"
+#include "trackpad_feedback.h"
 
 #import <AppKit/AppKit.h>
 
 #include <QGuiApplication>
 
-void performTabDragHaptic(bool snapped)
+void performTrackpadHaptic(bool alignment)
 {
     if (QGuiApplication::platformName() != QLatin1String("cocoa"))
         return;
 
     [[NSHapticFeedbackManager defaultPerformer]
-        performFeedbackPattern:snapped ? NSHapticFeedbackPatternAlignment
-                                       : NSHapticFeedbackPatternGeneric
+        performFeedbackPattern:alignment ? NSHapticFeedbackPatternAlignment
+                                         : NSHapticFeedbackPatternGeneric
         performanceTime:NSHapticFeedbackPerformanceTimeNow];
 }

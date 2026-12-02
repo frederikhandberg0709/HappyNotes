@@ -102,6 +102,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/editor_document.cpp");
     println!("cargo:rerun-if-changed=src/media_image.h");
     println!("cargo:rerun-if-changed=src/media_image.cpp");
+    println!("cargo:rerun-if-changed=src/media_viewer_scroll.h");
+    println!("cargo:rerun-if-changed=src/media_viewer_scroll.cpp");
+    println!("cargo:rerun-if-changed=src/media_viewer_scroll.mm");
     println!("cargo:rerun-if-changed=src/workspace_watcher.h");
     println!("cargo:rerun-if-changed=src/workspace_watcher.cpp");
     println!("cargo:rerun-if-changed=src/app_lifecycle.h");
@@ -109,8 +112,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/macos_window_menu.h");
     println!("cargo:rerun-if-changed=src/macos_window_menu.mm");
     println!("cargo:rerun-if-changed=src/macos_window_menu_stub.cpp");
-    println!("cargo:rerun-if-changed=src/tab_drag_feedback.h");
-    println!("cargo:rerun-if-changed=src/tab_drag_feedback.mm");
+    println!("cargo:rerun-if-changed=src/trackpad_feedback.h");
+    println!("cargo:rerun-if-changed=src/trackpad_feedback.mm");
     println!("cargo:rerun-if-changed=src/window_backdrop.h");
     println!("cargo:rerun-if-changed=src/window_backdrop.mm");
     println!("cargo:rerun-if-changed=src/window_backdrop.cpp");
@@ -168,6 +171,8 @@ fn main() {
         "src/markdown_editor_settings.cpp",
         "src/media_image.h",
         "src/media_image.cpp",
+        "src/media_viewer_scroll.h",
+        "src/media_viewer_scroll.cpp",
         "src/workspace_watcher.h",
         "src/workspace_watcher.cpp",
     ])
@@ -194,8 +199,9 @@ fn main() {
             cc.file("src/editor_document.cpp");
             if target_os == "macos" {
                 cc.file("src/macos_window_menu.mm");
+                cc.file("src/media_viewer_scroll.mm");
                 cc.file("src/window_backdrop.mm");
-                cc.file("src/tab_drag_feedback.mm");
+                cc.file("src/trackpad_feedback.mm");
             } else {
                 cc.file("src/macos_window_menu_stub.cpp");
                 cc.file("src/window_backdrop.cpp");

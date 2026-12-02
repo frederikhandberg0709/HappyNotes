@@ -1,4 +1,5 @@
 #include "media_image.h"
+#include "media_viewer_scroll.h"
 
 #include <QColor>
 #include <QDateTime>
@@ -22,6 +23,7 @@ void registerMediaQmlTypes()
 {
     qmlRegisterType<MediaImageStore>("Notes.Editor", 1, 0, "MediaImageStore");
     qmlRegisterType<RoundedMediaImage>("Notes.Editor", 1, 0, "RoundedMediaImage");
+    qmlRegisterType<MediaViewerScroll>("Notes.Editor", 1, 0, "MediaViewerScroll");
 }
 
 namespace {
