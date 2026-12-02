@@ -21,6 +21,7 @@ Popup {
     readonly property real swipeDeadZone: 12
     readonly property real swipeThreshold: Math.max(96, Math.min(150, height * 0.22))
     readonly property real pinchThreshold: 0.22
+    readonly property real maxInteractiveProgress: 1.7
     readonly property real dismissalEnd: 2.8
     readonly property real dismissAmount: Math.abs(dismissProgress)
     readonly property bool gestureInputEnabled: opened && !dismissing && !isScrubbing && !isDraggingVolume
@@ -82,7 +83,7 @@ Popup {
         // A little hysteresis keeps the haptic from chattering at the boundary.
         const wasArmed = dismissArmed && Math.sign(progress) === Math.sign(dismissProgress)
         dismissArmed = Math.abs(progress) >= (wasArmed ? 0.9 : 1)
-        dismissProgress = Math.max(-1.7, Math.min(1.7, progress))
+        dismissProgress = Math.max(-maxInteractiveProgress, Math.min(maxInteractiveProgress, progress))
         if (trackpad && dismissArmed && !wasArmed)
             trackpadScroll.thresholdHaptic()
     }
@@ -90,6 +91,15 @@ Popup {
     function updateSwipe(distance, trackpad) {
         const progress = Math.max(0, Math.abs(distance) - swipeDeadZone) / (swipeThreshold - swipeDeadZone)
         updateDismissProgress(Math.sign(distance) * progress, trackpad)
+    }
+
+    function updatePinch(scale) {
+        if (dismissGesture !== "pinch" || dismissing)
+            return
+        const progress = Math.max(0, 1 - scale) / pinchThreshold
+        updateDismissProgress(progress, true)
+        if (progress >= maxInteractiveProgress)
+            finishDismissGesture("pinch", false)
     }
 
     function finishDismissGesture(gesture, canceled) {
@@ -295,13 +305,9 @@ Popup {
 
         onPinchStarted: function(pinch) {
             root.beginDismissGesture("pinch")
-            if (root.dismissGesture === "pinch")
-                root.updateDismissProgress(Math.max(0, 1 - pinch.scale) / root.pinchThreshold, true)
+            root.updatePinch(pinch.scale)
         }
-        onPinchUpdated: function(pinch) {
-            if (root.dismissGesture === "pinch")
-                root.updateDismissProgress(Math.max(0, 1 - pinch.scale) / root.pinchThreshold, true)
-        }
+        onPinchUpdated: pinch => root.updatePinch(pinch.scale)
         onPinchFinished: function(pinch) {
             // A canceled touch pinch reports its starting scale.
             root.finishDismissGesture("pinch", pinch.scale >= 1)
@@ -359,7 +365,7 @@ Popup {
             y: root.dismissGesture === "pinch" ? 0
                : root.dismissProgress * root.swipeThreshold * (0.36 + 0.24 * root.dismissAmount)
         }
-        scale: root.dismissGesture === "pinch" ? 1 - 0.17 * root.dismissAmount
+        scale: root.dismissGesture === "pinch" ? 1 - root.pinchThreshold * root.dismissAmount
                                               : 1 - 0.035 * root.dismissAmount
         opacity: 1 - Math.max(0, root.dismissAmount - 1) / (root.dismissalEnd - 1)
 
