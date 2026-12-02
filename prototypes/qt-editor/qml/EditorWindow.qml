@@ -9,6 +9,8 @@ ApplicationWindow {
     width: 860
     height: 480
     visible: false
+    color: Qt.alpha(palette.window, AppearanceSettings.backgroundOpacity)
+    opacity: AppearanceSettings.windowOpacity / 100
     title: {
         const wsSuffix = (workspace && workspace.name) ? " — " + workspace.name : ""
         let prefix = qsTr("Home")
@@ -30,7 +32,15 @@ ApplicationWindow {
     property bool closedNotified: false
     property var lastNormalGeometry: null
 
-    // Per-window tab view instances keyed by tabId (never shared across windows).
+    required property var tabViewFactory
+    readonly property alias tabRegistry: tabManager
+    readonly property alias tabViewContainer: tabContentContainer
+    readonly property alias tabScrollBarOverlay: editorScrollBarOverlay
+    readonly property alias tabBarHeight: tabBar.height
+    readonly property alias tabNavigation: tabBar
+    property bool tornOffWindow: false
+
+    // Live tab views keyed by this window's tab IDs.
     property var tabViews: ({})
     property var tabsList: []
     property var recentFilesList: []
@@ -57,6 +67,7 @@ ApplicationWindow {
     onModalBlockedChanged: {
         if (modalBlocked) {
             noteSidebar.cancelDrag()
+            tabBar.cancelDrag(false)
             dismissHoverPreview("all", true, false)
         }
     }
@@ -177,10 +188,6 @@ ApplicationWindow {
                 window.refreshFolder(window.workspaceFolder, false, true)
         }
     }
-
-    readonly property Component noteTabComponent: Component { NoteTabView {} }
-    readonly property Component imageTabComponent: Component { ImageTabView {} }
-    readonly property Component videoTabComponent: Component { VideoTabView {} }
 
     Connections {
         target: tabManager
@@ -680,81 +687,54 @@ ApplicationWindow {
         activeTabView = null
     }
 
-    function attachNoteViewSignals(view) {
-        view.metadataChanged.connect(function(tabId, title, fileUrl, modified) {
-            tabManager.updateTab(tabId, title, fileUrl || "", modified)
-        })
-        view.fileError.connect(function(heading, message) {
-            window.showFileError(heading, message)
-        })
-        view.mediaViewerRequested.connect(function(fileUrl, altText, fileName, isVideo) {
-            mediaViewer.openMedia(fileUrl, altText, fileName, !!isVideo)
-        })
-        view.fileSavedAs.connect(function(fileUrl) {
-            if (window.workspace && window.workspaceFolder.toString().length > 0) {
-                window.refreshFolder(window.workspaceFolder, false, true)
-                noteSidebar.revealFile(fileUrl, true)
-            }
-        })
+    function showTabMedia(url, alt, name, isVideo) {
+        mediaViewer.openMedia(url, alt, name, !!isVideo)
+    }
+
+    function revealSavedTabFile(url) {
+        if (workspace && workspaceFolder.toString().length > 0) {
+            refreshFolder(workspaceFolder, false, true)
+            noteSidebar.revealFile(url, true)
+        }
     }
 
     function createNoteTabView(tabId) {
-        const view = noteTabComponent.createObject(tabContentContainer, {
-            tabId: tabId,
-            visible: false,
-            isCurrentTab: false,
-            scrollBarOverlay: editorScrollBarOverlay
-        })
-        if (!view)
-            return null
-        view.anchors.fill = tabContentContainer
-        view.topInset = Qt.binding(function() { return tabBar.height })
-        view.windowActive = Qt.binding(function() { return window.active })
-        view.modalBlocked = Qt.binding(function() { return window.modalBlocked })
-        view.devicePixelRatio = Qt.binding(function() {
-            return window.screen ? window.screen.devicePixelRatio : 1.0
-        })
-        view.workspaceDirectory = Qt.binding(function() { return window.workspaceDirectory })
-        view.showsPage = Qt.binding(function() { return window.showsPageOutline })
-        attachNoteViewSignals(view)
-        return view
+        return tabViewFactory.createTabView("note", window, tabId)
     }
 
     function createImageTabView(tabId, fileUrl, fileName) {
-        const view = imageTabComponent.createObject(tabContentContainer, {
-            tabId: tabId,
-            fileUrl: fileUrl || "",
-            fileName: fileName || "",
-            visible: false,
-            isCurrentTab: false
-        })
-        if (!view)
-            return null
-        view.anchors.fill = tabContentContainer
-        view.topInset = Qt.binding(function() { return tabBar.height })
-        view.mediaViewerRequested.connect(function(url, alt, name) {
-            mediaViewer.openMedia(url, alt, name, false)
-        })
-        return view
+        return tabViewFactory.createTabView("image", window, tabId, fileUrl, fileName)
     }
 
     function createVideoTabView(tabId, fileUrl, fileName) {
-        const view = videoTabComponent.createObject(tabContentContainer, {
-            tabId: tabId,
-            fileUrl: fileUrl || "",
-            fileName: fileName || "",
-            visible: false,
-            isCurrentTab: false
-        })
-        if (!view)
-            return null
-        view.anchors.fill = tabContentContainer
-        view.topInset = Qt.binding(function() { return tabBar.height })
-        view.modalBlocked = Qt.binding(function() { return window.modalBlocked })
-        view.mediaViewerRequested.connect(function(url, alt, name, isVideo) {
-            mediaViewer.openMedia(url, alt, name, !!isVideo)
-        })
-        return view
+        return tabViewFactory.createTabView("video", window, tabId, fileUrl, fileName)
+    }
+
+    function moveTabTo(target, tabId, index) {
+        if (target === window || !target || closedNotified || target.closedNotified)
+            return false
+        const view = tabViews[tabId]
+        if (view && view.isNoteTab) {
+            view.updateModified()
+            tabManager.setTabModified(tabId, view.modified)
+        }
+
+        const newId = target.tabRegistry.importTab(tabManager, tabId, index)
+        if (newId <= 0)
+            return false
+
+        delete tabViews[tabId]
+        if (view) {
+            view.visible = false
+            view.isCurrentTab = false
+            view.parent = target.tabViewContainer
+            view.tabId = newId
+            view.tabHost = target
+            target.tabViews[newId] = view
+        }
+        tabManager.closeTab(tabId)
+        target.syncTabState()
+        return true
     }
 
     function refreshFolder(url, resetExpansion, silent) {
@@ -1466,6 +1446,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        AppearanceSettings.watchWindow(window)
         if (Qt.platform.os !== "osx") {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)
@@ -1493,6 +1474,7 @@ ApplicationWindow {
         if (!closedNotified) {
             closedNotified = true
             noteSidebar.cancelDrag()
+            tabBar.cancelDrag(false)
             dismissHoverPreview("all", true, false)
             if (mediaViewer.opened)
                 mediaViewer.close()
@@ -1507,6 +1489,16 @@ ApplicationWindow {
         Menu {
             id: fileMenu
             title: qsTr("&File")
+
+            MenuItem {
+                visible: Qt.platform.os !== "osx"
+                action: Action {
+                    text: qsTr("Settings…")
+                    shortcut: "Ctrl+,"
+                    enabled: Qt.platform.os !== "osx" && window.active && !window.modalBlocked
+                    onTriggered: AppearanceSettings.requestOpen()
+                }
+            }
 
             Action {
                 text: qsTr("New &Window")
@@ -2197,10 +2189,10 @@ ApplicationWindow {
             anchors.fill: parent
             z: 0
 
-            // Opaque backdrop ensures ShaderEffectSource never captures transparent pixels
-            // on non-editor tabs (Home, Empty, Image, Video).
+            // Keep the capture opaque in solid modes for the tab bar's blur.
             Rectangle {
                 anchors.fill: parent
+                visible: !AppearanceSettings.translucent
                 color: window.palette.window
                 z: -1
             }
@@ -2243,9 +2235,9 @@ ApplicationWindow {
             z: 5
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
-            tintColor: (window.activeNoteView !== null && !window.showsPageOutline)
-                ? window.palette.base
-                : window.palette.window
+            tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline
+                                ? window.palette.base : window.palette.window,
+                                AppearanceSettings.translucent ? 0.38 : 1)
         }
 
         Item {
@@ -2256,6 +2248,7 @@ ApplicationWindow {
 
         TabBarView {
             id: tabBar
+            editorHost: window
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top

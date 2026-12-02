@@ -31,6 +31,10 @@ mod ffi {
         #[cxx_name = "registerAppLifecycleQmlTypes"]
         fn register_app_lifecycle_qml_types();
 
+        include!("appearance_settings.h");
+        #[cxx_name = "registerAppearanceSettingsQmlType"]
+        fn register_appearance_settings_qml_type();
+
         include!("macos_window_menu.h");
         #[cxx_name = "installNativeMacOSWindowMenu"]
         fn install_native_macos_window_menu();
@@ -189,6 +193,10 @@ pub fn install_native_window_menu() {
 
 pub fn register_app_lifecycle_qml_types() {
     ffi::register_app_lifecycle_qml_types();
+}
+
+pub fn register_appearance_settings_qml_type() {
+    ffi::register_appearance_settings_qml_type();
 }
 
 pub struct WindowManagerRust {

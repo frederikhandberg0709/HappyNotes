@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Layouts
+import Notes.Editor
 
 ApplicationWindow {
     id: window
@@ -12,6 +13,8 @@ ApplicationWindow {
     minimumWidth: 380
     minimumHeight: 300
     visible: false
+    color: Qt.alpha(palette.window, AppearanceSettings.backgroundOpacity)
+    opacity: AppearanceSettings.windowOpacity / 100
     title: qsTr("Notes")
 
     property bool closedNotified: false
@@ -50,6 +53,7 @@ ApplicationWindow {
     readonly property bool modalBlocked: errorDialog.visible || helpDialogs.anyOpened
 
     Component.onCompleted: {
+        AppearanceSettings.watchWindow(window)
         if (Qt.platform.os !== "osx") {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)
@@ -75,6 +79,16 @@ ApplicationWindow {
         Menu {
             id: fileMenu
             title: qsTr("&File")
+
+            MenuItem {
+                visible: Qt.platform.os !== "osx"
+                action: Action {
+                    text: qsTr("Settings…")
+                    shortcut: "Ctrl+,"
+                    enabled: Qt.platform.os !== "osx" && window.active && !window.modalBlocked
+                    onTriggered: AppearanceSettings.requestOpen()
+                }
+            }
 
             Action {
                 text: qsTr("New &Window")

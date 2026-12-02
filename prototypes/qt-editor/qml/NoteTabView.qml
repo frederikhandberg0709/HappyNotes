@@ -199,6 +199,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
+        visible: !AppearanceSettings.translucent
         color: root.showsPage ? root.palette.window : editor.palette.base
     }
 
@@ -261,7 +262,8 @@ Item {
             topPadding: root.showsPage ? 30 : (root.topInset + 28)
             bottomPadding: root.showsPage ? 30 : 20
             background: Rectangle {
-                color: editor.palette.base
+                color: root.showsPage || !AppearanceSettings.translucent
+                    ? editor.palette.base : "transparent"
                 radius: root.showsPage ? 20 : 0
                 border.width: root.showsPage ? 1 : 0
                 border.color: Qt.alpha(editor.palette.text, 0.08)

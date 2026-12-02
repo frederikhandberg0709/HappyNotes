@@ -14,24 +14,31 @@ Item {
     readonly property bool anyContextMenuOpen:
         fileTabContextMenu.visible || plainTabContextMenu.visible
 
-    // Click-and-drag tab reorder state.
+    property var editorHost
+    property int incomingTabIndex: -1
+
     property int dragPressedTabId: 0
     property bool dragActive: false
+    property bool dragOutsideBar: false
     property bool dragAnimationsEnabled: false
     property int dragTabId: 0
     property int dragStartIndex: -1
     property int dragTargetIndex: -1
     property real dragPressViewportX: 0
+    property real dragPressViewportY: 0
     property real dragPointerViewportX: 0
     property real dragGrabOffsetX: 0
     property real dragVisualX: 0
+    property real dragVisualY: 0
     property real dragSlotWidth: 0
     property var dragOrderIds: []
 
     readonly property real dragThreshold: 6
+    readonly property real tearOffDistance: 28
+    readonly property real snapDistance: 12
     readonly property real autoScrollEdgeZone: 36
     readonly property real autoScrollSpeed: {
-        if (!dragActive)
+        if (!dragActive || dragOutsideBar)
             return 0
         const maxScroll = Math.max(0, tabFlickable.contentWidth - tabFlickable.width)
         if (maxScroll <= 0)
@@ -84,7 +91,7 @@ Item {
     }
 
     function reorderShiftForTab(tabId) {
-        if (!dragActive || tabId === dragTabId || dragStartIndex < 0 || dragTargetIndex < 0)
+        if (!dragActive || dragOutsideBar || tabId === dragTabId || dragStartIndex < 0 || dragTargetIndex < 0)
             return 0
         const idx = dragOrderIds.indexOf(tabId)
         if (idx < 0)
@@ -107,6 +114,7 @@ Item {
         const rowPointerX = pt.x + tabFlickable.contentX - tabRow.x
         dragPressedTabId = tabItem.tabId
         dragPressViewportX = pt.x
+        dragPressViewportY = pt.y
         dragPointerViewportX = pt.x
         dragGrabOffsetX = rowPointerX - (tabItem.x + tabItem.visualOffsetX)
 
@@ -119,9 +127,6 @@ Item {
             return false
 
         const items = nonClosingTabItems()
-        if (items.length <= 1)
-            return false
-
         const ids = []
         let startIdx = -1
         for (let i = 0; i < items.length; ++i) {
@@ -151,7 +156,7 @@ Item {
             return
 
         const items = nonClosingTabItems()
-        if (items.length <= 1)
+        if (items.length === 0)
             return
 
         let totalWidth = 0
@@ -191,17 +196,68 @@ Item {
         dragPointerViewportX = pt.x
 
         if (!dragActive) {
-            if (Math.abs(pt.x - dragPressViewportX) < dragThreshold)
+            if (Math.max(Math.abs(pt.x - dragPressViewportX), Math.abs(pt.y - dragPressViewportY)) < dragThreshold)
                 return
             if (!startTabDrag(tabItem))
                 return
-            return
         }
 
+        const global = tabFlickable.mapToGlobal(pt.x, pt.y)
+        const barPoint = mapFromGlobal(global.x, global.y)
+        const distance = distanceFromBar(barPoint)
+        if (!dragOutsideBar && distance >= tearOffDistance) {
+            dragOutsideBar = true
+            editorHost.tabRegistry.tabDragHaptic(false)
+        } else if (dragOutsideBar && distance <= snapDistance) {
+            dragOutsideBar = false
+            editorHost.tabViewFactory.clearTabDrop(editorHost)
+            editorHost.tabRegistry.tabDragHaptic(true)
+        }
+
+        if (dragOutsideBar) {
+            editorHost.tabViewFactory.updateTabDrop(editorHost, dragTabId, global,
+                Math.max(0, Math.min(tabItem.targetWidth, dragGrabOffsetX - tabItem.mouseAreaX)),
+                tabItem.targetWidth)
+            return
+        }
+        // The tab tracks horizontally while vertical overshoot is damped at the bar edge.
+        dragVisualY = (barPoint.y - Math.max(0, Math.min(height, barPoint.y))) * 0.25
         updateTabDragPosition()
     }
 
+    function distanceFromBar(point) {
+        return Math.max(0, -point.x, point.x - width, -point.y, point.y - height)
+    }
+
+    function dropIndexAt(global) {
+        const point = tabRow.mapFromGlobal(global.x, global.y)
+        const items = nonClosingTabItems()
+        for (let i = 0; i < items.length; ++i) {
+            if (point.x < items[i].x + items[i].width / 2)
+                return i
+        }
+        return items.length
+    }
+
+    function dropMarkerX(index) {
+        const items = nonClosingTabItems()
+        const rowX = index < items.length ? items[index].x : addTabButton.x
+        const viewportX = tabRow.x + rowX - tabFlickable.contentX
+        return tabFlickable.x + Math.max(0, Math.min(tabFlickable.width, viewportX))
+    }
+
+    function snapPoint(index, pillWidth) {
+        const marker = dropMarkerX(index)
+        const gap = 4
+        const left = marker + gap + pillWidth <= width ? marker + gap
+            : Math.max(0, marker - gap - pillWidth)
+        return mapToGlobal(left, tabRow.y)
+    }
+
     function resetDragState() {
+        if (dragOutsideBar)
+            editorHost.tabViewFactory.clearTabDrop(editorHost)
+        dragOutsideBar = false
         dragAnimationsEnabled = false
         dragActive = false
         dragPressedTabId = 0
@@ -210,6 +266,7 @@ Item {
         dragTargetIndex = -1
         dragSlotWidth = 0
         dragVisualX = 0
+        dragVisualY = 0
         dragOrderIds = []
     }
 
@@ -234,6 +291,15 @@ Item {
         if (!dragActive) {
             dragPressedTabId = 0
             Qt.callLater(revealSelectedTab)
+            return
+        }
+
+        if (dragOutsideBar) {
+            const drop = editorHost.tabViewFactory.pendingTabDrop(editorHost)
+            const tabId = dragTabId
+            const host = editorHost
+            resetDragState()
+            Qt.callLater(host.tabViewFactory.commitTabDrop, host, tabId, drop)
             return
         }
 
@@ -303,6 +369,23 @@ Item {
                 root.updateTabDragPosition()
             }
         }
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.dragActive
+        onActivated: root.cancelDrag(true)
+    }
+
+    Rectangle {
+        visible: root.incomingTabIndex >= 0
+        x: visible ? root.dropMarkerX(root.incomingTabIndex) - width / 2 : 0
+        y: tabRow.y
+        width: 3
+        height: tabRow.height
+        radius: width / 2
+        color: root.palette.highlight
+        z: 2
     }
 
     function finishRemovingTab(tabId) {
@@ -773,14 +856,8 @@ Item {
                     }
 
                     Behavior on animatedShiftX {
-                        id: shiftBehavior
                         enabled: root.dragAnimationsEnabled && !tabPill.isDragged
-                        onEnabledChanged: {
-                            if (!enabled && shiftAnim.running)
-                                shiftAnim.stop()
-                        }
                         NumberAnimation {
-                            id: shiftAnim
                             duration: 160
                             easing.type: Easing.OutCubic
                         }
@@ -970,8 +1047,11 @@ Item {
                                 root.handleTabPressMove(tabPill, mouse)
                         }
                         onReleased: function(mouse) {
-                            if (mouse.button === Qt.LeftButton)
+                            if (mouse.button === Qt.LeftButton) {
+                                if (root.dragActive)
+                                    root.handleTabPressMove(tabPill, mouse)
                                 root.finishTabPress()
+                            }
                         }
                         onCanceled: {
                             if (root.dragTabId === tabPill.tabId || root.dragPressedTabId === tabPill.tabId)
@@ -989,6 +1069,8 @@ Item {
                         id: tabMotion
                         x: tabPill.mouseAreaX + tabPill.visualOffsetX
                         y: tabPill.animateEnter ? -10 : 0
+                        visible: !tabPill.isDragged || !root.dragOutsideBar
+                        transform: Translate { y: tabPill.isDragged ? root.dragVisualY : 0 }
                         width: tabPill.targetWidth
                         height: parent.height
                         scale: tabPill.animateEnter ? 0.86 : 1.0

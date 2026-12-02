@@ -1,10 +1,23 @@
 #include "macos_window_menu.h"
+#include "appearance_settings.h"
 
 #import <AppKit/AppKit.h>
 
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QTimer>
+
+@interface NotesApplicationMenuActions : NSObject
+- (void)openSettings:(id)sender;
+@end
+
+@implementation NotesApplicationMenuActions
+- (void)openSettings:(id)sender
+{
+    Q_UNUSED(sender);
+    requestAppearanceSettings();
+}
+@end
 
 namespace {
 
@@ -56,6 +69,31 @@ void ensureNativeWindowMenuCreated()
     gWindowMenuItem = topItem;
 }
 
+void syncNativeSettingsItem(NSMenu *mainMenu)
+{
+    NSMenu *applicationMenu = [mainMenu itemAtIndex:0].submenu;
+    if (!applicationMenu)
+        return;
+
+    static auto *target = [[NotesApplicationMenuActions alloc] init];
+    static NSMenuItem *settingsItem = [[NSMenuItem alloc] initWithTitle:@"Settings…"
+                                                                action:@selector(openSettings:)
+                                                         keyEquivalent:@","];
+    settingsItem.target = target;
+    settingsItem.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+
+    if (settingsItem.menu != applicationMenu) {
+        [settingsItem.menu removeItem:settingsItem];
+        NSInteger position = 0;
+        while (position < applicationMenu.numberOfItems
+               && ![applicationMenu itemAtIndex:position].isSeparatorItem)
+            ++position;
+        if (position < applicationMenu.numberOfItems)
+            ++position;
+        [applicationMenu insertItem:settingsItem atIndex:position];
+    }
+}
+
 NSMenu *findHelpSubmenu(NSMenu *mainMenu)
 {
     const NSInteger count = [mainMenu numberOfItems];
@@ -105,7 +143,8 @@ void syncNativeMacOSWindowMenu()
         ensureNativeWindowMenuCreated();
 
         NSMenu *mainMenu = [NSApp mainMenu];
-        if (mainMenu != nil) {
+        if (mainMenu.numberOfItems > 0) {
+            syncNativeSettingsItem(mainMenu);
             NSMenu *currentParent = [gWindowMenuItem menu];
             if (currentParent != nil && currentParent != mainMenu)
                 [currentParent removeItem:gWindowMenuItem];

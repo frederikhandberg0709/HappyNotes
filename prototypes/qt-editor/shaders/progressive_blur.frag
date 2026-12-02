@@ -41,17 +41,16 @@ void main() {
     }
 
     // Composite premultiplied sample over tintColor in case any source pixel is transparent.
-    vec3 baseRgb = blurred.rgb + tintColor.rgb * (1.0 - blurred.a);
+    vec4 base = blurred + tintColor * (1.0 - blurred.a);
 
     // Subtle theme-matched tint fading from top to transparent at bottom so
     // navigation controls remain legible over bright headings or media without
     // showing a visible solid bar when content is idle.
     float tintAlpha = clamp(tintStrength, 0.0, 1.0) * pow(falloff, 1.35);
-    vec3 rgb = mix(baseRgb, tintColor.rgb, tintAlpha);
+    vec4 tinted = mix(base, tintColor, tintAlpha);
 
     // Feather opacity cleanly to 0 at the bottom tail (where blur is already near-zero)
     // to guarantee zero visible seam against the live content underneath.
     float edgeAlpha = 1.0 - smoothstep(0.84, 1.0, v);
-    float outAlpha = edgeAlpha * qt_Opacity;
-    fragColor = vec4(rgb * outAlpha, outAlpha);
+    fragColor = tinted * (edgeAlpha * qt_Opacity);
 }

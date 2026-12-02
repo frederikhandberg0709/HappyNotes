@@ -109,6 +109,10 @@ fn main() {
     println!("cargo:rerun-if-changed=src/macos_window_menu.h");
     println!("cargo:rerun-if-changed=src/macos_window_menu.mm");
     println!("cargo:rerun-if-changed=src/macos_window_menu_stub.cpp");
+    println!("cargo:rerun-if-changed=src/tab_drag_feedback.h");
+    println!("cargo:rerun-if-changed=src/tab_drag_feedback.mm");
+    println!("cargo:rerun-if-changed=src/window_backdrop.h");
+    println!("cargo:rerun-if-changed=src/window_backdrop.mm");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let shaders_qrc = compile_shaders(&out_dir);
@@ -136,6 +140,7 @@ fn main() {
             .qml_file("qml/ProgressiveBlurOverlay.qml")
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
+            .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/TabBarView.qml")
             .qml_file("qml/VideoTabView.qml")
             .qml_file("qml/WindowMenu.qml"),
@@ -148,6 +153,8 @@ fn main() {
     .cpp_files([
         "src/app_lifecycle.h",
         "src/app_lifecycle.cpp",
+        "src/appearance_settings.h",
+        "src/appearance_settings.cpp",
         "src/media_image.h",
         "src/media_image.cpp",
         "src/workspace_watcher.h",
@@ -171,6 +178,8 @@ fn main() {
             cc.file("src/editor_document.cpp");
             if is_macos {
                 cc.file("src/macos_window_menu.mm");
+                cc.file("src/window_backdrop.mm");
+                cc.file("src/tab_drag_feedback.mm");
             } else {
                 cc.file("src/macos_window_menu_stub.cpp");
             }

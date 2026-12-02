@@ -17,11 +17,226 @@ QtObject {
     readonly property Component editorWindowComponent: Component { EditorWindow {} }
     readonly property Component launchWindowComponent: Component { LaunchWindow {} }
 
+    readonly property SettingsWindow settingsWindow: SettingsWindow {}
+    readonly property Connections settingsRequests: Connections {
+        target: AppearanceSettings
+        function onOpenRequested() { app.openSettings() }
+    }
+
+    // Keep the creation context and QObject parent alive when a view moves between windows.
+    readonly property Item tabViewStorage: Item {}
+    readonly property Component noteTabComponent: Component {
+        NoteTabView {
+            required property var tabHost
+            anchors.fill: parent
+            topInset: tabHost.tabBarHeight
+            scrollBarOverlay: tabHost.tabScrollBarOverlay
+            windowActive: tabHost.active
+            modalBlocked: tabHost.modalBlocked
+            devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
+            workspaceDirectory: tabHost.workspaceDirectory
+            showsPage: tabHost.showsPageOutline
+            onMetadataChanged: (id, title, url, modified) =>
+                tabHost.tabRegistry.updateTab(id, title, url || "", modified)
+            onFileError: (heading, message) => tabHost.showFileError(heading, message)
+            onMediaViewerRequested: (url, alt, name, video) => tabHost.showTabMedia(url, alt, name, video)
+            onFileSavedAs: url => tabHost.revealSavedTabFile(url)
+        }
+    }
+    readonly property Component imageTabComponent: Component {
+        ImageTabView {
+            required property var tabHost
+            anchors.fill: parent
+            topInset: tabHost.tabBarHeight
+            onMediaViewerRequested: (url, alt, name) => tabHost.showTabMedia(url, alt, name, false)
+        }
+    }
+    readonly property Component videoTabComponent: Component {
+        VideoTabView {
+            required property var tabHost
+            anchors.fill: parent
+            topInset: tabHost.tabBarHeight
+            modalBlocked: tabHost.modalBlocked
+            onMediaViewerRequested: (url, alt, name, video) => tabHost.showTabMedia(url, alt, name, video)
+        }
+    }
+
     property var editorWindows: ({})
+    property var editorWindowOrder: []
     property var launchWindow: null
     property string editorLayoutMode: "continuous"
     property var windowMenuEntries: []
     property bool quitPromptActive: false
+    property var tabDropSource: null
+    property var tabDropTarget: null
+    property point tabDropPoint
+    property real tabDropGrabOffset: 0
+
+    readonly property Window tabDragPreview: Window {
+        flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput
+               | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint
+        color: "transparent"
+        height: 29
+
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            color: Qt.lighter(palette.window, 1.12)
+            border.color: Qt.alpha(palette.windowText, 0.25)
+            border.width: 1
+
+            FileDisplayNameLabel {
+                id: floatingTabLabel
+                anchors.fill: parent
+                anchors.leftMargin: 13
+                anchors.rightMargin: 13
+                verticalAlignment: Text.AlignVCenter
+                elideMode: Text.ElideMiddle
+                font.pixelSize: 12
+                baseColor: palette.windowText
+                extensionColor: Qt.alpha(palette.windowText, 0.55)
+            }
+        }
+    }
+
+    function tabDropWindow(source, point) {
+        for (let i = editorWindowOrder.length - 1; i >= 0; --i) {
+            const candidate = editorWindows[editorWindowOrder[i]]
+            if (!candidate || !candidate.visible || candidate.visibility === Window.Minimized
+                    || candidate.closedNotified)
+                continue
+            const bar = candidate.tabNavigation
+            const local = bar.mapFromGlobal(point.x, point.y)
+            const snapRange = bar.snapDistance + (candidate === tabDropTarget ? 6 : 0)
+            if (candidate !== source && !candidate.modalBlocked && bar.visible
+                    && bar.distanceFromBar(local) <= snapRange)
+                return candidate
+
+            // A window in front owns the point even if its tab bar is farther away.
+            if (point.x >= candidate.x && point.x < candidate.x + candidate.width
+                    && point.y >= candidate.y && point.y < candidate.y + candidate.height)
+                break
+        }
+        return null
+    }
+
+    function updateTabDrop(source, tabId, point, grabOffset, pillWidth) {
+        const info = source.tabRegistry.tabById(tabId)
+        if (!info)
+            return
+
+        const target = tabDropWindow(source, point)
+        const canAttach = target && (!info.fileUrl || !target.tabRegistry.findTabIdByUrl(info.fileUrl))
+        const wasSnapped = tabDropTarget && tabDropTarget.tabNavigation.incomingTabIndex >= 0
+        if (tabDropTarget && tabDropTarget !== target)
+            tabDropTarget.tabNavigation.incomingTabIndex = -1
+        if (target)
+            target.tabNavigation.incomingTabIndex = canAttach ? target.tabNavigation.dropIndexAt(point) : -1
+        if (canAttach && (!wasSnapped || target !== tabDropTarget))
+            source.tabRegistry.tabDragHaptic(true)
+
+        tabDropSource = source
+        tabDropTarget = target
+        tabDropPoint = point
+        tabDropGrabOffset = grabOffset
+
+        const previewPoint = canAttach
+            ? target.tabNavigation.snapPoint(target.tabNavigation.incomingTabIndex, pillWidth)
+            : Qt.point(point.x - grabOffset, point.y - tabDragPreview.height / 2)
+        floatingTabLabel.baseName = info.baseName || info.title
+        floatingTabLabel.visibleExtension = info.visibleExtension || ""
+        tabDragPreview.width = pillWidth
+        tabDragPreview.x = Math.round(previewPoint.x)
+        tabDragPreview.y = Math.round(previewPoint.y)
+        tabDragPreview.visible = true
+    }
+
+    function pendingTabDrop(source) {
+        if (source !== tabDropSource)
+            return null
+        return {
+            target: tabDropTarget,
+            index: tabDropTarget ? tabDropTarget.tabNavigation.incomingTabIndex : -1,
+            point: tabDropPoint,
+            grabOffset: tabDropGrabOffset
+        }
+    }
+
+    function clearTabDrop(source) {
+        if (source !== tabDropSource)
+            return
+        if (tabDropTarget)
+            tabDropTarget.tabNavigation.incomingTabIndex = -1
+        tabDragPreview.hide()
+        tabDropSource = null
+        tabDropTarget = null
+    }
+
+    function positionTornOffWindow(win, drop) {
+        const point = drop.point
+        const screens = Qt.application.screens
+        const screen = screens.find(s => point.x >= s.virtualX && point.x < s.virtualX + s.width
+            && point.y >= s.virtualY && point.y < s.virtualY + s.height)
+        if (!screen)
+            return
+        const x = point.x - drop.grabOffset - 24
+        const y = point.y - 20
+        const availableWidth = Math.min(screen.width, screen.desktopAvailableWidth)
+        const availableHeight = Math.min(screen.height, screen.desktopAvailableHeight)
+        win.x = Math.round(Math.max(screen.virtualX,
+            Math.min(x, screen.virtualX + availableWidth - win.width)))
+        win.y = Math.round(Math.max(screen.virtualY + 28,
+            Math.min(y, screen.virtualY + availableHeight - win.height)))
+    }
+
+    function commitTabDrop(source, tabId, drop) {
+        if (!drop || !source || source.closedNotified || source.modalBlocked
+                || quitPromptActive || windowManager.isQuitting() || !source.tabRegistry.tabById(tabId))
+            return
+        if (drop.target && (drop.index < 0 || drop.target.closedNotified || drop.target.modalBlocked))
+            return
+
+        // Persist the completed move as one session update.
+        windowManager.setRestoringSession(true)
+        try {
+            if (drop.target) {
+                if (!source.moveTabTo(drop.target, tabId, drop.index))
+                    return
+                restoreAndActivateWindow(drop.target)
+                if (drop.target.activeNoteView)
+                    Qt.callLater(drop.target.activeNoteView.focusEditor)
+                if (source.tornOffWindow && source.tabRegistry.tabCount === 0)
+                    source.close()
+            } else if (source.tornOffWindow && source.tabRegistry.tabCount === 1
+                       && source.visibility === Window.Windowed) {
+                positionTornOffWindow(source, drop)
+            } else {
+                const win = openEditorWindow(source.workspaceFolder, {
+                    sourceWindow: source,
+                    tabDrop: drop,
+                    transferTabId: tabId
+                })
+                if (win && win.activeNoteView)
+                    Qt.callLater(win.activeNoteView.focusEditor)
+            }
+        } finally {
+            windowManager.setRestoringSession(false)
+        }
+    }
+
+    function createTabView(kind, host, tabId, fileUrl, fileName) {
+        const component = kind === "note" ? noteTabComponent
+            : (kind === "image" ? imageTabComponent : videoTabComponent)
+        const properties = { tabHost: host, tabId: tabId, visible: false, isCurrentTab: false }
+        if (kind !== "note") {
+            properties.fileUrl = fileUrl || ""
+            properties.fileName = fileName || ""
+        }
+        const view = component.createObject(tabViewStorage, properties)
+        if (view)
+            view.parent = host.tabViewContainer
+        return view
+    }
 
     function syncWindowMenu() {
         const entries = windowManager.windowMenuEntries() || []
@@ -46,6 +261,11 @@ QtObject {
             win.show()
         win.raise()
         win.requestActivate()
+    }
+
+    function openSettings() {
+        if (!quitPromptActive)
+            restoreAndActivateWindow(settingsWindow)
     }
 
     function activateWindow(targetWindowId, isLaunch) {
@@ -233,6 +453,7 @@ QtObject {
         if (launchWindow !== null)
             launchWindow.close()
 
+        settingsWindow.close()
         appLifecycle.completeQuit()
     }
 
@@ -332,6 +553,7 @@ QtObject {
 
         const win = editorWindowComponent.createObject(app, {
             windowId: windowId,
+            tabViewFactory: app,
             editorLayoutMode: app.editorLayoutMode,
             windowMenuEntries: app.windowMenuEntries
         })
@@ -341,6 +563,7 @@ QtObject {
         }
 
         editorWindows[windowId] = win
+        editorWindowOrder.push(windowId)
 
         win.newWindowRequested.connect(function(sourceId) {
             app.openNewWindowForSource(sourceId)
@@ -376,6 +599,8 @@ QtObject {
             }
         })
         win.windowActivated.connect(function(id) {
+            editorWindowOrder = editorWindowOrder.filter(function(otherId) { return otherId !== id })
+            editorWindowOrder.push(id)
             windowManager.setActiveWindow(id)
         })
         win.folderChanged.connect(function(id, url) {
@@ -404,7 +629,13 @@ QtObject {
             app.activateWindow(targetId, isLaunch)
         })
         win.windowClosed.connect(function(id) {
+            app.clearTabDrop(win)
+            if (tabDropTarget === win) {
+                win.tabNavigation.incomingTabIndex = -1
+                tabDropTarget = null
+            }
             delete editorWindows[id]
+            editorWindowOrder = editorWindowOrder.filter(function(otherId) { return otherId !== id })
             windowManager.unregisterWindow(id)
             Qt.callLater(function() { win.destroy() })
         })
@@ -414,13 +645,21 @@ QtObject {
 
         if (!opts.geometry || !applySavedGeometry(win, opts.geometry))
             positionEditorWindow(win, opts.sourceWindow || null, info.cascadeStep)
+        if (opts.tabDrop)
+            positionTornOffWindow(win, opts.tabDrop)
 
         if (registeredFolder.length > 0) {
             if (!win.openFolder(registeredFolder))
                 windowManager.setWindowFolder(windowId, "")
         }
 
-        if (opts.savedTabs && opts.savedTabs.length > 0) {
+        if (opts.transferTabId) {
+            if (!opts.sourceWindow.moveTabTo(win, opts.transferTabId, 0)) {
+                win.close()
+                return null
+            }
+            win.tornOffWindow = true
+        } else if (opts.savedTabs && opts.savedTabs.length > 0) {
             const selectedIdx = opts.selectedTabIndex !== undefined ? opts.selectedTabIndex : -1
             win.restoreSessionTabs(opts.savedTabs, selectedIdx)
         } else if (opts.initialFile && opts.initialFile.url) {

@@ -27,6 +27,10 @@ mod ffi {
         include!("editor_document.h");
         #[cxx_name = "setClosedHandOverrideCursor"]
         fn set_closed_hand_override_cursor(active: bool);
+
+        include!("tab_drag_feedback.h");
+        #[cxx_name = "performTabDragHaptic"]
+        fn perform_tab_drag_haptic(snapped: bool);
     }
 
     extern "RustQt" {
@@ -108,8 +112,21 @@ mod ffi {
         fn move_tab(self: Pin<&mut TabManager>, from_index: i32, to_index: i32) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "importTab"]
+        unsafe fn import_tab(
+            self: Pin<&mut TabManager>,
+            source: *mut TabManager,
+            tab_id: i32,
+            index: i32,
+        ) -> i32;
+
+        #[qinvokable]
         #[cxx_name = "setDragCursorActive"]
         fn set_drag_cursor_active(self: Pin<&mut TabManager>, active: bool);
+
+        #[qinvokable]
+        #[cxx_name = "tabDragHaptic"]
+        fn tab_drag_haptic(self: &TabManager, snapped: bool);
 
         #[qinvokable]
         #[cxx_name = "switchToShortcutIndex"]
@@ -706,6 +723,21 @@ impl WindowTabs {
         true
     }
 
+    fn insert_transferred_tab(&mut self, mut tab: TabRecord, index: usize) -> Option<i32> {
+        if let Some(file) = &tab.file {
+            if self.find_tab_id_by_identity(file).is_some() {
+                return None;
+            }
+            self.record_recent_file(file.clone(), tab.title.clone(), tab.kind);
+        }
+
+        tab.id = self.allocate_id();
+        let id = tab.id;
+        self.tabs.insert(index.min(self.tabs.len()), tab);
+        self.select_tab(id);
+        Some(id)
+    }
+
     fn switch_to_shortcut_index(&mut self, index: i32) {
         if index <= 0 || self.tabs.is_empty() {
             self.select_home();
@@ -1237,6 +1269,29 @@ impl ffi::TabManager {
         changed
     }
 
+    unsafe fn import_tab(mut self: Pin<&mut Self>, source: *mut Self, tab_id: i32, index: i32) -> i32 {
+        if std::ptr::eq(self.as_ref().get_ref(), source) {
+            return 0;
+        }
+        // Qt supplies a live TabManager pointer for the duration of this invocation.
+        let Some(source) = (unsafe { source.as_ref() }) else {
+            return 0;
+        };
+        let Some(tab) = source.state.tab_by_id(tab_id).cloned() else {
+            return 0;
+        };
+        let Some(id) = self
+            .as_mut()
+            .rust_mut()
+            .state
+            .insert_transferred_tab(tab, index.max(0) as usize)
+        else {
+            return 0;
+        };
+        self.sync_properties();
+        id
+    }
+
     fn set_drag_cursor_active(mut self: Pin<&mut Self>, active: bool) {
         let mut rust = self.as_mut().rust_mut();
         if rust.drag_cursor_active == active {
@@ -1244,6 +1299,10 @@ impl ffi::TabManager {
         }
         rust.drag_cursor_active = active;
         ffi::set_closed_hand_override_cursor(active);
+    }
+
+    fn tab_drag_haptic(&self, snapped: bool) {
+        ffi::perform_tab_drag_haptic(snapped);
     }
 
     fn switch_to_shortcut_index(mut self: Pin<&mut Self>, index: i32) {
@@ -1423,7 +1482,7 @@ impl ffi::TabManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{CloseShortcutAction, FileIdentity, TabKind, WindowTabs};
+    use super::{CloseShortcutAction, FileIdentity, TabKind, TabRecord, WindowTabs};
     use std::path::PathBuf;
 
     fn file(path: &str) -> FileIdentity {
@@ -1631,6 +1690,38 @@ mod tests {
             tabs.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
             vec![t3, t1, t2]
         );
+    }
+
+    #[test]
+    fn transferred_tab_keeps_metadata_and_rejects_duplicate_file() {
+        let mut source = WindowTabs::default();
+        let path = file("/notes/draft.md");
+        let source_id = source
+            .open_file_tab(path.clone(), "draft.md", TabKind::Note)
+            .tab_id;
+        source.set_tab_modified(source_id, true);
+        let tab = source.tab_by_id(source_id).unwrap().clone();
+
+        let mut target = WindowTabs::default();
+        let empty_id = target.open_empty_tab();
+        let inserted_id = target.insert_transferred_tab(tab.clone(), 0).unwrap();
+        assert_ne!(inserted_id, empty_id);
+        assert_eq!(
+            target.tabs[0],
+            TabRecord {
+                id: inserted_id,
+                ..tab.clone()
+            }
+        );
+        assert_eq!(target.tabs[1].id, empty_id);
+        assert_eq!(target.selected_tab_id, inserted_id);
+        assert_eq!(target.recent_files[0].identity, path);
+
+        target.select_tab(empty_id);
+        assert_eq!(target.insert_transferred_tab(tab, 1), None);
+        assert_eq!(target.tabs.len(), 2);
+        assert_eq!(target.selected_tab_id, empty_id);
+        assert!(source.tab_by_id(source_id).unwrap().modified);
     }
 
     #[test]
