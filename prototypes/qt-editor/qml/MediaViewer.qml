@@ -1489,9 +1489,10 @@ FocusScope {
         readonly property int reservedHeight: root.hasMediaSequence ? 12 : 0
         readonly property int dotCount: root.hasMediaSequence ? root.mediaItems.length : 0
         readonly property int dotWidth: 16
+        readonly property int expandedHeight: 42
         readonly property real availableWidth: Math.max(0, parent.width - 24)
-        readonly property bool overflowing: dotCount * dotWidth + 16 > availableWidth
-        readonly property int sidePadding: overflowing ? 24 : 8
+        readonly property bool overflowing: (dotCount - 1) * dotWidth + expandedHeight > availableWidth
+        readonly property real sidePadding: overflowing ? 24 : (height - dotWidth) / 2
         readonly property int hoveredIndex: {
             if (!railHover.containsMouse)
                 return -1
@@ -1507,7 +1508,7 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 4
         width: Math.min(availableWidth, dotCount * dotWidth + 2 * sidePadding)
-        height: 27 + 15 * reveal
+        height: 27 + (expandedHeight - 27) * reveal
         z: 3
         visible: root.hasMediaSequence && opacity > 0 && root.dismissGesture === ""
         enabled: !root.inputBlocked && !closeAnimation.running && !imageStage.zoomed
@@ -1561,9 +1562,8 @@ FocusScope {
 
                 contentItem: Item {
                     Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 13.5 - height / 2 + 5 * positionDots.reveal
+                        x: (parent.width - width) / 2
+                        y: (parent.height - height) / 2
                         width: dot.index === positionDots.hoveredIndex || dot.visualFocus ? 8 : 5
                         height: width
                         radius: width / 2
