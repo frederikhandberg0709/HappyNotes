@@ -421,6 +421,7 @@ FocusScope {
             readonly property bool selecting: gestureButton === Qt.LeftButton && !panning
             property bool marqueeActive: false
             property point pressPoint
+            property point marqueeAnchor
             property point previousPoint
             property var selectionBeforeDrag: new Set()
             cursorShape: panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
@@ -435,10 +436,12 @@ FocusScope {
             }
 
             function updateMarquee(x, y) {
-                marquee.x = Math.min(pressPoint.x, x)
-                marquee.y = Math.min(pressPoint.y, y)
-                marquee.width = Math.abs(x - pressPoint.x)
-                marquee.height = Math.abs(y - pressPoint.y)
+                const startX = root.offsetX + marqueeAnchor.x * root.zoom
+                const startY = root.offsetY + marqueeAnchor.y * root.zoom
+                marquee.x = Math.min(startX, x)
+                marquee.y = Math.min(startY, y)
+                marquee.width = Math.abs(x - startX)
+                marquee.height = Math.abs(y - startY)
                 const right = marquee.x + marquee.width
                 const bottom = marquee.y + marquee.height
                 const hits = new Set()
@@ -452,6 +455,29 @@ FocusScope {
                         hits.add(card.modelData.id)
                 }
                 root.selectedIds = hits
+            }
+
+            function edgePanStep(position, extent) {
+                const margin = Math.min(32, extent / 2)
+                if (margin <= 0)
+                    return 0
+                const distance = Math.max(0, margin - position)
+                    - Math.max(0, position - (extent - margin))
+                return 16 * Math.max(-1, Math.min(1, distance / margin))
+            }
+
+            Timer {
+                readonly property real stepX: panArea.edgePanStep(panArea.previousPoint.x, viewport.width)
+                readonly property real stepY: panArea.edgePanStep(panArea.previousPoint.y, viewport.height)
+                interval: 16
+                repeat: true
+                running: panArea.enabled && panArea.marqueeActive && (stepX !== 0 || stepY !== 0)
+
+                onTriggered: {
+                    root.offsetX += stepX
+                    root.offsetY += stepY
+                    panArea.updateMarquee(panArea.previousPoint.x, panArea.previousPoint.y)
+                }
             }
 
             function endGesture() {
@@ -469,6 +495,8 @@ FocusScope {
                 panning = mouse.button === Qt.MiddleButton || root.spaceHeld
                 gestureButton = mouse.button
                 pressPoint = Qt.point(mouse.x, mouse.y)
+                marqueeAnchor = Qt.point((mouse.x - root.offsetX) / root.zoom,
+                    (mouse.y - root.offsetY) / root.zoom)
                 previousPoint = pressPoint
                 selectionBeforeDrag = root.selectedIds
             }
@@ -479,6 +507,7 @@ FocusScope {
                     previousPoint = Qt.point(mouse.x, mouse.y)
                 } else if (selecting && (marqueeActive
                         || Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= Qt.styleHints.startDragDistance)) {
+                    previousPoint = Qt.point(mouse.x, mouse.y)
                     updateMarquee(mouse.x, mouse.y)
                     marqueeActive = true
                 }
