@@ -15,6 +15,8 @@
 namespace {
 
 QPointer<AppearanceSettings> appearanceSettings;
+constexpr auto selectedBackgroundOpacityKey = "appearance/selectedBackgroundOpacity";
+constexpr qreal defaultSelectedBackgroundOpacity = 0.12;
 constexpr qreal defaultClickBackgroundOpacity = 0.04;
 constexpr auto legacyDarkBackgroundKey = "appearance/darkBackground";
 constexpr auto darkAppShadeKey = "appearance/darkAppBackgroundShade";
@@ -245,6 +247,9 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       primaryColor_(loadPrimaryColor(settings_)),
       glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
       hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
+      selectedBackgroundOpacity_(boundedOpacity(
+          settings_.value(selectedBackgroundOpacityKey, defaultSelectedBackgroundOpacity).toDouble(),
+          defaultSelectedBackgroundOpacity)),
       clickBackgroundOpacity_(boundedOpacity(
           settings_.value("appearance/clickBackgroundOpacity", defaultClickBackgroundOpacity).toDouble(),
           defaultClickBackgroundOpacity)),
@@ -387,6 +392,11 @@ void AppearanceSettings::setPrimaryColor(const QColor &color)
     emit primaryColorChanged();
 }
 
+bool AppearanceSettings::usesGrayscale() const
+{
+    return primaryColor_.rgb() == grayscale;
+}
+
 QVariantList AppearanceSettings::primaryColorPresets() const
 {
     QVariantList presets;
@@ -438,6 +448,17 @@ void AppearanceSettings::setHoverBackgroundOpacity(qreal opacity)
     settings_.setValue("appearance/hoverBackgroundOpacity", opacity);
     emit hoverBackgroundOpacityChanged();
     emit pressedBackgroundOpacityChanged();
+}
+
+void AppearanceSettings::setSelectedBackgroundOpacity(qreal opacity)
+{
+    opacity = boundedOpacity(opacity, defaultSelectedBackgroundOpacity);
+    if (selectedBackgroundOpacity_ == opacity)
+        return;
+
+    selectedBackgroundOpacity_ = opacity;
+    settings_.setValue(selectedBackgroundOpacityKey, opacity);
+    emit selectedBackgroundOpacityChanged();
 }
 
 void AppearanceSettings::setClickBackgroundOpacity(qreal opacity)
@@ -514,7 +535,7 @@ void AppearanceSettings::applyPalette()
     palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, selectedText);
     palette.setColor(QPalette::Link, accent);
-    if (primaryColor_.rgb() == grayscale)
+    if (usesGrayscale())
         palette.setColor(QPalette::LinkVisited, accent);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     palette.setColor(QPalette::Accent, accent);

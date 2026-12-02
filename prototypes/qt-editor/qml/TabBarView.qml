@@ -62,8 +62,13 @@ Item {
         id: tabModel
     }
 
+    SelectionColors {
+        id: selectionColors
+        accent: root.palette.highlight
+    }
+
     function tabBackgroundAlpha(selected: bool, hovered: bool, pressed: bool): real {
-        const baseAlpha = selected ? 0.12 : 0.0
+        const baseAlpha = selected ? AppearanceSettings.selectedBackgroundOpacity : 0.0
         const interactionAlpha = pressed ? AppearanceSettings.pressedBackgroundOpacity
             : hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0
         return baseAlpha + (1.0 - baseAlpha) * interactionAlpha
@@ -769,9 +774,10 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: height / 2
-                        color: Qt.alpha(root.palette.windowText, homeButton.bgAlpha)
+                        color: Qt.alpha(root.isHomeSelected ? selectionColors.accent : root.palette.windowText,
+                                        homeButton.bgAlpha)
                         border.width: root.isHomeSelected ? 1 : 0
-                        border.color: Qt.alpha(root.palette.windowText, 0.14)
+                        border.color: selectionColors.border
 
                         Behavior on color {
                             ColorAnimation {
@@ -857,7 +863,7 @@ Item {
                     readonly property bool pressed: !closing && !isDragged && tabMouse.containsPress
                     readonly property bool showCloseButton: hovered || (selected && !tabModified)
                     readonly property real bgAlpha: isDragged
-                        ? (selected ? 0.18 : 0.12)
+                        ? (selected ? Math.min(1.0, AppearanceSettings.selectedBackgroundOpacity + 0.06) : 0.12)
                         : root.tabBackgroundAlpha(selected, hovered, pressed)
                     readonly property real targetWidth: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
                     readonly property real mouseAreaX: Math.round((width - targetWidth) / 2)
@@ -1117,11 +1123,13 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             radius: height / 2
-                            color: Qt.alpha(root.palette.windowText, tabPill.bgAlpha)
+                            color: Qt.alpha(tabPill.selected ? selectionColors.accent : root.palette.windowText,
+                                            tabPill.bgAlpha)
                             border.width: tabPill.contextMenuOpen ? 1.5 : ((tabPill.selected || tabPill.isDragged) ? 1 : 0)
                             border.color: tabPill.contextMenuOpen
                                           ? root.palette.highlight
-                                          : Qt.alpha(root.palette.windowText, tabPill.isDragged ? 0.22 : 0.14)
+                                          : (tabPill.isDragged ? Qt.alpha(root.palette.windowText, 0.22)
+                                                              : selectionColors.border)
 
                             Behavior on color {
                                 ColorAnimation {

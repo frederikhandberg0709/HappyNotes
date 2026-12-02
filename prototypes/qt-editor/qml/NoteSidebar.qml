@@ -1394,6 +1394,13 @@ Pane {
         Qt.callLater(syncCurrentIndex)
     }
 
+    background: SidebarBackground {
+        id: filesSidebarBackground
+
+        baseColor: sidebar.palette.window
+        accentColor: sidebar.palette.highlight
+    }
+
     contentItem: Item {
         id: sidebarRoot
         opacity: sidebar.contentOpacity
@@ -1877,7 +1884,12 @@ Pane {
                         (fileContextMenu.visible || folderContextMenu.visible)
                         && sidebar.contextMenuItem !== null
                         && sidebar.contextMenuItem.url === url
-                    readonly property real selectionAlpha: isMultiSelected ? 0.20 : (highlighted ? 0.12 : 0.0)
+                    readonly property real selectionAlpha: {
+                        const opacity = AppearanceSettings.selectedBackgroundOpacity
+                        // Strengthen multi-selection while preserving both slider endpoints.
+                        return isMultiSelected ? opacity + 0.75 * opacity * (1.0 - opacity)
+                            : (highlighted ? opacity : 0.0)
+                    }
                     readonly property real interactionAlpha: isPressed
                         ? AppearanceSettings.pressedBackgroundOpacity
                         : (effectiveHovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0)
@@ -1978,8 +1990,10 @@ Pane {
                             radius: 6
                             color: delegateItem.isDropTarget
                                 ? Qt.alpha(delegateItem.palette.highlight, 0.26)
-                                : Qt.alpha(delegateItem.isMultiSelected ? delegateItem.palette.highlight : delegateItem.palette.windowText,
-                                           delegateItem.bgAlpha)
+                                : Qt.alpha(
+                                    delegateItem.isMultiSelected || delegateItem.highlighted
+                                        ? filesSidebarBackground.accentColor : delegateItem.palette.windowText,
+                                    delegateItem.bgAlpha)
                             border.width: delegateItem.isDropTarget || delegateItem.contextMenuOpen
                                 ? 1.5
                                 : ((delegateItem.isMultiSelected || delegateItem.highlighted) ? 1 : 0)
@@ -1987,7 +2001,7 @@ Pane {
                                 ? delegateItem.palette.highlight
                                 : (delegateItem.isMultiSelected
                                    ? Qt.alpha(delegateItem.palette.highlight, 0.55)
-                                   : Qt.alpha(delegateItem.palette.windowText, 0.14))
+                                   : filesSidebarBackground.selectionBorderColor)
 
                             Behavior on color {
                                 ColorAnimation {

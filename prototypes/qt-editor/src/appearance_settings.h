@@ -28,10 +28,12 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(int maximumBackgroundShade READ maximumBackgroundShade NOTIFY darkThemeChanged)
     Q_PROPERTY(qreal panelBackgroundOpacity READ panelBackgroundOpacity WRITE setPanelBackgroundOpacity NOTIFY panelBackgroundOpacityChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor WRITE setPrimaryColor NOTIFY primaryColorChanged)
+    Q_PROPERTY(bool usesGrayscale READ usesGrayscale NOTIFY primaryColorChanged)
     Q_PROPERTY(QVariantList primaryColorPresets READ primaryColorPresets CONSTANT)
     Q_PROPERTY(qreal blurBackgroundOpacity READ blurBackgroundOpacity WRITE setBlurBackgroundOpacity NOTIFY backdropChanged)
     Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
     Q_PROPERTY(qreal hoverBackgroundOpacity READ hoverBackgroundOpacity WRITE setHoverBackgroundOpacity NOTIFY hoverBackgroundOpacityChanged)
+    Q_PROPERTY(qreal selectedBackgroundOpacity READ selectedBackgroundOpacity WRITE setSelectedBackgroundOpacity NOTIFY selectedBackgroundOpacityChanged)
     Q_PROPERTY(qreal clickBackgroundOpacity READ clickBackgroundOpacity WRITE setClickBackgroundOpacity NOTIFY clickBackgroundOpacityChanged)
     Q_PROPERTY(qreal pressedBackgroundOpacity READ pressedBackgroundOpacity NOTIFY pressedBackgroundOpacityChanged)
     Q_PROPERTY(int preferredSidebarWidth READ preferredSidebarWidth WRITE setPreferredSidebarWidth NOTIFY preferredSidebarWidthChanged)
@@ -66,6 +68,7 @@ public:
     void setPanelBackgroundOpacity(qreal opacity);
     QColor primaryColor() const { return primaryColor_; }
     void setPrimaryColor(const QColor &color);
+    bool usesGrayscale() const;
     QVariantList primaryColorPresets() const;
     qreal blurBackgroundOpacity() const;
     void setBlurBackgroundOpacity(qreal opacity);
@@ -73,6 +76,8 @@ public:
     void setGlassTint(qreal tint);
     qreal hoverBackgroundOpacity() const { return hoverBackgroundOpacity_; }
     void setHoverBackgroundOpacity(qreal opacity);
+    qreal selectedBackgroundOpacity() const { return selectedBackgroundOpacity_; }
+    void setSelectedBackgroundOpacity(qreal opacity);
     qreal clickBackgroundOpacity() const { return clickBackgroundOpacity_; }
     void setClickBackgroundOpacity(qreal opacity);
     qreal pressedBackgroundOpacity() const;
@@ -96,6 +101,7 @@ signals:
     void primaryColorChanged();
     void glassTintChanged();
     void hoverBackgroundOpacityChanged();
+    void selectedBackgroundOpacityChanged();
     void clickBackgroundOpacityChanged();
     void pressedBackgroundOpacityChanged();
     void preferredSidebarWidthChanged();
@@ -132,6 +138,7 @@ private:
     std::optional<qreal> blurBackgroundOpacity_;
     qreal glassTint_;
     qreal hoverBackgroundOpacity_;
+    qreal selectedBackgroundOpacity_;
     qreal clickBackgroundOpacity_;
     int preferredSidebarWidth_;
     bool sidebarShown_;

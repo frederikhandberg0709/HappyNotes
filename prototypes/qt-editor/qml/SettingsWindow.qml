@@ -47,8 +47,7 @@ AppearanceWindow {
     readonly property color ink: palette.windowText
     readonly property color secondaryInk: Qt.alpha(ink, 0.73)
     readonly property color accent: palette.highlight
-    readonly property color selectedBorder: Qt.alpha(
-        dark ? Qt.lighter(accent, 1.08) : Qt.darker(accent, 1.08), 0.24)
+    readonly property color selectedPageInk: AppearanceSettings.usesGrayscale ? "white" : accent
     readonly property color rule: Qt.alpha(ink, 0.12)
     readonly property color controlFill: Qt.alpha(ink, 0.055)
     property ButtonTooltip hoveredTooltip: null
@@ -444,15 +443,13 @@ AppearanceWindow {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        SidebarBackground {
+            id: settingsSidebarBackground
+
             Layout.fillHeight: true
             Layout.preferredWidth: 204
-            color: Qt.alpha(window.palette.window, 0.64)
-
-            Rectangle {
-                anchors.fill: parent
-                color: Qt.alpha(window.accent, window.dark ? 0.035 : 0.025)
-            }
+            baseColor: window.palette.window
+            accentColor: window.accent
 
             Rectangle {
                 anchors.right: parent.right
@@ -553,7 +550,7 @@ AppearanceWindow {
                             required property int index
                             required property var modelData
 
-                            readonly property real selectionAlpha: highlighted ? 0.12 : 0.0
+                            readonly property real selectionAlpha: highlighted ? AppearanceSettings.selectedBackgroundOpacity : 0.0
                             readonly property real interactionAlpha: down ? AppearanceSettings.pressedBackgroundOpacity
                                 : hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0
                             readonly property real backgroundAlpha: selectionAlpha + (1.0 - selectionAlpha) * interactionAlpha
@@ -586,7 +583,7 @@ AppearanceWindow {
                                     color: Qt.alpha(pageButton.highlighted ? window.accent : window.ink,
                                                     pageButton.backgroundAlpha)
                                     border.width: pageButton.visualFocus || pageButton.highlighted ? 1 : 0
-                                    border.color: pageButton.visualFocus ? window.accent : window.selectedBorder
+                                    border.color: pageButton.visualFocus ? window.accent : settingsSidebarBackground.selectionBorderColor
 
                                     Behavior on color {
                                         ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
@@ -601,13 +598,13 @@ AppearanceWindow {
 
                                     Glyph {
                                         path: pageButton.modelData.icon
-                                        tint: pageButton.highlighted ? window.accent : window.secondaryInk
+                                        tint: pageButton.highlighted ? window.selectedPageInk : window.secondaryInk
                                     }
 
                                     Label {
                                         Layout.fillWidth: true
                                         text: pageButton.text
-                                        color: pageButton.highlighted ? window.accent : window.ink
+                                        color: pageButton.highlighted ? window.selectedPageInk : window.ink
                                         font.pixelSize: 13
                                         elide: Text.ElideRight
                                     }
@@ -878,6 +875,20 @@ AppearanceWindow {
                         SettingsGroup {
                             page: SettingsWindow.Appearance
                             title: qsTr("Interaction feedback")
+
+                            SettingRow {
+                                id: selectedOpacityRow
+                                title: qsTr("Selected background opacity")
+                                description: qsTr("Adjust the background tint for active tabs, selected file rows, and the active settings page.")
+
+                                ValueSlider {
+                                    label: selectedOpacityRow.title
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    value: AppearanceSettings.selectedBackgroundOpacity
+                                    onMoved: AppearanceSettings.selectedBackgroundOpacity = value
+                                }
+                            }
 
                             SettingRow {
                                 id: hoverOpacityRow
