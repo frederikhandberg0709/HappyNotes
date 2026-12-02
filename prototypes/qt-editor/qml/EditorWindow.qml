@@ -4,13 +4,11 @@ import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Layouts
 import Notes.Editor
 
-ApplicationWindow {
+AppearanceWindow {
     id: window
     width: 860
     height: 480
     visible: false
-    color: Qt.alpha(palette.window, AppearanceSettings.backgroundOpacity)
-    opacity: AppearanceSettings.windowOpacity / 100
     title: {
         const wsSuffix = (workspace && workspace.name) ? " — " + workspace.name : ""
         let prefix = qsTr("Home")
@@ -1446,7 +1444,6 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        AppearanceSettings.watchWindow(window)
         if (Qt.platform.os !== "osx") {
             const menu = windowMenuComponent.createObject(appMenuBar)
             if (menu)

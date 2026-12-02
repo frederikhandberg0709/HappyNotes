@@ -12,6 +12,37 @@ namespace {
 
 QPointer<AppearanceSettings> appearanceSettings;
 
+enum class LegacyMode { Light, Dark, Blur, Glass };
+
+AppearanceSettings::WindowStyle legacyWindowStyle(const QSettings &settings)
+{
+    switch (static_cast<LegacyMode>(settings.value("appearance/mode", int(LegacyMode::Glass)).toInt())) {
+    case LegacyMode::Light:
+    case LegacyMode::Dark:
+        return AppearanceSettings::Solid;
+    case LegacyMode::Blur:
+        return AppearanceSettings::Blur;
+    case LegacyMode::Glass:
+        return AppearanceSettings::LiquidGlass;
+    }
+    return AppearanceSettings::LiquidGlass;
+}
+
+AppearanceSettings::Theme legacyTheme(const QSettings &settings)
+{
+    const int legacyMode = settings.value("appearance/mode", -1).toInt();
+    if (legacyMode == int(LegacyMode::Light))
+        return AppearanceSettings::Light;
+    if (legacyMode == int(LegacyMode::Dark))
+        return AppearanceSettings::Dark;
+    return AppearanceSettings::System;
+}
+
+qreal boundedOpacity(qreal value, qreal fallback)
+{
+    return qIsFinite(value) ? qBound(0.0, value, 1.0) : fallback;
+}
+
 bool isDark(const QPalette &palette)
 {
     return palette.color(QPalette::Base).lightnessF() < 0.5;
@@ -71,93 +102,104 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
     : QObject(parent),
       settings_(QStringLiteral("HAPPYDIAMOND"), QStringLiteral("HappyNotes")),
       systemPalette_(QGuiApplication::palette()),
-      mode_(static_cast<Mode>(qBound(int(Light), settings_.value(
-          "appearance/mode", isDark(systemPalette_) ? Dark : Light).toInt(), int(Glass)))),
-      windowOpacity_(qBound(85, settings_.value("appearance/opacity", 100).toInt(), 100)),
-      blurStrength_(qBound(0, settings_.value("appearance/blur", 65).toInt(), 100)),
-      liquidGlass_(settings_.value("appearance/liquidGlass", true).toBool())
+      windowStyle_(static_cast<WindowStyle>(qBound(int(Solid), settings_.value(
+          "appearance/windowStyle", int(legacyWindowStyle(settings_))).toInt(), int(LiquidGlass)))),
+      theme_(static_cast<Theme>(qBound(int(System), settings_.value(
+          "appearance/theme", int(legacyTheme(settings_))).toInt(), int(Dark)))),
+      glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
+      hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
+      nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     applyColorScheme();
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive)
+            updateBackdrops();
+    });
 }
 
-void AppearanceSettings::setMode(Mode mode)
+void AppearanceSettings::setWindowStyle(WindowStyle style)
 {
-    if (mode < Light || mode > Glass || mode_ == mode)
+    if (style < Solid || style > LiquidGlass || windowStyle_ == style)
         return;
 
-    mode_ = mode;
-    settings_.setValue("appearance/mode", int(mode));
+    windowStyle_ = style;
+    settings_.setValue("appearance/windowStyle", int(style));
+    updateBackdrops();
+    emit windowStyleChanged();
+    emit backdropChanged();
+}
+
+void AppearanceSettings::setTheme(Theme theme)
+{
+    if (theme < System || theme > Dark || theme_ == theme)
+        return;
+
+    theme_ = theme;
+    settings_.setValue("appearance/theme", int(theme));
     applyColorScheme();
     updateBackdrops();
-    emit modeChanged();
+    emit themeChanged();
 }
 
-void AppearanceSettings::setWindowOpacity(int opacity)
+void AppearanceSettings::setGlassTint(qreal tint)
 {
-    opacity = qBound(85, opacity, 100);
-    if (windowOpacity_ == opacity)
+    tint = boundedOpacity(tint, 0.5);
+    if (glassTint_ == tint)
         return;
 
-    windowOpacity_ = opacity;
-    settings_.setValue("appearance/opacity", opacity);
-    emit windowOpacityChanged();
-}
-
-void AppearanceSettings::setBlurStrength(int strength)
-{
-    strength = qBound(0, strength, 100);
-    if (blurStrength_ == strength)
-        return;
-
-    blurStrength_ = strength;
-    settings_.setValue("appearance/blur", strength);
+    glassTint_ = tint;
+    settings_.setValue("appearance/glassTint", tint);
     updateBackdrops();
-    emit blurStrengthChanged();
+    emit glassTintChanged();
+    emit backdropChanged();
 }
 
-void AppearanceSettings::setLiquidGlass(bool enabled)
+void AppearanceSettings::setHoverBackgroundOpacity(qreal opacity)
 {
-    if (liquidGlass_ == enabled)
+    opacity = boundedOpacity(opacity, 0.07);
+    if (hoverBackgroundOpacity_ == opacity)
         return;
 
-    liquidGlass_ = enabled;
-    settings_.setValue("appearance/liquidGlass", enabled);
-    updateBackdrops();
-    emit liquidGlassChanged();
+    hoverBackgroundOpacity_ = opacity;
+    settings_.setValue("appearance/hoverBackgroundOpacity", opacity);
+    emit hoverBackgroundOpacityChanged();
 }
 
-bool AppearanceSettings::nativeBlurAvailable() const
+qreal AppearanceSettings::backgroundOpacity() const
 {
-    return nativeWindowBlurAvailable();
-}
+    if (!translucent())
+        return 1.0;
+    if (windowStyle_ == Blur)
+        return nativeBlurAvailable_ ? 0.36 : 0.86;
+    if (nativeLiquidGlassAvailable())
+        return 0.12;
 
-bool AppearanceSettings::liquidGlassAvailable() const
-{
-    return nativeLiquidGlassAvailable();
+    // Tint the fallback material with the window palette to preserve contrast.
+    return nativeBlurAvailable_ ? 0.10 + 0.24 * glassTint_ : 0.72 + 0.16 * glassTint_;
 }
 
 void AppearanceSettings::applyColorScheme()
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    const auto scheme = translucent() ? Qt::ColorScheme::Unknown
-        : mode_ == Dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
+    const auto scheme = theme_ == System ? Qt::ColorScheme::Unknown
+        : theme_ == Dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
     // Clear any fallback palette before asking the platform for its colors.
     QGuiApplication::setPalette(QPalette());
     QGuiApplication::styleHints()->setColorScheme(scheme);
-    if (!translucent() && isDark(QGuiApplication::palette()) != (mode_ == Dark))
-        QGuiApplication::setPalette(contrastPalette(mode_ == Dark));
+    if (theme_ != System && isDark(QGuiApplication::palette()) != (theme_ == Dark))
+        QGuiApplication::setPalette(contrastPalette(theme_ == Dark));
 #else
-    QGuiApplication::setPalette(translucent() || isDark(systemPalette_) == (mode_ == Dark)
-        ? QPalette() : contrastPalette(mode_ == Dark));
+    QGuiApplication::setPalette(theme_ == System || isDark(systemPalette_) == (theme_ == Dark)
+        ? QPalette() : contrastPalette(theme_ == Dark));
 #endif
 }
 
-void AppearanceSettings::watchWindow(QQuickWindow *window)
+void AppearanceSettings::watchWindow(QQuickWindow *window, bool hideNativeTitle)
 {
     if (!window || windows_.contains(window))
         return;
 
-    windows_.insert(window);
+    windows_.insert(window, hideNativeTitle);
     window->installEventFilter(this);
     connect(window, &QObject::destroyed, this, [this, window] { windows_.remove(window); });
     connect(window, &QWindow::visibilityChanged, this, [this, window = QPointer<QQuickWindow>(window)] {
@@ -176,22 +218,42 @@ bool AppearanceSettings::eventFilter(QObject *watched, QEvent *event)
         auto *surface = static_cast<QPlatformSurfaceEvent *>(event);
         if (surface->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated)
             updateBackdrop(window);
+#ifdef Q_OS_MACOS
         else if (window->handle())
-            applyNativeWindowBackdrop(window, false, 0, false, false);
+            applyNativeWindowBackdrop(window, WindowBackdrop::None, 0.0, false);
+#endif
     }
     return QObject::eventFilter(watched, event);
 }
 
 void AppearanceSettings::updateBackdrops()
 {
-    for (auto *window : windows_)
-        updateBackdrop(window);
+    for (auto it = windows_.cbegin(); it != windows_.cend(); ++it)
+        updateBackdrop(it.key());
+}
+
+void AppearanceSettings::refreshBackdropAvailability()
+{
+    const bool available = nativeWindowBlurAvailable();
+    if (available == nativeBlurAvailable_)
+        return;
+    nativeBlurAvailable_ = available;
+    emit backdropChanged();
 }
 
 void AppearanceSettings::updateBackdrop(QWindow *window)
 {
-    if (window->handle())
-        applyNativeWindowBackdrop(window, translucent(), blurStrength_,
-                                  mode_ == Glass && liquidGlass_,
-                                  isDark(QGuiApplication::palette()));
+    if (!window->handle())
+        return;
+
+    refreshBackdropAvailability();
+    if (windows_.value(window))
+        hideNativeWindowTitle(window);
+
+    WindowBackdrop backdrop = WindowBackdrop::None;
+    if (nativeBlurAvailable_ && windowStyle_ == Blur)
+        backdrop = WindowBackdrop::Blur;
+    else if (nativeBlurAvailable_ && windowStyle_ == LiquidGlass)
+        backdrop = nativeLiquidGlassAvailable() ? WindowBackdrop::LiquidGlass : WindowBackdrop::FrostedGlass;
+    applyNativeWindowBackdrop(window, backdrop, glassTint_, isDark(QGuiApplication::palette()));
 }

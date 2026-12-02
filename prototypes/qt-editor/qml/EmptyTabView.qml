@@ -86,6 +86,13 @@ Item {
                             topPadding: 7
                             bottomPadding: 7
 
+                            background: Rectangle {
+                                radius: 6
+                                color: Qt.alpha(recentRow.palette.windowText, recentRow.down
+                                               ? 0.10
+                                               : (recentRow.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
+                            }
+
                             contentItem: RowLayout {
                                 spacing: 8
 

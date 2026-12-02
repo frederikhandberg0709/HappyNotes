@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Notes.Editor
 
 Pane {
     id: sidebar
@@ -1864,8 +1865,8 @@ Pane {
                         && sidebar.contextMenuItem !== null
                         && sidebar.contextMenuItem.url === url
                     readonly property real bgAlpha: highlighted
-                        ? (isPressed ? 0.20 : (effectiveHovered ? 0.16 : 0.12))
-                        : (isPressed ? 0.10 : (effectiveHovered ? 0.06 : 0.0))
+                        ? (isPressed ? 0.20 : 0.12)
+                        : (isPressed ? 0.10 : (effectiveHovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0))
 
                     function toEntry() {
                         return {
@@ -1963,7 +1964,7 @@ Pane {
                             color: delegateItem.isDropTarget
                                 ? Qt.alpha(delegateItem.palette.highlight, 0.26)
                                 : (delegateItem.isMultiSelected
-                                   ? Qt.alpha(delegateItem.palette.highlight, delegateItem.isPressed ? 0.30 : (delegateItem.effectiveHovered ? 0.26 : 0.20))
+                                   ? Qt.alpha(delegateItem.palette.highlight, delegateItem.isPressed ? 0.30 : 0.20)
                                    : Qt.alpha(delegateItem.palette.windowText, delegateItem.bgAlpha))
                             border.width: delegateItem.isDropTarget || delegateItem.contextMenuOpen
                                 ? 1.5

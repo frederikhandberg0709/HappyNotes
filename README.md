@@ -27,6 +27,8 @@ cargo test --workspace --locked               # Include the Qt adapter tests
 cargo run --locked -p notes-qt-editor          # Launch the desktop prototype
 ```
 
+Open **Settings → Appearance** with `Cmd+,` on macOS or `Ctrl+,` on Windows and Linux. Blur and Liquid Glass use AppKit on macOS and Desktop Acrylic on supported Windows 11 versions. On Linux, install the KDE Frameworks 6 WindowSystem development package and build with `--features notes-qt-editor/kde-backdrop` to enable blur on a compositor that advertises it. Liquid Glass uses Apple's native material on macOS 26 or later, and a frosted backdrop on other supported desktops.
+
 Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdown files. Saving an unchanged note leaves the original file untouched. Save As makes a byte-for-byte copy of an unchanged note. Edited notes retain their UTF-8 BOM, if present, and use the first line ending found in the original file.
 
 Use **File → Open Folder** to browse the folder's subfolders and files in the sidebar. Expand or collapse subfolders, select a text or Markdown file to open it in the editor, or select an image file to preview it in the media viewer. The sidebar watches the opened folder and expanded subfolders so external file and folder changes (such as moves, renames, additions, or deletions in Finder) update automatically. If the current note has unsaved changes, the editor prompts you to save them, discard them, or cancel the switch.

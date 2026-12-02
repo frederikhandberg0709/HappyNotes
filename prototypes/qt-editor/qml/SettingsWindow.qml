@@ -3,18 +3,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Notes.Editor
 
-ApplicationWindow {
+AppearanceWindow {
     id: window
     title: qsTr("Settings")
-    width: 510
-    height: 300
-    minimumWidth: 450
+    width: 640
+    height: 355
+    minimumWidth: 560
     minimumHeight: 295
     flags: Qt.Dialog
-    color: Qt.alpha(palette.window, AppearanceSettings.backgroundOpacity)
-    opacity: AppearanceSettings.windowOpacity / 100
-
-    Component.onCompleted: AppearanceSettings.watchWindow(window)
+    hideNativeTitle: true
 
     Shortcut {
         sequences: [StandardKey.Close]
@@ -26,110 +23,152 @@ ApplicationWindow {
         TabButton { text: qsTr("Appearance") }
     }
 
-    StackLayout {
-        anchors.fill: parent
-        anchors.margins: 24
-        currentIndex: tabs.currentIndex
+    component SettingRow: RowLayout {
+        id: row
+        required property string title
+        required property string description
+        default property alias controls: controlLayout.data
+
+        Layout.fillWidth: true
+        spacing: 24
 
         ColumnLayout {
-            spacing: 16
+            Layout.fillWidth: true
+            spacing: 4
 
-            GridLayout {
-                columns: 3
-                columnSpacing: 12
-                rowSpacing: 16
+            Label {
                 Layout.fillWidth: true
-
-                Label { text: qsTr("Background mode") }
-                ComboBox {
-                    id: modePicker
-                    Layout.columnSpan: 2
-                    Layout.fillWidth: true
-                    Accessible.name: qsTr("Background mode")
-                    textRole: "label"
-                    valueRole: "mode"
-                    model: [
-                        { label: qsTr("Light"), mode: AppearanceSettings.Light },
-                        { label: qsTr("Dark"), mode: AppearanceSettings.Dark },
-                        { label: qsTr("Blur"), mode: AppearanceSettings.Blur },
-                        { label: qsTr("Glass"), mode: AppearanceSettings.Glass }
-                    ]
-                    currentIndex: AppearanceSettings.mode
-                    onActivated: AppearanceSettings.mode = currentValue
-                }
-
-                Label { text: qsTr("Window opacity") }
-                Slider {
-                    id: opacitySlider
-                    Layout.fillWidth: true
-                    Accessible.name: qsTr("Window opacity")
-                    from: 85
-                    to: 100
-                    stepSize: 1
-                    value: AppearanceSettings.windowOpacity
-                    onMoved: AppearanceSettings.windowOpacity = value
-                }
-                Label {
-                    Layout.preferredWidth: 44
-                    horizontalAlignment: Text.AlignRight
-                    text: qsTr("%1%").arg(opacitySlider.value)
-                }
-
-                Label {
-                    text: qsTr("Window blur")
-                    enabled: blurSlider.enabled
-                }
-                Slider {
-                    id: blurSlider
-                    Layout.fillWidth: true
-                    Accessible.name: qsTr("Window blur")
-                    enabled: AppearanceSettings.translucent && AppearanceSettings.nativeBlurAvailable
-                    from: 0
-                    to: 100
-                    stepSize: 1
-                    value: AppearanceSettings.blurStrength
-                    onMoved: AppearanceSettings.blurStrength = value
-                }
-                Label {
-                    Layout.preferredWidth: 44
-                    horizontalAlignment: Text.AlignRight
-                    text: qsTr("%1%").arg(blurSlider.value)
-                    enabled: blurSlider.enabled
-                }
+                text: row.title
+                font.weight: Font.Medium
+                wrapMode: Text.WordWrap
             }
 
             Label {
                 Layout.fillWidth: true
-                visible: AppearanceSettings.translucent && !AppearanceSettings.nativeBlurAvailable
-                wrapMode: Text.WordWrap
+                text: row.description
+                font.pixelSize: 11
                 color: palette.placeholderText
-                text: qsTr("Window blur requires macOS.")
+                wrapMode: Text.WordWrap
             }
+        }
+
+        RowLayout {
+            id: controlLayout
+            Layout.preferredWidth: 290
+            Layout.minimumWidth: 290
+            spacing: 8
+        }
+    }
+
+    component ChoiceButtons: RowLayout {
+        id: choices
+        required property var labels
+        required property int currentIndex
+        signal activated(int index)
+
+        Layout.fillWidth: true
+        spacing: 2
+
+        ButtonGroup { id: choiceGroup }
+
+        Repeater {
+            model: choices.labels
+            delegate: Button {
+                required property int index
+                required property string modelData
+
+                Layout.fillWidth: true
+                text: modelData
+                checkable: true
+                checked: index === choices.currentIndex
+                ButtonGroup.group: choiceGroup
+                onClicked: choices.activated(index)
+            }
+        }
+    }
+
+    StackLayout {
+        anchors.fill: parent
+        currentIndex: tabs.currentIndex
+
+        ScrollView {
+            id: appearancePage
+            contentWidth: availableWidth
+            contentHeight: settingsRows.implicitHeight + 48
+            clip: true
 
             ColumnLayout {
-                spacing: 3
+                id: settingsRows
+                width: appearancePage.availableWidth - 48
+                x: 24
+                y: 24
+                spacing: 18
 
-                Switch {
-                    text: qsTr("Use macOS Liquid Glass")
-                    enabled: AppearanceSettings.liquidGlassAvailable
-                             && AppearanceSettings.mode === AppearanceSettings.Glass
-                    checked: AppearanceSettings.liquidGlass
-                    onToggled: AppearanceSettings.liquidGlass = checked
+                SettingRow {
+                    title: qsTr("Window style")
+                    description: qsTr("Controls the material used behind app windows.")
+
+                    ChoiceButtons {
+                        labels: [qsTr("Solid"), qsTr("Blur"), qsTr("Liquid Glass")]
+                        currentIndex: AppearanceSettings.windowStyle
+                        onActivated: index => AppearanceSettings.windowStyle = index
+                    }
                 }
 
-                Label {
-                    Layout.fillWidth: true
-                    visible: !AppearanceSettings.liquidGlassAvailable
-                             || AppearanceSettings.mode !== AppearanceSettings.Glass
-                    wrapMode: Text.WordWrap
-                    color: palette.placeholderText
-                    text: AppearanceSettings.liquidGlassAvailable
-                          ? qsTr("Available in Glass mode.")
-                          : qsTr("Liquid Glass requires macOS 26 or later.")
+                SettingRow {
+                    title: qsTr("Glass tint")
+                    description: qsTr("Adjusts the dark tint strength for Liquid Glass windows.")
+                    visible: AppearanceSettings.windowStyle === AppearanceSettings.LiquidGlass
+
+                    Slider {
+                        id: glassTint
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Glass tint")
+                        from: 0
+                        to: 1
+                        value: AppearanceSettings.glassTint
+                        onMoved: AppearanceSettings.glassTint = value
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 44
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("%1%").arg(Math.floor(glassTint.value * 100))
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("Hover background opacity")
+                    description: qsTr("Adjusts hover backgrounds for file rows, tabs, and navigation buttons.")
+
+                    Slider {
+                        id: hoverOpacity
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Hover background opacity")
+                        from: 0
+                        to: 1
+                        value: AppearanceSettings.hoverBackgroundOpacity
+                        onMoved: AppearanceSettings.hoverBackgroundOpacity = value
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 44
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("%1%").arg(Math.round(hoverOpacity.value * 100))
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("Theme")
+                    description: qsTr("Chooses whether the app follows the system or uses a fixed theme.")
+
+                    ChoiceButtons {
+                        labels: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
+                        currentIndex: AppearanceSettings.theme
+                        onActivated: index => AppearanceSettings.theme = index
+                    }
                 }
             }
-
-            Item { Layout.fillHeight: true }
         }
     }
 }

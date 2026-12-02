@@ -113,12 +113,16 @@ fn main() {
     println!("cargo:rerun-if-changed=src/tab_drag_feedback.mm");
     println!("cargo:rerun-if-changed=src/window_backdrop.h");
     println!("cargo:rerun-if-changed=src/window_backdrop.mm");
+    println!("cargo:rerun-if-changed=src/window_backdrop.cpp");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let shaders_qrc = compile_shaders(&out_dir);
 
-    let builder = CxxQtBuilder::new_qml_module(
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let kde_backdrop = target_os == "linux" && cfg!(feature = "kde-backdrop");
+    let mut builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
+            .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")
@@ -167,21 +171,30 @@ fn main() {
         "src/tab_manager.rs",
         "src/window_manager.rs",
     ]);
-    let is_macos = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
-    if is_macos {
-        println!("cargo:rustc-link-lib=framework=AppKit");
+    match target_os.as_str() {
+        "macos" => println!("cargo:rustc-link-lib=framework=AppKit"),
+        "windows" => println!("cargo:rustc-link-lib=dwmapi"),
+        _ => {}
+    }
+    if kde_backdrop {
+        builder = builder.qt_module("Widgets");
+        println!("cargo:rustc-link-lib=KF6WindowSystem");
     }
 
     // Compile the Qt document and platform menu helpers with the same headers and flags as the bridge.
     unsafe {
         builder.cc_builder(|cc| {
             cc.file("src/editor_document.cpp");
-            if is_macos {
+            if target_os == "macos" {
                 cc.file("src/macos_window_menu.mm");
                 cc.file("src/window_backdrop.mm");
                 cc.file("src/tab_drag_feedback.mm");
             } else {
                 cc.file("src/macos_window_menu_stub.cpp");
+                cc.file("src/window_backdrop.cpp");
+                if kde_backdrop {
+                    cc.define("NOTES_KDE_BACKDROP", None);
+                }
             }
         })
     }

@@ -4,12 +4,15 @@
 
 class QWindow;
 
-#ifdef Q_OS_MACOS
+enum class WindowBackdrop { None, Blur, FrostedGlass, LiquidGlass };
+
 bool nativeWindowBlurAvailable();
+void applyNativeWindowBackdrop(QWindow *window, WindowBackdrop backdrop, qreal glassTint, bool dark);
+
+#ifdef Q_OS_MACOS
 bool nativeLiquidGlassAvailable();
-void applyNativeWindowBackdrop(QWindow *window, bool enabled, int strength, bool glass, bool dark);
+void hideNativeWindowTitle(QWindow *window);
 #else
-inline bool nativeWindowBlurAvailable() { return false; }
 inline bool nativeLiquidGlassAvailable() { return false; }
-inline void applyNativeWindowBackdrop(QWindow *, bool, int, bool, bool) {}
+inline void hideNativeWindowTitle(QWindow *) {}
 #endif

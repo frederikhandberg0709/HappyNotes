@@ -3,6 +3,9 @@ name = "notes-qt-editor"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+kde-backdrop = []
+
 [dependencies]
 notes-core = { path = "../../crates/notes-core" }
 cxx = "1"

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Notes.Editor
 
 Item {
     id: root
@@ -705,8 +706,8 @@ Item {
                 readonly property bool hovered: homeMouse.containsMouse
                 readonly property bool pressed: homeMouse.containsPress
                 readonly property real bgAlpha: root.isHomeSelected
-                    ? (pressed ? 0.20 : (hovered ? 0.16 : 0.12))
-                    : (pressed ? 0.10 : (hovered ? 0.06 : 0.0))
+                    ? (pressed ? 0.20 : 0.12)
+                    : (pressed ? 0.10 : (hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0))
 
                 Accessible.role: Accessible.PageTab
                 Accessible.name: qsTr("Home")
@@ -832,8 +833,8 @@ Item {
                     readonly property real bgAlpha: isDragged
                         ? (selected ? 0.18 : 0.12)
                         : (selected
-                            ? (pressed ? 0.20 : (hovered ? 0.16 : 0.12))
-                            : (pressed ? 0.10 : (hovered ? 0.06 : 0.0)))
+                            ? (pressed ? 0.20 : 0.12)
+                            : (pressed ? 0.10 : (hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0)))
                     readonly property real targetWidth: Math.min(220, Math.max(90, Math.ceil(titleMetrics.advanceWidth(tabDisplayTitle)) + 44))
                     readonly property real mouseAreaX: Math.round((width - targetWidth) / 2)
 
@@ -1205,8 +1206,8 @@ Item {
                                 color: closeMouse.containsPress
                                        ? Qt.alpha(root.palette.windowText, 0.22)
                                        : (closeMouse.containsMouse
-                                          ? Qt.alpha(root.palette.windowText, 0.14)
-                                          : Qt.alpha(root.palette.windowText, 0.0))
+                                          ? Qt.alpha(root.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
+                                          : "transparent")
 
                                 Behavior on color {
                                     ColorAnimation {
@@ -1325,8 +1326,8 @@ Item {
                         color: addTabButton.pressed
                                ? Qt.alpha(root.palette.windowText, 0.14)
                                : (addTabButton.hovered
-                                  ? Qt.alpha(root.palette.windowText, 0.08)
-                                  : Qt.alpha(root.palette.windowText, 0.0))
+                                  ? Qt.alpha(root.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
+                                  : "transparent")
 
                         Behavior on color {
                             ColorAnimation {

@@ -3,7 +3,7 @@
 
 #include <QObject>
 #include <QPalette>
-#include <QSet>
+#include <QHash>
 #include <QSettings>
 #include <QString>
 
@@ -15,47 +15,42 @@ void requestAppearanceSettings();
 
 class AppearanceSettings : public QObject {
     Q_OBJECT
-    Q_PROPERTY(Mode mode READ mode WRITE setMode NOTIFY modeChanged)
-    Q_PROPERTY(bool translucent READ translucent NOTIFY modeChanged)
-    Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY modeChanged)
-    Q_PROPERTY(int windowOpacity READ windowOpacity WRITE setWindowOpacity NOTIFY windowOpacityChanged)
-    Q_PROPERTY(int blurStrength READ blurStrength WRITE setBlurStrength NOTIFY blurStrengthChanged)
-    Q_PROPERTY(bool liquidGlass READ liquidGlass WRITE setLiquidGlass NOTIFY liquidGlassChanged)
-    Q_PROPERTY(bool nativeBlurAvailable READ nativeBlurAvailable CONSTANT)
-    Q_PROPERTY(bool liquidGlassAvailable READ liquidGlassAvailable CONSTANT)
+    Q_PROPERTY(WindowStyle windowStyle READ windowStyle WRITE setWindowStyle NOTIFY windowStyleChanged)
+    Q_PROPERTY(Theme theme READ theme WRITE setTheme NOTIFY themeChanged)
+    Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
+    Q_PROPERTY(qreal hoverBackgroundOpacity READ hoverBackgroundOpacity WRITE setHoverBackgroundOpacity NOTIFY hoverBackgroundOpacityChanged)
+    Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
+    Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY backdropChanged)
 
 public:
-    enum Mode { Light, Dark, Blur, Glass };
-    Q_ENUM(Mode)
+    enum WindowStyle { Solid, Blur, LiquidGlass };
+    Q_ENUM(WindowStyle)
+
+    enum Theme { System, Light, Dark };
+    Q_ENUM(Theme)
 
     explicit AppearanceSettings(QObject *parent = nullptr);
 
-    Mode mode() const { return mode_; }
-    void setMode(Mode mode);
-    bool translucent() const { return mode_ == Blur || mode_ == Glass; }
-    qreal backgroundOpacity() const
-    {
-        if (mode_ == Glass)
-            return 0.80;
-        return mode_ == Blur ? 0.86 : 1.0;
-    }
-    int windowOpacity() const { return windowOpacity_; }
-    void setWindowOpacity(int opacity);
-    int blurStrength() const { return blurStrength_; }
-    void setBlurStrength(int strength);
-    bool liquidGlass() const { return liquidGlass_; }
-    void setLiquidGlass(bool enabled);
-    bool nativeBlurAvailable() const;
-    bool liquidGlassAvailable() const;
+    WindowStyle windowStyle() const { return windowStyle_; }
+    void setWindowStyle(WindowStyle style);
+    Theme theme() const { return theme_; }
+    void setTheme(Theme theme);
+    qreal glassTint() const { return glassTint_; }
+    void setGlassTint(qreal tint);
+    qreal hoverBackgroundOpacity() const { return hoverBackgroundOpacity_; }
+    void setHoverBackgroundOpacity(qreal opacity);
+    bool translucent() const { return windowStyle_ != Solid; }
+    qreal backgroundOpacity() const;
 
     Q_INVOKABLE void requestOpen() { emit openRequested(); }
-    Q_INVOKABLE void watchWindow(QQuickWindow *window);
+    Q_INVOKABLE void watchWindow(QQuickWindow *window, bool hideNativeTitle = false);
 
 signals:
-    void modeChanged();
-    void windowOpacityChanged();
-    void blurStrengthChanged();
-    void liquidGlassChanged();
+    void windowStyleChanged();
+    void themeChanged();
+    void glassTintChanged();
+    void hoverBackgroundOpacityChanged();
+    void backdropChanged();
     void openRequested();
 
 protected:
@@ -65,14 +60,16 @@ private:
     void applyColorScheme();
     void updateBackdrops();
     void updateBackdrop(QWindow *window);
+    void refreshBackdropAvailability();
 
     QSettings settings_;
     QPalette systemPalette_;
-    QSet<QQuickWindow *> windows_;
-    Mode mode_;
-    int windowOpacity_;
-    int blurStrength_;
-    bool liquidGlass_;
+    QHash<QWindow *, bool> windows_;
+    WindowStyle windowStyle_;
+    Theme theme_;
+    qreal glassTint_;
+    qreal hoverBackgroundOpacity_;
+    bool nativeBlurAvailable_;
 };
 
 #endif // NOTES_QT_EDITOR_APPEARANCE_SETTINGS_H
