@@ -11,6 +11,7 @@
 namespace {
 
 QPointer<AppearanceSettings> appearanceSettings;
+constexpr qreal defaultClickBackgroundOpacity = 0.04;
 
 enum class LegacyMode { Light, Dark, Blur, Glass };
 
@@ -108,6 +109,9 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           "appearance/theme", int(legacyTheme(settings_))).toInt(), int(Dark)))),
       glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
       hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
+      clickBackgroundOpacity_(boundedOpacity(
+          settings_.value("appearance/clickBackgroundOpacity", defaultClickBackgroundOpacity).toDouble(),
+          defaultClickBackgroundOpacity)),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     bool hasSavedOpacity = false;
@@ -184,6 +188,24 @@ void AppearanceSettings::setHoverBackgroundOpacity(qreal opacity)
     hoverBackgroundOpacity_ = opacity;
     settings_.setValue("appearance/hoverBackgroundOpacity", opacity);
     emit hoverBackgroundOpacityChanged();
+    emit pressedBackgroundOpacityChanged();
+}
+
+void AppearanceSettings::setClickBackgroundOpacity(qreal opacity)
+{
+    opacity = boundedOpacity(opacity, defaultClickBackgroundOpacity);
+    if (clickBackgroundOpacity_ == opacity)
+        return;
+
+    clickBackgroundOpacity_ = opacity;
+    settings_.setValue("appearance/clickBackgroundOpacity", opacity);
+    emit clickBackgroundOpacityChanged();
+    emit pressedBackgroundOpacityChanged();
+}
+
+qreal AppearanceSettings::pressedBackgroundOpacity() const
+{
+    return hoverBackgroundOpacity_ + (1.0 - hoverBackgroundOpacity_) * clickBackgroundOpacity_;
 }
 
 qreal AppearanceSettings::backgroundOpacity() const

@@ -1865,10 +1865,9 @@ Pane {
                         && sidebar.contextMenuItem !== null
                         && sidebar.contextMenuItem.url === url
                     readonly property real selectionAlpha: isMultiSelected ? 0.20 : (highlighted ? 0.12 : 0.0)
-                    readonly property real hoverAlpha: effectiveHovered || isPressed
-                        ? AppearanceSettings.hoverBackgroundOpacity : 0.0
                     readonly property real interactionAlpha: isPressed
-                        ? hoverAlpha + (1.0 - hoverAlpha) * 0.04 : hoverAlpha
+                        ? AppearanceSettings.pressedBackgroundOpacity
+                        : (effectiveHovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0)
                     readonly property real bgAlpha: selectionAlpha + (1.0 - selectionAlpha) * interactionAlpha
 
                     function toEntry() {

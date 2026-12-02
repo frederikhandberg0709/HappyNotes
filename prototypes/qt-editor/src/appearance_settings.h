@@ -22,6 +22,8 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(qreal blurBackgroundOpacity READ blurBackgroundOpacity WRITE setBlurBackgroundOpacity NOTIFY backdropChanged)
     Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
     Q_PROPERTY(qreal hoverBackgroundOpacity READ hoverBackgroundOpacity WRITE setHoverBackgroundOpacity NOTIFY hoverBackgroundOpacityChanged)
+    Q_PROPERTY(qreal clickBackgroundOpacity READ clickBackgroundOpacity WRITE setClickBackgroundOpacity NOTIFY clickBackgroundOpacityChanged)
+    Q_PROPERTY(qreal pressedBackgroundOpacity READ pressedBackgroundOpacity NOTIFY pressedBackgroundOpacityChanged)
     Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
     Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY backdropChanged)
 
@@ -44,6 +46,9 @@ public:
     void setGlassTint(qreal tint);
     qreal hoverBackgroundOpacity() const { return hoverBackgroundOpacity_; }
     void setHoverBackgroundOpacity(qreal opacity);
+    qreal clickBackgroundOpacity() const { return clickBackgroundOpacity_; }
+    void setClickBackgroundOpacity(qreal opacity);
+    qreal pressedBackgroundOpacity() const;
     bool translucent() const { return windowStyle_ != Solid; }
     qreal backgroundOpacity() const;
 
@@ -55,6 +60,8 @@ signals:
     void themeChanged();
     void glassTintChanged();
     void hoverBackgroundOpacityChanged();
+    void clickBackgroundOpacityChanged();
+    void pressedBackgroundOpacityChanged();
     void backdropChanged();
     void openRequested();
 
@@ -75,6 +82,7 @@ private:
     std::optional<qreal> blurBackgroundOpacity_;
     qreal glassTint_;
     qreal hoverBackgroundOpacity_;
+    qreal clickBackgroundOpacity_;
     bool nativeBlurAvailable_;
 };
 

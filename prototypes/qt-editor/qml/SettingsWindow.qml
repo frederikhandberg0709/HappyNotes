@@ -186,6 +186,28 @@ AppearanceWindow {
                 }
 
                 SettingRow {
+                    id: clickOpacityRow
+                    title: qsTr("Click background intensity")
+                    description: qsTr("Adds background tint while pressing a file row, tab, or navigation button.")
+
+                    Slider {
+                        id: clickOpacity
+                        Layout.fillWidth: true
+                        Accessible.name: clickOpacityRow.title
+                        stepSize: 0.01
+                        snapMode: Slider.SnapAlways
+                        value: AppearanceSettings.clickBackgroundOpacity
+                        onMoved: AppearanceSettings.clickBackgroundOpacity = value
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 44
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("%1%").arg(Math.round(clickOpacity.value * 100))
+                    }
+                }
+
+                SettingRow {
                     title: qsTr("Theme")
                     description: qsTr("Chooses whether the app follows the system or uses a fixed theme.")
 

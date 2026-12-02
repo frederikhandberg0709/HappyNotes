@@ -89,7 +89,7 @@ Item {
                             background: Rectangle {
                                 radius: 6
                                 color: Qt.alpha(recentRow.palette.windowText, recentRow.down
-                                               ? 0.10
+                                               ? AppearanceSettings.pressedBackgroundOpacity
                                                : (recentRow.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
                             }
 

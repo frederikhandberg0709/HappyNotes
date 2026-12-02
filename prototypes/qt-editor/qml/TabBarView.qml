@@ -61,8 +61,8 @@ Item {
 
     function tabBackgroundAlpha(selected: bool, hovered: bool, pressed: bool): real {
         const baseAlpha = selected ? 0.12 : 0.0
-        const hoverAlpha = hovered || pressed ? AppearanceSettings.hoverBackgroundOpacity : 0.0
-        const interactionAlpha = pressed ? hoverAlpha + (1.0 - hoverAlpha) * 0.04 : hoverAlpha
+        const interactionAlpha = pressed ? AppearanceSettings.pressedBackgroundOpacity
+            : hovered ? AppearanceSettings.hoverBackgroundOpacity : 0.0
         return baseAlpha + (1.0 - baseAlpha) * interactionAlpha
     }
 
@@ -1206,11 +1206,8 @@ Item {
                                 anchors.fill: parent
                                 radius: width / 2
                                 visible: tabPill.showCloseButton
-                                color: closeMouse.containsPress
-                                       ? Qt.alpha(root.palette.windowText, 0.22)
-                                       : (closeMouse.containsMouse
-                                          ? Qt.alpha(root.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
-                                          : "transparent")
+                                color: Qt.alpha(root.palette.windowText,
+                                                root.tabBackgroundAlpha(false, closeMouse.containsMouse, closeMouse.containsPress))
 
                                 Behavior on color {
                                     ColorAnimation {
@@ -1326,11 +1323,8 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: height / 2
-                        color: addTabButton.pressed
-                               ? Qt.alpha(root.palette.windowText, 0.14)
-                               : (addTabButton.hovered
-                                  ? Qt.alpha(root.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
-                                  : "transparent")
+                        color: Qt.alpha(root.palette.windowText,
+                                        root.tabBackgroundAlpha(false, addTabButton.hovered, addTabButton.pressed))
 
                         Behavior on color {
                             ColorAnimation {
