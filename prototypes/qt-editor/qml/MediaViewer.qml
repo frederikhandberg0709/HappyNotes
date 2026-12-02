@@ -23,6 +23,15 @@ FocusScope {
     readonly property bool hasMediaSequence: mediaItems.length > 1
     property real zoomChromeProgress: visible && !isVideo && imageStage.displayedZoom > 1.0001 ? 1 : 0
 
+    property real slideProgress: 0
+    property int slideTargetIndex: -1
+    property int slideArrivalSide: 0
+    property int slideArrivalIndex: -1
+    readonly property real slideOffset: slideProgress * viewerContent.width
+    readonly property bool liveMediaReady: isVideo
+        ? videoFrameOverlay.hasRenderedFrame || posterCacheKey !== "" || videoPlayer.error !== MediaPlayer.NoError
+        : fullImage.status === Image.Ready || fullImage.status === Image.Error
+
     property string dismissGesture: ""
     property real dismissProgress: 0
     property bool dismissArmed: false
@@ -44,7 +53,7 @@ FocusScope {
     readonly property real gestureBackdropOpacity: Math.max(0, 1 - dismissAmount / dismissalEnd)
     readonly property real topBlurOpacity: 1 - opacity * gestureBackdropOpacity * (1 - zoomChromeProgress)
     readonly property bool gestureInputEnabled: visible && !inputBlocked && !closeAnimation.running
-        && !dismissing && !isScrubbing && !isDraggingVolume
+        && !slideAnimation.running && !dismissing && !isScrubbing && !isDraggingVolume
     readonly property bool canNavigateByPointer: hasMediaSequence && gestureInputEnabled
         && !pinchingImage && dismissGesture === "" && !imageStage.zoomed
         && !clickZoomAnimation.running && pinchStretch === 0
@@ -103,7 +112,7 @@ FocusScope {
     }
 
     function beginDismissGesture(gesture) {
-        if (!gestureInputEnabled || pinchingImage || imageStage.zoomed
+        if (!gestureInputEnabled || slideProgress !== 0 || pinchingImage || imageStage.zoomed
                 || (dismissGesture !== "" && !settleAnimation.running))
             return
         resetDismissGesture()
@@ -282,10 +291,12 @@ FocusScope {
             showMedia(mediaIndex + direction)
     }
 
-    function showMedia(index) {
+    function showMedia(index, fromSlide = false) {
         if (index < 0 || index >= mediaItems.length)
             return
         const item = mediaItems[index]
+        if (!fromSlide)
+            resetSlide()
         closeAnimation.stop()
         closeProgress = 0
         resetDismissGesture()
@@ -313,6 +324,63 @@ FocusScope {
         focusViewer(true)
     }
 
+    function resetSlide() {
+        slideAnimation.stop()
+        slideProgress = 0
+        slideTargetIndex = -1
+        slideArrivalSide = 0
+        slideArrivalIndex = -1
+    }
+
+    function updateSlide(distance) {
+        slideArrivalSide = 0
+        const direction = Math.sign(distance)
+        const drag = Math.max(0, Math.abs(distance) - swipeDeadZone)
+        const neighbor = mediaIndex - direction
+        // Give the ends of the sequence a little resistance under the fingers.
+        const travel = neighbor >= 0 && neighbor < mediaItems.length
+            ? drag : 0.25 * drag / (1 + drag / 180)
+        slideProgress = direction * Math.min(0.95, travel / Math.max(1, viewerContent.width))
+    }
+
+    function slideTo(index, trackpad) {
+        slideArrivalSide = 0
+        slideTargetIndex = index >= 0 && index < mediaItems.length && index !== mediaIndex ? index : -1
+        slideAnimation.to = slideTargetIndex < 0 ? 0 : Math.sign(mediaIndex - slideTargetIndex)
+        if (slideProgress === slideAnimation.to)
+            return
+        slideAnimation.duration = slideTargetIndex < 0 ? 210
+            : trackpad ? Math.round(220 + 80 * Math.abs(slideAnimation.to - slideProgress)) : 330
+        slideAnimation.easing.type = trackpad ? Easing.OutCubic : Easing.InOutCubic
+        slideAnimation.start()
+    }
+
+    function finishSlide() {
+        const index = slideTargetIndex
+        slideTargetIndex = -1
+        if (index < 0)
+            return
+        const side = Math.sign(index - mediaIndex)
+        // Keep the arriving pixels in place while the main stage loads the new source.
+        if (slidePreviews.itemAt(side < 0 ? 0 : 1)?.previewReady) {
+            slideArrivalIndex = index
+            slideArrivalSide = side
+        }
+        showMedia(index, true)
+        slideProgress = 0
+        Qt.callLater(releaseSlideArrival)
+    }
+
+    function releaseSlideArrival() {
+        if (liveMediaReady)
+            slideArrivalSide = 0
+    }
+
+    onLiveMediaReadyChanged: {
+        if (slideArrivalSide !== 0)
+            Qt.callLater(releaseSlideArrival)
+    }
+
     function focusViewer(force = false) {
         if (!visible || inputBlocked || (!force && activeFocus))
             return
@@ -326,6 +394,7 @@ FocusScope {
         if (!opened || closeAnimation.running || dismissing)
             return
         settleAnimation.stop()
+        slideAnimation.stop()
         closeAnimation.start()
     }
 
@@ -333,6 +402,7 @@ FocusScope {
         opened = false
         focus = false
         closeProgress = 0
+        resetSlide()
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
@@ -363,6 +433,7 @@ FocusScope {
             isDraggingVolume = false
             pinchingImage = false
             scrollActive = false
+            resetSlide()
             resetPinchStretch()
             if (!dismissing)
                 resetDismissGesture()
@@ -418,7 +489,7 @@ FocusScope {
             anchors.topMargin: root.topInset
             acceptedButtons: Qt.AllButtons
             onClicked: function(mouse) {
-                if (mouse.button === Qt.LeftButton)
+                if (mouse.button === Qt.LeftButton && !slideAnimation.running && root.slideProgress === 0)
                     root.close()
             }
             onWheel: wheel => wheel.accepted = true
@@ -458,11 +529,18 @@ FocusScope {
         easing.overshoot: 0.9
     }
 
+    NumberAnimation {
+        id: slideAnimation
+        target: root
+        property: "slideProgress"
+        onFinished: root.finishSlide()
+    }
+
     PinchArea {
         id: viewerContent
         anchors.fill: parent
         anchors.topMargin: root.topInset
-        clip: root.isVideo || root.dismissGesture !== ""
+        clip: root.isVideo || root.dismissGesture !== "" || root.slideProgress !== 0
         focus: true
 
         Keys.onSpacePressed: function(event) {
@@ -473,7 +551,7 @@ FocusScope {
         }
 
         onPinchStarted: function(pinch) {
-            if (!root.gestureInputEnabled)
+            if (!root.gestureInputEnabled || root.slideProgress !== 0)
                 return
             root.resetPinchStretch()
             imageStage.interruptClickZoom()
@@ -527,16 +605,19 @@ FocusScope {
                 }
                 if (root.swipeAxis === Qt.Vertical && root.dismissGesture === "scroll")
                     root.updateSwipe(y, true)
+                else if (root.swipeAxis === Qt.Horizontal && root.canNavigateByPointer)
+                    root.updateSlide(x)
             }
             onScrollFinished: function(canceled) {
                 if (!root.scrollActive)
                     return
                 root.scrollActive = false
                 const distance = root.swipeTotal.x
-                if (!canceled && root.swipeAxis === Qt.Horizontal && root.canNavigateByPointer
-                        && Math.abs(distance) >= root.swipeThreshold) {
-                    // Negative deltas follow the fingers left, bringing in the next item.
-                    root.showMedia(root.mediaIndex + (distance < 0 ? 1 : -1))
+                if (root.swipeAxis === Qt.Horizontal && !root.scrollPansImage) {
+                    if (!canceled && root.canNavigateByPointer && Math.abs(distance) >= root.swipeThreshold)
+                        root.slideTo(root.mediaIndex - Math.sign(distance), true)
+                    else if (root.slideProgress !== 0)
+                        root.slideTo(-1, true)
                 }
                 root.finishDismissGesture("scroll", canceled)
             }
@@ -568,6 +649,7 @@ FocusScope {
         anchors.fill: parent
         // Resist small movements and follow more closely beyond the dismissal threshold.
         transform: Translate {
+            x: root.slideOffset
             y: root.dismissGesture === "pinch" ? 0
                : root.dismissProgress * root.swipeThreshold * (0.36 + 0.24 * root.dismissAmount)
         }
@@ -598,6 +680,7 @@ FocusScope {
             readonly property real fitCenterY: root.topInset + fitHeight / 2
 
             visible: !root.isVideo
+            opacity: root.slideArrivalSide !== 0 ? 0 : 1
             anchors.fill: parent
             // The image can pan behind the tabs while the gesture area stays below them.
             anchors.topMargin: -root.topInset
@@ -749,7 +832,7 @@ FocusScope {
                         lastPoint = point
                     }
                     onClicked: function(mouse) {
-                        if (dragging || !root.gestureInputEnabled || root.pinchingImage
+                        if (dragging || !root.gestureInputEnabled || root.slideProgress !== 0 || root.pinchingImage
                                 || root.dismissGesture !== "")
                             return
                         imageStage.toggleZoom(mapToItem(imageStage, mouse.x, mouse.y))
@@ -777,6 +860,7 @@ FocusScope {
         Item {
             id: videoStage
             visible: root.isVideo
+            opacity: root.slideArrivalSide !== 0 ? 0 : 1
             anchors.fill: parent
             anchors.topMargin: 24
             anchors.bottomMargin: (captionFooter.hasCaption ? 56 : 24) + positionDots.reservedHeight
@@ -1334,6 +1418,7 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 15
+            transform: Translate { x: -root.slideOffset }
             spacing: 5
             visible: root.hasMediaSequence && opacity > 0
             opacity: 1 - root.zoomChromeProgress
@@ -1354,6 +1439,97 @@ FocusScope {
     }
 
     Repeater {
+        id: slidePreviews
+        parent: viewerContent
+        model: [-1, 1]
+
+        Item {
+            id: preview
+            required property int modelData
+            readonly property bool arriving: root.slideArrivalSide === modelData
+            readonly property var media: root.mediaItems[arriving ? root.slideArrivalIndex : root.mediaIndex + modelData]
+            readonly property string title: media?.alt || media?.fileName || ""
+            readonly property bool previewReady: media?.isVideo ? posterKey !== "" : slideImage.status === Image.Ready
+            readonly property string videoUrl: visible && media?.isVideo ? media.fileUrl : ""
+            readonly property real imageFitHeight: Math.max(0, height - (title ? 32 : 0) - positionDots.reservedHeight)
+            property string posterKey: ""
+
+            function refreshPoster() {
+                posterKey = videoUrl
+                    ? navigationThumbnails.requestThumbnail(videoUrl, Screen.devicePixelRatio, true).cacheKey || ""
+                    : ""
+            }
+
+            onVideoUrlChanged: refreshPoster()
+            Connections {
+                target: navigationThumbnails
+                function onThumbnailUpdated(url) {
+                    if (url === preview.videoUrl)
+                        preview.refreshPoster()
+                }
+            }
+
+            x: arriving ? 0 : root.slideOffset + modelData * width
+            width: parent.width
+            height: parent.height
+            z: 1
+            visible: !!media && (arriving || root.slideProgress * modelData < 0
+                                 || root.slideTargetIndex === root.mediaIndex + modelData)
+            Accessible.ignored: true
+
+            Image {
+                id: slideImage
+                x: imageStage.edgePadding
+                y: (preview.imageFitHeight - height) / 2
+                width: Math.max(0, parent.width - 2 * x)
+                height: Math.max(0, preview.imageFitHeight - 2 * imageStage.edgePadding)
+                // Preload neighboring local images at display size. Remote sources load as they enter.
+                source: preview.media && !preview.media.isVideo
+                        && (preview.visible || preview.media.fileUrl.startsWith("file:"))
+                    ? preview.media.fileUrl : ""
+                sourceSize.width: Math.max(1, Math.ceil(width * Screen.devicePixelRatio))
+                sourceSize.height: Math.max(1, Math.ceil(height * Screen.devicePixelRatio))
+                fillMode: Image.PreserveAspectFit
+                autoTransform: true
+                asynchronous: true
+                mipmap: true
+            }
+
+            RoundedMediaImage {
+                anchors.fill: parent
+                anchors.margins: 24
+                anchors.bottomMargin: (preview.title ? 56 : 24) + positionDots.reservedHeight
+                visible: !!preview.media?.isVideo
+                store: navigationThumbnails
+                cacheKey: preview.posterKey
+                preserveAspectFit: true
+                cornerRadius: 0
+            }
+
+            BusyIndicator {
+                anchors.centerIn: parent
+                running: preview.visible && !preview.arriving
+                    && (preview.media?.isVideo ? preview.posterKey === "" : slideImage.status === Image.Loading)
+                visible: running
+            }
+
+            Label {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 18
+                anchors.bottomMargin: 18 + positionDots.reservedHeight
+                visible: !preview.arriving && text.length > 0
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                color: captionFooter.color
+                text: preview.title
+            }
+        }
+    }
+
+    Repeater {
         parent: viewerContent
         model: [-1, 1]
 
@@ -1367,8 +1543,8 @@ FocusScope {
             anchors.right: modelData > 0 ? parent.right : undefined
             width: Math.min(88, parent.width / 2)
             height: parent.height
-            visible: root.canNavigateByPointer && media !== null
-            z: 1
+            visible: root.canNavigateByPointer && root.slideProgress === 0 && media !== null
+            z: 2
 
             HoverHandler { id: edgeHover; enabled: edge.visible }
 
@@ -1402,8 +1578,8 @@ FocusScope {
                     ? qsTr("Previous media: %1").arg(edge.media?.alt || edge.media?.fileName || "")
                     : qsTr("Next media: %1").arg(edge.media?.alt || edge.media?.fileName || "")
                 onClicked: {
-                    if (root.canNavigateByPointer)
-                        root.showMedia(edge.targetIndex)
+                    if (root.canNavigateByPointer && root.slideProgress === 0)
+                        root.slideTo(edge.targetIndex, false)
                 }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
 
