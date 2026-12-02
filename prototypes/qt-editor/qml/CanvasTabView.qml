@@ -310,41 +310,55 @@ FocusScope {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             enabled: root.commandEnabled && !panArea.pressed
             onWheel: event => {
-                const trackpadScroll = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
+                const hasPixelDelta = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
+                const trackpadScroll = hasPixelDelta && (event.phase !== Qt.NoScrollPhase
+                    || event.device.type === PointerDevice.TouchPad)
                 const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
                 if (trackpadScroll && !zoomGesture) {
                     root.offsetX += event.pixelDelta.x
                     root.offsetY += event.pixelDelta.y
                 } else {
-                    const delta = trackpadScroll ? event.pixelDelta.y : event.angleDelta.y
-                    root.zoomAt(Math.pow(1.0018, delta), event.x, event.y)
+                    const delta = hasPixelDelta ? event.pixelDelta.y : event.angleDelta.y
+                    root.zoomAt(Math.pow(1.0018, delta), point.position.x, point.position.y)
                 }
                 event.accepted = true
             }
         }
 
         PinchHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            target: null
+            enabled: root.commandEnabled
+            // Native zoom gestures report cursor movement as translation. Trackpad pan comes from wheel events.
+            onScaleChanged: factor => {
+                if (active && factor > 0)
+                    root.zoomAt(factor, centroid.position.x, centroid.position.y)
+            }
+        }
+
+        PinchHandler {
+            acceptedDevices: PointerDevice.TouchScreen
             target: null
             enabled: root.commandEnabled
             property real previousScale: 1
+            property point previousCenter
+
             onActiveChanged: {
-                previousScale = 1
-                previousTranslation = Qt.point(0, 0)
-            }
-            onActiveScaleChanged: {
-                if (active && activeScale > 0) {
-                    root.zoomAt(activeScale / previousScale, centroid.position.x, centroid.position.y)
-                    previousScale = activeScale
-                }
-            }
-            onActiveTranslationChanged: {
                 if (active) {
-                    root.offsetX += activeTranslation.x - previousTranslation.x
-                    root.offsetY += activeTranslation.y - previousTranslation.y
-                    previousTranslation = activeTranslation
+                    previousScale = 1
+                    previousCenter = centroid.position
                 }
             }
-            property point previousTranslation: Qt.point(0, 0)
+            onUpdated: {
+                if (!active || activeScale <= 0)
+                    return
+                const center = centroid.position
+                root.zoomAt(activeScale / previousScale, previousCenter.x, previousCenter.y)
+                root.offsetX += center.x - previousCenter.x
+                root.offsetY += center.y - previousCenter.y
+                previousScale = activeScale
+                previousCenter = center
+            }
         }
 
         MouseArea {
