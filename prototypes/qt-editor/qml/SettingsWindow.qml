@@ -553,12 +553,19 @@ AppearanceWindow {
         }
 
         ScrollView {
+            id: settingsScrollView
+
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
 
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            ScrollBar.vertical: OverlayScrollBar {}
+            ScrollBar.vertical: OverlayScrollBar {
+                parent: settingsScrollView
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+            }
 
             Flickable {
                 id: scroller
