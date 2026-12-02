@@ -187,6 +187,8 @@ pub struct DocumentSpans {
     /// Bullet and ordered list items in source order.
     pub list_items: Vec<ListItemSpan>,
     pub inlines: Vec<InlineSpan>,
+    /// Inline code spans including their backtick delimiters, in UTF-8 bytes.
+    pub inline_code: Vec<Range<usize>>,
     /// Label and marker ranges for inline links that can be rendered in place.
     pub links: Vec<LinkSpan>,
     /// GFM tables in source order.
@@ -533,6 +535,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                 }
             }
             Event::Code(code) => {
+                spans.inline_code.push(range.clone());
                 if let Some(img) = pending_image.as_mut() {
                     img.alt.push_str(&code);
                 } else if let Some(para) = current_paragraph.as_mut() {

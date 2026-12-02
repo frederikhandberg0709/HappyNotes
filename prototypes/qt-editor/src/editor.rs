@@ -19,7 +19,8 @@ use notes_core::{
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
     table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
     unescape_cell_text, unescaped_cell_chars, ArrowDirection, CollapseArrowDirection, ColumnSide,
-    ContextMenuTarget, DocumentSpans, HeadingId, HeadingSection, InlineFormat, InlineKind,
+    CodeBlockSpan, ContextMenuTarget, DocumentSpans, HeadingId, HeadingSection, HeadingSpan,
+    InlineFormat, InlineKind, InlineSpan,
     LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MediaSpan, MediaSyntax, ParagraphDuplicateDirection,
     ParagraphMoveDirection, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
 };
@@ -77,6 +78,7 @@ mod ffi {
 
     #[derive(Debug, PartialEq, Eq)]
     struct CodeBlockFormat {
+        has_card: bool,
         start: i32,
         end: i32,
         opening_start: i32,
@@ -107,6 +109,7 @@ mod ffi {
         media: &'a [MediaBlockFormat],
         code_blocks: &'a [CodeBlockFormat],
         syntax_tokens: &'a [SyntaxHighlightSpan],
+        inline_code: &'a [i32],
         table_pipes: &'a [i32],
         bold: &'a [i32],
         italic: &'a [i32],
@@ -1096,6 +1099,7 @@ fn note_key_from_url_qstring(url: &QString) -> Option<String> {
 
 #[derive(Default)]
 pub struct SpanInspectorRust {
+    source_formatting: Option<(QString, MarkdownFormatting)>,
     media_tracker: OccurrenceTracker,
     heading_collapse: HeadingCollapseTracker,
 }
@@ -2077,9 +2081,17 @@ impl ffi::SpanInspector {
         workspace_dir: &QString,
     ) -> QVariant {
         if source_mode {
+            let mut rust = self.as_mut().rust_mut();
+            // Source styling is independent of selection and viewport geometry.
+            if rust.source_formatting.as_ref().is_some_and(|(cached, _)| cached != source) {
+                rust.source_formatting = None;
+            }
+            let (_, formatting) = rust.source_formatting.get_or_insert_with(|| {
+                (source.clone(), source_markdown_formatting(&String::from(source)))
+            });
             ffi::apply_markdown_formatting(
                 document,
-                &MarkdownFormatting::default().as_ranges(),
+                &formatting.as_ranges(),
                 marker_color,
                 link_color,
                 dark_mode,
@@ -2087,6 +2099,7 @@ impl ffi::SpanInspector {
             return QVariant::default();
         }
 
+        self.as_mut().rust_mut().source_formatting = None;
         let source = String::from(source);
         let heights = parse_keyed_heights(&String::from(table_heights));
         let media_h = parse_keyed_heights(&String::from(media_heights));
@@ -2236,6 +2249,7 @@ struct MarkdownFormatting {
     media: Vec<ffi::MediaBlockFormat>,
     code_blocks: Vec<ffi::CodeBlockFormat>,
     syntax_tokens: Vec<ffi::SyntaxHighlightSpan>,
+    inline_code: Vec<i32>,
     table_pipes: Vec<i32>,
     bold: Vec<i32>,
     italic: Vec<i32>,
@@ -2257,6 +2271,7 @@ impl MarkdownFormatting {
             media: &self.media,
             code_blocks: &self.code_blocks,
             syntax_tokens: &self.syntax_tokens,
+            inline_code: &self.inline_code,
             table_pipes: &self.table_pipes,
             bold: &self.bold,
             italic: &self.italic,
@@ -2267,6 +2282,69 @@ impl MarkdownFormatting {
             revealed: &self.revealed,
             hidden: &self.hidden,
             collapsed_ranges: &self.collapsed_ranges,
+        }
+    }
+
+    fn add_heading(
+        &mut self,
+        heading: &HeadingSpan,
+        show_markers: bool,
+        qt_range: &impl Fn(Range<usize>) -> Range<i32>,
+    ) {
+        let range = qt_range(heading.source.clone());
+        let (top_margin, bottom_margin) = heading_vertical_padding(heading.level);
+        self.headings.push(ffi::HeadingFormat {
+            start: range.start,
+            end: range.end,
+            level: heading.level,
+            top_margin,
+            bottom_margin,
+        });
+        self.add_markers(show_markers, heading.markers.iter().cloned().map(qt_range));
+    }
+
+    fn add_emphasis(
+        &mut self,
+        span: &InlineSpan,
+        show_markers: bool,
+        qt_range: &impl Fn(Range<usize>) -> Range<i32>,
+    ) {
+        let style = match span.kind {
+            InlineKind::Bold => &mut self.bold,
+            InlineKind::Italic => &mut self.italic,
+            InlineKind::Highlight => &mut self.highlight,
+            InlineKind::Strikethrough => &mut self.strikethrough,
+            InlineKind::Link => return,
+        };
+        let Some([opening, closing]) = span.emphasis_markers() else {
+            return;
+        };
+        let content = qt_range(opening.end..closing.start);
+        style.extend([content.start, content.end]);
+        self.add_markers(show_markers, [opening, closing].into_iter().map(qt_range));
+    }
+
+    fn add_code_highlighting(
+        &mut self,
+        block: &CodeBlockSpan,
+        source: &str,
+        content_start: i32,
+    ) {
+        let body = block.code_text(source);
+        let mut previous_byte = 0;
+        let mut end = content_start;
+        for token in highlight_code(body, &block.language) {
+            // The token ranges are sorted, so each byte is converted at most once.
+            let start = end + body[previous_byte..token.range.start].encode_utf16().count() as i32;
+            end = start + body[token.range.clone()].encode_utf16().count() as i32;
+            previous_byte = token.range.end;
+            if start < end {
+                self.syntax_tokens.push(ffi::SyntaxHighlightSpan {
+                    start,
+                    end,
+                    kind: token.kind as u8,
+                });
+            }
         }
     }
 
@@ -2709,6 +2787,83 @@ fn heading_vertical_padding(level: u8) -> (i32, i32) {
     (HEADING_TOP_PADDING[idx], HEADING_BOTTOM_PADDING[idx])
 }
 
+fn source_markdown_formatting(source: &str) -> MarkdownFormatting {
+    let spans = document_spans(source);
+    let mut ranges = MarkdownFormatting::default();
+    let position = |byte| source[..byte].encode_utf16().count() as i32;
+    let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
+
+    for heading in &spans.headings {
+        ranges.add_heading(heading, true, &qt_range);
+    }
+    for span in &spans.inlines {
+        ranges.add_emphasis(span, true, &qt_range);
+    }
+    for code in spans.inline_code {
+        let range = qt_range(code.clone());
+        ranges.inline_code.extend([range.start, range.end]);
+        let width = source[code.clone()].bytes().take_while(|&ch| ch == b'`').count();
+        ranges.add_markers(true, [
+            qt_range(code.start..code.start + width),
+            qt_range(code.end - width..code.end),
+        ]);
+    }
+
+    for link in &spans.links {
+        ranges.add_markers(true, link.delimiters().map(qt_range));
+        let label = qt_range(link.label.clone());
+        ranges.links.extend([label.start, label.end]);
+        if let Some(url) = link.editable_url().filter(|url| url != &link.label) {
+            let url = qt_range(url);
+            ranges.links.extend([url.start, url.end]);
+        }
+    }
+    for item in &spans.list_items {
+        ranges.add_markers(true, [qt_range(item.prefix())]);
+        if item.is_checked() {
+            let content = qt_range(item.content.clone());
+            ranges.checked_tasks.extend([content.start, content.end]);
+            for line in &item.continuation_lines {
+                let content = qt_range(line.indent.end..line.line.end);
+                ranges.checked_tasks.extend([content.start, content.end]);
+            }
+        }
+    }
+
+    for table in &spans.tables {
+        ranges.add_markers(true, [qt_range(table.delimiter.clone())]);
+        for row in table.all_rows() {
+            ranges.add_markers(true, row.pipes.iter().cloned().map(qt_range));
+        }
+    }
+    for media in &spans.media {
+        ranges.add_markers(true, media.delimiters().into_iter().map(qt_range));
+        if let Some(target) = media.editable_target().map(qt_range) {
+            ranges.links.extend([target.start, target.end]);
+        }
+    }
+
+    for block in &spans.code_blocks {
+        let range = qt_range(block.source.clone());
+        let opening = qt_range(block.opening_fence_line.clone());
+        let (closing_start, closing_end) = block.closing_fence_line.clone().map(qt_range)
+            .map_or((-1, -1), |closing| (closing.start, closing.end));
+        ranges.code_blocks.push(ffi::CodeBlockFormat {
+            has_card: false,
+            start: range.start,
+            end: range.end,
+            opening_start: opening.start,
+            opening_end: opening.end,
+            opening_active: true,
+            closing_start,
+            closing_end,
+            closing_active: closing_start >= 0,
+        });
+        ranges.add_code_highlighting(block, source, position(block.content.start));
+    }
+    ranges
+}
+
 /// Format Qt's original source buffer in place, so displayed and source
 /// positions use the same UTF-16 coordinates even for hidden markers.
 /// Tables always remain rendered as interactive visual grids (Obsidian-style).
@@ -2777,6 +2932,7 @@ fn markdown_formatting_with_collapse(
             };
 
         ranges.code_blocks.push(ffi::CodeBlockFormat {
+            has_card: true,
             start: block_qt.start,
             end: block_qt.end,
             opening_start: opening_qt.start,
@@ -2787,36 +2943,7 @@ fn markdown_formatting_with_collapse(
             closing_active,
         });
 
-        let body_text = code_block.code_text(source);
-        if !body_text.is_empty() {
-            let tokens = highlight_code(body_text, &code_block.language);
-            if !tokens.is_empty() {
-                // Convert code-relative UTF-8 byte ranges to document UTF-16 positions in O(body_len).
-                let body_base_utf16 = position(code_block.content.start);
-                let mut cursor_byte = 0usize;
-                let mut cursor_utf16 = body_base_utf16;
-                for token in tokens {
-                    if token.range.start > cursor_byte {
-                        cursor_utf16 += body_text[cursor_byte..token.range.start]
-                            .encode_utf16()
-                            .count() as i32;
-                    }
-                    let tok_start = cursor_utf16;
-                    let tok_len = body_text[token.range.start..token.range.end]
-                        .encode_utf16()
-                        .count() as i32;
-                    cursor_utf16 += tok_len;
-                    cursor_byte = token.range.end;
-                    if tok_len > 0 {
-                        ranges.syntax_tokens.push(ffi::SyntaxHighlightSpan {
-                            start: tok_start,
-                            end: tok_start + tok_len,
-                            kind: token.kind as u8,
-                        });
-                    }
-                }
-            }
-        }
+        ranges.add_code_highlighting(code_block, source, position(code_block.content.start));
 
         rendered_code_blocks.push(RenderedCodeBlock {
             key: format!("c{idx}"),
@@ -3062,15 +3189,7 @@ fn markdown_formatting_with_collapse(
             .as_ref()
             .is_some_and(|selection| heading.is_active(selection));
         let range = qt_range(heading.source.clone());
-        let (top_margin, bottom_margin) = heading_vertical_padding(heading.level);
-        ranges.headings.push(ffi::HeadingFormat {
-            start: range.start,
-            end: range.end,
-            level: heading.level,
-            top_margin,
-            bottom_margin,
-        });
-        ranges.add_markers(visible, heading.markers.iter().cloned().map(qt_range));
+        ranges.add_heading(heading, visible, &qt_range);
 
         if section.is_collapsible() {
             rendered_headings.push(RenderedHeading {
@@ -3090,21 +3209,10 @@ fn markdown_formatting_with_collapse(
     }
 
     for span in &spans.inlines {
-        let style = match span.kind {
-            InlineKind::Bold => &mut ranges.bold,
-            InlineKind::Italic => &mut ranges.italic,
-            InlineKind::Highlight => &mut ranges.highlight,
-            InlineKind::Strikethrough => &mut ranges.strikethrough,
-            InlineKind::Link => continue,
-        };
-        let Some([opening, closing]) = span.emphasis_markers() else {
-            continue;
-        };
-        style.extend([position(opening.end), position(closing.start)]);
         let visible = selection
             .as_ref()
             .is_some_and(|selection| span.is_active(selection));
-        ranges.add_markers(visible, [opening, closing].into_iter().map(qt_range));
+        ranges.add_emphasis(span, visible, &qt_range);
     }
 
     for link in &spans.links {
@@ -3402,7 +3510,7 @@ mod tests {
         heading_tap_position, insert_line_utf16, markdown_formatting,
         markdown_formatting_with_collapse, markdown_formatting_with_overlays,
         markdown_formatting_with_tables, move_paragraph_utf16, parse_keyed_heights,
-        table_cell_offsets, text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw,
+        source_markdown_formatting, table_cell_offsets, text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw,
         HeadingCollapseTracker,
         OccurrenceTracker, Utf16TextEdit,
     };
@@ -3410,6 +3518,48 @@ mod tests {
         collapsed_body_ranges, document_spans, format_table, heading_sections, insert_table,
         InlineFormat, LineInsertPosition, ParagraphDuplicateDirection, ParagraphMoveDirection,
     };
+
+    #[test]
+    fn source_mode_styles_markdown_without_hiding_syntax_or_reserving_overlay_space() {
+        let source = concat!(
+            "# Title\n\n",
+            "😀 **bold** _italic_ ==mark== ~~strike~~ ``inline ` code`` [label](https://example.com)\n\n",
+            "- [x] done\n\n",
+            "![alt](image.png)\n\n![[video.mov]]\n\n",
+            "| Table | Cell |\n| --- | --- |\n| one | two |\n\n",
+            "```rust\nlet value = 2;\n```\n",
+        );
+        let formatting = source_markdown_formatting(source);
+        let text_ranges = |ranges: &[i32]| -> Vec<&str> {
+            ranges.chunks_exact(2).map(|range| {
+                let start = byte_offset(source, range[0]).unwrap();
+                let end = byte_offset(source, range[1]).unwrap();
+                &source[start..end]
+            }).collect()
+        };
+
+        assert_eq!(formatting.headings[0].level, 1);
+        assert_eq!(text_ranges(&formatting.bold), ["bold"]);
+        assert_eq!(text_ranges(&formatting.italic), ["italic"]);
+        assert_eq!(text_ranges(&formatting.highlight), ["mark"]);
+        assert_eq!(text_ranges(&formatting.strikethrough), ["strike"]);
+        assert_eq!(text_ranges(&formatting.inline_code), ["``inline ` code``"]);
+        assert_eq!(text_ranges(&formatting.checked_tasks), ["done"]);
+        assert_eq!(text_ranges(&formatting.links), ["label", "https://example.com", "video.mov"]);
+
+        let markers = text_ranges(&formatting.revealed);
+        for marker in ["# ", "**", "_", "==", "~~", "``", "](", "- [x] ", "|", "![["] {
+            assert!(markers.contains(&marker), "missing marker {marker:?}");
+        }
+        let block = &formatting.code_blocks[0];
+        assert!(block.opening_active && block.closing_active && !block.has_card);
+        assert!(!formatting.syntax_tokens.is_empty());
+        assert!(formatting.hidden.is_empty());
+        assert!(formatting.collapsed_ranges.is_empty());
+        assert!(formatting.list_blocks.is_empty());
+        assert!(formatting.tables.is_empty());
+        assert!(formatting.media.is_empty());
+    }
 
     #[test]
     fn keeps_autolinks_styled_when_revealing_angle_brackets() {

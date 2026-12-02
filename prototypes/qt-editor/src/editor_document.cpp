@@ -257,6 +257,7 @@ public:
                               && matches(ranges.media, media_)
                               && matches(ranges.code_blocks, codeBlocks_)
                               && matches(ranges.syntax_tokens, syntaxTokens_)
+                              && matches(ranges.inline_code, inlineCode_)
                               && matches(ranges.table_pipes, tablePipes_)
                               && matches(ranges.bold, bold_)
                               && matches(ranges.italic, italic_)
@@ -284,6 +285,7 @@ public:
         media_.assign(ranges.media.begin(), ranges.media.end());
         codeBlocks_.assign(ranges.code_blocks.begin(), ranges.code_blocks.end());
         syntaxTokens_.assign(ranges.syntax_tokens.begin(), ranges.syntax_tokens.end());
+        inlineCode_.assign(ranges.inline_code.begin(), ranges.inline_code.end());
         tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
         bold_.assign(ranges.bold.begin(), ranges.bold.end());
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
@@ -331,6 +333,12 @@ protected:
 
         formatHeadings(length);
         formatActiveTables(blockStart, length);
+
+        if (!inlineCode_.empty()) {
+            QTextCharFormat inlineCode;
+            inlineCode.setFontFamilies(codeFont().families());
+            mergeStyle(inlineCode_, length, inlineCode);
+        }
 
         QTextCharFormat bold;
         bold.setFontWeight(QFont::Bold);
@@ -475,13 +483,15 @@ private:
                 continue;
             const int firstNum = firstBlock.blockNumber();
             const int lastNum = lastBlock.blockNumber();
-            for (int b = firstNum; b <= lastNum; ++b) {
-                desiredLeftMargins[b] = std::max(desiredLeftMargins[b], 12.0);
-                desiredRightMargins[b] = std::max(desiredRightMargins[b], 12.0);
-            }
             const int bodyEndNum = (cb.closing_start >= 0) ? (lastNum - 1) : lastNum;
             for (int b = firstNum + 1; b <= bodyEndNum; ++b) {
                 codeBodyBlocks.insert(b);
+            }
+            if (!cb.has_card)
+                continue;
+            for (int b = firstNum; b <= lastNum; ++b) {
+                desiredLeftMargins[b] = std::max(desiredLeftMargins[b], 12.0);
+                desiredRightMargins[b] = std::max(desiredRightMargins[b], 12.0);
             }
             // Reserve 30px header bar + 4px top inner gap (+ 8px outer gap when not first block).
             const qreal topReserve = (firstNum == 0) ? 34.0 : 42.0;
@@ -1000,6 +1010,7 @@ private:
     std::vector<MediaBlockFormat> media_;
     std::vector<CodeBlockFormat> codeBlocks_;
     std::vector<SyntaxHighlightSpan> syntaxTokens_;
+    std::vector<std::int32_t> inlineCode_;
     std::vector<std::int32_t> tablePipes_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
