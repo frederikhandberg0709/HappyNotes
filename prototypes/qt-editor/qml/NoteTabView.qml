@@ -1413,6 +1413,12 @@ Item {
                     const res = inspector.toggleHeadingCollapse(text, headingIndex, selStart, selEnd)
                     if (!res || !res.toggled)
                         return
+
+                    // Capture the viewport before repairing the caret or reflowing the section.
+                    if (!root.switchingDisplayMode)
+                        root.preserveScrollForLayout()
+                    suppressCaretReveal = true
+
                     if (res.collapsed && activeTableIndex >= 0) {
                         const tbl = activeTableData()
                         if (tbl && tbl.start >= res.bodyStart && tbl.start < res.bodyEnd)
@@ -1423,14 +1429,6 @@ Item {
                         cursorPosition = Math.max(0, Math.min(res.moveCursorTo, length))
                         previousCursorPosition = cursorPosition
                     }
-                    refreshMarkdown()
-                    Qt.callLater(function() {
-                        const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
-                        if (editorScrollView.contentY > maxY)
-                            editorScrollView.contentY = maxY
-                        else if (editorScrollView.contentY < 0)
-                            editorScrollView.contentY = 0
-                    })
                 }
 
                 function adjustHeadingTap(previousStart, previousEnd) {
