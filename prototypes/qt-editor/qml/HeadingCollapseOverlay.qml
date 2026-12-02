@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 
 Item {
     id: root
@@ -8,6 +7,9 @@ Item {
     required property var editor
     required property var renderedHeadings
     required property int layoutVersion
+    required property var tooltipHost
+    required property string tooltipKeyPrefix
+    property bool tooltipsEnabled: true
     property bool interactionEnabled: true
     property bool pointerHovered: false
     property real pointerX: -1
@@ -18,8 +20,20 @@ Item {
     readonly property var headingScales: [2.0, 1.5, 1.17, 1.0, 0.83, 0.67]
 
     Repeater {
-        id: headingRepeater
-        model: root.renderedHeadings.length
+        model: ListModel {
+            // A toggle only adds or removes descendants after the toggled heading.
+            // Reuse the existing delegates so that heading can animate across the layout update.
+            readonly property int headingCount: root.renderedHeadings.length
+            onHeadingCountChanged: syncCount()
+            Component.onCompleted: syncCount()
+
+            function syncCount() {
+                if (count > headingCount)
+                    remove(headingCount, count - headingCount)
+                while (count < headingCount)
+                    append({})
+            }
+        }
 
         Item {
             id: headingRowItem
@@ -84,18 +98,6 @@ Item {
             Component.onCompleted: syncChevronRotation()
             onHeadingKeyChanged: syncChevronRotation()
             onIsCollapsedChanged: syncChevronRotation()
-
-            Timer {
-                id: clickDelayTimer
-                interval: 80
-                repeat: false
-                property int pendingHeadingIndex: -1
-                onTriggered: {
-                    if (pendingHeadingIndex >= 0)
-                        root.toggleRequested(pendingHeadingIndex)
-                    pendingHeadingIndex = -1
-                }
-            }
 
             // Left-margin chevron toggle control (matches AppKit NativeHeadingChevronButton).
             Item {
@@ -190,18 +192,20 @@ Item {
                     }
                     onClicked: function(mouse) {
                         mouse.accepted = true
-                        if (headingRowItem.headingIndex < 0)
-                            return
-                        clickDelayTimer.pendingHeadingIndex = headingRowItem.headingIndex
-                        clickDelayTimer.restart()
+                        if (headingRowItem.headingIndex >= 0)
+                            root.toggleRequested(headingRowItem.headingIndex)
                     }
                 }
 
-                ToolTip.visible: chevronMouse.containsMouse
-                ToolTip.delay: 600
-                ToolTip.text: headingRowItem.isCollapsed
-                    ? qsTr("Expand section")
-                    : qsTr("Collapse section")
+                ButtonTooltip {
+                    anchorItem: chevronButton
+                    hoverHost: root.tooltipHost
+                    hoverSource: "tab"
+                    hoverKey: root.tooltipKeyPrefix + "chevron:" + headingRowItem.index
+                    hovered: root.tooltipsEnabled && root.interactionEnabled && headingRowItem.hasGeometry
+                             && chevronMouse.containsMouse && !chevronMouse.pressed
+                    text: headingRowItem.isCollapsed ? qsTr("Expand section") : qsTr("Collapse section")
+                }
             }
 
             // Trailing ellipsis button shown after collapsed headings (matches AppKit EllipsisButton).
@@ -266,9 +270,15 @@ Item {
                     }
                 }
 
-                ToolTip.visible: ellipsisMouse.containsMouse
-                ToolTip.delay: 600
-                ToolTip.text: qsTr("Expand section")
+                ButtonTooltip {
+                    anchorItem: ellipsisButton
+                    hoverHost: root.tooltipHost
+                    hoverSource: "tab"
+                    hoverKey: root.tooltipKeyPrefix + "ellipsis:" + headingRowItem.index
+                    hovered: root.tooltipsEnabled && root.interactionEnabled && ellipsisButton.visible
+                             && ellipsisMouse.containsMouse && !ellipsisMouse.pressed
+                    text: qsTr("Expand section")
+                }
             }
         }
     }

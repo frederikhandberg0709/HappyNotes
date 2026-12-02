@@ -27,6 +27,7 @@ Item {
     readonly property bool switchingDisplayMode: modeSwitchScrollY >= 0
     property bool windowActive: false
     property bool modalBlocked: false
+    property var tooltipHost: null
     property real devicePixelRatio: 1.0
     property string workspaceDirectory: ""
     property string noteName: ""
@@ -1300,12 +1301,16 @@ Item {
                     editor: editor
                     renderedHeadings: editor.renderedHeadings
                     layoutVersion: editor.headingLayoutVersion
+                    tooltipHost: root.tooltipHost
+                    tooltipKeyPrefix: "button:heading:" + root.tabId + ":"
+                    tooltipsEnabled: root.isCurrentTab && root.windowActive && !root.modalBlocked
+                                     && !editorScrollView.moving
                     interactionEnabled: !editor.inputMethodComposing
                     pointerHovered: editorHoverHandler.hovered
                     pointerX: editorHoverHandler.point.position.x
                     pointerY: editorHoverHandler.point.position.y
                     onToggleRequested: function(headingIndex) {
-                        editor.toggleHeadingCollapse(headingIndex)
+                        Qt.callLater(editor.toggleHeadingCollapse, headingIndex)
                     }
                 }
 

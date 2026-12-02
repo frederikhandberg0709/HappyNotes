@@ -36,6 +36,7 @@ QtObject {
             scrollBarOverlay: tabHost.tabScrollBarOverlay
             windowActive: tabHost.active
             modalBlocked: tabHost.modalBlocked
+            tooltipHost: tabHost
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
             workspaceDirectory: tabHost.workspaceDirectory
             editorLayoutMode: tabHost.editorLayoutMode
