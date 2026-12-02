@@ -277,8 +277,38 @@ impl CanvasDocument {
         })
     }
 
-    pub fn remove(&mut self, id: Uuid) -> bool {
-        self.edit(|cards| cards.retain(|card| card.id != id))
+    pub fn move_cards(&mut self, ids: &HashSet<Uuid>, delta: Position) -> bool {
+        let moves: Vec<_> = self
+            .cards()
+            .iter()
+            .enumerate()
+            .filter(|(_, card)| ids.contains(&card.id))
+            .map(|(index, card)| {
+                (
+                    index,
+                    Position {
+                        x: card.position.x + delta.x,
+                        y: card.position.y + delta.y,
+                    },
+                )
+            })
+            .collect();
+        if moves.is_empty()
+            || moves
+                .iter()
+                .any(|&(index, position)| !valid_geometry(position, self.cards()[index].size))
+        {
+            return false;
+        }
+        self.edit(|cards| {
+            for (index, position) in moves {
+                cards[index].position = position;
+            }
+        })
+    }
+
+    pub fn remove_cards(&mut self, ids: &HashSet<Uuid>) -> bool {
+        self.edit(|cards| cards.retain(|card| !ids.contains(&card.id)))
     }
 
     pub fn duplicate(&mut self, id: Uuid) -> Option<Uuid> {
@@ -483,7 +513,7 @@ mod tests {
 
         let copy = document.duplicate(id).unwrap();
         assert_ne!(copy, id);
-        assert!(document.remove(id));
+        assert!(document.remove_cards(&HashSet::from([id])));
         assert!(document.undo());
         assert_eq!(document.cards().len(), 2);
         assert!(document.undo());

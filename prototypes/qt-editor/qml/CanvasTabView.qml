@@ -24,8 +24,10 @@ FocusScope {
     signal fileRequested(string fileUrl)
 
     property var cards: []
-    property string selectedId: ""
-    readonly property var selectedCard: cards.find(card => card.id === selectedId) || null
+    property var selectedIds: new Set()
+    readonly property var selectedCard: selectedIds.size === 1
+        ? cards.find(card => selectedIds.has(card.id)) || null : null
+    property point cardDragDelta: Qt.point(0, 0)
     property real offsetX: 0
     property real offsetY: 0
     property real zoom: 1
@@ -58,8 +60,7 @@ FocusScope {
 
     function refreshCards() {
         cards = JSON.parse(file.cards())
-        if (!selectedCard)
-            selectedId = ""
+        selectedIds = new Set(cards.filter(card => selectedIds.has(card.id)).map(card => card.id))
         canUndo = file.canUndo()
         canRedo = file.canRedo()
         updateModified()
@@ -193,7 +194,7 @@ FocusScope {
             return
         }
         refreshCards()
-        selectedId = result.id
+        selectedIds = new Set([result.id])
         if (kind === "text")
             openTextEditor(selectedCard, true)
         else
@@ -227,23 +228,28 @@ FocusScope {
             refreshCards()
     }
 
+    function moveSelected(x, y) {
+        if (file.moveCards(Array.from(selectedIds), x, y))
+            refreshCards()
+    }
+
     function deleteSelected() {
-        if (selectedId && file.remove(selectedId))
+        if (file.removeCards(Array.from(selectedIds)))
             refreshCards()
         focusEditor()
     }
 
     function duplicateSelected() {
-        const id = file.duplicate(selectedId)
+        const id = file.duplicate(selectedCard.id)
         if (id) {
             refreshCards()
-            selectedId = id
+            selectedIds = new Set([id])
         }
         focusEditor()
     }
 
     function reorderSelected(front) {
-        if (file.reorder(selectedId, front))
+        if (file.reorder(selectedCard.id, front))
             refreshCards()
         focusEditor()
     }
@@ -294,13 +300,13 @@ FocusScope {
 
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: root.commandEnabled && root.activeFocus && root.canUndo
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.canUndo
         onActivated: root.undo()
     }
 
     Shortcut {
         sequences: [StandardKey.Redo]
-        enabled: root.commandEnabled && root.activeFocus && root.canRedo
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.canRedo
         onActivated: root.redo()
     }
 
@@ -314,26 +320,25 @@ FocusScope {
         onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
 
         Keys.onPressed: event => {
-            if (!root.commandEnabled)
+            if (!root.commandEnabled || panArea.selecting)
                 return
             if (event.key === Qt.Key_Space) {
                 root.spaceHeld = true
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape) {
-                root.selectedId = ""
+                root.selectedIds = new Set()
                 event.accepted = true
-            } else if (root.selectedCard && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) {
+            } else if (root.selectedIds.size && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) {
                 root.deleteSelected()
                 event.accepted = true
             } else if (root.selectedCard && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                 root.activateCard(root.selectedCard)
                 event.accepted = true
-            } else if (root.selectedCard && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
-                const card = root.selectedCard
+            } else if (root.selectedIds.size && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
                 const step = event.modifiers & Qt.ShiftModifier ? 10 : 1
-                const x = card.position.x + (event.key === Qt.Key_Right ? step : event.key === Qt.Key_Left ? -step : 0)
-                const y = card.position.y + (event.key === Qt.Key_Down ? step : event.key === Qt.Key_Up ? -step : 0)
-                root.setGeometry(card.id, x, y, card.size.width, card.size.height)
+                const x = event.key === Qt.Key_Right ? step : event.key === Qt.Key_Left ? -step : 0
+                const y = event.key === Qt.Key_Down ? step : event.key === Qt.Key_Up ? -step : 0
+                root.moveSelected(x, y)
                 event.accepted = true
             }
         }
@@ -373,7 +378,7 @@ FocusScope {
         PinchHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             target: null
-            enabled: root.commandEnabled
+            enabled: root.commandEnabled && !panArea.selecting
             // Native zoom gestures report cursor movement as translation. Trackpad pan comes from wheel events.
             onScaleChanged: factor => {
                 if (active && factor > 0)
@@ -411,22 +416,86 @@ FocusScope {
             anchors.fill: parent
             enabled: root.inputEnabled
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-            readonly property bool panning: (pressedButtons & (Qt.LeftButton | Qt.MiddleButton)) !== 0
-            cursorShape: panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
+            property int gestureButton: Qt.NoButton
+            property bool panning: false
+            readonly property bool selecting: gestureButton === Qt.LeftButton && !panning
+            property bool marqueeActive: false
+            property point pressPoint
             property point previousPoint
+            property var selectionBeforeDrag: new Set()
+            cursorShape: panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
+
+            onMarqueeActiveChanged: {
+                if (marqueeActive) {
+                    marqueeFade.stop()
+                    marquee.opacity = 1
+                } else {
+                    marqueeFade.start()
+                }
+            }
+
+            function updateMarquee(x, y) {
+                marquee.x = Math.min(pressPoint.x, x)
+                marquee.y = Math.min(pressPoint.y, y)
+                marquee.width = Math.abs(x - pressPoint.x)
+                marquee.height = Math.abs(y - pressPoint.y)
+                const right = marquee.x + marquee.width
+                const bottom = marquee.y + marquee.height
+                const hits = new Set()
+                for (let i = 0; i < cardItems.count; i++) {
+                    const card = cardItems.itemAt(i)
+                    if (!card)
+                        continue
+                    const rect = card.mapToItem(viewport, 0, 0, card.width, card.height)
+                    if (rect.x < right && rect.x + rect.width > marquee.x
+                            && rect.y < bottom && rect.y + rect.height > marquee.y)
+                        hits.add(card.modelData.id)
+                }
+                root.selectedIds = hits
+            }
+
+            function endGesture() {
+                gestureButton = Qt.NoButton
+                panning = false
+                marqueeActive = false
+                selectionBeforeDrag = new Set()
+            }
+
             onPressed: mouse => {
                 zoomAnimation.stop()
                 root.focusEditor()
-                if (mouse.button === Qt.LeftButton && !root.spaceHeld)
-                    root.selectedId = ""
-                previousPoint = Qt.point(mouse.x, mouse.y)
+                if (gestureButton !== Qt.NoButton || mouse.button === Qt.RightButton)
+                    return
+                panning = mouse.button === Qt.MiddleButton || root.spaceHeld
+                gestureButton = mouse.button
+                pressPoint = Qt.point(mouse.x, mouse.y)
+                previousPoint = pressPoint
+                selectionBeforeDrag = root.selectedIds
             }
             onPositionChanged: mouse => {
                 if (panning) {
                     root.offsetX += mouse.x - previousPoint.x
                     root.offsetY += mouse.y - previousPoint.y
                     previousPoint = Qt.point(mouse.x, mouse.y)
+                } else if (selecting && (marqueeActive
+                        || Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= Qt.styleHints.startDragDistance)) {
+                    updateMarquee(mouse.x, mouse.y)
+                    marqueeActive = true
                 }
+            }
+            onReleased: mouse => {
+                if (mouse.button !== gestureButton)
+                    return
+                if (marqueeActive)
+                    updateMarquee(mouse.x, mouse.y)
+                else if (selecting)
+                    root.selectedIds = new Set()
+                endGesture()
+            }
+            onCanceled: {
+                if (marqueeActive)
+                    root.selectedIds = selectionBeforeDrag
+                endGesture()
             }
             onClicked: mouse => {
                 if (mouse.button === Qt.RightButton) {
@@ -438,11 +507,12 @@ FocusScope {
         }
 
         Repeater {
+            id: cardItems
             model: root.cards
             delegate: Item {
                 id: cardItem
                 required property var modelData
-                readonly property bool selected: root.selectedId === modelData.id
+                readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
                 readonly property bool imageCard: modelData.kind === "image"
                 readonly property string reference: modelData.reference || ""
@@ -453,19 +523,21 @@ FocusScope {
                 readonly property real cardWidth: Math.max(1, modelData.size.width * root.zoom + resizeArea.delta.x)
                 readonly property real cardHeight: Math.max(1, modelData.size.height * root.zoom + resizeArea.delta.y)
 
-                x: root.offsetX + modelData.position.x * root.zoom + moveArea.delta.x + resizeArea.originShift.x
-                y: root.offsetY + modelData.position.y * root.zoom + moveArea.delta.y + resizeArea.originShift.y
+                x: root.offsetX + modelData.position.x * root.zoom + (selected ? root.cardDragDelta.x : 0) + resizeArea.originShift.x
+                y: root.offsetY + modelData.position.y * root.zoom + (selected ? root.cardDragDelta.y : 0) + resizeArea.originShift.y
                 width: cardWidth
                 height: cardHeight
                 rotation: modelData.rotation
                 Component.onDestruction: {
-                    if (moveArea.pressed || resizeArea.pressed)
+                    if (moveArea.pressed || resizeArea.pressed) {
                         root.editingPointer = false
+                        root.cardDragDelta = Qt.point(0, 0)
+                    }
                 }
                 Accessible.role: Accessible.Button
                 Accessible.name: textCard ? (modelData.text || heading) : heading
                 Accessible.onPressAction: {
-                    root.selectedId = modelData.id
+                    root.selectedIds = new Set([modelData.id])
                     root.activateCard(modelData)
                 }
 
@@ -534,11 +606,11 @@ FocusScope {
                     preventStealing: true
                     cursorShape: dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
                     property point pressPoint
-                    property point delta: Qt.point(0, 0)
                     property bool dragging: false
                     onPressed: mouse => {
                         root.focusEditor()
-                        root.selectedId = cardItem.modelData.id
+                        if (!cardItem.selected)
+                            root.selectedIds = new Set([cardItem.modelData.id])
                         if (mouse.button === Qt.LeftButton)
                             root.editingPointer = true
                         pressPoint = mapToItem(viewport, mouse.x, mouse.y)
@@ -552,26 +624,28 @@ FocusScope {
                         if (!dragging && Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
                             return
                         dragging = true
-                        delta = Qt.point(dx, dy)
+                        root.cardDragDelta = Qt.point(dx, dy)
                     }
                     onReleased: mouse => {
-                        const card = cardItem.modelData
-                        const x = card.position.x + delta.x / root.zoom
-                        const y = card.position.y + delta.y / root.zoom
-                        if (mouse.button === Qt.LeftButton)
-                            root.editingPointer = false
-                        delta = Qt.point(0, 0)
+                        if (mouse.button === Qt.RightButton) {
+                            cardMenu.popup()
+                            return
+                        }
+                        const x = root.cardDragDelta.x / root.zoom
+                        const y = root.cardDragDelta.y / root.zoom
+                        root.editingPointer = false
+                        root.cardDragDelta = Qt.point(0, 0)
                         if (dragging) {
                             dragging = false
-                            root.setGeometry(card.id, x, y, card.size.width, card.size.height)
-                        } else if (mouse.button === Qt.RightButton) {
-                            cardMenu.popup()
+                            root.moveSelected(x, y)
+                        } else {
+                            root.selectedIds = new Set([cardItem.modelData.id])
                         }
                     }
                     onCanceled: {
                         root.editingPointer = false
                         dragging = false
-                        delta = Qt.point(0, 0)
+                        root.cardDragDelta = Qt.point(0, 0)
                     }
                     onDoubleClicked: mouse => {
                         if (mouse.button === Qt.LeftButton)
@@ -586,7 +660,7 @@ FocusScope {
                     anchors.bottom: parent.bottom
                     radius: 2
                     color: colors.highlight
-                    visible: cardItem.selected && parent.width > 18 && parent.height > 18
+                    visible: cardItem.selected && root.selectedIds.size === 1 && parent.width > 18 && parent.height > 18
 
                     MouseArea {
                         id: resizeArea
@@ -640,6 +714,25 @@ FocusScope {
                         }
                     }
                 }
+            }
+        }
+
+        Rectangle {
+            id: marquee
+            visible: opacity > 0
+            opacity: 0
+            radius: 5
+            color: Qt.alpha(border.color, 0.13)
+            border.width: 1
+            border.color: "#3b82f6"
+
+            NumberAnimation {
+                id: marqueeFade
+                target: marquee
+                property: "opacity"
+                to: 0
+                duration: 320
+                easing.type: Easing.OutCubic
             }
         }
 
@@ -708,19 +801,23 @@ FocusScope {
         }
         MenuItem {
             text: qsTr("Duplicate")
+            enabled: !!root.selectedCard
             onTriggered: root.duplicateSelected()
         }
         MenuItem {
             text: qsTr("Bring to front")
+            enabled: !!root.selectedCard
             onTriggered: root.reorderSelected(true)
         }
         MenuItem {
             text: qsTr("Send to back")
+            enabled: !!root.selectedCard
             onTriggered: root.reorderSelected(false)
         }
         MenuSeparator {}
         MenuItem {
             text: qsTr("Delete")
+            enabled: root.selectedIds.size > 0
             onTriggered: root.deleteSelected()
         }
     }

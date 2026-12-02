@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -6,7 +7,7 @@ use std::{
 };
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QString, QUrl, QVariant};
+use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::canvas::{CanvasDocument, NewCard, Position, Size};
 use serde_json::json;
 use uuid::Uuid;
@@ -21,6 +22,8 @@ mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qurl.h");
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
@@ -115,7 +118,12 @@ mod ffi {
         fn set_text(self: Pin<&mut CanvasFile>, id: &QString, text: &QString) -> bool;
 
         #[qinvokable]
-        fn remove(self: Pin<&mut CanvasFile>, id: &QString) -> bool;
+        #[cxx_name = "moveCards"]
+        fn move_cards(self: Pin<&mut CanvasFile>, ids: &QStringList, x: f64, y: f64) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "removeCards"]
+        fn remove_cards(self: Pin<&mut CanvasFile>, ids: &QStringList) -> bool;
 
         #[qinvokable]
         fn duplicate(self: Pin<&mut CanvasFile>, id: &QString) -> QString;
@@ -434,8 +442,17 @@ impl ffi::CanvasFile {
         })
     }
 
-    fn remove(mut self: Pin<&mut Self>, id: &QString) -> bool {
-        parse_id(id).is_some_and(|id| self.as_mut().rust_mut().document.remove(id))
+    fn move_cards(mut self: Pin<&mut Self>, ids: &QStringList, x: f64, y: f64) -> bool {
+        let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        self.as_mut()
+            .rust_mut()
+            .document
+            .move_cards(&ids, Position { x, y })
+    }
+
+    fn remove_cards(mut self: Pin<&mut Self>, ids: &QStringList) -> bool {
+        let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        self.as_mut().rust_mut().document.remove_cards(&ids)
     }
 
     fn duplicate(mut self: Pin<&mut Self>, id: &QString) -> QString {
