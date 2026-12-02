@@ -13,6 +13,7 @@ Item {
     property bool modelInitialized: false
     property int activePreviewTabId: 0
     property Action sidebarAction
+    property real sidebarOpenProgress: 0
     readonly property bool anyContextMenuOpen:
         fileTabContextMenu.visible || plainTabContextMenu.visible
 
@@ -612,7 +613,7 @@ Item {
         }
     }
 
-    function revealSelectedTab() {
+    function revealSelectedTab(padding = 12) {
         if (root.dragActive || root.dragPressedTabId > 0)
             return
         const viewportW = tabFlickable.width
@@ -637,9 +638,9 @@ Item {
 
         const maxScroll = Math.max(0, contentW - viewportW)
         if (targetX < tabFlickable.contentX) {
-            tabFlickable.contentX = Math.max(0, targetX - 12)
+            tabFlickable.contentX = Math.max(0, targetX - padding)
         } else if (targetX + targetW > tabFlickable.contentX + viewportW) {
-            tabFlickable.contentX = Math.min(maxScroll, targetX + targetW - viewportW + 12)
+            tabFlickable.contentX = Math.min(maxScroll, targetX + targetW - viewportW + padding)
         }
     }
 
@@ -660,20 +661,23 @@ Item {
     SidebarToggleButton {
         id: sidebarToggle
         action: root.sidebarAction
-        visible: action !== null
+        opacity: action ? 1 - root.sidebarOpenProgress : 0
+        visible: opacity > 0
+        enabled: action !== null && action.enabled && !action.checked
         anchors.left: parent.left
         anchors.leftMargin: 10
-        anchors.verticalCenter: parent.verticalCenter
+        y: tabRow.y
+        z: 1
     }
 
     Flickable {
         id: tabFlickable
         property real lastContentX: 0
-        anchors.left: sidebarToggle.visible ? sidebarToggle.right : parent.left
+        anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 10
+        anchors.leftMargin: 10 + sidebarToggle.width * sidebarToggle.opacity
         anchors.rightMargin: 10
         anchors.topMargin: 0
         anchors.bottomMargin: 0
@@ -690,7 +694,8 @@ Item {
                 root.hoverPreviewDismissRequested(false, true)
             }
         }
-        onWidthChanged: Qt.callLater(root.revealSelectedTab)
+        // Track the selected tab at the viewport edge as its width animates.
+        onWidthChanged: Qt.callLater(root.revealSelectedTab, 0)
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -710,9 +715,7 @@ Item {
 
         Row {
             id: tabRow
-            x: tabRow.width < tabFlickable.width
-               ? Math.floor((tabFlickable.width - tabRow.width) / 2)
-               : 0
+            x: Math.max(0, (tabFlickable.width - tabRow.width) / 2)
             y: 5
             height: 29
             spacing: 0

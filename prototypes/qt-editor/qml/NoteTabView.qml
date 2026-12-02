@@ -1823,6 +1823,33 @@ Item {
                     return pairs.join(";")
                 }
 
+                function updateDocumentLayout() {
+                    documentHeight = inspector.layoutDocument(textDocument, root.isPaginated ? root.pageHeight : -1)
+                }
+
+                function updateOverlayPositions() {
+                    tableLayoutVersion += 1
+                    mediaLayoutVersion += 1
+                    listLayoutVersion += 1
+                    headingLayoutVersion += 1
+                    codeBlockLayoutVersion += 1
+                }
+
+                function relayoutForWidth() {
+                    if (editorTap.pressed || inputMethodComposing)
+                        return
+
+                    // Tables report their new height separately when it changes.
+                    if (renderedMedia.length || renderedMath.length) {
+                        refreshMarkdown()
+                        return
+                    }
+
+                    updateDocumentLayout()
+                    if (!root.sourceMode)
+                        Qt.callLater(updateOverlayPositions)
+                }
+
                 function refreshMarkdown() {
                     // Keep the layout used for hit testing until the tap finishes.
                     if (editorTap.pressed || inputMethodComposing)
@@ -1837,7 +1864,7 @@ Item {
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
                         root.workspaceDirectory)
-                    documentHeight = inspector.layoutDocument(textDocument, root.isPaginated ? root.pageHeight : -1)
+                    updateDocumentLayout()
                     readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
@@ -1932,13 +1959,7 @@ Item {
                         if (activeTableCol >= tbl.columns)
                             activeTableCol = Math.max(0, tbl.columns - 1)
                     }
-                    Qt.callLater(function() {
-                        editor.tableLayoutVersion += 1
-                        editor.mediaLayoutVersion += 1
-                        editor.listLayoutVersion += 1
-                        editor.headingLayoutVersion += 1
-                        editor.codeBlockLayoutVersion += 1
-                    })
+                    Qt.callLater(updateOverlayPositions)
                     if (heightsChanged)
                         Qt.callLater(refreshMarkdown)
                 }
@@ -1964,10 +1985,7 @@ Item {
                     inspector.installContextMenuFilter(editor)
                     Qt.callLater(refreshMarkdown)
                 }
-                onWidthChanged: {
-                    tableHeights = ({})
-                    Qt.callLater(refreshMarkdown)
-                }
+                onWidthChanged: Qt.callLater(relayoutForWidth)
                 onTextChanged: {
                     // Ignore format-only QTextDocument notifications (e.g. block bottomMargin updates).
                     if (text === lastSyncedText)

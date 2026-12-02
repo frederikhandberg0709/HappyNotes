@@ -681,8 +681,12 @@ AppearanceWindow {
 
     function setSidebarShown(shown) {
         if (!shown) {
-            if (noteSidebar.activeFocus && activeNoteView)
-                activeNoteView.focusEditor();
+            if (noteSidebar.activeFocus) {
+                if (activeNoteView)
+                    activeNoteView.focusEditor();
+                else
+                    workspaceArea.forceActiveFocus();
+            }
             noteSidebar.cancelDrag();
         }
         dismissHoverPreview("all", true, false);
@@ -2148,9 +2152,19 @@ AppearanceWindow {
         Behavior on openProgress {
             enabled: window.visible && window.workspace !== null
             NumberAnimation {
-                duration: 200
-                easing.type: Easing.InOutCubic
+                duration: 600
+                easing.type: Easing.BezierSpline
+                // Ease through the middle without lingering on the last pixel.
+                easing.bezierCurve: [0.65, 0.12, 0.35, 0.88, 1, 1]
             }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            z: 1
+            visible: !window.sidebarOpen
+            acceptedButtons: Qt.AllButtons
+            onWheel: wheel => wheel.accepted = true
         }
     }
 
@@ -2162,7 +2176,7 @@ AppearanceWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth)
-        enabled: window.sidebarOpen
+        contentOpacity: sidebarViewport.openProgress
         sidebarAction: toggleSidebarAction
         localNote: workspaceNote
         activeFile: window.activeFileUrl
@@ -2289,7 +2303,9 @@ AppearanceWindow {
 
     Item {
         id: workspaceArea
-        anchors.left: sidebarDivider.right
+        anchors.left: parent.left
+        // Move the workspace once per frame using the combined sidebar and divider width.
+        anchors.leftMargin: (noteSidebar.width + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -2363,7 +2379,8 @@ AppearanceWindow {
             anchors.top: parent.top
             height: 40
             z: 10
-            sidebarAction: window.workspace !== null && !window.sidebarOpen ? toggleSidebarAction : null
+            sidebarAction: window.workspace !== null ? toggleSidebarAction : null
+            sidebarOpenProgress: sidebarViewport.openProgress
             tabs: window.tabsList
             isHomeSelected: tabManager.isHomeSelected
             selectedTabId: tabManager.selectedTabId

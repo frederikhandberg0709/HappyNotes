@@ -8,6 +8,7 @@ Pane {
 
     property var localNote: null
     property Action sidebarAction
+    property real contentOpacity: 1
     property string folderName: ""
     property string folderUrl: ""
     property var rootEntries: []
@@ -1394,6 +1395,7 @@ Pane {
 
     contentItem: Item {
         id: sidebarRoot
+        opacity: sidebar.contentOpacity
         implicitWidth: sidebarLayout.implicitWidth
         implicitHeight: sidebarLayout.implicitHeight
 
@@ -1486,7 +1488,6 @@ Pane {
                     SidebarToggleButton {
                         action: sidebar.sidebarAction
                         visible: action !== null
-                        opacity: sidebar.enabled ? 1 : 0
                         Layout.alignment: Qt.AlignVCenter
                     }
                 }
