@@ -557,6 +557,9 @@ AppearanceWindow {
             Layout.fillHeight: true
             clip: true
 
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical: OverlayScrollBar {}
+
             Flickable {
                 id: scroller
 
@@ -716,10 +719,13 @@ AppearanceWindow {
                                             hoverEnabled: true
                                             checked: Qt.colorEqual(AppearanceSettings.primaryColor, modelData.color)
                                             Accessible.name: modelData.name
-                                            ToolTip.text: modelData.name
-                                            ToolTip.delay: 450
-                                            ToolTip.visible: hovered
                                             onClicked: AppearanceSettings.primaryColor = modelData.color
+
+                                            ButtonTooltip {
+                                                anchorItem: swatch
+                                                hovered: window.visible && swatch.visible && swatch.hovered && !swatch.down
+                                                text: swatch.modelData.name
+                                            }
 
                                             indicator: Rectangle {
                                                 anchors.centerIn: parent
