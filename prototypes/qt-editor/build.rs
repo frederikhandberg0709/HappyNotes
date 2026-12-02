@@ -159,6 +159,8 @@ fn main() {
         "src/app_lifecycle.cpp",
         "src/appearance_settings.h",
         "src/appearance_settings.cpp",
+        "src/markdown_editor_settings.h",
+        "src/markdown_editor_settings.cpp",
         "src/media_image.h",
         "src/media_image.cpp",
         "src/workspace_watcher.h",

@@ -17,7 +17,10 @@ QtObject {
     readonly property Component editorWindowComponent: Component { EditorWindow {} }
     readonly property Component launchWindowComponent: Component { LaunchWindow {} }
 
-    readonly property SettingsWindow settingsWindow: SettingsWindow {}
+    readonly property SettingsWindow settingsWindow: SettingsWindow {
+        editorLayoutMode: app.editorLayoutMode
+        onEditorLayoutModeRequested: mode => app.setEditorLayoutMode(mode)
+    }
     readonly property Connections settingsRequests: Connections {
         target: AppearanceSettings
         function onOpenRequested() { app.openSettings() }
@@ -36,6 +39,7 @@ QtObject {
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
             workspaceDirectory: tabHost.workspaceDirectory
             showsPage: tabHost.showsPageOutline
+            baseFontSize: tabHost.font.pointSize
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
@@ -64,7 +68,7 @@ QtObject {
     property var editorWindows: ({})
     property var editorWindowOrder: []
     property var launchWindow: null
-    property string editorLayoutMode: "continuous"
+    property string editorLayoutMode: "page"
     property var windowMenuEntries: []
     property bool quitPromptActive: false
     property var tabDropSource: null
@@ -770,7 +774,7 @@ QtObject {
 
     function restoreSessionOrLaunch() {
         const session = windowManager.loadRestorableSession()
-        const savedLayout = (session && session.editorLayoutMode === "page") ? "page" : "continuous"
+        const savedLayout = (session && session.editorLayoutMode === "continuous") ? "continuous" : "page"
         const savedWindows = (session && session.windows) ? session.windows : []
 
         windowManager.setRestoringSession(true)

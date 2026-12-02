@@ -20,7 +20,7 @@ AppearanceWindow {
     }
 
     property int windowId: 0
-    property string editorLayoutMode: "continuous"
+    property string editorLayoutMode: "page"
     readonly property bool showsPageOutline: editorLayoutMode === "page"
     property var windowMenuEntries: []
     property url workspaceFolder
@@ -1769,7 +1769,7 @@ AppearanceWindow {
             MenuSeparator {}
             Action {
                 id: continuousLayoutAction
-                text: qsTr("&Continuous Page")
+                text: qsTr("&Continuous Layout")
                 checkable: true
                 checked: window.editorLayoutMode === "continuous"
                 ActionGroup.group: editorLayoutActionGroup
@@ -1778,7 +1778,7 @@ AppearanceWindow {
             }
             Action {
                 id: pageOutlineLayoutAction
-                text: qsTr("&Page with Outline")
+                text: qsTr("&Page Layout")
                 checkable: true
                 checked: window.editorLayoutMode === "page"
                 ActionGroup.group: editorLayoutActionGroup

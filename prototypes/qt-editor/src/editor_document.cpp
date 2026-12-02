@@ -236,7 +236,6 @@ class MarkdownHighlighter : public QSyntaxHighlighter {
 public:
     explicit MarkdownHighlighter(QTextDocument *doc)
         : QSyntaxHighlighter(doc)
-        , defaultDocMargin_(doc ? doc->documentMargin() : 4.0)
     {
     }
 
@@ -249,6 +248,7 @@ public:
                 const QColor &linkColor, bool darkMode)
     {
         const auto baseFont = document()->defaultFont();
+        const qreal documentMargin = document()->documentMargin();
         const int blockCount = document()->blockCount();
         const bool sameData = blockCount == lastBlockCount_
                               && matches(ranges.headings, headings_)
@@ -270,7 +270,8 @@ public:
                               && markerColor == markerColor_
                               && linkColor == linkColor_
                               && darkMode == darkMode_
-                              && baseFont == baseFont_;
+                              && baseFont == baseFont_
+                              && documentMargin == documentMargin_;
         if (sameData)
             return;
 
@@ -297,6 +298,7 @@ public:
         linkColor_ = linkColor;
         darkMode_ = darkMode;
         baseFont_ = baseFont;
+        documentMargin_ = documentMargin;
         lastBlockCount_ = blockCount;
 
         applyBlockFormats();
@@ -580,7 +582,7 @@ private:
 
         // QTextDocumentLayout does not include the last block's bottomMargin in
         // documentSize().height(), so reserve tail margin on rootFrame.
-        const qreal desiredRootBottom = defaultDocMargin_ + tailMargin;
+        const qreal desiredRootBottom = documentMargin_ + tailMargin;
         if (auto *root = doc->rootFrame()) {
             QTextFrameFormat rf = root->frameFormat();
             if (!qFuzzyCompare(rf.bottomMargin() + 1.0, desiredRootBottom + 1.0)) {
@@ -1013,7 +1015,7 @@ private:
     QColor linkColor_;
     bool darkMode_ = false;
     QFont baseFont_;
-    qreal defaultDocMargin_ = 4.0;
+    qreal documentMargin_ = 0;
     int lastBlockCount_ = -1;
 };
 } // namespace
@@ -1888,6 +1890,19 @@ void installOverscrollFilter(const QVariant &item)
             return;
     }
     new EditorOverscrollFilter(quickItem);
+}
+
+int layoutDocumentPages(const QVariant &document, double pageHeight)
+{
+    auto *doc = editorDocument(document);
+    if (!doc)
+        return 1;
+
+    // TextEdit resets the page height when its wrap width changes.
+    const QSizeF size(doc->textWidth(), pageHeight);
+    if (doc->pageSize() != size)
+        doc->setPageSize(size);
+    return pageHeight > 0 ? std::max(1, doc->pageCount()) : 1;
 }
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,

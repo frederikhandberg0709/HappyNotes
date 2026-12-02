@@ -90,7 +90,7 @@ impl Default for SavedSession {
     fn default() -> Self {
         Self {
             version: SESSION_VERSION,
-            editor_layout_mode: "continuous".into(),
+            editor_layout_mode: "page".into(),
             active_window_index: None,
             windows: Vec::new(),
         }
@@ -98,10 +98,10 @@ impl Default for SavedSession {
 }
 
 pub fn normalize_layout_mode(mode: &str) -> String {
-    if mode == "page" {
-        "page".into()
-    } else {
+    if mode == "continuous" {
         "continuous".into()
+    } else {
+        "page".into()
     }
 }
 
@@ -376,7 +376,7 @@ pub fn parse_session(input: &str) -> Option<SavedSession> {
     let editor_layout_mode = find_field(&entries, "editorLayoutMode")
         .and_then(JsonValue::as_str)
         .map(normalize_layout_mode)
-        .unwrap_or_else(|| "continuous".into());
+        .unwrap_or_else(|| SavedSession::default().editor_layout_mode);
 
     let active_window_index = find_field(&entries, "activeWindowIndex")
         .and_then(JsonValue::as_usize);
@@ -868,9 +868,22 @@ mod tests {
             parse_session(r#"{"version": 999, "windows": []}"#),
             None
         );
+    }
+
+    #[test]
+    fn defaults_to_page_layout_and_restores_existing_continuous_layout() {
+        assert_eq!(SavedSession::default().editor_layout_mode, "page");
         assert_eq!(
-            parse_session(r#"{"version": 1, "windows": []}"#),
-            Some(SavedSession::default())
+            parse_session(r#"{"version": 1, "windows": []}"#)
+                .expect("legacy session without editor layout")
+                .editor_layout_mode,
+            "page"
+        );
+        assert_eq!(
+            parse_session(r#"{"version": 1, "editorLayoutMode": "continuous", "windows": []}"#)
+                .expect("session with a saved layout")
+                .editor_layout_mode,
+            "continuous"
         );
     }
 

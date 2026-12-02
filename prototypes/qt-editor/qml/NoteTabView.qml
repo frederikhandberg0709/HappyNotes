@@ -13,6 +13,8 @@ Item {
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
     property bool showsPage: false
+    property real baseFontSize: 13
+    property bool sourceMode: false
     property bool windowActive: false
     property bool modalBlocked: false
     property real devicePixelRatio: 1.0
@@ -64,6 +66,7 @@ Item {
         }
 
         noteGeneration += 1
+        sourceMode = MarkdownEditorSettings.defaultSourceMode
         mediaStore.setNoteGeneration(noteGeneration)
         inspector.resetMediaState()
 
@@ -187,12 +190,15 @@ Item {
     readonly property real pageMaxWidth: 850
     readonly property real pageTopMargin: root.topInset + 30
     readonly property real pageBottomMargin: 30
+    readonly property real pageHeight: 1100
+    readonly property real pageGap: 16
     readonly property real pageWidth:
         Math.min(Math.max(1, editorScrollView.width - pageHorizontalMargin * 2), pageMaxWidth)
     readonly property real pageX:
         Math.max(0, (editorScrollView.width - pageWidth) / 2)
 
     Component.onCompleted: {
+        sourceMode = MarkdownEditorSettings.defaultSourceMode
         mediaStore.setNoteGeneration(noteGeneration)
         note.rememberSource(editor.textDocument)
     }
@@ -226,6 +232,21 @@ Item {
 
         ScrollBar.vertical: editorScrollBar
 
+        Repeater {
+            model: root.showsPage ? editor.pageCount : 0
+
+            Rectangle {
+                required property int index
+                x: root.pageX
+                y: root.pageTopMargin + index * root.pageHeight
+                width: root.pageWidth
+                height: root.pageHeight - root.pageGap
+                radius: 20
+                color: editor.palette.base
+                border.color: Qt.alpha(editor.palette.text, 0.08)
+            }
+        }
+
         function ensureVisible(r) {
             if (!editor.activeFocus || editor.text.length !== editor.length || r.height <= 0)
                 return
@@ -249,25 +270,27 @@ Item {
             y: root.showsPage ? root.pageTopMargin : 0
             width: root.showsPage ? root.pageWidth : editorScrollView.width
             height: root.showsPage
-                ? Math.max(Math.max(120, editorScrollView.height - root.pageTopMargin - root.pageBottomMargin), implicitHeight)
+                ? pageCount * root.pageHeight - root.pageGap
                 : Math.max(editorScrollView.height, implicitHeight)
 
+            readonly property real textLeft: leftPadding + textMargin
+            readonly property real textWidth: width - textLeft - rightPadding - textMargin
+            property int pageCount: 1
+
             color: palette.text
+            font.pointSize: Math.max(1, root.baseFontSize * MarkdownEditorSettings.textScale)
             selectionColor: palette.highlight
             selectedTextColor: palette.highlightedText
             placeholderTextColor: palette.placeholderText
             verticalAlignment: TextEdit.AlignTop
-            leftPadding: root.showsPage ? 30 : 28
-            rightPadding: root.showsPage ? 30 : 28
-            topPadding: root.showsPage ? 30 : (root.topInset + 28)
-            bottomPadding: root.showsPage ? 30 : 20
+            leftPadding: root.showsPage ? 0 : 28
+            rightPadding: root.showsPage ? 0 : 28
+            topPadding: root.showsPage ? 0 : (root.topInset + 28)
+            bottomPadding: root.showsPage ? 0 : 20
+            textMargin: root.showsPage ? 40 : 0
             background: Rectangle {
-                color: root.showsPage || !AppearanceSettings.translucent
+                color: !root.showsPage && !AppearanceSettings.translucent
                     ? editor.palette.base : "transparent"
-                radius: root.showsPage ? 20 : 0
-                border.width: root.showsPage ? 1 : 0
-                border.color: Qt.alpha(editor.palette.text, 0.08)
-                antialiasing: root.showsPage
             }
 
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
@@ -497,9 +520,9 @@ Item {
                                 Math.max(44, (lastRect.y + lastRect.height + bottomPad) - cardTop)
 
                             visible: cb !== null && firstRect.height > 0
-                            x: editor.leftPadding
+                            x: editor.textLeft
                             y: cardTop
-                            width: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
+                            width: Math.max(120, editor.textWidth)
                             height: cardHeight
 
                             Rectangle {
@@ -562,9 +585,9 @@ Item {
                             property bool recentlyCopied: false
 
                             visible: cb !== null && firstRect.height > 0
-                            x: editor.leftPadding
+                            x: editor.textLeft
                             y: firstRect.y - 34
-                            width: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
+                            width: Math.max(120, editor.textWidth)
                             height: 30
 
                             Timer {
@@ -863,7 +886,7 @@ Item {
 
                         RenderedTable {
                             readonly property var currentTable: editor.renderedTables[index] || null
-                            readonly property real availableWidth: Math.max(120, editor.width - editor.leftPadding - editor.rightPadding)
+                            readonly property real availableWidth: Math.max(120, editor.textWidth)
 
                             visible: currentTable !== null
                             tableData: currentTable
@@ -877,7 +900,7 @@ Item {
                             syncToken: editor.tableSyncToken
                             canUndo: editor.customCanUndo
                             canRedo: editor.customCanRedo
-                            x: editor.leftPadding
+                            x: editor.textLeft
                             y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
                                 && currentTable && currentTable.start <= editor.length)
                                ? editor.positionToRectangle(currentTable.start).y
@@ -1011,7 +1034,7 @@ Item {
                             viewportItem: editorScrollView
                             interactionAllowed: editor.mediaInteractionAllowed
                             geometryVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
-                            x: editor.leftPadding
+                            x: editor.textLeft
                             y: {
                                 if (editor.mediaLayoutVersion < 0 || editor.contentHeight < 0
                                         || !currentMedia || currentMedia.paragraphStart > editor.length)
@@ -1097,14 +1120,17 @@ Item {
                     if (fromPointer) {
                         const caretPos = positionAt(localX, localY)
                         const caretRect = positionToRectangle(caretPos)
-                        const sel = inspector.contextMenuSelection(
-                            textDocument,
-                            selectionStart, selectionEnd,
-                            formattedSelectionStart, formattedSelectionEnd,
-                            caretPos,
-                            localX, localY,
-                            caretRect.x, caretRect.y, caretRect.height
-                        )
+                        const sel = root.sourceMode
+                            ? (caretPos < selectionStart || caretPos >= selectionEnd
+                                ? { start: caretPos, end: caretPos } : null)
+                            : inspector.contextMenuSelection(
+                                textDocument,
+                                selectionStart, selectionEnd,
+                                formattedSelectionStart, formattedSelectionEnd,
+                                caretPos,
+                                localX, localY,
+                                caretRect.x, caretRect.y, caretRect.height
+                            )
                         if (sel && sel.start !== undefined && sel.end !== undefined) {
                             if (sel.start === sel.end) {
                                 if (selectionStart !== selectionEnd || cursorPosition !== sel.start) {
@@ -1155,7 +1181,7 @@ Item {
                 }
 
                 function adjustHeadingTap(previousStart, previousEnd) {
-                    if (activeFocus && !inputMethodComposing && selectionStart === selectionEnd) {
+                    if (!root.sourceMode && activeFocus && !inputMethodComposing && selectionStart === selectionEnd) {
                         const position = inspector.headingTapPosition(text, cursorPosition, previousStart, previousEnd)
                         if (position !== cursorPosition)
                             cursorPosition = position
@@ -1309,6 +1335,10 @@ Item {
                     const result = inspector.insertTable(textDocument, pos, endPos, 3, 2)
                     if (!result || result.start === undefined)
                         return
+                    if (root.sourceMode) {
+                        applyEditResult(result, false)
+                        return
+                    }
                     refreshMarkdown()
                     const cell = inspector.cellAtPosition(text, result.start)
                     if (cell && cell.tableIndex !== undefined)
@@ -1390,7 +1420,7 @@ Item {
                     const hasSelection = selectionStart !== selectionEnd
 
                     // Allow arrow keys to skip collapsed heading sections and enter tables seamlessly.
-                    if (modifiers === Qt.NoModifier && !hasSelection) {
+                    if (!root.sourceMode && modifiers === Qt.NoModifier && !hasSelection) {
                         let dir = ""
                         if (event.key === Qt.Key_Down && inspector.isOnLastVisualLine(textDocument, cursorPosition))
                             dir = "down"
@@ -1554,18 +1584,19 @@ Item {
                     formattedSelectionEnd = activeFocus ? selectionEnd : -1
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
-                        markdownMarkerColor, markdownLinkColor, isDarkMode,
+                        root.sourceMode, markdownMarkerColor, markdownLinkColor, isDarkMode,
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
                         root.workspaceDirectory)
+                    pageCount = inspector.layoutDocumentPages(textDocument, root.showsPage ? root.pageHeight : -1)
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []
                     renderedCodeBlocks = (overlayResult && overlayResult.codeBlocks) ? overlayResult.codeBlocks : []
                     const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
 
-                    const availableMediaWidth = Math.max(50, editor.width - editor.leftPadding - editor.rightPadding)
+                    const availableMediaWidth = Math.max(50, editor.textWidth)
                     const dpr = root.devicePixelRatio > 0 ? root.devicePixelRatio : 1.0
                     const nextMetrics = ({})
                     const activeOccIds = ({})
@@ -1632,7 +1663,7 @@ Item {
                     if (activeFocus) {
                         clearActiveTableCell()
                         // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
-                        if (selectionStart === selectionEnd) {
+                        if (!root.sourceMode && selectionStart === selectionEnd) {
                             const cell = inspector.cellAtPosition(text, cursorPosition)
                             if (cell && cell.tableIndex !== undefined)
                                 enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
@@ -1659,7 +1690,7 @@ Item {
                         return
                     lastSyncedText = text
                     syncUndoState()
-                    const collapseChanged = inspector.reconcileCollapsedState(text)
+                    const collapseChanged = !root.sourceMode && inspector.reconcileCollapsedState(text)
                     if (!syncingFromTableCell) {
                         tableSyncToken += 1
                         if (collapseChanged)
@@ -1670,7 +1701,7 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
                 onCursorPositionChanged: {
-                    if (!repairingCollapsedCursor && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd
+                    if (!root.sourceMode && !repairingCollapsedCursor && !syncingFromTableCell && activeFocus && selectionStart === selectionEnd
                             && text === lastSyncedText && text.length === length) {
                         const repaired = inspector.repairCollapsedCaret(
                             textDocument, cursorPosition, previousCursorPosition)

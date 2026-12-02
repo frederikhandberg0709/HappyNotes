@@ -177,6 +177,8 @@ mod ffi {
         fn install_context_menu_filter(item: &QVariant);
         #[cxx_name = "installOverscrollFilter"]
         fn install_overscroll_filter(item: &QVariant);
+        #[cxx_name = "layoutDocumentPages"]
+        fn layout_document_pages(document: &QVariant, page_height: f64) -> i32;
 
         #[cxx_name = "applyMarkdownFormatting"]
         fn apply_markdown_formatting(
@@ -719,6 +721,11 @@ mod ffi {
         ) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "layoutDocumentPages"]
+        fn layout_document_pages(self: &SpanInspector, document: &QVariant, page_height: f64)
+            -> i32;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: Pin<&mut SpanInspector>,
@@ -726,6 +733,7 @@ mod ffi {
             source: &QString,
             start: i32,
             end: i32,
+            source_mode: bool,
             marker_color: &QColor,
             link_color: &QColor,
             dark_mode: bool,
@@ -1906,6 +1914,10 @@ impl ffi::SpanInspector {
         true
     }
 
+    fn layout_document_pages(&self, document: &QVariant, page_height: f64) -> i32 {
+        ffi::layout_document_pages(document, page_height)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         mut self: Pin<&mut Self>,
@@ -1913,6 +1925,7 @@ impl ffi::SpanInspector {
         source: &QString,
         start: i32,
         end: i32,
+        source_mode: bool,
         marker_color: &QColor,
         link_color: &QColor,
         dark_mode: bool,
@@ -1921,6 +1934,17 @@ impl ffi::SpanInspector {
         note_dir: &QString,
         workspace_dir: &QString,
     ) -> QVariant {
+        if source_mode {
+            ffi::apply_markdown_formatting(
+                document,
+                &MarkdownFormatting::default().as_ranges(),
+                marker_color,
+                link_color,
+                dark_mode,
+            );
+            return QVariant::default();
+        }
+
         let source = String::from(source);
         let heights = parse_keyed_heights(&String::from(table_heights));
         let media_h = parse_keyed_heights(&String::from(media_heights));
@@ -1960,24 +1984,7 @@ impl ffi::SpanInspector {
         };
         ffi::apply_markdown_formatting(
             document,
-            &ffi::FormattingRanges {
-                headings: &ranges.headings,
-                list_blocks: &ranges.list_blocks,
-                tables: &ranges.tables,
-                media: &ranges.media,
-                code_blocks: &ranges.code_blocks,
-                syntax_tokens: &ranges.syntax_tokens,
-                table_pipes: &ranges.table_pipes,
-                bold: &ranges.bold,
-                italic: &ranges.italic,
-                highlight: &ranges.highlight,
-                strikethrough: &ranges.strikethrough,
-                checked_tasks: &ranges.checked_tasks,
-                links: &ranges.links,
-                revealed: &ranges.revealed,
-                hidden: &ranges.hidden,
-                collapsed_ranges: &ranges.collapsed_ranges,
-            },
+            &ranges.as_ranges(),
             marker_color,
             link_color,
             dark_mode,
@@ -2100,6 +2107,27 @@ struct MarkdownFormatting {
 }
 
 impl MarkdownFormatting {
+    fn as_ranges(&self) -> ffi::FormattingRanges<'_> {
+        ffi::FormattingRanges {
+            headings: &self.headings,
+            list_blocks: &self.list_blocks,
+            tables: &self.tables,
+            media: &self.media,
+            code_blocks: &self.code_blocks,
+            syntax_tokens: &self.syntax_tokens,
+            table_pipes: &self.table_pipes,
+            bold: &self.bold,
+            italic: &self.italic,
+            highlight: &self.highlight,
+            strikethrough: &self.strikethrough,
+            checked_tasks: &self.checked_tasks,
+            links: &self.links,
+            revealed: &self.revealed,
+            hidden: &self.hidden,
+            collapsed_ranges: &self.collapsed_ranges,
+        }
+    }
+
     fn add_markers(&mut self, visible: bool, markers: impl IntoIterator<Item = Range<i32>>) {
         let target = if visible {
             &mut self.revealed

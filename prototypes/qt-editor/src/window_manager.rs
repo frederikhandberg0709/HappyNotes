@@ -35,6 +35,10 @@ mod ffi {
         #[cxx_name = "registerAppearanceSettingsQmlType"]
         fn register_appearance_settings_qml_type();
 
+        include!("markdown_editor_settings.h");
+        #[cxx_name = "registerMarkdownEditorSettingsQmlType"]
+        fn register_markdown_editor_settings_qml_type();
+
         include!("macos_window_menu.h");
         #[cxx_name = "installNativeMacOSWindowMenu"]
         fn install_native_macos_window_menu();
@@ -199,6 +203,10 @@ pub fn register_appearance_settings_qml_type() {
     ffi::register_appearance_settings_qml_type();
 }
 
+pub fn register_markdown_editor_settings_qml_type() {
+    ffi::register_markdown_editor_settings_qml_type();
+}
+
 pub struct WindowManagerRust {
     revision: i32,
     registry: WindowRegistry,
@@ -272,7 +280,7 @@ impl Default for WindowRegistry {
             launch_window_open: false,
             launch_window_active: false,
             launch_window_title: String::new(),
-            editor_layout_mode: "continuous".into(),
+            editor_layout_mode: "page".into(),
             restoring_session: false,
             quitting: false,
             session_path: None,

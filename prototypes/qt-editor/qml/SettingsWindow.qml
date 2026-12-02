@@ -13,6 +13,9 @@ AppearanceWindow {
     flags: Qt.Dialog
     hideNativeTitle: true
 
+    required property string editorLayoutMode
+    signal editorLayoutModeRequested(string mode)
+
     Shortcut {
         sequences: [StandardKey.Close]
         onActivated: window.close()
@@ -21,6 +24,7 @@ AppearanceWindow {
     header: TabBar {
         id: tabs
         TabButton { text: qsTr("Appearance") }
+        TabButton { text: qsTr("Markdown Editor") }
     }
 
     component SettingRow: RowLayout {
@@ -189,6 +193,67 @@ AppearanceWindow {
                         labels: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
                         currentIndex: AppearanceSettings.theme
                         onActivated: index => AppearanceSettings.theme = index
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            id: markdownEditorPage
+            contentWidth: availableWidth
+            contentHeight: markdownEditorRows.implicitHeight + 48
+            clip: true
+
+            ColumnLayout {
+                id: markdownEditorRows
+                width: markdownEditorPage.availableWidth - 48
+                x: 24
+                y: 24
+                spacing: 18
+
+                SettingRow {
+                    title: qsTr("Editor layout")
+                    description: qsTr("Use separate pages or one continuous scroll.")
+
+                    ChoiceButtons {
+                        labels: [qsTr("Page Layout"), qsTr("Continuous Layout")]
+                        currentIndex: window.editorLayoutMode === "page" ? 0 : 1
+                        onActivated: index => window.editorLayoutModeRequested(index === 0 ? "page" : "continuous")
+                    }
+                }
+
+                SettingRow {
+                    id: textSizeRow
+                    title: qsTr("Font size")
+                    description: qsTr("Scale text in the Markdown editor.")
+
+                    Slider {
+                        id: textScale
+                        Layout.fillWidth: true
+                        Accessible.name: textSizeRow.title
+                        from: 0.75
+                        to: 2.0
+                        stepSize: 0.05
+                        snapMode: Slider.SnapAlways
+                        value: MarkdownEditorSettings.textScale
+                        onMoved: MarkdownEditorSettings.textScale = value
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 44
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("%1%").arg(Math.round(textScale.value * 100))
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("Default editing mode")
+                    description: qsTr("Choose how Markdown files open.")
+
+                    ChoiceButtons {
+                        labels: [qsTr("Live Preview"), qsTr("Source Mode")]
+                        currentIndex: MarkdownEditorSettings.defaultSourceMode ? 1 : 0
+                        onActivated: index => MarkdownEditorSettings.defaultSourceMode = index === 1
                     }
                 }
             }
