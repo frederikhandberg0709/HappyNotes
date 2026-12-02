@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtMultimedia
 import Notes.Editor
@@ -21,6 +22,7 @@ FocusScope {
     property var mediaItems: []
     property int mediaIndex: -1
     readonly property bool hasMediaSequence: mediaItems.length > 1
+    readonly property real thumbnailCornerRadius: 8
     property real zoomChromeProgress: visible && !isVideo && imageStage.displayedZoom > 1.0001 ? 1 : 0
 
     property real slideProgress: 0
@@ -90,6 +92,56 @@ FocusScope {
     clip: true
     opacity: 1 - closeProgress
     z: 1
+
+    component ThumbnailImage: Item {
+        id: photo
+        property alias source: image.source
+        readonly property alias status: image.status
+        required property real cornerRadius
+        readonly property bool useMask: visible && status === Image.Ready
+            && GraphicsInfo.api !== GraphicsInfo.Software
+
+        Image {
+            id: image
+            anchors.fill: parent
+            sourceSize.width: Math.max(1, Math.ceil(width * Screen.devicePixelRatio))
+            sourceSize.height: Math.max(1, Math.ceil(height * Screen.devicePixelRatio))
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            autoTransform: true
+            visible: !photo.useMask
+        }
+
+        Item {
+            id: mask
+            anchors.fill: parent
+            visible: photo.useMask
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: image.paintedWidth
+                height: image.paintedHeight
+                radius: photo.cornerRadius
+                antialiasing: true
+            }
+        }
+
+        ShaderEffectSource {
+            id: maskTexture
+            sourceItem: photo.useMask ? mask : null
+            hideSource: true
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: parent
+            source: image
+            maskSource: maskTexture
+            maskEnabled: true
+            autoPaddingEnabled: false
+            visible: photo.useMask
+        }
+    }
 
     Behavior on zoomChromeProgress {
         enabled: root.visible
@@ -1592,17 +1644,13 @@ FocusScope {
             opacity: positionDots.reveal
             Accessible.ignored: true
 
-            Image {
+            ThumbnailImage {
                 id: dotPreviewImage
                 anchors.fill: parent
                 anchors.margins: 4
                 source: dotPreview.visible && dotPreview.media && !dotPreview.media.isVideo
                     ? dotPreview.media.fileUrl : ""
-                sourceSize.width: Math.max(1, Math.ceil(width * Screen.devicePixelRatio))
-                sourceSize.height: Math.max(1, Math.ceil(height * Screen.devicePixelRatio))
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                autoTransform: true
+                cornerRadius: root.thumbnailCornerRadius
             }
             RoundedMediaImage {
                 anchors.fill: parent
@@ -1610,7 +1658,7 @@ FocusScope {
                 store: navigationThumbnails
                 cacheKey: dotPreview.posterKey
                 preserveAspectFit: true
-                cornerRadius: 4
+                cornerRadius: root.thumbnailCornerRadius
             }
             Basic.Label {
                 anchors.centerIn: parent
@@ -1793,22 +1841,18 @@ FocusScope {
                     Behavior on scale {
                         NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
                     }
-                    Image {
+                    ThumbnailImage {
                         id: thumbnailImage
                         anchors.fill: parent
                         source: thumbnail.visible && edge.media && !edge.media.isVideo ? edge.media.fileUrl : ""
-                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-                        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        autoTransform: true
+                        cornerRadius: root.thumbnailCornerRadius
                     }
                     RoundedMediaImage {
                         anchors.fill: parent
                         store: navigationThumbnails
                         cacheKey: thumbnail.poster?.cacheKey || ""
                         preserveAspectFit: true
-                        cornerRadius: 0
+                        cornerRadius: root.thumbnailCornerRadius
                     }
                     Label {
                         anchors.centerIn: parent

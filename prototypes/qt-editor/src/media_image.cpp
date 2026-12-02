@@ -1202,7 +1202,7 @@ void RoundedMediaImage::paint(QPainter *painter)
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     QPainterPath clipPath;
-    clipPath.addRoundedRect(bounds, cornerRadius_, cornerRadius_);
+    clipPath.addRoundedRect(targetRect, cornerRadius_, cornerRadius_);
     painter->setClipPath(clipPath);
     painter->drawImage(targetRect, image);
     painter->restore();
