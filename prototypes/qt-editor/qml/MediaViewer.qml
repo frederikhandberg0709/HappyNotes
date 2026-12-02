@@ -4,13 +4,20 @@ import QtQuick.Layouts
 import QtMultimedia
 import Notes.Editor
 
-Popup {
+FocusScope {
     id: root
 
+    property bool opened: false
+    property bool activeTab: true
+    property bool inputBlocked: false
+    property real topInset: 0
+    property bool resumePlayback: false
+    property real escapeProgress: 0
     property string mediaUrl: ""
     property string altText: ""
     property string fileName: ""
     property bool isVideo: false
+    property real zoomChromeProgress: visible && !isVideo && imageStage.displayedZoom > 1.0001 ? 1 : 0
 
     property string dismissGesture: ""
     property real dismissProgress: 0
@@ -24,12 +31,13 @@ Popup {
     property real pinchStretch: 0
     property point pinchFocus: Qt.point(0, 0)
     readonly property real swipeDeadZone: 12
-    readonly property real swipeThreshold: Math.max(96, Math.min(150, height * 0.22))
+    readonly property real swipeThreshold: Math.max(96, Math.min(150, viewerContent.height * 0.22))
     readonly property real pinchThreshold: 0.22
     readonly property real maxInteractiveProgress: 1.7
     readonly property real dismissalEnd: 2.8
     readonly property real dismissAmount: Math.abs(dismissProgress)
-    readonly property bool gestureInputEnabled: opened && !dismissing && !isScrubbing && !isDraggingVolume
+    readonly property bool gestureInputEnabled: visible && !inputBlocked && !escapeDismiss.running
+        && !dismissing && !isScrubbing && !isDraggingVolume
 
     // Video playback & control bar state (mirrors AppKit MediaFocusView + CustomVideoControlsView).
     property bool isScrubbing: false
@@ -58,16 +66,21 @@ Popup {
 
     signal viewerClosed()
 
-    parent: Overlay.overlay
-    x: 0
-    y: 0
-    width: parent ? parent.width : 820
-    height: parent ? parent.height : 480
-    padding: 0
-    modal: true
-    focus: true
-    dim: false
-    closePolicy: Popup.CloseOnEscape
+    visible: opened && activeTab
+    clip: true
+    opacity: 1 - escapeProgress
+    z: 1
+
+    Behavior on zoomChromeProgress {
+        enabled: root.visible
+        NumberAnimation { duration: 160; easing.type: Easing.InOutQuad }
+    }
+
+    Keys.onEscapePressed: function(event) {
+        event.accepted = visible
+        if (visible && !escapeDismiss.running && !dismissing)
+            escapeDismiss.start()
+    }
 
     function resetDismissGesture() {
         settleAnimation.stop()
@@ -238,9 +251,12 @@ Popup {
         isDraggingVolume = false
         touchControlsVisible = false
         videoErrorMessage = ""
+        resumePlayback = false
     }
 
     function openMedia(url, alt, name, video) {
+        escapeDismiss.stop()
+        escapeProgress = 0
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
@@ -250,20 +266,36 @@ Popup {
         altText = alt || ""
         fileName = name || ""
         isVideo = !!video
-        open()
+        opened = true
         if (isVideo) {
             refreshPoster()
             videoAudio.muted = false
             videoAudio.volume = savedVolume > 0 ? savedVolume : 1.0
             videoPlayer.source = mediaUrl
-            videoPlayer.play()
-            playPauseBtn.forceActiveFocus()
-        } else {
-            viewerContent.forceActiveFocus()
+            if (activeTab)
+                videoPlayer.play()
+            else
+                resumePlayback = true
         }
+        focusViewer()
     }
 
-    onClosed: {
+    function focusViewer() {
+        if (!visible || inputBlocked || activeFocus)
+            return
+        if (isVideo)
+            playPauseBtn.forceActiveFocus()
+        else
+            viewerContent.forceActiveFocus()
+    }
+
+    function close() {
+        if (!opened)
+            return
+        opened = false
+        focus = false
+        escapeDismiss.stop()
+        escapeProgress = 0
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
@@ -274,6 +306,31 @@ Popup {
         fileName = ""
         isVideo = false
         viewerClosed()
+    }
+
+    onActiveTabChanged: {
+        if (!opened)
+            return
+        if (activeTab) {
+            if (resumePlayback)
+                videoPlayer.play()
+            resumePlayback = false
+        } else {
+            focus = false
+            resumePlayback = isPlaying || (isScrubbing && wasPlayingBeforeScrub)
+            videoPlayer.pause()
+            isScrubbing = false
+            isDraggingVolume = false
+            pinchingImage = false
+            resetPinchStretch()
+            if (!dismissing)
+                resetDismissGesture()
+        }
+    }
+
+    onVisibleChanged: {
+        if (visible)
+            focusViewer()
     }
 
     Component.onDestruction: releaseVideoPlayback()
@@ -307,14 +364,32 @@ Popup {
         }
     }
 
-    background: Rectangle {
+    Rectangle {
+        anchors.fill: parent
         color: "black"
+        radius: 10
         opacity: 0.86 * Math.max(0, 1 - root.dismissAmount / root.dismissalEnd)
 
         MouseArea {
             anchors.fill: parent
-            onClicked: root.close()
+            anchors.topMargin: root.topInset
+            acceptedButtons: Qt.AllButtons
+            onClicked: function(mouse) {
+                if (mouse.button === Qt.LeftButton)
+                    root.close()
+            }
+            onWheel: wheel => wheel.accepted = true
         }
+    }
+
+    NumberAnimation {
+        id: escapeDismiss
+        target: root
+        property: "escapeProgress"
+        to: 1
+        duration: 180
+        easing.type: Easing.OutCubic
+        onFinished: root.close()
     }
 
     NumberAnimation {
@@ -340,12 +415,13 @@ Popup {
         easing.overshoot: 0.9
     }
 
-    contentItem: PinchArea {
+    PinchArea {
         id: viewerContent
         anchors.fill: parent
+        anchors.topMargin: root.topInset
+        clip: root.isVideo || root.dismissGesture !== ""
         focus: true
 
-        Keys.onEscapePressed: root.close()
         Keys.onSpacePressed: function(event) {
             if (root.isVideo) {
                 root.togglePlayPause()
@@ -376,7 +452,8 @@ Popup {
 
         MediaViewerScroll {
             id: trackpadScroll
-            window: root.parent ? root.parent.Window.window : null
+            window: root.Window.window
+            area: viewerContent
             enabled: root.gestureInputEnabled
 
             onScrollStarted: {
@@ -429,6 +506,7 @@ Popup {
     }
 
     Item {
+        parent: viewerContent
         anchors.fill: parent
         // Resist small movements and follow more closely beyond the dismissal threshold.
         transform: Translate {
@@ -449,6 +527,7 @@ Popup {
             property point clickStartOffset: Qt.point(0, 0)
             readonly property real clickZoom: 2
             readonly property real maxZoom: 6
+            readonly property real edgePadding: 24
             readonly property bool canZoom: !root.isVideo && fullImage.status === Image.Ready
             readonly property bool zoomed: zoom > 1
             // Interpolate the rendered geometry so the click can overshoot the bounded zoom.
@@ -456,13 +535,13 @@ Popup {
             readonly property point displayedOffset: Qt.point(
                 clickStartOffset.x + (offset.x - clickStartOffset.x) * clickProgress,
                 clickStartOffset.y + (offset.y - clickStartOffset.y) * clickProgress)
+            readonly property real fitHeight: Math.max(0, height - root.topInset - (captionFooter.hasCaption ? 32 : 0))
+            readonly property real fitCenterY: root.topInset + fitHeight / 2
 
             visible: !root.isVideo
             anchors.fill: parent
-            anchors.topMargin: 24
-            anchors.bottomMargin: captionFooter.visible ? 56 : 24
-            anchors.leftMargin: 24
-            anchors.rightMargin: 24
+            // The image can pan behind the tabs while the gesture area stays below them.
+            anchors.topMargin: -root.topInset
             clip: true
 
             function resetZoom() {
@@ -492,7 +571,7 @@ Popup {
 
                 const ratio = nextZoom / zoom
                 const fromCenterX = focusPoint.x - width / 2
-                const fromCenterY = focusPoint.y - height / 2
+                const fromCenterY = focusPoint.y - fitCenterY
                 offset = boundedOffset(fromCenterX + (offset.x - fromCenterX) * ratio,
                                        fromCenterY + (offset.y - fromCenterY) * ratio, nextZoom)
                 zoom = nextZoom
@@ -521,18 +600,20 @@ Popup {
                 clickZoomAnimation.start()
             }
 
-            function panAxis(position, delta, paintedSize, viewportSize) {
-                const limit = Math.max(0, (paintedSize * zoom - viewportSize) / 2)
+            function panAxis(position, delta, paintedSize, viewportSize, center, leadingInset = 0) {
+                const halfSize = paintedSize * zoom / 2
+                const minOffset = Math.min(0, viewportSize - edgePadding - center - halfSize)
+                const maxOffset = Math.max(0, leadingInset + edgePadding + halfSize - center)
                 // Let panning bring an edge exposed by focal zoom back into bounds without a jump.
-                return Math.max(Math.min(-limit, position),
-                                Math.min(Math.max(limit, position), position + delta))
+                return Math.max(Math.min(minOffset, position),
+                                Math.min(Math.max(maxOffset, position), position + delta))
             }
 
             function panBy(dx, dy) {
                 if (!zoomed)
                     return
-                offset = Qt.point(panAxis(offset.x, dx, fullImage.paintedWidth, width),
-                                  panAxis(offset.y, dy, fullImage.paintedHeight, height))
+                offset = Qt.point(panAxis(offset.x, dx, fullImage.paintedWidth, width, width / 2),
+                                  panAxis(offset.y, dy, fullImage.paintedHeight, height, fitCenterY, root.topInset))
             }
 
             NumberAnimation {
@@ -548,12 +629,12 @@ Popup {
 
             Image {
                 id: fullImage
-                x: imageStage.displayedOffset.x
-                   + (imageStage.displayedOffset.x + width / 2 - root.pinchFocus.x) * root.pinchStretch
-                y: imageStage.displayedOffset.y
-                   + (imageStage.displayedOffset.y + height / 2 - root.pinchFocus.y) * root.pinchStretch
-                width: imageStage.width
-                height: imageStage.height
+                x: (imageStage.width - width) / 2 + imageStage.displayedOffset.x
+                   + (imageStage.displayedOffset.x + imageStage.width / 2 - root.pinchFocus.x) * root.pinchStretch
+                y: imageStage.fitCenterY - height / 2 + imageStage.displayedOffset.y
+                   + (imageStage.displayedOffset.y + imageStage.fitCenterY - root.pinchFocus.y) * root.pinchStretch
+                width: Math.max(0, imageStage.width - 2 * imageStage.edgePadding)
+                height: Math.max(0, imageStage.fitHeight - 2 * imageStage.edgePadding)
                 scale: imageStage.displayedZoom * (1 + root.pinchStretch)
                 source: (root.opened && !root.isVideo) ? root.mediaUrl : ""
                 autoTransform: true
@@ -572,6 +653,7 @@ Popup {
                 }
 
                 MouseArea {
+                    id: imageMouse
                     property point pressPoint
                     property point lastPoint
                     property bool dragging: false
@@ -580,6 +662,13 @@ Popup {
                     width: fullImage.paintedWidth
                     height: fullImage.paintedHeight
                     enabled: imageStage.canZoom
+                    containmentMask: QtObject {
+                        function contains(point: point): bool {
+                            return point.x >= 0 && point.x < imageMouse.width
+                                && point.y >= 0 && point.y < imageMouse.height
+                                && imageMouse.mapToItem(viewerContent, point).y >= 0
+                        }
+                    }
                     cursorShape: pressed && dragging && imageStage.zoomed ? Qt.ClosedHandCursor
                                : imageStage.zoomed ? Qt.OpenHandCursor : Qt.PointingHandCursor
 
@@ -610,13 +699,15 @@ Popup {
             }
 
             BusyIndicator {
-                anchors.centerIn: parent
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: imageStage.fitCenterY - height / 2
                 running: root.opened && fullImage.status === Image.Loading
                 visible: running
             }
 
             Label {
-                anchors.centerIn: parent
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: imageStage.fitCenterY - height / 2
                 visible: root.opened && fullImage.status === Image.Error
                 text: qsTr("Unable to display image.")
                 color: "#ffffff"
@@ -629,7 +720,7 @@ Popup {
             visible: root.isVideo
             anchors.fill: parent
             anchors.topMargin: 24
-            anchors.bottomMargin: captionFooter.visible ? 56 : 24
+            anchors.bottomMargin: captionFooter.hasCaption ? 56 : 24
             anchors.leftMargin: 24
             anchors.rightMargin: 24
 
@@ -1147,7 +1238,9 @@ Popup {
         Label {
             id: captionFooter
             readonly property string labelText: root.altText.length > 0 ? root.altText : root.fileName
-            visible: labelText.length > 0
+            readonly property bool hasCaption: labelText.length > 0
+            visible: hasCaption
+            opacity: 1 - root.zoomChromeProgress
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom

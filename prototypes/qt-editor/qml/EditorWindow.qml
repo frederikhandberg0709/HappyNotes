@@ -50,7 +50,7 @@ AppearanceWindow {
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
     readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
-    readonly property bool modalBlocked: mediaViewer.opened || unsavedDialog.opened || closeWindowConfirmDialog.opened || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || helpDialogs.anyOpened
+    readonly property bool modalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || helpDialogs.anyOpened
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
     property var pendingPreview: null
@@ -622,10 +622,6 @@ AppearanceWindow {
         activeTabView = null;
     }
 
-    function showTabMedia(url, alt, name, isVideo) {
-        mediaViewer.openMedia(url, alt, name, !!isVideo);
-    }
-
     function revealSavedTabFile(url) {
         if (workspace && workspaceFolder.toString().length > 0) {
             refreshFolder(workspaceFolder, false, true);
@@ -869,9 +865,6 @@ AppearanceWindow {
     }
 
     function openVideoInTab(url, name) {
-        if (mediaViewer.opened)
-            mediaViewer.close();
-
         const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
             tabManager.selectTab(existingId);
@@ -893,9 +886,6 @@ AppearanceWindow {
     }
 
     function openImageInTab(url, name) {
-        if (mediaViewer.opened)
-            mediaViewer.close();
-
         const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
             tabManager.selectTab(existingId);
@@ -917,9 +907,6 @@ AppearanceWindow {
     }
 
     function openNoteInTab(url) {
-        if (mediaViewer.opened)
-            mediaViewer.close();
-
         const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
             tabManager.selectTab(existingId);
@@ -959,14 +946,10 @@ AppearanceWindow {
     }
 
     function selectHomeTab() {
-        if (mediaViewer.opened)
-            mediaViewer.close();
         tabManager.selectHome();
     }
 
     function selectTabById(tabId) {
-        if (mediaViewer.opened)
-            mediaViewer.close();
         if (!tabManager.selectTab(tabId))
             return;
         if (activeNoteView)
@@ -974,8 +957,6 @@ AppearanceWindow {
     }
 
     function performCloseTab(tabId) {
-        if (mediaViewer.opened)
-            mediaViewer.close();
         const result = tabManager.closeTab(tabId);
         destroyTabView(tabId);
         syncTabState();
@@ -1294,8 +1275,9 @@ AppearanceWindow {
     function handleCloseShortcut() {
         if (unsavedDialog.opened || closeWindowConfirmDialog.opened || errorDialog.visible)
             return;
-        if (mediaViewer.opened) {
-            mediaViewer.close();
+        const viewer = activeTabView?.mediaViewer;
+        if (viewer?.opened) {
+            viewer.close();
             return;
         }
 
@@ -1434,8 +1416,6 @@ AppearanceWindow {
             noteSidebar.cancelDrag();
             tabBar.cancelDrag(false);
             dismissHoverPreview("all", true, false);
-            if (mediaViewer.opened)
-                mediaViewer.close();
             workspaceWatcher.clear();
             destroyAllTabViews();
             windowClosed(windowId);
@@ -2153,14 +2133,6 @@ AppearanceWindow {
         buttons: NativeDialogs.MessageDialog.Ok
     }
 
-    MediaViewer {
-        id: mediaViewer
-        onViewerClosed: {
-            if (window.activeNoteView)
-                window.activeNoteView.restoreSelectionAfterViewer();
-        }
-    }
-
     Item {
         id: sidebarViewport
         property real openProgress: window.sidebarOpen ? 1 : 0
@@ -2379,11 +2351,14 @@ AppearanceWindow {
 
         ProgressiveBlurOverlay {
             id: navBlur
+            readonly property var viewer: window.activeTabView?.mediaViewer
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
             height: tabBar.height + 28
             z: 5
+            opacity: viewer?.visible ? viewer.zoomChromeProgress : 1
+            visible: opacity > 0
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
             tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline ? Qt.tint(window.palette.window, Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity)) : window.palette.window, AppearanceSettings.translucent ? 0.38 : 1)

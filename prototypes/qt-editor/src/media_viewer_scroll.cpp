@@ -52,8 +52,11 @@ bool MediaViewerScroll::eventFilter(QObject *watched, QEvent *event)
         return false;
 
     auto *wheel = static_cast<QWheelEvent *>(event);
-    const QPointF delta(wheel->pixelDelta());
-    const bool handled = handleScroll(wheel->phase(), wheel->inverted() ? delta : -delta);
+    const QPointF pixels(wheel->pixelDelta());
+    const QPointF delta = wheel->inverted() ? pixels : -pixels;
+    const bool handled = wheel->phase() == Qt::ScrollBegin
+        ? startScroll(wheel->position(), delta)
+        : handleScroll(wheel->phase(), delta);
     if (wheel->phase() == Qt::ScrollEnd)
         captured_ = false;
     if (!handled)
@@ -62,13 +65,23 @@ bool MediaViewerScroll::eventFilter(QObject *watched, QEvent *event)
     return true;
 }
 
+bool MediaViewerScroll::canStartScroll(const QPointF &position) const
+{
+    return enabled_ && area_ && area_->contains(area_->mapFromScene(position));
+}
+
+bool MediaViewerScroll::startScroll(const QPointF &position, const QPointF &delta)
+{
+    captured_ = canStartScroll(position);
+    return handleScroll(Qt::ScrollBegin, delta);
+}
+
 bool MediaViewerScroll::handleScroll(Qt::ScrollPhase phase, const QPointF &delta, bool canceled)
 {
     switch (phase) {
     case Qt::NoScrollPhase:
         return false;
     case Qt::ScrollBegin:
-        captured_ = enabled_;
         tracking_ = captured_;
         if (tracking_)
             emit scrollStarted();

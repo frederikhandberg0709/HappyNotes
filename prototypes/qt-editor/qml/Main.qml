@@ -43,7 +43,6 @@ QtObject {
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
-            onMediaViewerRequested: (url, alt, name, video) => tabHost.showTabMedia(url, alt, name, video)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onNoteLinkRequested: url => tabHost.openNoteInTab(url)
         }
@@ -53,7 +52,7 @@ QtObject {
             required property var tabHost
             anchors.fill: parent
             topInset: tabHost.tabBarHeight
-            onMediaViewerRequested: (url, alt, name) => tabHost.showTabMedia(url, alt, name, false)
+            modalBlocked: tabHost.modalBlocked
         }
     }
     readonly property Component videoTabComponent: Component {
@@ -61,8 +60,7 @@ QtObject {
             required property var tabHost
             anchors.fill: parent
             topInset: tabHost.tabBarHeight
-            modalBlocked: tabHost.modalBlocked
-            onMediaViewerRequested: (url, alt, name, video) => tabHost.showTabMedia(url, alt, name, video)
+            windowModalBlocked: tabHost.modalBlocked
         }
     }
 

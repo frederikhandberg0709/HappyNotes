@@ -27,9 +27,11 @@ bool MediaViewerScroll::nativeEventFilter(const QByteArray &eventType, void *mes
     const QPointF delta(direction * event.scrollingDeltaX, direction * event.scrollingDeltaY);
     switch (event.phase) {
     case NSEventPhaseMayBegin:
-        return enabled_;
-    case NSEventPhaseBegan:
-        return handleScroll(Qt::ScrollBegin, delta);
+    case NSEventPhaseBegan: {
+        const NSPoint local = [view convertPoint:event.locationInWindow fromView:nil];
+        const QPointF position(local.x, view.isFlipped ? local.y : NSHeight(view.bounds) - local.y);
+        return event.phase == NSEventPhaseBegan ? startScroll(position, delta) : canStartScroll(position);
+    }
     case NSEventPhaseChanged:
     case NSEventPhaseStationary:
         return handleScroll(Qt::ScrollUpdate, delta);

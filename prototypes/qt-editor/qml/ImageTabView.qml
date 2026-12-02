@@ -11,11 +11,12 @@ Item {
     property string fileUrl: ""
     property string fileName: ""
     property bool isCurrentTab: false
-
-    signal mediaViewerRequested(string fileUrl, string altText, string fileName)
+    property bool modalBlocked: false
+    readonly property alias mediaViewer: viewer
 
     ColumnLayout {
         anchors.fill: parent
+        enabled: !viewer.opened
         anchors.leftMargin: 20
         anchors.rightMargin: 20
         anchors.topMargin: root.topInset + 28
@@ -45,7 +46,7 @@ Item {
                     height: previewImage.paintedHeight
                     cursorShape: Qt.PointingHandCursor
                     enabled: previewImage.status === Image.Ready
-                    onClicked: root.mediaViewerRequested(root.fileUrl, "", root.fileName)
+                    onClicked: viewer.openMedia(root.fileUrl, "", root.fileName, false)
                 }
             }
 
@@ -72,5 +73,13 @@ Item {
             textFormat: Text.PlainText
             color: Qt.alpha(root.palette.windowText, 0.7)
         }
+    }
+
+    MediaViewer {
+        id: viewer
+        anchors.fill: parent
+        topInset: root.topInset
+        activeTab: root.isCurrentTab
+        inputBlocked: root.modalBlocked
     }
 }

@@ -13,7 +13,9 @@ Item {
     property string fileUrl: ""
     property string fileName: ""
     property bool isCurrentTab: false
-    property bool modalBlocked: false
+    property bool windowModalBlocked: false
+    readonly property bool modalBlocked: windowModalBlocked || viewer.opened
+    readonly property alias mediaViewer: viewer
 
     property bool isScrubbing: false
     property bool wasPlayingBeforeScrub: false
@@ -40,8 +42,6 @@ Item {
         && (videoFrameHover.hovered || controlsBarHover.hovered
             || isScrubbing || isDraggingVolume || controlsHaveFocus
             || touchControlsVisible || !isPlaying)
-
-    signal mediaViewerRequested(string fileUrl, string altText, string fileName, bool isVideo)
 
     function formatTime(ms) {
         const totalSeconds = Math.max(0, Math.floor(ms / 1000))
@@ -194,6 +194,7 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
+        enabled: !viewer.opened
         anchors.leftMargin: 20
         anchors.rightMargin: 20
         anchors.topMargin: root.topInset + 28
@@ -724,7 +725,7 @@ Item {
                             Accessible.name: qsTr("Open in focused viewer")
                             Accessible.onPressAction: {
                                 videoPlayer.pause()
-                                root.mediaViewerRequested(root.fileUrl, "", root.fileName, true)
+                                viewer.openMedia(root.fileUrl, "", root.fileName, true)
                             }
 
                             property bool pressed: false
@@ -780,7 +781,7 @@ Item {
                                     focusViewerBtn.pressed = false
                                     if (inside) {
                                         videoPlayer.pause()
-                                        root.mediaViewerRequested(root.fileUrl, "", root.fileName, true)
+                                        viewer.openMedia(root.fileUrl, "", root.fileName, true)
                                     }
                                 }
                                 onCanceled: focusViewerBtn.pressed = false
@@ -820,5 +821,13 @@ Item {
             textFormat: Text.PlainText
             color: Qt.alpha(root.palette.windowText, 0.7)
         }
+    }
+
+    MediaViewer {
+        id: viewer
+        anchors.fill: parent
+        topInset: root.topInset
+        activeTab: root.isCurrentTab
+        inputBlocked: root.windowModalBlocked
     }
 }

@@ -22,7 +22,7 @@ Item {
     property real modeSwitchScrollY: -1
     property int modeSwitchPosition: -1
     property real modeSwitchLineOffset: 0
-    readonly property bool canSwitchDisplayMode: !editor.inputMethodComposing
+    readonly property bool canSwitchDisplayMode: !mediaViewer.opened && !editor.inputMethodComposing
         && !editorTap.pressed && !editor.activeTableIsComposing()
     readonly property bool switchingDisplayMode: modeSwitchScrollY >= 0
     property bool windowActive: false
@@ -35,11 +35,11 @@ Item {
     property int noteGeneration: 1
 
     readonly property bool inTable: editor.inTable
-    readonly property bool canFormat: !editor.readOnly && !editor.inputMethodComposing
+    readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
+    readonly property alias mediaViewer: viewer
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
-    signal mediaViewerRequested(string fileUrl, string altText, string fileName, bool isVideo)
     signal fileSavedAs(string fileUrl)
     signal noteLinkRequested(string fileUrl)
 
@@ -157,11 +157,12 @@ Item {
     }
 
     function focusEditor() {
-        editor.forceActiveFocus()
-    }
-
-    function restoreSelectionAfterViewer() {
-        editor.restoreSelectionAfterViewer()
+        if (!isCurrentTab)
+            return
+        if (mediaViewer.opened)
+            mediaViewer.focusViewer()
+        else
+            editor.forceActiveFocus()
     }
 
     function refreshMarkdown() {
@@ -315,6 +316,7 @@ Item {
     Flickable {
         id: editorScrollView
         anchors.fill: parent
+        enabled: !mediaViewer.opened
         clip: true
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
@@ -351,7 +353,7 @@ Item {
         }
 
         function ensureVisible(r) {
-            if (root.readingMode || editor.suppressCaretReveal || !editor.activeFocus
+            if (root.readingMode || root.mediaViewer.opened || editor.suppressCaretReveal || !editor.activeFocus
                     || editor.text.length !== editor.length || r.height <= 0)
                 return
             const docY = editor.y + r.y
@@ -417,6 +419,7 @@ Item {
                 property var availableCodeLanguages: []
                 property int previousCursorPosition: 0
                 property bool suppressCaretReveal: false
+                property bool restoringViewerSelection: false
                 property bool repairingCollapsedCursor: false
                 property var renderedMedia: []
                 property var renderedMath: []
@@ -439,7 +442,7 @@ Item {
                 property bool syncingFromTableCell: false
                 readonly property bool inTable: activeTableIndex >= 0
                 readonly property bool mediaInteractionAllowed:
-                    root.windowActive && root.isCurrentTab && !root.modalBlocked
+                    root.windowActive && root.isCurrentTab && !root.modalBlocked && !root.mediaViewer.opened
 
                 Accessible.name: root.readingMode ? qsTr("Markdown document") : qsTr("Markdown source")
                 readOnly: root.readingMode
@@ -490,14 +493,16 @@ Item {
                 }
 
                 function openMediaViewer(fileUrl, altText, fileName, isVideo) {
+                    editorScrollView.cancelFlick()
                     savedViewerSelectionStart = selectionStart
                     savedViewerSelectionEnd = selectionEnd
                     savedViewerCursorPosition = cursorPosition
-                    root.mediaViewerRequested(fileUrl, altText, fileName, !!isVideo)
+                    root.mediaViewer.openMedia(fileUrl, altText, fileName, !!isVideo)
                 }
 
                 function restoreSelectionAfterViewer() {
-                    forceActiveFocus()
+                    restoringViewerSelection = true
+                    suppressCaretReveal = true
                     const clampedStart = Math.max(0, Math.min(savedViewerSelectionStart, length))
                     const clampedEnd = Math.max(0, Math.min(savedViewerSelectionEnd, length))
                     const clampedCursor = Math.max(0, Math.min(savedViewerCursorPosition, length))
@@ -510,6 +515,10 @@ Item {
                         deselect()
                         cursorPosition = clampedCursor
                     }
+                    previousCursorPosition = cursorPosition
+                    if (root.isCurrentTab && !root.modalBlocked)
+                        forceActiveFocus()
+                    restoringViewerSelection = false
                     Qt.callLater(refreshMarkdown)
                 }
 
@@ -1968,7 +1977,8 @@ Item {
                     if (activeFocus) {
                         clearActiveTableCell()
                         // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
-                        if (!readOnly && !root.sourceMode && !root.switchingDisplayMode && selectionStart === selectionEnd) {
+                        if (!restoringViewerSelection && !readOnly && !root.sourceMode
+                                && !root.switchingDisplayMode && selectionStart === selectionEnd) {
                             const cell = inspector.cellAtPosition(text, cursorPosition)
                             if (cell && cell.tableIndex !== undefined)
                                 enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
@@ -2004,7 +2014,7 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
                 onCursorPositionChanged: {
-                    if (root.readingMode)
+                    if (root.readingMode || restoringViewerSelection)
                         return
                     if (!root.switchingDisplayMode && suppressCaretReveal) {
                         suppressCaretReveal = false
@@ -2049,7 +2059,7 @@ Item {
         id: scrollBarHost
         parent: root.scrollBarOverlay ? root.scrollBarOverlay : root
         anchors.fill: parent
-        visible: root.visible
+        visible: root.visible && !mediaViewer.opened
 
         OverlayScrollBar {
             id: editorScrollBar
@@ -2058,5 +2068,14 @@ Item {
             anchors.bottom: parent.bottom
             anchors.right: parent.right
         }
+    }
+
+    MediaViewer {
+        id: viewer
+        anchors.fill: parent
+        topInset: root.topInset
+        activeTab: root.isCurrentTab
+        inputBlocked: root.modalBlocked
+        onViewerClosed: editor.restoreSelectionAfterViewer()
     }
 }
