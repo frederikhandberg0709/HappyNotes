@@ -307,8 +307,9 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        visible: !AppearanceSettings.translucent
-        color: root.showsPage ? root.palette.window : editor.palette.base
+        visible: !root.showsPage || !AppearanceSettings.translucent
+        color: root.showsPage ? root.palette.window
+            : Qt.alpha(editor.palette.base, AppearanceSettings.panelBackgroundOpacity)
     }
 
     Flickable {
@@ -344,7 +345,7 @@ Item {
                 width: root.pageWidth
                 height: root.isPaginated ? root.pageHeight - root.pageGap : editor.height
                 radius: 20
-                color: editor.palette.base
+                color: Qt.alpha(editor.palette.base, AppearanceSettings.panelBackgroundOpacity)
                 border.color: Qt.alpha(editor.palette.text, 0.08)
             }
         }
@@ -395,11 +396,6 @@ Item {
             topPadding: root.showsPage ? 0 : (root.topInset + 28)
             bottomPadding: root.showsPage ? 0 : 20
             textMargin: root.showsPage ? 40 : 0
-            background: Rectangle {
-                color: !root.showsPage && !AppearanceSettings.translucent
-                    ? editor.palette.base : "transparent"
-            }
-
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
 
                 // TODO: Use the user's Markdown delimiter color when editor settings are available.
@@ -611,7 +607,7 @@ Item {
                     exitTableToPosition(endPos + 1)
                 }
 
-                // Painted behind TextArea text (z=0) and above TextArea background (z=-1).
+                // Painted behind TextArea text (z=0).
                 Item {
                     id: codeBlockBackgroundLayer
                     anchors.fill: parent

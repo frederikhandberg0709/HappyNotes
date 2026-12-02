@@ -45,9 +45,6 @@ AppearanceWindow {
     readonly property bool searching: searchTerms.length > 0
     readonly property bool hasResults: groups.children.some(group => group.displayed)
     readonly property bool dark: AppearanceSettings.darkTheme
-    readonly property var backgroundChoices: dark
-        ? [qsTr("Theme Default"), qsTr("Charcoal"), qsTr("Pure Black")]
-        : [qsTr("Theme Default"), qsTr("Soft Gray"), qsTr("Pure White")]
     readonly property color ink: palette.windowText
     readonly property color secondaryInk: Qt.alpha(ink, 0.73)
     readonly property color accent: palette.highlight
@@ -135,7 +132,7 @@ AppearanceWindow {
             Layout.fillWidth: true
             implicitHeight: rows.implicitHeight + 2
             radius: 11
-            color: Qt.alpha(window.palette.base, window.dark ? 0.74 : 0.84)
+            color: Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity)
             border.color: window.rule
 
             SettingsRows {
@@ -161,9 +158,8 @@ AppearanceWindow {
         readonly property string searchText: [
             section?.searchContext, title, description, searchKeywords
         ].join(" ").toLowerCase()
-        readonly property bool matchesSearch: window.searching
-            ? window.searchTerms.every(term => searchText.includes(term))
-            : available
+        readonly property bool matchesSearch: available && (!window.searching
+            || window.searchTerms.every(term => searchText.includes(term)))
 
         visible: matchesSearch
         Layout.fillWidth: true
@@ -313,6 +309,7 @@ AppearanceWindow {
         property alias snapMode: slider.snapMode
         property alias value: slider.value
         property int percentage: Math.round(value * 100)
+        property bool showPercentage: true
         signal moved()
 
         Layout.fillWidth: true
@@ -328,11 +325,56 @@ AppearanceWindow {
         }
 
         Metadata {
+            visible: sliderRow.showPercentage
             Layout.minimumWidth: 44
             Layout.preferredWidth: 44
             Layout.maximumWidth: 44
             horizontalAlignment: Text.AlignRight
             text: qsTr("%1%").arg(sliderRow.percentage)
+        }
+    }
+
+    component BackgroundSlider: ColumnLayout {
+        id: shadeSlider
+
+        required property string label
+        required property int shade
+        required property color backgroundColor
+        property bool canMatchApp: false
+        signal shadeSelected(int shade)
+
+        Layout.fillWidth: true
+        spacing: 4
+
+        ValueSlider {
+            label: shadeSlider.label
+            from: AppearanceSettings.minimumBackgroundShade
+            to: AppearanceSettings.maximumBackgroundShade
+            stepSize: 1
+            snapMode: Slider.SnapAlways
+            showPercentage: false
+            value: shadeSlider.shade >= 0 ? shadeSlider.shade
+                                          : Math.round(shadeSlider.backgroundColor.hslLightness * 255)
+            onMoved: shadeSlider.shadeSelected(Math.round(value))
+        }
+
+        RowLayout {
+            Layout.alignment: Qt.AlignRight
+            spacing: 6
+
+            SettingsButton {
+                text: qsTr("Match App")
+                visible: shadeSlider.canMatchApp
+                enabled: shadeSlider.shade !== AppearanceSettings.MatchAppShade
+                onClicked: shadeSlider.shadeSelected(AppearanceSettings.MatchAppShade)
+            }
+
+            SettingsButton {
+                text: qsTr("Theme Default")
+                Accessible.name: qsTr("Reset %1 to theme default").arg(shadeSlider.label)
+                enabled: shadeSlider.shade !== AppearanceSettings.ThemeShade
+                onClicked: shadeSlider.shadeSelected(AppearanceSettings.ThemeShade)
+            }
         }
     }
 
@@ -618,28 +660,44 @@ AppearanceWindow {
                                 title: qsTr("App background")
                                 description: window.dark ? qsTr("Window color for the dark theme.")
                                                          : qsTr("Window color for the light theme.")
-                                searchKeywords: window.backgroundChoices.join(" ")
+                                searchKeywords: qsTr("shade color charcoal pure black gray white theme default")
 
-                                ChoiceMenu {
+                                BackgroundSlider {
                                     label: appBackgroundRow.title
-                                    labels: window.backgroundChoices
-                                    currentIndex: AppearanceSettings.appBackground
-                                    onActivated: index => AppearanceSettings.appBackground = index
+                                    shade: AppearanceSettings.appBackgroundShade
+                                    backgroundColor: window.palette.window
+                                    onShadeSelected: shade => AppearanceSettings.appBackgroundShade = shade
                                 }
                             }
 
                             SettingRow {
-                                id: editorBackgroundRow
-                                title: qsTr("Editor background")
-                                description: qsTr("Colors editor pages and the editor in Solid windows.")
-                                searchKeywords: editorBackgroundChoices.labels.join(" ")
+                                id: panelBackgroundRow
+                                title: qsTr("Editor and panels background")
+                                description: qsTr("Color for editor pages, continuous layout, and settings panels.")
+                                searchKeywords: qsTr("shade color match app theme default")
 
-                                ChoiceMenu {
-                                    id: editorBackgroundChoices
-                                    label: editorBackgroundRow.title
-                                    labels: [...window.backgroundChoices, qsTr("Match App")]
-                                    currentIndex: AppearanceSettings.editorBackground
-                                    onActivated: index => AppearanceSettings.editorBackground = index
+                                BackgroundSlider {
+                                    label: panelBackgroundRow.title
+                                    shade: AppearanceSettings.panelBackgroundShade
+                                    backgroundColor: window.palette.base
+                                    canMatchApp: true
+                                    onShadeSelected: shade => AppearanceSettings.panelBackgroundShade = shade
+                                }
+                            }
+
+                            SettingRow {
+                                id: panelOpacityRow
+                                title: qsTr("Editor and panels opacity")
+                                description: qsTr("Controls how much of the Blur or Liquid Glass backdrop shows through.")
+                                searchKeywords: qsTr("transparency translucent background")
+                                available: AppearanceSettings.translucent
+
+                                ValueSlider {
+                                    label: panelOpacityRow.title
+                                    value: AppearanceSettings.panelBackgroundOpacity
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    onMoved: AppearanceSettings.panelBackgroundOpacity = value
                                 }
                             }
 

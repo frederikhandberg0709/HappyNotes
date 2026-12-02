@@ -21,8 +21,11 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(WindowStyle windowStyle READ windowStyle WRITE setWindowStyle NOTIFY windowStyleChanged)
     Q_PROPERTY(Theme theme READ theme WRITE setTheme NOTIFY themeChanged)
     Q_PROPERTY(bool darkTheme READ darkTheme NOTIFY darkThemeChanged)
-    Q_PROPERTY(Background appBackground READ appBackground WRITE setAppBackground NOTIFY backgroundPreferencesChanged)
-    Q_PROPERTY(Background editorBackground READ editorBackground WRITE setEditorBackground NOTIFY backgroundPreferencesChanged)
+    Q_PROPERTY(int appBackgroundShade READ appBackgroundShade WRITE setAppBackgroundShade NOTIFY backgroundShadesChanged)
+    Q_PROPERTY(int panelBackgroundShade READ panelBackgroundShade WRITE setPanelBackgroundShade NOTIFY backgroundShadesChanged)
+    Q_PROPERTY(int minimumBackgroundShade READ minimumBackgroundShade NOTIFY darkThemeChanged)
+    Q_PROPERTY(int maximumBackgroundShade READ maximumBackgroundShade NOTIFY darkThemeChanged)
+    Q_PROPERTY(qreal panelBackgroundOpacity READ panelBackgroundOpacity WRITE setPanelBackgroundOpacity NOTIFY panelBackgroundOpacityChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor WRITE setPrimaryColor NOTIFY primaryColorChanged)
     Q_PROPERTY(qreal blurBackgroundOpacity READ blurBackgroundOpacity WRITE setBlurBackgroundOpacity NOTIFY backdropChanged)
     Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
@@ -39,8 +42,8 @@ public:
     enum Theme { System, Light, Dark };
     Q_ENUM(Theme)
 
-    enum Background { DefaultBackground, SoftBackground, BlackOrWhiteBackground, MatchAppBackground };
-    Q_ENUM(Background)
+    enum BackgroundShade { MatchAppShade = -2, ThemeShade = -1 };
+    Q_ENUM(BackgroundShade)
 
     explicit AppearanceSettings(QObject *parent = nullptr);
 
@@ -49,10 +52,14 @@ public:
     Theme theme() const { return theme_; }
     void setTheme(Theme theme);
     bool darkTheme() const { return darkTheme_; }
-    Background appBackground() const { return (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).app; }
-    void setAppBackground(Background background);
-    Background editorBackground() const { return (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).editor; }
-    void setEditorBackground(Background background);
+    int appBackgroundShade() const { return (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).app; }
+    void setAppBackgroundShade(int shade);
+    int panelBackgroundShade() const { return (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).panels; }
+    void setPanelBackgroundShade(int shade);
+    int minimumBackgroundShade() const;
+    int maximumBackgroundShade() const;
+    qreal panelBackgroundOpacity() const { return translucent() ? panelBackgroundOpacity_ : 1.0; }
+    void setPanelBackgroundOpacity(qreal opacity);
     QColor primaryColor() const { return primaryColor_; }
     void setPrimaryColor(const QColor &color);
     qreal blurBackgroundOpacity() const;
@@ -74,7 +81,8 @@ signals:
     void windowStyleChanged();
     void themeChanged();
     void darkThemeChanged();
-    void backgroundPreferencesChanged();
+    void backgroundShadesChanged();
+    void panelBackgroundOpacityChanged();
     void primaryColorChanged();
     void glassTintChanged();
     void hoverBackgroundOpacityChanged();
@@ -88,23 +96,26 @@ protected:
 
 private:
     struct Backgrounds {
-        Background app = DefaultBackground;
-        Background editor = DefaultBackground;
+        int app = ThemeShade;
+        int panels = ThemeShade;
     };
 
     void applyColorScheme();
+    void applyPalette();
     void updateBackdrops();
     void updateBackdrop(QWindow *window);
     void refreshBackdropAvailability();
 
     QSettings settings_;
     QPalette systemPalette_;
+    QPalette themePalette_;
     QHash<QWindow *, bool> windows_;
     WindowStyle windowStyle_;
     Theme theme_;
     Backgrounds lightBackgrounds_;
     Backgrounds darkBackgrounds_;
     bool darkTheme_ = false;
+    qreal panelBackgroundOpacity_;
     QColor primaryColor_;
     std::optional<qreal> blurBackgroundOpacity_;
     qreal glassTint_;

@@ -15,10 +15,12 @@ namespace {
 QPointer<AppearanceSettings> appearanceSettings;
 constexpr qreal defaultClickBackgroundOpacity = 0.04;
 constexpr auto legacyDarkBackgroundKey = "appearance/darkBackground";
-constexpr auto darkAppBackgroundKey = "appearance/darkAppBackground";
-constexpr auto darkEditorBackgroundKey = "appearance/darkEditorBackground";
-constexpr auto lightAppBackgroundKey = "appearance/lightAppBackground";
-constexpr auto lightEditorBackgroundKey = "appearance/lightEditorBackground";
+constexpr auto darkAppShadeKey = "appearance/darkAppBackgroundShade";
+constexpr auto darkPanelShadeKey = "appearance/darkPanelBackgroundShade";
+constexpr auto lightAppShadeKey = "appearance/lightAppBackgroundShade";
+constexpr auto lightPanelShadeKey = "appearance/lightPanelBackgroundShade";
+constexpr auto panelOpacityKey = "appearance/panelBackgroundOpacity";
+constexpr qreal defaultPanelOpacity = 0.65;
 constexpr auto primaryColorKey = "appearance/primaryColor";
 const QColor defaultPrimaryColor("#5139b5");
 
@@ -35,30 +37,46 @@ QColor savedPrimaryColor(const QSettings &settings)
     return color.isValid() ? opaqueColor(color) : defaultPrimaryColor;
 }
 
-AppearanceSettings::Background savedBackground(const QSettings &settings, const char *key,
-    AppearanceSettings::Background last, AppearanceSettings::Background fallback = AppearanceSettings::DefaultBackground)
+int minimumShade(bool dark) { return dark ? 0 : 224; }
+int maximumShade(bool dark) { return dark ? 64 : 255; }
+
+bool validShade(int shade, bool dark, bool allowMatch = false)
+{
+    return shade == AppearanceSettings::ThemeShade || (allowMatch && shade == AppearanceSettings::MatchAppShade)
+        || (shade >= minimumShade(dark) && shade <= maximumShade(dark));
+}
+
+int savedShade(const QSettings &settings, const char *key, bool dark, int fallback, bool allowMatch = false)
 {
     bool valid = false;
     const int value = settings.value(key).toInt(&valid);
-    return valid && value >= AppearanceSettings::DefaultBackground && value <= last
-        ? static_cast<AppearanceSettings::Background>(value) : fallback;
+    return valid && validShade(value, dark, allowMatch) ? value : fallback;
 }
 
-void applyBackground(QPalette &palette, QPalette::ColorRole role, AppearanceSettings::Background background, bool dark)
+int legacyShade(const QSettings &settings, const char *key, bool dark,
+    int fallback = AppearanceSettings::ThemeShade, bool allowMatch = false)
 {
-    switch (background) {
-    case AppearanceSettings::DefaultBackground:
-        break;
-    case AppearanceSettings::SoftBackground:
-        palette.setColor(role, QColor(dark ? "#202020" : "#e8e8e8"));
-        break;
-    case AppearanceSettings::BlackOrWhiteBackground:
-        palette.setColor(role, dark ? Qt::black : Qt::white);
-        break;
-    case AppearanceSettings::MatchAppBackground:
+    bool valid = false;
+    const int preset = settings.value(key).toInt(&valid);
+    if (!valid)
+        return fallback;
+
+    switch (preset) {
+    case 0: return AppearanceSettings::ThemeShade;
+    case 1: return dark ? 32 : 232;
+    case 2: return dark ? 0 : 255;
+    case 3: return allowMatch ? AppearanceSettings::MatchAppShade : fallback;
+    default: return fallback;
+    }
+}
+
+void applyBackground(QPalette &palette, QPalette::ColorRole role, int shade)
+{
+    if (shade == AppearanceSettings::MatchAppShade) {
         for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled})
             palette.setBrush(group, role, palette.brush(group, QPalette::Window));
-        break;
+    } else if (shade >= 0) {
+        palette.setColor(role, QColor(shade, shade, shade));
     }
 }
 
@@ -185,6 +203,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           "appearance/windowStyle", int(legacyWindowStyle(settings_))).toInt(), int(LiquidGlass)))),
       theme_(static_cast<Theme>(qBound(int(System), settings_.value(
           "appearance/theme", int(legacyTheme(settings_))).toInt(), int(Dark)))),
+      panelBackgroundOpacity_(defaultPanelOpacity),
       primaryColor_(savedPrimaryColor(settings_)),
       glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
       hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
@@ -193,15 +212,23 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           defaultClickBackgroundOpacity)),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
-    const auto legacyBackground = savedBackground(settings_, legacyDarkBackgroundKey, BlackOrWhiteBackground);
-    lightBackgrounds_.app = savedBackground(settings_, lightAppBackgroundKey, BlackOrWhiteBackground);
-    lightBackgrounds_.editor = savedBackground(settings_, lightEditorBackgroundKey, MatchAppBackground);
-    darkBackgrounds_.app = savedBackground(settings_, darkAppBackgroundKey, BlackOrWhiteBackground, legacyBackground);
+    const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);
     // The old dark preference applied to both surfaces.
-    darkBackgrounds_.editor = savedBackground(settings_, darkEditorBackgroundKey, MatchAppBackground,
-        legacyBackground == DefaultBackground ? DefaultBackground : MatchAppBackground);
+    const int legacyDarkPanels = legacyDark == ThemeShade ? ThemeShade : MatchAppShade;
+    lightBackgrounds_.app = savedShade(settings_, lightAppShadeKey, false,
+        legacyShade(settings_, "appearance/lightAppBackground", false));
+    lightBackgrounds_.panels = savedShade(settings_, lightPanelShadeKey, false,
+        legacyShade(settings_, "appearance/lightEditorBackground", false, ThemeShade, true), true);
+    darkBackgrounds_.app = savedShade(settings_, darkAppShadeKey, true,
+        legacyShade(settings_, "appearance/darkAppBackground", true, legacyDark));
+    darkBackgrounds_.panels = savedShade(settings_, darkPanelShadeKey, true,
+        legacyShade(settings_, "appearance/darkEditorBackground", true, legacyDarkPanels, true), true);
 
     bool hasSavedOpacity = false;
+    const qreal savedPanelOpacity = settings_.value(panelOpacityKey).toDouble(&hasSavedOpacity);
+    if (hasSavedOpacity)
+        panelBackgroundOpacity_ = boundedOpacity(savedPanelOpacity, defaultPanelOpacity);
+
     const qreal savedOpacity = settings_.value("appearance/blurBackgroundOpacity").toDouble(&hasSavedOpacity);
     if (hasSavedOpacity && qIsFinite(savedOpacity))
         blurBackgroundOpacity_ = boundedOpacity(savedOpacity, blurBackgroundOpacity());
@@ -228,6 +255,7 @@ void AppearanceSettings::setWindowStyle(WindowStyle style)
     settings_.setValue("appearance/windowStyle", int(style));
     updateBackdrops();
     emit windowStyleChanged();
+    emit panelBackgroundOpacityChanged();
     emit backdropChanged();
 }
 
@@ -243,28 +271,42 @@ void AppearanceSettings::setTheme(Theme theme)
     emit themeChanged();
 }
 
-void AppearanceSettings::setAppBackground(Background background)
+int AppearanceSettings::minimumBackgroundShade() const { return minimumShade(darkTheme_); }
+int AppearanceSettings::maximumBackgroundShade() const { return maximumShade(darkTheme_); }
+
+void AppearanceSettings::setAppBackgroundShade(int shade)
 {
     auto &current = (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).app;
-    if (background < DefaultBackground || background > BlackOrWhiteBackground || current == background)
+    if (!validShade(shade, darkTheme_) || current == shade)
         return;
 
-    current = background;
-    settings_.setValue(darkTheme_ ? darkAppBackgroundKey : lightAppBackgroundKey, int(background));
-    applyColorScheme();
-    emit backgroundPreferencesChanged();
+    current = shade;
+    settings_.setValue(darkTheme_ ? darkAppShadeKey : lightAppShadeKey, shade);
+    applyPalette();
+    emit backgroundShadesChanged();
 }
 
-void AppearanceSettings::setEditorBackground(Background background)
+void AppearanceSettings::setPanelBackgroundShade(int shade)
 {
-    auto &current = (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).editor;
-    if (background < DefaultBackground || background > MatchAppBackground || current == background)
+    auto &current = (darkTheme_ ? darkBackgrounds_ : lightBackgrounds_).panels;
+    if (!validShade(shade, darkTheme_, true) || current == shade)
         return;
 
-    current = background;
-    settings_.setValue(darkTheme_ ? darkEditorBackgroundKey : lightEditorBackgroundKey, int(background));
-    applyColorScheme();
-    emit backgroundPreferencesChanged();
+    current = shade;
+    settings_.setValue(darkTheme_ ? darkPanelShadeKey : lightPanelShadeKey, shade);
+    applyPalette();
+    emit backgroundShadesChanged();
+}
+
+void AppearanceSettings::setPanelBackgroundOpacity(qreal opacity)
+{
+    opacity = boundedOpacity(opacity, panelBackgroundOpacity_);
+    if (panelBackgroundOpacity_ == opacity)
+        return;
+
+    panelBackgroundOpacity_ = opacity;
+    settings_.setValue(panelOpacityKey, opacity);
+    emit panelBackgroundOpacityChanged();
 }
 
 void AppearanceSettings::setPrimaryColor(const QColor &color)
@@ -277,7 +319,7 @@ void AppearanceSettings::setPrimaryColor(const QColor &color)
 
     primaryColor_ = nextColor;
     settings_.setValue(primaryColorKey, primaryColor_.name());
-    applyColorScheme();
+    applyPalette();
     emit primaryColorChanged();
 }
 
@@ -365,19 +407,31 @@ void AppearanceSettings::applyColorScheme()
     QGuiApplication::setPalette(QPalette());
     const bool dark = isDark(systemPalette_);
 #endif
-    QPalette palette = theme_ != System && dark != (theme_ == Dark)
+    themePalette_ = theme_ != System && dark != (theme_ == Dark)
         ? contrastPalette(theme_ == Dark) : QPalette();
     const bool activeDark = theme_ == System ? dark : theme_ == Dark;
-    const auto &backgrounds = activeDark ? darkBackgrounds_ : lightBackgrounds_;
-    applyBackground(palette, QPalette::Window, backgrounds.app, activeDark);
-    applyBackground(palette, QPalette::Base, backgrounds.editor, activeDark);
+    const bool changed = darkTheme_ != activeDark;
+    darkTheme_ = activeDark;
+    applyPalette();
+    if (changed) {
+        emit darkThemeChanged();
+        emit backgroundShadesChanged();
+    }
+}
+
+void AppearanceSettings::applyPalette()
+{
+    QPalette palette = themePalette_;
+    const auto &backgrounds = darkTheme_ ? darkBackgrounds_ : lightBackgrounds_;
+    applyBackground(palette, QPalette::Window, backgrounds.app);
+    applyBackground(palette, QPalette::Base, backgrounds.panels);
 
     QColor accentBackground = palette.color(QPalette::Window);
-    if (backgrounds.app != DefaultBackground || backgrounds.editor != DefaultBackground) {
-        const QColor editorColor = palette.color(QPalette::Base);
-        if (activeDark ? luminance(editorColor) > luminance(accentBackground)
-                       : luminance(editorColor) < luminance(accentBackground))
-            accentBackground = editorColor;
+    if (backgrounds.app != ThemeShade || backgrounds.panels != ThemeShade) {
+        const QColor panelColor = palette.color(QPalette::Base);
+        if (darkTheme_ ? luminance(panelColor) > luminance(accentBackground)
+                       : luminance(panelColor) < luminance(accentBackground))
+            accentBackground = panelColor;
     }
     const QColor accent = contrastingAccent(primaryColor_, accentBackground);
     const QColor selectedText = luminance(accent) > 0.179 ? Qt::black : Qt::white;
@@ -388,11 +442,6 @@ void AppearanceSettings::applyColorScheme()
     palette.setColor(QPalette::Accent, accent);
 #endif
     QGuiApplication::setPalette(palette);
-    if (darkTheme_ != activeDark) {
-        darkTheme_ = activeDark;
-        emit darkThemeChanged();
-        emit backgroundPreferencesChanged();
-    }
 }
 
 void AppearanceSettings::watchWindow(QQuickWindow *window, bool hideNativeTitle)

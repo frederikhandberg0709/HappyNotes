@@ -2276,7 +2276,9 @@ AppearanceWindow {
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
             tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline
-                                ? window.palette.base : window.palette.window,
+                                ? Qt.tint(window.palette.window,
+                                    Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity))
+                                : window.palette.window,
                                 AppearanceSettings.translucent ? 0.38 : 1)
         }
 
