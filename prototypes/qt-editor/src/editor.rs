@@ -752,6 +752,16 @@ mod ffi {
         fn layout_document(self: &SpanInspector, document: &QVariant, page_height: f64) -> f64;
 
         #[qinvokable]
+        #[cxx_name = "documentMedia"]
+        fn document_media(
+            self: &SpanInspector,
+            source: &QString,
+            start: i32,
+            note_dir: &QString,
+            workspace_dir: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: Pin<&mut SpanInspector>,
@@ -2190,6 +2200,24 @@ impl ffi::SpanInspector {
         result
     }
 
+    fn document_media(
+        &self,
+        source: &QString,
+        start: i32,
+        note_dir: &QString,
+        workspace_dir: &QString,
+    ) -> QVariant {
+        let source = String::from(source);
+        let note_dir = String::from(note_dir);
+        let workspace_dir = String::from(workspace_dir);
+        document_media_sequence(
+            &source,
+            start,
+            (!note_dir.is_empty()).then(|| Path::new(&note_dir)),
+            (!workspace_dir.is_empty()).then(|| Path::new(&workspace_dir)),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         mut self: Pin<&mut Self>,
@@ -2750,6 +2778,70 @@ fn rendered_media_variant(items: &[RenderedMedia]) -> QVariant {
     QVariant::from(&list)
 }
 
+fn local_media_info(path: &Path) -> Option<(String, String, bool)> {
+    let url = path_url(path)?;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    Some((String::from(&url), name, is_video_path(path)))
+}
+
+fn remote_media_info(reference: &str) -> Option<(String, String, bool)> {
+    let url = QUrl::from(reference);
+    if !url
+        .scheme()
+        .is_some_and(|scheme| matches!(String::from(&scheme).as_str(), "http" | "https"))
+    {
+        return None;
+    }
+    let path = String::from(&url.path());
+    let path = Path::new(&path);
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Some((url.to_string(), name, is_video_path(path)))
+}
+
+fn document_media_sequence(
+    source: &str,
+    start: i32,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> QVariant {
+    let mut spans = document_spans(source).media;
+    spans.extend(reading_spans(source).inline_media);
+    spans.sort_by_key(|media| media.source.start);
+    spans.dedup_by_key(|media| media.source.start);
+
+    let target = byte_offset(source, start);
+    let mut index = -1;
+    let mut items = QList::<QVariant>::default();
+    for media in spans {
+        let local = resolve_local_media_path(
+            &media.reference,
+            media.syntax == MediaSyntax::Wiki,
+            note_dir,
+            workspace_dir,
+        );
+        let Some((url, name, is_video)) = local
+            .as_deref()
+            .and_then(local_media_info)
+            .or_else(|| remote_media_info(&media.reference))
+        else {
+            continue;
+        };
+        if target == Some(media.source.start) {
+            index = items.len() as i32;
+        }
+        let mut item = VariantMap::default();
+        item.insert(QString::from("fileUrl"), QVariant::from(&QString::from(&url)));
+        item.insert(QString::from("alt"), QVariant::from(&QString::from(&media.alt)));
+        item.insert(QString::from("fileName"), QVariant::from(&QString::from(&name)));
+        item.insert(QString::from("isVideo"), QVariant::from(&is_video));
+        items.append(QVariant::from(&item));
+    }
+    let mut sequence = VariantMap::default();
+    sequence.insert(QString::from("items"), QVariant::from(&items));
+    sequence.insert(QString::from("index"), QVariant::from(&index));
+    QVariant::from(&sequence)
+}
+
 fn rendered_tables_variant(tables: &[RenderedTable]) -> QVariant {
     let mut list = QList::<QVariant>::default();
     for table in tables {
@@ -3266,24 +3358,15 @@ fn markdown_formatting_with_collapse(
             ranges.add_markers(true, media.delimiters().into_iter().map(&qt_range));
         }
 
-        let resolved = resolved_path.as_ref().and_then(|path| {
-            let url = path_url(path)?;
-            let name = path.file_name()?.to_string_lossy().into_owned();
-            Some((String::from(&url), file_freshness_key(path)?, name, is_video_path(path)))
-        });
-        let (file_url, freshness_key, file_name, is_video) = match resolved {
+        let resolved = resolved_path
+            .as_deref()
+            .and_then(|path| Some((local_media_info(path)?, file_freshness_key(path)?)));
+        let ((file_url, file_name, is_video), freshness_key) = match resolved {
             Some(info) => info,
-            None if reading.is_some() => {
-                let url = QUrl::from(&media.reference);
-                if url.scheme().is_some_and(|scheme| matches!(String::from(&scheme).as_str(), "http" | "https")) {
-                    let path = String::from(&url.path());
-                    let path = Path::new(&path);
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    (url.to_string(), String::new(), name, is_video_path(path))
-                } else {
-                    (String::new(), String::new(), String::new(), false)
-                }
-            }
+            None if reading.is_some() => (
+                remote_media_info(&media.reference).unwrap_or_default(),
+                String::new(),
+            ),
             None => continue,
         };
 

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import QtMultimedia
 import Notes.Editor
@@ -17,6 +18,9 @@ FocusScope {
     property string altText: ""
     property string fileName: ""
     property bool isVideo: false
+    property var mediaItems: []
+    property int mediaIndex: -1
+    readonly property bool hasMediaSequence: mediaItems.length > 1
     property real zoomChromeProgress: visible && !isVideo && imageStage.displayedZoom > 1.0001 ? 1 : 0
 
     property string dismissGesture: ""
@@ -25,6 +29,7 @@ FocusScope {
     property bool dismissing: false
     property point swipeTotal: Qt.point(0, 0)
     property int swipeAxis: 0
+    property bool scrollActive: false
     property bool scrollPansImage: false
     property bool pinchingImage: false
     property real imagePinchOverflow: 0
@@ -40,6 +45,9 @@ FocusScope {
     readonly property real topBlurOpacity: 1 - opacity * gestureBackdropOpacity * (1 - zoomChromeProgress)
     readonly property bool gestureInputEnabled: visible && !inputBlocked && !closeAnimation.running
         && !dismissing && !isScrubbing && !isDraggingVolume
+    readonly property bool canNavigateByPointer: hasMediaSequence && gestureInputEnabled
+        && !pinchingImage && dismissGesture === "" && !imageStage.zoomed
+        && !clickZoomAnimation.running && pinchStretch === 0
 
     // Video playback & control bar state (mirrors AppKit MediaFocusView + CustomVideoControlsView).
     property bool isScrubbing: false
@@ -83,6 +91,8 @@ FocusScope {
         if (visible)
             close()
     }
+    Keys.onLeftPressed: event => navigateWithKey(event, -1)
+    Keys.onRightPressed: event => navigateWithKey(event, 1)
 
     function resetDismissGesture() {
         settleAnimation.stop()
@@ -257,17 +267,38 @@ FocusScope {
     }
 
     function openMedia(url, alt, name, video) {
+        openMediaSequence([{fileUrl: url, alt: alt, fileName: name, isVideo: video}], 0)
+    }
+
+    function openMediaSequence(items, index) {
+        mediaItems = items
+        showMedia(index)
+    }
+
+    function navigateWithKey(event, direction) {
+        event.accepted = visible && !inputBlocked && hasMediaSequence
+                         && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier
+        if (event.accepted && !closeAnimation.running && !dismissing)
+            showMedia(mediaIndex + direction)
+    }
+
+    function showMedia(index) {
+        if (index < 0 || index >= mediaItems.length)
+            return
+        const item = mediaItems[index]
         closeAnimation.stop()
         closeProgress = 0
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
+        scrollActive = false
         imageStage.resetZoom()
         releaseVideoPlayback()
-        mediaUrl = url || ""
-        altText = alt || ""
-        fileName = name || ""
-        isVideo = !!video
+        mediaUrl = item.fileUrl || ""
+        altText = item.alt || ""
+        fileName = item.fileName || ""
+        isVideo = !!item.isVideo
+        mediaIndex = index
         opened = true
         if (isVideo) {
             refreshPoster()
@@ -279,11 +310,11 @@ FocusScope {
             else
                 resumePlayback = true
         }
-        focusViewer()
+        focusViewer(true)
     }
 
-    function focusViewer() {
-        if (!visible || inputBlocked || activeFocus)
+    function focusViewer(force = false) {
+        if (!visible || inputBlocked || (!force && activeFocus))
             return
         if (isVideo)
             playPauseBtn.forceActiveFocus()
@@ -305,12 +336,15 @@ FocusScope {
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
+        scrollActive = false
         imageStage.resetZoom()
         releaseVideoPlayback()
         mediaUrl = ""
         altText = ""
         fileName = ""
         isVideo = false
+        mediaIndex = -1
+        mediaItems = []
         viewerClosed()
     }
 
@@ -328,6 +362,7 @@ FocusScope {
             isScrubbing = false
             isDraggingVolume = false
             pinchingImage = false
+            scrollActive = false
             resetPinchStretch()
             if (!dismissing)
                 resetDismissGesture()
@@ -348,6 +383,8 @@ FocusScope {
                 root.refreshPoster()
         }
     }
+
+    MediaImageStore { id: navigationThumbnails }
 
     AudioOutput {
         id: videoAudio
@@ -463,6 +500,7 @@ FocusScope {
             enabled: root.gestureInputEnabled
 
             onScrollStarted: {
+                root.scrollActive = true
                 if (!root.pinchingImage)
                     imageStage.interruptClickZoom()
                 root.scrollPansImage = imageStage.zoomed
@@ -470,7 +508,7 @@ FocusScope {
                 root.swipeAxis = 0
             }
             onScrollMoved: function(dx, dy) {
-                if (root.pinchingImage)
+                if (!root.scrollActive || root.pinchingImage)
                     return
                 if (root.scrollPansImage) {
                     imageStage.panBy(dx, dy)
@@ -480,14 +518,28 @@ FocusScope {
                 const y = root.swipeTotal.y + dy
                 root.swipeTotal = Qt.point(x, y)
                 if (root.swipeAxis === 0 && Math.max(Math.abs(x), Math.abs(y)) > root.swipeDeadZone) {
-                    root.swipeAxis = Math.abs(y) >= 1.2 * Math.abs(x) ? Qt.Vertical : Qt.Horizontal
-                    if (root.swipeAxis === Qt.Vertical)
+                    if (Math.abs(y) >= 1.2 * Math.abs(x)) {
+                        root.swipeAxis = Qt.Vertical
                         root.beginDismissGesture("scroll")
+                    } else if (Math.abs(x) >= 1.2 * Math.abs(y)) {
+                        root.swipeAxis = Qt.Horizontal
+                    }
                 }
                 if (root.swipeAxis === Qt.Vertical && root.dismissGesture === "scroll")
                     root.updateSwipe(y, true)
             }
-            onScrollFinished: canceled => root.finishDismissGesture("scroll", canceled)
+            onScrollFinished: function(canceled) {
+                if (!root.scrollActive)
+                    return
+                root.scrollActive = false
+                const distance = root.swipeTotal.x
+                if (!canceled && root.swipeAxis === Qt.Horizontal && root.canNavigateByPointer
+                        && Math.abs(distance) >= root.swipeThreshold) {
+                    // Negative deltas follow the fingers left, bringing in the next item.
+                    root.showMedia(root.mediaIndex + (distance < 0 ? 1 : -1))
+                }
+                root.finishDismissGesture("scroll", canceled)
+            }
         }
 
         DragHandler {
@@ -541,7 +593,8 @@ FocusScope {
             readonly property point displayedOffset: Qt.point(
                 clickStartOffset.x + (offset.x - clickStartOffset.x) * clickProgress,
                 clickStartOffset.y + (offset.y - clickStartOffset.y) * clickProgress)
-            readonly property real fitHeight: Math.max(0, height - root.topInset - (captionFooter.hasCaption ? 32 : 0))
+            readonly property real fitHeight: Math.max(0, height - root.topInset
+                - (captionFooter.hasCaption ? 32 : 0) - positionDots.reservedHeight)
             readonly property real fitCenterY: root.topInset + fitHeight / 2
 
             visible: !root.isVideo
@@ -726,7 +779,7 @@ FocusScope {
             visible: root.isVideo
             anchors.fill: parent
             anchors.topMargin: 24
-            anchors.bottomMargin: captionFooter.hasCaption ? 56 : 24
+            anchors.bottomMargin: (captionFooter.hasCaption ? 56 : 24) + positionDots.reservedHeight
             anchors.leftMargin: 24
             anchors.rightMargin: 24
 
@@ -931,12 +984,18 @@ FocusScope {
                             Accessible.name: qsTr("Video timeline")
 
                             Keys.onLeftPressed: function(event) {
-                                root.seekRelative(-5000)
-                                event.accepted = true
+                                root.navigateWithKey(event, -1)
+                                if (!event.accepted && !root.hasMediaSequence) {
+                                    root.seekRelative(-5000)
+                                    event.accepted = true
+                                }
                             }
                             Keys.onRightPressed: function(event) {
-                                root.seekRelative(5000)
-                                event.accepted = true
+                                root.navigateWithKey(event, 1)
+                                if (!event.accepted && !root.hasMediaSequence) {
+                                    root.seekRelative(5000)
+                                    event.accepted = true
+                                }
                             }
 
                             Rectangle {
@@ -1135,16 +1194,22 @@ FocusScope {
                                 Accessible.name: qsTr("Volume")
 
                                 Keys.onLeftPressed: function(event) {
-                                    root.setVolumeLevel(root.effectiveVolume - 0.1)
-                                    event.accepted = true
+                                    root.navigateWithKey(event, -1)
+                                    if (!event.accepted && !root.hasMediaSequence) {
+                                        root.setVolumeLevel(root.effectiveVolume - 0.1)
+                                        event.accepted = true
+                                    }
                                 }
                                 Keys.onDownPressed: function(event) {
                                     root.setVolumeLevel(root.effectiveVolume - 0.1)
                                     event.accepted = true
                                 }
                                 Keys.onRightPressed: function(event) {
-                                    root.setVolumeLevel(root.effectiveVolume + 0.1)
-                                    event.accepted = true
+                                    root.navigateWithKey(event, 1)
+                                    if (!event.accepted && !root.hasMediaSequence) {
+                                        root.setVolumeLevel(root.effectiveVolume + 0.1)
+                                        event.accepted = true
+                                    }
                                 }
                                 Keys.onUpPressed: function(event) {
                                     root.setVolumeLevel(root.effectiveVolume + 0.1)
@@ -1251,11 +1316,131 @@ FocusScope {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 18
+            anchors.bottomMargin: 18 + positionDots.reservedHeight
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             maximumLineCount: 1
             color: "#e6e6e6"
             text: labelText
+        }
+
+        Row {
+            id: positionDots
+            readonly property int reservedHeight: root.hasMediaSequence ? 12 : 0
+            readonly property int dotCount: Math.min(root.mediaItems.length,
+                Math.max(1, Math.floor((parent.width - 36) / 10)))
+            readonly property int activeDot: root.hasMediaSequence
+                ? Math.round(root.mediaIndex * (dotCount - 1) / (root.mediaItems.length - 1)) : 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 15
+            spacing: 5
+            visible: root.hasMediaSequence && opacity > 0
+            opacity: 1 - root.zoomChromeProgress
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Media %1 of %2").arg(root.mediaIndex + 1).arg(root.mediaItems.length)
+
+            Repeater {
+                model: root.hasMediaSequence ? positionDots.dotCount : 0
+                Rectangle {
+                    required property int index
+                    width: 5
+                    height: width
+                    radius: width / 2
+                    color: index === positionDots.activeDot ? "#ffffff" : "#767676"
+                }
+            }
+        }
+    }
+
+    Repeater {
+        parent: viewerContent
+        model: [-1, 1]
+
+        Item {
+            id: edge
+            required property int modelData
+            readonly property int targetIndex: root.mediaIndex + modelData
+            readonly property var media: root.mediaIndex >= 0
+                && targetIndex >= 0 && targetIndex < root.mediaItems.length ? root.mediaItems[targetIndex] : null
+            anchors.left: modelData < 0 ? parent.left : undefined
+            anchors.right: modelData > 0 ? parent.right : undefined
+            width: Math.min(88, parent.width / 2)
+            height: parent.height
+            visible: root.canNavigateByPointer && media !== null
+            z: 1
+
+            HoverHandler { id: edgeHover; enabled: edge.visible }
+
+            Basic.Button {
+                id: thumbnail
+                readonly property string videoUrl: visible && edge.media?.isVideo ? edge.media.fileUrl : ""
+                property string posterKey: ""
+
+                function refreshVideoThumbnail() {
+                    posterKey = videoUrl
+                        ? navigationThumbnails.requestThumbnail(videoUrl, Screen.devicePixelRatio, true).cacheKey || ""
+                        : ""
+                }
+
+                onVideoUrlChanged: refreshVideoThumbnail()
+                Connections {
+                    target: navigationThumbnails
+                    function onThumbnailUpdated(url) {
+                        if (url === thumbnail.videoUrl)
+                            thumbnail.refreshVideoThumbnail()
+                    }
+                }
+
+                anchors.centerIn: parent
+                width: Math.min(64, edge.width)
+                height: 48
+                visible: edgeHover.hovered
+                padding: 3
+                focusPolicy: Qt.NoFocus
+                Accessible.name: edge.modelData < 0
+                    ? qsTr("Previous media: %1").arg(edge.media?.alt || edge.media?.fileName || "")
+                    : qsTr("Next media: %1").arg(edge.media?.alt || edge.media?.fileName || "")
+                onClicked: {
+                    if (root.canNavigateByPointer)
+                        root.showMedia(edge.targetIndex)
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                background: Rectangle {
+                    radius: 8
+                    color: thumbnail.down ? "#181818" : "#282828"
+                    border.color: "#777777"
+                }
+                contentItem: Item {
+                    Image {
+                        id: thumbnailImage
+                        anchors.fill: parent
+                        source: thumbnail.visible && edge.media && !edge.media.isVideo ? edge.media.fileUrl : ""
+                        sourceSize.width: 128
+                        sourceSize.height: 96
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        autoTransform: true
+                    }
+                    RoundedMediaImage {
+                        anchors.fill: parent
+                        store: navigationThumbnails
+                        cacheKey: thumbnail.posterKey
+                        preserveAspectFit: true
+                        cornerRadius: 4
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        visible: edge.media?.isVideo || thumbnailImage.status !== Image.Ready
+                        text: edge.media?.isVideo ? "▶" : edge.modelData < 0 ? "‹" : "›"
+                        color: "#ffffff"
+                        style: Text.Outline
+                        styleColor: "#333333"
+                        Accessible.ignored: true
+                    }
+                }
+            }
         }
     }
 }

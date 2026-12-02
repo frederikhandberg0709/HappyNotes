@@ -12,6 +12,7 @@
 #include <QString>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantMap>
 #include <deque>
 #include <list>
@@ -104,7 +105,7 @@ private:
 
     struct VideoPosterJob {
         QString fileUrl;
-        QString localPath;
+        QUrl source;
         QString freshnessKey;
         int noteGeneration = 0;
         bool isThumbnail = false;
@@ -137,7 +138,7 @@ private:
                             const QString &freshnessKey,
                             int noteGeneration);
     void enqueueVideoThumbnail(const QString &fileUrl,
-                               const QString &localPath,
+                               const QUrl &source,
                                const QString &freshnessKey,
                                qreal devicePixelRatio);
     void startNextVideoJob();

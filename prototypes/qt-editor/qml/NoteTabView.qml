@@ -493,12 +493,19 @@ Item {
                     Qt.callLater(root.updateModified)
                 }
 
-                function openMediaViewer(fileUrl, altText, fileName, isVideo) {
+                function openMediaViewer(item) {
+                    if (!item)
+                        return
                     editorScrollView.cancelFlick()
                     savedViewerSelectionStart = selectionStart
                     savedViewerSelectionEnd = selectionEnd
                     savedViewerCursorPosition = cursorPosition
-                    root.mediaViewer.openMedia(fileUrl, altText, fileName, !!isVideo)
+                    const sequence = inspector.documentMedia(text, item.start,
+                                                             note.noteDirectory(), root.workspaceDirectory)
+                    if (sequence.index >= 0)
+                        root.mediaViewer.openMediaSequence(sequence.items, sequence.index)
+                    else
+                        root.mediaViewer.openMedia(item.fileUrl, item.alt, item.fileName, item.isVideo)
                 }
 
                 function restoreSelectionAfterViewer() {
@@ -529,7 +536,7 @@ Item {
                         if (item && item.active) {
                             const metrics = mediaMetrics[item.occurrenceId]
                             if (metrics && metrics.status === "ready") {
-                                openMediaViewer(item.fileUrl, item.alt, item.fileName, item.isVideo)
+                                openMediaViewer(item)
                                 return true
                             }
                         }
@@ -1230,9 +1237,7 @@ Item {
                                 }
                             }
 
-                            onActivateRequested: function(_occId, url, alt, name, isVideo) {
-                                editor.openMediaViewer(url, alt, name, isVideo)
-                            }
+                            onActivateRequested: editor.openMediaViewer(media.currentMedia)
                         }
                     }
                 }

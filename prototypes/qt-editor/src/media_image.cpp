@@ -624,20 +624,23 @@ QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl,
         return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
 
     const QUrl url(fileUrl);
+    const bool remoteVideo = isVideo && (url.scheme() == QLatin1String("http")
+                                        || url.scheme() == QLatin1String("https"));
     const QString localPath = url.isLocalFile() ? url.toLocalFile() : fileUrl;
-    if (localPath.isEmpty())
-        return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
+    QString freshnessKey = QStringLiteral("thumb:") + fileUrl;
+    if (!remoteVideo) {
+        const QFileInfo info(localPath);
+        if (!info.exists() || !info.isFile())
+            return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
 
-    const QFileInfo info(localPath);
-    if (!info.exists() || !info.isFile())
-        return makeThumbnailResponse(QStringLiteral("failed"), {}, defaultSize);
-
-    const QString canonical = info.canonicalFilePath().isEmpty() ? localPath : info.canonicalFilePath();
-    const QString freshnessKey = QStringLiteral("thumb:") + canonical
-                                 + QLatin1Char('|') + QString::number(info.size())
-                                 + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+        const QString canonical = info.canonicalFilePath().isEmpty() ? localPath : info.canonicalFilePath();
+        freshnessKey = QStringLiteral("thumb:") + canonical
+                       + QLatin1Char('|') + QString::number(info.size())
+                       + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+    }
 
     if (isVideo) {
+        const QUrl source = remoteVideo ? url : QUrl::fromLocalFile(localPath);
         const QString posterKey = buildVideoPosterKey(freshnessKey);
         const auto metaIt = metaCache_.constFind(freshnessKey);
         if (metaIt != metaCache_.constEnd()) {
@@ -653,13 +656,13 @@ QVariantMap MediaImageStore::requestThumbnail(const QString &fileUrl,
                     metaIt->naturalWidth, metaIt->naturalHeight);
             }
 
-            enqueueVideoThumbnail(fileUrl, localPath, freshnessKey, devicePixelRatio);
+            enqueueVideoThumbnail(fileUrl, source, freshnessKey, devicePixelRatio);
             return makeThumbnailResponse(
                 QStringLiteral("loading"), {}, previewSize,
                 metaIt->naturalWidth, metaIt->naturalHeight);
         }
 
-        enqueueVideoThumbnail(fileUrl, localPath, freshnessKey, devicePixelRatio);
+        enqueueVideoThumbnail(fileUrl, source, freshnessKey, devicePixelRatio);
         return makeThumbnailResponse(QStringLiteral("loading"), {}, defaultSize);
     }
 
@@ -815,13 +818,14 @@ void MediaImageStore::enqueueVideoPoster(const QString &localPath,
         return;
 
     videoPendingKeys_.insert(freshnessKey);
-    videoQueue_.push_back(VideoPosterJob{{}, localPath, freshnessKey, noteGeneration, false, 1.0});
+    videoQueue_.push_back(VideoPosterJob{
+        {}, QUrl::fromLocalFile(localPath), freshnessKey, noteGeneration, false, 1.0});
     if (!activeVideoJob_.has_value())
         startNextVideoJob();
 }
 
 void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
-                                            const QString &localPath,
+                                            const QUrl &source,
                                             const QString &freshnessKey,
                                             qreal devicePixelRatio)
 {
@@ -857,7 +861,7 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
 
     videoPendingKeys_.insert(freshnessKey);
     videoQueue_.push_back(
-        VideoPosterJob{fileUrl, localPath, freshnessKey, 0, true, devicePixelRatio});
+        VideoPosterJob{fileUrl, source, freshnessKey, 0, true, devicePixelRatio});
     if (!activeVideoJob_.has_value()) {
         if (cancelledActive) {
             QMetaObject::invokeMethod(
@@ -890,7 +894,7 @@ void MediaImageStore::startNextVideoJob()
         observedVideoMetaSize_ = QSize();
 
         videoPlayer_->setAudioOutput(nullptr);
-        videoPlayer_->setSource(QUrl::fromLocalFile(activeVideoJob_->localPath));
+        videoPlayer_->setSource(activeVideoJob_->source);
         videoPlayer_->setPosition(0);
         videoPlayer_->play();
         videoTimeoutTimer_->start(kVideoPosterTimeoutMs);
