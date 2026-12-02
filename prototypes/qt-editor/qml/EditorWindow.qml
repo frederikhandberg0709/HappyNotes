@@ -45,6 +45,14 @@ AppearanceWindow {
     property var tabViews: ({})
     property var tabsList: []
     property var recentFilesList: []
+    readonly property var backHistory: {
+        tabManager.revision;
+        return tabManager.historyEntries(false);
+    }
+    readonly property var forwardHistory: {
+        tabManager.revision;
+        return tabManager.historyEntries(true);
+    }
     property var activeTabInfo: null
     property var activeTabView: null
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
@@ -633,12 +641,28 @@ AppearanceWindow {
         return tabViewFactory.createTabView("note", window, tabId);
     }
 
-    function createImageTabView(tabId, fileUrl, fileName) {
-        return tabViewFactory.createTabView("image", window, tabId, fileUrl, fileName);
+    function prepareFileTabView(url, name, kind, silent) {
+        const view = tabViewFactory.createTabView(kind, window, 0, url, name);
+        if (view && view.isNoteTab && !view.loadFile(url, silent)) {
+            view.destroy();
+            return null;
+        }
+        return view;
     }
 
-    function createVideoTabView(tabId, fileUrl, fileName) {
-        return tabViewFactory.createTabView("video", window, tabId, fileUrl, fileName);
+    function installFileTabView(tabId, view) {
+        dismissHoverPreview("all", true, false);
+        destroyTabView(tabId);
+        view.tabId = tabId;
+        if (!view.isNoteTab) {
+            const info = tabManager.tabById(tabId);
+            view.fileUrl = info.fileUrl;
+            view.fileName = info.title;
+        }
+        tabViews[tabId] = view;
+        syncTabState();
+        if (view.isNoteTab)
+            Qt.callLater(view.focusEditor);
     }
 
     function moveTabTo(target, tabId, index) {
@@ -759,65 +783,20 @@ AppearanceWindow {
                 } else if (tabId > 0) {
                     tabManager.closeTab(tabId);
                 }
-            } else if (item.kind === "image" && item.fileUrl && item.fileUrl.length > 0) {
-                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "image");
-                if (res && res.tabId > 0) {
-                    if (!tabViews[res.tabId]) {
-                        const info = tabManager.tabById(res.tabId);
-                        const view = createImageTabView(res.tabId, info ? info.fileUrl : item.fileUrl, info ? info.title : (item.title || ""));
-                        if (view)
-                            tabViews[res.tabId] = view;
-                    }
-                    restoredEntries.push({
-                        origIndex: i,
-                        tabId: res.tabId
-                    });
-                }
-            } else if (item.kind === "video" && item.fileUrl && item.fileUrl.length > 0) {
-                const res = tabManager.appendFileTab(item.fileUrl, item.title || "", "video");
-                if (res && res.tabId > 0) {
-                    if (!tabViews[res.tabId]) {
-                        const info = tabManager.tabById(res.tabId);
-                        const view = createVideoTabView(res.tabId, info ? info.fileUrl : item.fileUrl, info ? info.title : (item.title || ""));
-                        if (view)
-                            tabViews[res.tabId] = view;
-                    }
-                    restoredEntries.push({
-                        origIndex: i,
-                        tabId: res.tabId
-                    });
-                }
-            } else if (item.kind === "note" && item.fileUrl && item.fileUrl.length > 0) {
-                const existingId = tabManager.findTabIdByUrl(item.fileUrl);
-                if (existingId > 0) {
-                    restoredEntries.push({
-                        origIndex: i,
-                        tabId: existingId
-                    });
-                    continue;
-                }
-                const view = createNoteTabView(0);
+            } else if (item.fileUrl && item.fileUrl.length > 0) {
+                const view = prepareFileTabView(item.fileUrl, item.title || "", item.kind, true);
                 if (!view)
                     continue;
-                if (!view.loadFile(item.fileUrl, true)) {
-                    view.destroy();
-                    continue;
-                }
-                const res = tabManager.appendFileTab(view.noteUrl, view.noteName, "note");
+                const res = tabManager.appendFileTab(view.isNoteTab ? view.noteUrl : item.fileUrl,
+                    view.isNoteTab ? view.noteName : (item.title || ""), item.kind);
                 if (!res || !res.tabId) {
                     view.destroy();
                     continue;
                 }
-                if (res.reusedExisting && tabViews[res.tabId]) {
+                if (res.reusedExisting && tabViews[res.tabId])
                     view.destroy();
-                    restoredEntries.push({
-                        origIndex: i,
-                        tabId: res.tabId
-                    });
-                    continue;
-                }
-                view.tabId = res.tabId;
-                tabViews[res.tabId] = view;
+                else
+                    installFileTabView(res.tabId, view);
                 restoredEntries.push({
                     origIndex: i,
                     tabId: res.tabId
@@ -847,102 +826,71 @@ AppearanceWindow {
         } else {
             selectHomeTab();
         }
-        syncTabState();
+        tabManager.resetHistory();
     }
 
     function requestOpenFile(entry) {
-        if (!entry || !entry.url)
-            return;
-        if (entry.kind === "image") {
-            openImageInTab(entry.url, entry.name || "");
-            return;
-        }
-        if (entry.kind === "video") {
-            openVideoInTab(entry.url, entry.name || "");
-            return;
-        }
-        openNoteInTab(entry.url);
+        if (entry && entry.url)
+            openFileInTab(entry.url, entry.name || "", entry.kind || "note");
     }
 
-    function openVideoInTab(url, name) {
+    function openFileInTab(url, name, kind, onOpened) {
+        // The sidebar also sends generic file, Markdown, and text kinds.
+        kind = kind === "image" || kind === "video" ? kind : "note";
         const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
-            tabManager.selectTab(existingId);
-            return true;
+            selectTabById(existingId);
+            if (onOpened)
+                onOpened();
+            return;
         }
 
-        const res = tabManager.openFileTab(url, name || "", "video");
-        if (!res || !res.tabId)
-            return false;
-
-        if (!tabViews[res.tabId]) {
-            const info = tabManager.tabById(res.tabId);
-            const view = createVideoTabView(res.tabId, info ? info.fileUrl : url, info ? info.title : (name || ""));
-            if (view)
-                tabViews[res.tabId] = view;
-        }
-        syncTabState();
-        return true;
-    }
-
-    function openImageInTab(url, name) {
-        const existingId = tabManager.findTabIdByUrl(url);
-        if (existingId > 0) {
-            tabManager.selectTab(existingId);
-            return true;
-        }
-
-        const res = tabManager.openFileTab(url, name || "", "image");
-        if (!res || !res.tabId)
-            return false;
-
-        if (!tabViews[res.tabId]) {
-            const info = tabManager.tabById(res.tabId);
-            const view = createImageTabView(res.tabId, info ? info.fileUrl : url, info ? info.title : (name || ""));
-            if (view)
-                tabViews[res.tabId] = view;
-        }
-        syncTabState();
-        return true;
-    }
-
-    function openNoteInTab(url) {
-        const existingId = tabManager.findTabIdByUrl(url);
-        if (existingId > 0) {
-            tabManager.selectTab(existingId);
-            if (tabViews[existingId] && tabViews[existingId].isNoteTab)
-                Qt.callLater(tabViews[existingId].focusEditor);
-            return true;
-        }
-
-        const view = createNoteTabView(0);
+        const view = prepareFileTabView(url, name, kind, false);
         if (!view)
-            return false;
-        if (!view.loadFile(url)) {
+            return;
+        const result = tabManager.openFileTab(view.isNoteTab ? view.noteUrl : url,
+            view.isNoteTab ? view.noteName : name, kind);
+        if (!result || !result.tabId) {
             view.destroy();
-            return false;
+            return;
+        }
+        if (result.reusedExisting && tabViews[result.tabId]) {
+            view.destroy();
+            selectTabById(result.tabId);
+        } else {
+            installFileTabView(result.tabId, view);
+        }
+        if (onOpened)
+            onOpened();
+    }
+
+    function requestHistoryNavigation(forward, index) {
+        if (modalBlocked)
+            return;
+        const entry = (forward ? forwardHistory : backHistory)[index];
+        if (!entry)
+            return;
+
+        let view = null;
+        if (entry.tabId < 0) {
+            view = prepareFileTabView(entry.url, entry.name, entry.kind, false);
+            if (!view)
+                return;
         }
 
-        const res = tabManager.openFileTab(view.noteUrl, view.noteName, "note");
-        if (!res || !res.tabId) {
-            view.destroy();
-            return false;
+        const tabId = tabManager.jumpToHistoryEntry(forward, index);
+        if (tabId < 0) {
+            if (view)
+                view.destroy();
+            return;
         }
-
-        // If another tab already matched after canonicalization, reuse it cleanly.
-        if (res.reusedExisting && tabViews[res.tabId]) {
-            view.destroy();
-            syncTabState();
-            if (tabViews[res.tabId].isNoteTab)
-                Qt.callLater(tabViews[res.tabId].focusEditor);
-            return true;
+        if (view) {
+            installFileTabView(tabId, view);
+        } else {
+            dismissHoverPreview("all", true, false);
+            if (activeNoteView)
+                Qt.callLater(activeNoteView.focusEditor);
         }
-
-        view.tabId = res.tabId;
-        tabViews[res.tabId] = view;
-        syncTabState();
-        Qt.callLater(view.focusEditor);
-        return true;
     }
 
     function selectHomeTab() {
@@ -1088,9 +1036,10 @@ AppearanceWindow {
             noteSidebar.expandFolder(folderUrl, false);
         if (workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true);
-        openNoteInTab(result.url);
-        noteSidebar.selectUrl(result.url);
-        openRenameDialog(result);
+        openFileInTab(result.url, "", "note", function () {
+            noteSidebar.selectUrl(result.url);
+            openRenameDialog(result);
+        });
     }
 
     function createFolderInFolder(parentUrl) {
@@ -1240,8 +1189,10 @@ AppearanceWindow {
         if (!targetUrl)
             return;
         const affectedTabIds = tabManager.handleItemTrashed(targetUrl, !!isDir) || [];
-        for (let i = 0; i < affectedTabIds.length; ++i)
-            performCloseTab(affectedTabIds[i]);
+        for (const tabId of affectedTabIds)
+            destroyTabView(tabId);
+        if (affectedTabIds.length > 0 && activeNoteView)
+            Qt.callLater(activeNoteView.focusEditor);
         if (workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true);
     }
@@ -1799,6 +1750,22 @@ AppearanceWindow {
             title: qsTr("&View")
 
             Action {
+                id: navigateBackAction
+                text: qsTr("Back")
+                shortcut: Qt.platform.os === "osx" ? "Ctrl+[" : "Alt+Left"
+                enabled: window.active && !window.modalBlocked && window.backHistory.length > 0
+                onTriggered: window.requestHistoryNavigation(false, 0)
+            }
+            Action {
+                id: navigateForwardAction
+                text: qsTr("Forward")
+                shortcut: Qt.platform.os === "osx" ? "Ctrl+]" : "Alt+Right"
+                enabled: window.active && !window.modalBlocked && window.forwardHistory.length > 0
+                onTriggered: window.requestHistoryNavigation(true, 0)
+            }
+            MenuSeparator {}
+
+            Action {
                 id: toggleSidebarAction
                 text: qsTr("Show &Files Sidebar")
                 checkable: true
@@ -1849,6 +1816,14 @@ AppearanceWindow {
         }
     }
 
+    MouseArea {
+        anchors.fill: parent
+        z: 1100
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        enabled: window.active && !window.modalBlocked
+        onClicked: mouse => window.requestHistoryNavigation(mouse.button === Qt.ForwardButton, 0)
+    }
+
     NativeDialogs.FolderDialog {
         id: folderDialog
         title: qsTr("Open Notes Folder")
@@ -1860,16 +1835,9 @@ AppearanceWindow {
         title: qsTr("Open File")
         nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
         onAccepted: {
-            const kind = workspaceNote.fileKind(selectedFile);
-            let opened = false;
-            if (kind === "image")
-                opened = window.openImageInTab(selectedFile, "");
-            else if (kind === "video")
-                opened = window.openVideoInTab(selectedFile, "");
-            else
-                opened = window.openNoteInTab(selectedFile);
-            if (opened)
-                saveDialog.currentFolder = currentFolder;
+            const folder = currentFolder;
+            window.openFileInTab(selectedFile, "", workspaceNote.fileKind(selectedFile),
+                function () { saveDialog.currentFolder = folder; });
         }
     }
 
@@ -2173,7 +2141,6 @@ AppearanceWindow {
         anchors.bottom: parent.bottom
         width: sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth)
         contentOpacity: sidebarViewport.openProgress
-        sidebarAction: toggleSidebarAction
         localNote: workspaceNote
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
@@ -2378,9 +2345,13 @@ AppearanceWindow {
             anchors.top: parent.top
             height: 40
             z: 10
-            sidebarAction: window.workspace !== null ? toggleSidebarAction : null
+            sidebarAction: toggleSidebarAction
+            backAction: navigateBackAction
+            forwardAction: navigateForwardAction
+            backHistory: window.backHistory
+            forwardHistory: window.forwardHistory
+            onHistoryEntryRequested: (forward, index) => window.requestHistoryNavigation(forward, index)
             newTabAction: newTabMenuAction
-            sidebarOpenProgress: sidebarViewport.openProgress
             tabs: window.tabsList
             isHomeSelected: tabManager.isHomeSelected
             selectedTabId: tabManager.selectedTabId

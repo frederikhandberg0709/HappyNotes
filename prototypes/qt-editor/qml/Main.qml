@@ -45,7 +45,7 @@ QtObject {
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
-            onNoteLinkRequested: url => tabHost.openNoteInTab(url)
+            onNoteLinkRequested: url => tabHost.openFileInTab(url, "", "note")
         }
     }
     readonly property Component imageTabComponent: Component {

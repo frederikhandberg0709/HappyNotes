@@ -8,7 +8,6 @@ Pane {
 
     property var localNote: null
     property var editorHost
-    property Action sidebarAction
     property real contentOpacity: 1
     property string folderName: ""
     property string folderUrl: ""
@@ -1491,15 +1490,6 @@ Pane {
                                     sidebar.mobileSelectionMode = true
                             }
                         }
-                    }
-
-                    SidebarToggleButton {
-                        action: sidebar.sidebarAction
-                        tooltipHost: sidebar.editorHost
-                        tooltipSource: "sidebar"
-                        tooltipAllowed: sidebar.contentOpacity === 1 && !sidebar.dragActive && !sidebar.contextMenuOpen
-                        visible: action !== null
-                        Layout.alignment: Qt.AlignVCenter
                     }
                 }
             }

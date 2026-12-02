@@ -55,7 +55,8 @@ Item {
             rows: [
                 { label: qsTr("Select Home"), keys: cmdKey + "1" },
                 { label: qsTr("Select Tab 1–8"), keys: cmdKey + "2–9" },
-                { label: qsTr("Previous / Next Tab"), keys: altKey + cmdKey + "← / →" }
+                { label: qsTr("Previous / Next Tab"), keys: altKey + cmdKey + "← / →" },
+                { label: qsTr("Back / Forward"), keys: isMac ? cmdKey + "[ / " + cmdKey + "]" : altKey + "← / " + altKey + "→" }
             ]
         },
         {

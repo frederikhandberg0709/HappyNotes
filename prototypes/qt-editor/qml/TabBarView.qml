@@ -13,10 +13,14 @@ Item {
     property bool modelInitialized: false
     property int activePreviewTabId: 0
     property Action sidebarAction
+    property Action backAction
+    property Action forwardAction
+    property var backHistory: []
+    property var forwardHistory: []
+    signal historyEntryRequested(bool forward, int index)
     property Action newTabAction
-    property real sidebarOpenProgress: 0
     readonly property bool anyContextMenuOpen:
-        fileTabContextMenu.visible || plainTabContextMenu.visible
+        fileTabContextMenu.visible || plainTabContextMenu.visible || backButton.historyOpen || forwardButton.historyOpen
 
     property var editorHost
     property int incomingTabIndex: -1
@@ -664,19 +668,40 @@ Item {
         Qt.callLater(revealSelectedTab)
     }
 
-    SidebarToggleButton {
-        id: sidebarToggle
-        action: root.sidebarAction
-        tooltipHost: root.editorHost
-        tooltipSource: "tab"
-        tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
-        opacity: action ? 1 - root.sidebarOpenProgress : 0
-        visible: opacity > 0
-        enabled: action !== null && action.enabled && !action.checked
+    Row {
+        id: navigationControls
         anchors.left: parent.left
         anchors.leftMargin: 10
         y: tabRow.y
         z: 1
+
+        SidebarToggleButton {
+            action: root.sidebarAction
+            tooltipHost: root.editorHost
+            tooltipSource: "tab"
+            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+        }
+
+        NavigationButton {
+            id: backButton
+            action: root.backAction
+            entries: root.backHistory
+            tooltipHost: root.editorHost
+            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+            onHistoryEntryRequested: index => root.historyEntryRequested(false, index)
+            onHistoryOpenChanged: if (historyOpen) root.hoverPreviewDismissRequested(true, false)
+        }
+
+        NavigationButton {
+            id: forwardButton
+            forward: true
+            action: root.forwardAction
+            entries: root.forwardHistory
+            tooltipHost: root.editorHost
+            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+            onHistoryEntryRequested: index => root.historyEntryRequested(true, index)
+            onHistoryOpenChanged: if (historyOpen) root.hoverPreviewDismissRequested(true, false)
+        }
     }
 
     Flickable {
@@ -686,7 +711,7 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 10 + sidebarToggle.width * sidebarToggle.opacity
+        anchors.leftMargin: 10 + navigationControls.width
         anchors.rightMargin: 10
         anchors.topMargin: 0
         anchors.bottomMargin: 0
@@ -1158,76 +1183,11 @@ Item {
                             }
 
                             // Subtle tab type icon (shown when unselected, clean, and not hovered).
-                            Item {
+                            FileKindIcon {
                                 anchors.centerIn: parent
-                                width: 12
-                                height: 14
+                                kind: tabPill.tabKind
+                                foreground: root.palette.windowText
                                 visible: !tabPill.showCloseButton && !tabPill.tabModified
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 2
-                                    color: "transparent"
-                                    border.width: 1.2
-                                    border.color: Qt.alpha(root.palette.windowText, 0.45)
-
-                                    Rectangle {
-                                        visible: tabPill.tabKind !== "image" && tabPill.tabKind !== "video"
-                                        x: 2.5
-                                        y: 4
-                                        width: 7
-                                        height: 1.2
-                                        radius: 0.6
-                                        color: Qt.alpha(root.palette.windowText, 0.45)
-                                    }
-                                    Rectangle {
-                                        visible: tabPill.tabKind !== "image" && tabPill.tabKind !== "video"
-                                        x: 2.5
-                                        y: 7.5
-                                        width: 5
-                                        height: 1.2
-                                        radius: 0.6
-                                        color: Qt.alpha(root.palette.windowText, 0.45)
-                                    }
-                                    Canvas {
-                                        visible: tabPill.tabKind === "video"
-                                        anchors.centerIn: parent
-                                        width: 7
-                                        height: 8
-                                        readonly property color iconColor: Qt.alpha(root.palette.windowText, 0.55)
-                                        onIconColorChanged: requestPaint()
-                                        onVisibleChanged: if (visible) requestPaint()
-                                        onPaint: {
-                                            const ctx = getContext("2d")
-                                            ctx.clearRect(0, 0, width, height)
-                                            ctx.fillStyle = iconColor
-                                            ctx.beginPath()
-                                            ctx.moveTo(1.5, 1)
-                                            ctx.lineTo(6.2, 4)
-                                            ctx.lineTo(1.5, 7)
-                                            ctx.closePath()
-                                            ctx.fill()
-                                        }
-                                    }
-                                    Rectangle {
-                                        visible: tabPill.tabKind === "image"
-                                        x: 2.5
-                                        y: 3
-                                        width: 3
-                                        height: 3
-                                        radius: 1.5
-                                        color: Qt.alpha(root.palette.windowText, 0.5)
-                                    }
-                                    Rectangle {
-                                        visible: tabPill.tabKind === "image"
-                                        x: 2.5
-                                        y: 8.5
-                                        width: 7
-                                        height: 2.5
-                                        radius: 1
-                                        color: Qt.alpha(root.palette.windowText, 0.4)
-                                    }
-                                }
                             }
 
                             // Close button.
