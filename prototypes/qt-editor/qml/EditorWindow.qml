@@ -2357,7 +2357,7 @@ AppearanceWindow {
             anchors.top: parent.top
             height: tabBar.height + 28
             z: 5
-            opacity: viewer?.visible ? viewer.zoomChromeProgress : 1
+            opacity: viewer?.visible ? viewer.topBlurOpacity : 1
             visible: opacity > 0
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0

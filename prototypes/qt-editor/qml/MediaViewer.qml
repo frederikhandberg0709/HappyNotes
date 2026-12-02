@@ -12,7 +12,7 @@ FocusScope {
     property bool inputBlocked: false
     property real topInset: 0
     property bool resumePlayback: false
-    property real escapeProgress: 0
+    property real closeProgress: 0
     property string mediaUrl: ""
     property string altText: ""
     property string fileName: ""
@@ -36,7 +36,9 @@ FocusScope {
     readonly property real maxInteractiveProgress: 1.7
     readonly property real dismissalEnd: 2.8
     readonly property real dismissAmount: Math.abs(dismissProgress)
-    readonly property bool gestureInputEnabled: visible && !inputBlocked && !escapeDismiss.running
+    readonly property real gestureBackdropOpacity: Math.max(0, 1 - dismissAmount / dismissalEnd)
+    readonly property real topBlurOpacity: 1 - opacity * gestureBackdropOpacity * (1 - zoomChromeProgress)
+    readonly property bool gestureInputEnabled: visible && !inputBlocked && !closeAnimation.running
         && !dismissing && !isScrubbing && !isDraggingVolume
 
     // Video playback & control bar state (mirrors AppKit MediaFocusView + CustomVideoControlsView).
@@ -68,7 +70,7 @@ FocusScope {
 
     visible: opened && activeTab
     clip: true
-    opacity: 1 - escapeProgress
+    opacity: 1 - closeProgress
     z: 1
 
     Behavior on zoomChromeProgress {
@@ -78,8 +80,8 @@ FocusScope {
 
     Keys.onEscapePressed: function(event) {
         event.accepted = visible
-        if (visible && !escapeDismiss.running && !dismissing)
-            escapeDismiss.start()
+        if (visible)
+            close()
     }
 
     function resetDismissGesture() {
@@ -150,7 +152,7 @@ FocusScope {
     }
 
     function finishDismissGesture(gesture, canceled) {
-        if (!opened || dismissGesture !== gesture || settleAnimation.running)
+        if (!opened || dismissGesture !== gesture || settleAnimation.running || closeAnimation.running)
             return
         dismissing = dismissArmed && !canceled
         if (dismissProgress === 0) {
@@ -255,8 +257,8 @@ FocusScope {
     }
 
     function openMedia(url, alt, name, video) {
-        escapeDismiss.stop()
-        escapeProgress = 0
+        closeAnimation.stop()
+        closeProgress = 0
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
@@ -290,12 +292,16 @@ FocusScope {
     }
 
     function close() {
-        if (!opened)
+        if (!opened || closeAnimation.running || dismissing)
             return
+        settleAnimation.stop()
+        closeAnimation.start()
+    }
+
+    function finishClose() {
         opened = false
         focus = false
-        escapeDismiss.stop()
-        escapeProgress = 0
+        closeProgress = 0
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
@@ -368,7 +374,7 @@ FocusScope {
         anchors.fill: parent
         color: "black"
         radius: 10
-        opacity: 0.86 * Math.max(0, 1 - root.dismissAmount / root.dismissalEnd)
+        opacity: 0.86 * root.gestureBackdropOpacity
 
         MouseArea {
             anchors.fill: parent
@@ -383,13 +389,13 @@ FocusScope {
     }
 
     NumberAnimation {
-        id: escapeDismiss
+        id: closeAnimation
         target: root
-        property: "escapeProgress"
+        property: "closeProgress"
         to: 1
         duration: 180
         easing.type: Easing.OutCubic
-        onFinished: root.close()
+        onFinished: root.finishClose()
     }
 
     NumberAnimation {
@@ -399,7 +405,7 @@ FocusScope {
         easing.type: Easing.OutCubic
         onFinished: {
             if (root.dismissing)
-                root.close()
+                root.finishClose()
             else
                 root.resetDismissGesture()
         }
