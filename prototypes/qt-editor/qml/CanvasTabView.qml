@@ -412,7 +412,7 @@ FocusScope {
             enabled: root.inputEnabled
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
             readonly property bool panning: (pressedButtons & (Qt.LeftButton | Qt.MiddleButton)) !== 0
-            cursorShape: panning ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            cursorShape: panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
             property point previousPoint
             onPressed: mouse => {
                 zoomAnimation.stop()
