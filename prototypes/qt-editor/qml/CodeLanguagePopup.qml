@@ -82,13 +82,65 @@ T.Popup {
 
     property int highlightedIndex: 0
     property int scrollBarQuietToken: 0
+    property bool animateSelectionSlide: false
 
+    readonly property int rowHeight: 28
+    readonly property int slideDuration: 120
     readonly property real listMaxHeight: 244
     readonly property real headerAreaHeight: 38
     readonly property real computedHeight:
-        headerAreaHeight + 1 + Math.min(listMaxHeight, Math.max(32, filteredLanguages.length * 28 + 8))
+        headerAreaHeight + 1 + Math.min(listMaxHeight, Math.max(32, filteredLanguages.length * rowHeight + 8))
 
     height: computedHeight
+
+    function ensureHighlightedVisible(animated) {
+        if (highlightedIndex < 0 || filteredLanguages.length === 0)
+            return
+
+        if (!animated) {
+            scrollToAnim.stop()
+            languageList.forceLayout()
+        }
+
+        const minY = languageList.originY - languageList.topMargin
+        const maxY = Math.max(
+            minY,
+            languageList.originY + languageList.contentHeight + languageList.bottomMargin - languageList.height
+        )
+        const itemTop = languageList.originY + highlightedIndex * rowHeight
+        const itemBottom = itemTop + rowHeight
+        const currentY = scrollToAnim.running ? scrollToAnim.to : languageList.contentY
+
+        // Keep the entire row inside the padded viewport, including at the list edges.
+        const rowMinY = itemBottom - languageList.height + languageList.bottomMargin
+        const rowMaxY = itemTop - languageList.topMargin
+        const targetY = Math.max(minY, Math.min(maxY, rowMaxY, Math.max(rowMinY, currentY)))
+        if (Math.abs(targetY - currentY) <= 0.5)
+            return
+
+        languageList.cancelFlick()
+        scrollToAnim.stop()
+        if (animated) {
+            scrollToAnim.to = targetY
+            scrollToAnim.start()
+        } else {
+            languageList.contentY = targetY
+        }
+    }
+
+    function moveHighlightBy(delta) {
+        const count = filteredLanguages.length
+        if (count === 0)
+            return
+        const prevIdx = highlightedIndex
+        const nextIdx = prevIdx < 0
+            ? (delta > 0 ? 0 : count - 1)
+            : (prevIdx + delta + count) % count
+        const smooth = prevIdx >= 0 && Math.abs(nextIdx - prevIdx) === 1
+        animateSelectionSlide = smooth
+        highlightedIndex = nextIdx
+        ensureHighlightedVisible(smooth)
+    }
 
     function suspendScrollBarReveal() {
         ++scrollBarQuietToken
@@ -148,12 +200,15 @@ T.Popup {
                 break
             }
         }
+        animateSelectionSlide = false
         highlightedIndex = initialIdx
 
         open()
         Qt.callLater(function() {
+            if (!popup.visible)
+                return
             searchField.forceActiveFocus()
-            languageList.positionViewAtIndex(highlightedIndex, ListView.Contain)
+            popup.ensureHighlightedVisible(false)
             popup.resumeScrollBarRevealLater()
         })
     }
@@ -168,11 +223,14 @@ T.Popup {
     }
 
     onFilteredLanguagesChanged: {
+        animateSelectionSlide = false
         if (filteredLanguages.length === 0)
             highlightedIndex = -1
         else if (highlightedIndex < 0 || highlightedIndex >= filteredLanguages.length)
             highlightedIndex = 0
     }
+
+    onAboutToHide: scrollToAnim.stop()
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 100; easing.type: Easing.OutQuad }
@@ -238,27 +296,22 @@ T.Popup {
                 }
 
                 onTextChanged: {
+                    popup.animateSelectionSlide = false
                     popup.highlightedIndex = popup.filteredLanguages.length > 0 ? 0 : -1
                     popup.suspendScrollBarReveal()
+                    scrollToAnim.stop()
                     languageList.positionViewAtBeginning()
                     popup.resumeScrollBarRevealLater()
                 }
 
                 Keys.onDownPressed: function(event) {
                     event.accepted = true
-                    if (popup.filteredLanguages.length === 0)
-                        return
-                    popup.highlightedIndex = (popup.highlightedIndex + 1) % popup.filteredLanguages.length
-                    languageList.positionViewAtIndex(popup.highlightedIndex, ListView.Contain)
+                    popup.moveHighlightBy(1)
                 }
 
                 Keys.onUpPressed: function(event) {
                     event.accepted = true
-                    if (popup.filteredLanguages.length === 0)
-                        return
-                    popup.highlightedIndex =
-                        (popup.highlightedIndex - 1 + popup.filteredLanguages.length) % popup.filteredLanguages.length
-                    languageList.positionViewAtIndex(popup.highlightedIndex, ListView.Contain)
+                    popup.moveHighlightBy(-1)
                 }
 
                 Keys.onReturnPressed: function(event) {
@@ -299,6 +352,72 @@ T.Popup {
             SpanInspector { id: overscrollInspector }
 
             Component.onCompleted: overscrollInspector.installOverscrollFilter(languageList)
+            onMovementStarted: scrollToAnim.stop()
+
+            NumberAnimation {
+                id: scrollToAnim
+                target: languageList
+                property: "contentY"
+                duration: popup.slideDuration
+                easing.type: Easing.OutCubic
+            }
+
+            // Smooth sliding highlight pill behind list rows for Up/Down keyboard navigation.
+            Rectangle {
+                id: selectionPill
+                parent: languageList.contentItem
+                z: -1
+                visible: popup.highlightedIndex >= 0 && popup.highlightedIndex < popup.filteredLanguages.length
+                x: 4
+                y: languageList.originY + Math.max(0, popup.highlightedIndex) * popup.rowHeight
+                width: Math.max(0, languageList.width - 8)
+                height: popup.rowHeight
+                radius: 5
+                antialiasing: true
+                color: Qt.alpha(popup.palette.highlight, popup.darkMode ? 0.24 : 0.14)
+
+                Behavior on y {
+                    enabled: popup.animateSelectionSlide
+                    NumberAnimation {
+                        duration: popup.slideDuration
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+
+            // Track the pointer in scene coordinates so a moving list cannot change the
+            // selection beneath a stationary cursor.
+            HoverHandler {
+                parent: languageList
+                property point lastPosition: Qt.point(-1, -1)
+
+                function updateHighlight() {
+                    if (!hovered)
+                        return
+                    const position = point.scenePosition
+                    if (position.x === lastPosition.x && position.y === lastPosition.y)
+                        return
+                    lastPosition = position
+                    if (!popup.opened)
+                        return
+
+                    const contentPt = languageList.contentItem.mapFromItem(null, position)
+                    const idx = languageList.indexAt(contentPt.x, contentPt.y)
+                    if (idx >= 0 && idx < popup.filteredLanguages.length) {
+                        scrollToAnim.stop()
+                        popup.animateSelectionSlide = false
+                        popup.highlightedIndex = idx
+                    }
+                }
+
+                onHoveredChanged: {
+                    if (hovered)
+                        updateHighlight()
+                    else
+                        lastPosition = Qt.point(-1, -1)
+                }
+                onPointChanged: updateHighlight()
+            }
 
             onContentYChanged: {
                 if (!languageScrollBar.ready)
@@ -311,6 +430,10 @@ T.Popup {
 
             ScrollBar.vertical: OverlayScrollBar {
                 id: languageScrollBar
+                onPressedChanged: {
+                    if (pressed)
+                        scrollToAnim.stop()
+                }
                 policy: languageList.contentHeight + languageList.topMargin + languageList.bottomMargin > languageList.height + 0.5
                     ? ScrollBar.AsNeeded
                     : ScrollBar.AlwaysOff
@@ -323,19 +446,14 @@ T.Popup {
 
                 readonly property bool isCurrent:
                     !modelData.isCustom && (modelData.id || "") === popup.currentLanguageId
-                readonly property bool isHighlighted: popup.highlightedIndex === index
 
                 width: languageList.width
-                height: 28
+                height: popup.rowHeight
 
-                Rectangle {
+                Item {
                     anchors.fill: parent
                     anchors.leftMargin: 4
                     anchors.rightMargin: 4
-                    radius: 5
-                    color: rowItem.isHighlighted
-                        ? Qt.alpha(popup.palette.highlight, popup.darkMode ? 0.24 : 0.14)
-                        : "transparent"
 
                     RowLayout {
                         anchors.fill: parent
@@ -369,9 +487,7 @@ T.Popup {
 
                     MouseArea {
                         anchors.fill: parent
-                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onEntered: popup.highlightedIndex = rowItem.index
                         onClicked: popup.commitSelection(rowItem.modelData)
                     }
                 }
