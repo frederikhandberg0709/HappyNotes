@@ -173,7 +173,7 @@ Item {
     AudioOutput {
         id: videoAudio
         volume: 1.0
-        muted: false
+        muted: true
     }
 
     MediaPlayer {

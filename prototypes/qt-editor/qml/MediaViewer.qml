@@ -25,6 +25,7 @@ FocusScope {
 
     property real slideProgress: 0
     property int slideTargetIndex: -1
+    property int queuedKeyDirection: 0
     property int slideArrivalSide: 0
     property int slideArrivalIndex: -1
     readonly property real slideOffset: slideProgress * viewerContent.width
@@ -287,8 +288,24 @@ FocusScope {
     function navigateWithKey(event, direction) {
         event.accepted = visible && !inputBlocked && hasMediaSequence
                          && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier
-        if (event.accepted && !closeAnimation.running && !dismissing)
-            showMedia(mediaIndex + direction)
+        if (!event.accepted || closeAnimation.running || dismissing)
+            return
+        if (slideAnimation.running)
+            queuedKeyDirection = direction
+        else
+            slideWithKey(direction)
+    }
+
+    function slideWithKey(direction) {
+        const index = mediaIndex + direction
+        if (index < 0 || index >= mediaItems.length)
+            return
+        scrollActive = false
+        resetDismissGesture()
+        resetPinchStretch()
+        pinchingImage = false
+        imageStage.interruptClickZoom()
+        slideTo(index, false)
     }
 
     function showMedia(index, fromSlide = false) {
@@ -313,7 +330,7 @@ FocusScope {
         opened = true
         if (isVideo) {
             refreshPoster()
-            videoAudio.muted = false
+            videoAudio.muted = true
             videoAudio.volume = savedVolume > 0 ? savedVolume : 1.0
             videoPlayer.source = mediaUrl
             if (activeTab)
@@ -328,6 +345,7 @@ FocusScope {
         slideAnimation.stop()
         slideProgress = 0
         slideTargetIndex = -1
+        queuedKeyDirection = 0
         slideArrivalSide = 0
         slideArrivalIndex = -1
     }
@@ -358,17 +376,21 @@ FocusScope {
     function finishSlide() {
         const index = slideTargetIndex
         slideTargetIndex = -1
-        if (index < 0)
-            return
-        const side = Math.sign(index - mediaIndex)
-        // Keep the arriving pixels in place while the main stage loads the new source.
-        if (slidePreviews.itemAt(side < 0 ? 0 : 1)?.previewReady) {
-            slideArrivalIndex = index
-            slideArrivalSide = side
+        if (index >= 0) {
+            const side = Math.sign(index - mediaIndex)
+            // Keep the arriving pixels in place while the main stage loads the new source.
+            if (slidePreviews.itemAt(side < 0 ? 0 : 1)?.previewReady) {
+                slideArrivalIndex = index
+                slideArrivalSide = side
+            }
+            showMedia(index, true)
+            slideProgress = 0
+            Qt.callLater(releaseSlideArrival)
         }
-        showMedia(index, true)
-        slideProgress = 0
-        Qt.callLater(releaseSlideArrival)
+        const direction = queuedKeyDirection
+        queuedKeyDirection = 0
+        if (direction !== 0 && visible && !inputBlocked && !closeAnimation.running)
+            slideWithKey(direction)
     }
 
     function releaseSlideArrival() {
@@ -460,7 +482,7 @@ FocusScope {
     AudioOutput {
         id: videoAudio
         volume: 1.0
-        muted: false
+        muted: true
     }
 
     MediaPlayer {
