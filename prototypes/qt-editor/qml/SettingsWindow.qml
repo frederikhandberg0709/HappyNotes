@@ -44,7 +44,10 @@ AppearanceWindow {
     readonly property var searchTerms: searchField.text.trim().toLowerCase().split(/\s+/).filter(Boolean)
     readonly property bool searching: searchTerms.length > 0
     readonly property bool hasResults: groups.children.some(group => group.displayed)
-    readonly property bool dark: palette.base.g < 0.5
+    readonly property bool dark: AppearanceSettings.darkTheme
+    readonly property var backgroundChoices: dark
+        ? [qsTr("Theme Default"), qsTr("Charcoal"), qsTr("Pure Black")]
+        : [qsTr("Theme Default"), qsTr("Soft Gray"), qsTr("Pure White")]
     readonly property color ink: palette.windowText
     readonly property color secondaryInk: Qt.alpha(ink, 0.73)
     readonly property color accent: palette.highlight
@@ -525,7 +528,12 @@ AppearanceWindow {
 
                 contentWidth: width
                 contentHeight: pageContent.implicitHeight + 56
+                flickableDirection: Flickable.VerticalFlick
                 boundsBehavior: Flickable.StopAtBounds
+
+                SpanInspector { id: overscrollInspector }
+
+                Component.onCompleted: overscrollInspector.installOverscrollFilter(scroller)
 
                 ColumnLayout {
                     id: pageContent
@@ -606,17 +614,32 @@ AppearanceWindow {
                             }
 
                             SettingRow {
-                                id: darkBackgroundRow
-                                title: qsTr("Dark background")
-                                description: qsTr("Used when the dark theme is active. Choose the Solid window style for an opaque background.")
-                                searchKeywords: darkBackgroundChoices.labels.join(" ")
+                                id: appBackgroundRow
+                                title: qsTr("App background")
+                                description: window.dark ? qsTr("Window color for the dark theme.")
+                                                         : qsTr("Window color for the light theme.")
+                                searchKeywords: window.backgroundChoices.join(" ")
 
                                 ChoiceMenu {
-                                    id: darkBackgroundChoices
-                                    label: darkBackgroundRow.title
-                                    labels: [qsTr("Default"), qsTr("Charcoal"), qsTr("Pure Black")]
-                                    currentIndex: AppearanceSettings.darkBackground
-                                    onActivated: index => AppearanceSettings.darkBackground = index
+                                    label: appBackgroundRow.title
+                                    labels: window.backgroundChoices
+                                    currentIndex: AppearanceSettings.appBackground
+                                    onActivated: index => AppearanceSettings.appBackground = index
+                                }
+                            }
+
+                            SettingRow {
+                                id: editorBackgroundRow
+                                title: qsTr("Editor background")
+                                description: qsTr("Colors editor pages and the editor in Solid windows.")
+                                searchKeywords: editorBackgroundChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: editorBackgroundChoices
+                                    label: editorBackgroundRow.title
+                                    labels: [...window.backgroundChoices, qsTr("Match App")]
+                                    currentIndex: AppearanceSettings.editorBackground
+                                    onActivated: index => AppearanceSettings.editorBackground = index
                                 }
                             }
 
