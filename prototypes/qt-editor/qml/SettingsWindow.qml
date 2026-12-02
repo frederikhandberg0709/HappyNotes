@@ -51,8 +51,55 @@ AppearanceWindow {
         dark ? Qt.lighter(accent, 1.08) : Qt.darker(accent, 1.08), 0.24)
     readonly property color rule: Qt.alpha(ink, 0.12)
     readonly property color controlFill: Qt.alpha(ink, 0.055)
+    property ButtonTooltip hoveredTooltip: null
 
     onCurrentPageChanged: scroller.contentY = 0
+
+    onActiveChanged: {
+        if (!active) {
+            tooltipTimer.stop();
+            tooltipController.dismiss(Date.now(), false);
+            if (hoveredTooltip)
+                hoveredTooltip.shown = false;
+            hoveredTooltip = null;
+        }
+    }
+
+    HoverPreviewController {
+        id: tooltipController
+        initialDelayMs: 450
+    }
+
+    Timer {
+        id: tooltipTimer
+        onTriggered: {
+            const tooltip = window.hoveredTooltip;
+            if (tooltip && tooltip.hovered && tooltipController.markPreviewShown(tooltip.hoverKey))
+                tooltip.shown = true;
+        }
+    }
+
+    function updateButtonTooltipHover(tooltip) {
+        const now = Date.now();
+        if (tooltip.hovered) {
+            const decision = tooltipController.hoverEnter(tooltip.hoverKey, "button-tooltip", now);
+            if (decision.dismissCurrent && hoveredTooltip)
+                hoveredTooltip.shown = false;
+            if (decision.shouldSchedule) {
+                hoveredTooltip = tooltip;
+                tooltipTimer.interval = Math.max(1, decision.delayMs);
+                tooltipTimer.restart();
+            }
+        } else {
+            const decision = tooltipController.hoverExit(tooltip.hoverKey, now);
+            if (decision.shouldDismiss)
+                tooltip.shown = false;
+            if (decision.cancelTimer) {
+                tooltipTimer.stop();
+                hoveredTooltip = null;
+            }
+        }
+    }
 
     Shortcut {
         sequences: [StandardKey.Close]
@@ -752,7 +799,10 @@ AppearanceWindow {
 
                                             ButtonTooltip {
                                                 anchorItem: swatch
-                                                hovered: window.visible && swatch.visible && swatch.hovered && !swatch.down
+                                                hoverHost: window
+                                                hoverKey: swatch.modelData.color.toString()
+                                                hovered: window.active && window.visible && swatch.visible
+                                                         && swatch.hovered && !swatch.down
                                                 text: swatch.modelData.name
                                             }
 

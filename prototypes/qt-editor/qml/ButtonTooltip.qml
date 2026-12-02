@@ -4,9 +4,9 @@ Rectangle {
     id: tooltip
 
     required property Item anchorItem
-    property var hoverHost: null
+    required property var hoverHost
     property string hoverSource
-    property string hoverKey
+    required property string hoverKey
     required property string text
     property var shortcut
     property bool hovered: false
@@ -27,14 +27,6 @@ Rectangle {
     onHoveredChanged: {
         if (hoverHost)
             hoverHost.updateButtonTooltipHover(tooltip);
-        else if (!hovered)
-            shown = false;
-    }
-
-    Timer {
-        interval: 450
-        running: !tooltip.hoverHost && tooltip.hovered
-        onTriggered: tooltip.shown = true
     }
 
     onShownChanged: {

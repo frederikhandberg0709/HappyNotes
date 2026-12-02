@@ -32,6 +32,7 @@ mod ffi {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
+        #[qproperty(i32, initial_delay_ms, cxx_name = "initialDelayMs")]
         type HoverPreviewController = super::HoverPreviewControllerRust;
 
         #[qinvokable]
@@ -108,9 +109,18 @@ mod ffi {
     }
 }
 
-#[derive(Default)]
 pub struct HoverPreviewControllerRust {
     state: HoverPreviewState,
+    initial_delay_ms: i32,
+}
+
+impl Default for HoverPreviewControllerRust {
+    fn default() -> Self {
+        Self {
+            state: HoverPreviewState::default(),
+            initial_delay_ms: INITIAL_HOVER_DELAY_MS,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,12 +545,17 @@ impl ffi::HoverPreviewController {
             .rust_mut()
             .state
             .hover_enter(&url.to_string(), &kind.to_string(), now_ms);
+        let delay_ms = if decision.delay_ms == INITIAL_HOVER_DELAY_MS {
+            self.rust().initial_delay_ms
+        } else {
+            decision.delay_ms
+        };
         let mut map = VariantMap::default();
         map.insert(
             QString::from("shouldSchedule"),
             QVariant::from(&decision.should_schedule),
         );
-        map.insert(QString::from("delayMs"), QVariant::from(&decision.delay_ms));
+        map.insert(QString::from("delayMs"), QVariant::from(&delay_ms));
         map.insert(
             QString::from("dismissCurrent"),
             QVariant::from(&decision.dismiss_current),
