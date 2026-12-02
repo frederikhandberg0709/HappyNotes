@@ -606,6 +606,21 @@ AppearanceWindow {
                             }
 
                             SettingRow {
+                                id: darkBackgroundRow
+                                title: qsTr("Dark background")
+                                description: qsTr("Used when the dark theme is active. Choose the Solid window style for an opaque background.")
+                                searchKeywords: darkBackgroundChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: darkBackgroundChoices
+                                    label: darkBackgroundRow.title
+                                    labels: [qsTr("Default"), qsTr("Charcoal"), qsTr("Pure Black")]
+                                    currentIndex: AppearanceSettings.darkBackground
+                                    onActivated: index => AppearanceSettings.darkBackground = index
+                                }
+                            }
+
+                            SettingRow {
                                 id: primaryColorRow
                                 title: qsTr("Primary color")
                                 description: qsTr("Choose the accent color used for highlights, links, and selections.")

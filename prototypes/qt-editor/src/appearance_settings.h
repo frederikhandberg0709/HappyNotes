@@ -20,6 +20,7 @@ class AppearanceSettings : public QObject {
     Q_OBJECT
     Q_PROPERTY(WindowStyle windowStyle READ windowStyle WRITE setWindowStyle NOTIFY windowStyleChanged)
     Q_PROPERTY(Theme theme READ theme WRITE setTheme NOTIFY themeChanged)
+    Q_PROPERTY(DarkBackground darkBackground READ darkBackground WRITE setDarkBackground NOTIFY darkBackgroundChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor WRITE setPrimaryColor NOTIFY primaryColorChanged)
     Q_PROPERTY(qreal blurBackgroundOpacity READ blurBackgroundOpacity WRITE setBlurBackgroundOpacity NOTIFY backdropChanged)
     Q_PROPERTY(qreal glassTint READ glassTint WRITE setGlassTint NOTIFY glassTintChanged)
@@ -36,12 +37,17 @@ public:
     enum Theme { System, Light, Dark };
     Q_ENUM(Theme)
 
+    enum DarkBackground { DefaultBackground, Charcoal, PureBlack };
+    Q_ENUM(DarkBackground)
+
     explicit AppearanceSettings(QObject *parent = nullptr);
 
     WindowStyle windowStyle() const { return windowStyle_; }
     void setWindowStyle(WindowStyle style);
     Theme theme() const { return theme_; }
     void setTheme(Theme theme);
+    DarkBackground darkBackground() const { return darkBackground_; }
+    void setDarkBackground(DarkBackground background);
     QColor primaryColor() const { return primaryColor_; }
     void setPrimaryColor(const QColor &color);
     qreal blurBackgroundOpacity() const;
@@ -62,6 +68,7 @@ public:
 signals:
     void windowStyleChanged();
     void themeChanged();
+    void darkBackgroundChanged();
     void primaryColorChanged();
     void glassTintChanged();
     void hoverBackgroundOpacityChanged();
@@ -84,6 +91,7 @@ private:
     QHash<QWindow *, bool> windows_;
     WindowStyle windowStyle_;
     Theme theme_;
+    DarkBackground darkBackground_;
     QColor primaryColor_;
     std::optional<qreal> blurBackgroundOpacity_;
     qreal glassTint_;
