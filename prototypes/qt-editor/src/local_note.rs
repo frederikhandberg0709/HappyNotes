@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     pin::Pin,
     time::UNIX_EPOCH,
@@ -117,6 +118,10 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "createMarkdownFile"]
         fn create_markdown_file(self: &LocalNote, folder_url: &QUrl) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "createCanvasFile"]
+        fn create_canvas_file(self: &LocalNote, folder_url: &QUrl) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "createFolder"]
@@ -326,13 +331,7 @@ impl ffi::LocalNote {
                 original.map(|file| file.bytes.as_slice()),
             ),
         };
-        let error = ffi::write_note_file(
-            &QString::from(path.to_str().ok_or("The file path is not valid Unicode.")?),
-            &QByteArray::from(bytes.as_slice()),
-        );
-        if !error.is_empty() {
-            return Err(String::from(&error));
-        }
+        write_file_atomically(&path, &bytes)?;
 
         let mut note = self.as_mut().rust_mut();
         note.saved_source = source;
@@ -354,6 +353,23 @@ impl ffi::LocalNote {
 
     fn create_markdown_file(&self, folder_url: &QUrl) -> QVariant {
         let result = local_path(folder_url).and_then(|folder| create_markdown_file_in(&folder));
+        match result {
+            Ok(entry) => directory_entry_variant(&entry),
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
+    }
+
+    fn create_canvas_file(&self, folder_url: &QUrl) -> QVariant {
+        let result = local_path(folder_url).and_then(|folder| {
+            let bytes = notes_core::canvas::CanvasDocument::default().encode()?;
+            create_file_in(
+                &folder,
+                "New Canvas",
+                "canvas.json",
+                EntryKind::Canvas,
+                &bytes,
+            )
+        });
         match result {
             Ok(entry) => directory_entry_variant(&entry),
             Err(error) => result_field("error", &QString::from(&error)),
@@ -741,19 +757,21 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EntryKind {
+pub(crate) enum EntryKind {
     Folder,
     Markdown,
+    Canvas,
     Image,
     Video,
     File,
 }
 
 impl EntryKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Folder => "folder",
             Self::Markdown => "markdown",
+            Self::Canvas => "canvas",
             Self::Image => "image",
             Self::Video => "video",
             Self::File => "file",
@@ -994,7 +1012,14 @@ fn is_hidden_entry(name: &str) -> bool {
     name.starts_with('.')
 }
 
-fn classify_file_kind(path: &Path) -> EntryKind {
+pub(crate) fn classify_file_kind(path: &Path) -> EntryKind {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| parse_file_display_name(name).full_extension == "canvas.json")
+    {
+        return EntryKind::Canvas;
+    }
     let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
         return EntryKind::File;
     };
@@ -1068,13 +1093,25 @@ fn ancestor_folder_paths(workspace: &Path, target: &Path) -> Vec<PathBuf> {
     ancestors
 }
 
-fn result_field(key: &str, value: &QString) -> QVariant {
+pub(crate) fn result_field(key: &str, value: &QString) -> QVariant {
     let mut response = VariantMap::default();
     response.insert(QString::from(key), QVariant::from(value));
     QVariant::from(&response)
 }
 
-fn same_path(first: &Path, second: &Path) -> bool {
+pub(crate) fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let error = ffi::write_note_file(
+        &QString::from(path.to_str().ok_or("The file path is not valid Unicode.")?),
+        &QByteArray::from(bytes),
+    );
+    if error.is_empty() {
+        Ok(())
+    } else {
+        Err(String::from(&error))
+    }
+}
+
+pub(crate) fn same_path(first: &Path, second: &Path) -> bool {
     first == second
         || fs::canonicalize(first)
             .ok()
@@ -1082,7 +1119,7 @@ fn same_path(first: &Path, second: &Path) -> bool {
             .is_some_and(|(first, second)| first == second)
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     let read = || {
         if !fs::metadata(path)?.is_file() {
             return Err(std::io::Error::other(
@@ -1179,15 +1216,25 @@ fn strip_copy_suffix(base: &str) -> &str {
 }
 
 fn create_markdown_file_in(folder: &Path) -> Result<DirectoryEntry, String> {
+    create_file_in(folder, "New File", "md", EntryKind::Markdown, &[])
+}
+
+fn create_file_in(
+    folder: &Path,
+    stem: &str,
+    extension: &str,
+    kind: EntryKind,
+    bytes: &[u8],
+) -> Result<DirectoryEntry, String> {
     if !folder.is_dir() {
         return Err("The target location is not a folder.".into());
     }
     let mut counter: u32 = 1;
     loop {
         let name = if counter == 1 {
-            "New File.md".to_string()
+            format!("{stem}.{extension}")
         } else {
-            format!("New File {counter}.md")
+            format!("{stem} {counter}.{extension}")
         };
         let candidate = folder.join(&name);
         match fs::OpenOptions::new()
@@ -1195,12 +1242,17 @@ fn create_markdown_file_in(folder: &Path) -> Result<DirectoryEntry, String> {
             .create_new(true)
             .open(&candidate)
         {
-            Ok(_) => {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = fs::remove_file(candidate);
+                    return Err(error.to_string());
+                }
                 return Ok(DirectoryEntry {
                     name,
                     path: candidate,
                     is_dir: false,
-                    kind: EntryKind::Markdown,
+                    kind,
                 });
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {

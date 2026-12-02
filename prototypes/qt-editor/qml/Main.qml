@@ -48,6 +48,20 @@ QtObject {
             onNoteLinkRequested: url => tabHost.openFileInTab(url, "", "note")
         }
     }
+    readonly property Component canvasTabComponent: Component {
+        CanvasTabView {
+            required property var tabHost
+            anchors.fill: parent
+            topInset: tabHost.tabBarHeight
+            workspaceFolder: tabHost.workspaceFolder
+            modalBlocked: tabHost.modalBlocked
+            onMetadataChanged: (id, title, url, modified) =>
+                tabHost.tabRegistry.updateTab(id, title, url, modified)
+            onFileError: (heading, message) => tabHost.showFileError(heading, message)
+            onFileSavedAs: url => tabHost.revealSavedTabFile(url)
+            onFileRequested: url => tabHost.openFileInTab(url, "", "")
+        }
+    }
     readonly property Component imageTabComponent: Component {
         ImageTabView {
             required property var tabHost
@@ -230,9 +244,10 @@ QtObject {
 
     function createTabView(kind, host, tabId, fileUrl, fileName) {
         const component = kind === "note" ? noteTabComponent
-            : (kind === "image" ? imageTabComponent : videoTabComponent)
+            : kind === "canvas" ? canvasTabComponent
+            : kind === "image" ? imageTabComponent : videoTabComponent
         const properties = { tabHost: host, tabId: tabId, visible: false, isCurrentTab: false }
-        if (kind !== "note") {
+        if (kind === "image" || kind === "video") {
             properties.fileUrl = fileUrl || ""
             properties.fileName = fileName || ""
         }

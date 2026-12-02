@@ -185,6 +185,7 @@ Pane {
     signal revealItemRequested(string url)
     signal trashItemRequested(var entry)
     signal createMarkdownFileRequested(string folderUrl)
+    signal createCanvasFileRequested(string folderUrl)
     signal createFolderRequested(string parentUrl)
     signal copyTextRequested(string text)
     signal copyPathRequested(string url)
@@ -805,6 +806,10 @@ Pane {
                 onTriggered: if (sidebar.contextMenuItem) sidebar.createMarkdownFileRequested(sidebar.contextMenuItem.url)
             }
             MenuItem {
+                text: qsTr("Canvas file")
+                onTriggered: if (sidebar.contextMenuItem) sidebar.createCanvasFileRequested(sidebar.contextMenuItem.url)
+            }
+            MenuItem {
                 text: qsTr("Folder")
                 onTriggered: if (sidebar.contextMenuItem) sidebar.createFolderRequested(sidebar.contextMenuItem.url)
             }
@@ -858,6 +863,10 @@ Pane {
             MenuItem {
                 text: qsTr("Markdown file")
                 onTriggered: if (sidebar.folderUrl) sidebar.createMarkdownFileRequested(sidebar.folderUrl)
+            }
+            MenuItem {
+                text: qsTr("Canvas file")
+                onTriggered: if (sidebar.folderUrl) sidebar.createCanvasFileRequested(sidebar.folderUrl)
             }
             MenuItem {
                 text: qsTr("Folder")

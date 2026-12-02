@@ -1,0 +1,510 @@
+use std::collections::HashSet;
+
+use chrono::{SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
+
+const SCHEMA_VERSION: u32 = 1;
+const HISTORY_LIMIT: usize = 50;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Position {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+// Early AppKit versions used CoreGraphics' two-element array encoding.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AppKitGeometry<T> {
+    Named(T),
+    Pair([f64; 2]),
+}
+
+fn decode_position<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Position, D::Error> {
+    Ok(match AppKitGeometry::deserialize(decoder)? {
+        AppKitGeometry::Named(position) => position,
+        AppKitGeometry::Pair([x, y]) => Position { x, y },
+    })
+}
+
+fn decode_size<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Size, D::Error> {
+    Ok(match AppKitGeometry::deserialize(decoder)? {
+        AppKitGeometry::Named(size) => size,
+        AppKitGeometry::Pair([width, height]) => Size { width, height },
+    })
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub id: Uuid,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(deserialize_with = "decode_position")]
+    pub position: Position,
+    #[serde(deserialize_with = "decode_size")]
+    pub size: Size,
+    pub z_index: i64,
+    #[serde(flatten)]
+    pub fields: Map<String, Value>,
+}
+
+impl Card {
+    pub fn field(&self, key: &str) -> Option<&str> {
+        self.fields.get(key).and_then(Value::as_str)
+    }
+
+    pub fn plain_text(&self) -> Option<String> {
+        let runs = self.fields.get("content")?.as_array()?;
+        let mut text = String::new();
+        for run in runs {
+            text.push_str(run.get("text")?.as_str()?);
+        }
+        Some(text)
+    }
+
+    pub fn can_edit_text(&self) -> bool {
+        self.kind == "text"
+            && self
+                .fields
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|runs| {
+                    runs.iter().all(|run| {
+                        run.as_object().is_some_and(|fields| {
+                            fields.iter().all(|(key, value)| match key.as_str() {
+                                "text" => value.is_string(),
+                                "styles" => value.as_array().is_some_and(Vec::is_empty),
+                                _ => value.is_null(),
+                            })
+                        })
+                    })
+                })
+            && self.plain_text().is_some()
+    }
+
+    fn set_text(&mut self, text: &str) {
+        self.fields
+            .insert("content".into(), json!([{ "text": text, "styles": [] }]));
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Board {
+    schema_version: u32,
+    id: Uuid,
+    created: String,
+    modified: String,
+    objects: Vec<Card>,
+    #[serde(flatten)]
+    fields: Map<String, Value>,
+}
+
+pub struct CanvasDocument {
+    board: Board,
+    saved_objects: Vec<Card>,
+    undo: Vec<Vec<Card>>,
+    redo: Vec<Vec<Card>>,
+}
+
+pub enum NewCard<'a> {
+    Text,
+    Link(&'a str),
+    File {
+        kind: &'a str,
+        relative_path: &'a str,
+    },
+}
+
+impl Default for CanvasDocument {
+    fn default() -> Self {
+        let now = timestamp();
+        Self::from_board(Board {
+            schema_version: SCHEMA_VERSION,
+            id: Uuid::new_v4(),
+            created: now.clone(),
+            modified: now,
+            objects: Vec::new(),
+            fields: Map::new(),
+        })
+    }
+}
+
+impl CanvasDocument {
+    fn from_board(board: Board) -> Self {
+        Self {
+            saved_objects: board.objects.clone(),
+            board,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Version {
+            schema_version: u32,
+        }
+        let version: Version = serde_json::from_slice(bytes).map_err(invalid_json)?;
+        if version.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "Unsupported canvas schema version {}.",
+                version.schema_version
+            ));
+        }
+        let mut board: Board = serde_json::from_slice(bytes).map_err(invalid_json)?;
+        let mut ids = HashSet::new();
+        for card in &mut board.objects {
+            if !ids.insert(card.id) {
+                return Err(format!("Duplicate canvas card ID {}.", card.id));
+            }
+            if !valid_geometry(card.position, card.size) {
+                return Err(format!("Invalid geometry for canvas card {}.", card.id));
+            }
+            if card.kind == "web" {
+                if let Some(offset) = card.fields.get_mut("scrollOffset") {
+                    if offset.is_array() {
+                        let position = decode_position(&*offset).map_err(invalid_json)?;
+                        *offset = json!(position);
+                    }
+                }
+            }
+        }
+        Ok(Self::from_board(board))
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = serde_json::to_vec_pretty(&self.board).map_err(invalid_json)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    pub fn cards(&self) -> &[Card] {
+        &self.board.objects
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.board.objects != self.saved_objects
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved_objects.clone_from(&self.board.objects);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn add(&mut self, position: Position, content: NewCard<'_>) -> Option<Uuid> {
+        let size = Size {
+            width: 280.0,
+            height: 170.0,
+        };
+        if !valid_geometry(position, size) {
+            return None;
+        }
+        let (kind, fields) = match content {
+            NewCard::Text => (
+                "text",
+                json!({
+                    "content": [{ "text": "Text", "styles": [] }],
+                    "fontSize": 16, "isFixedWidth": true, "alignment": "left"
+                }),
+            ),
+            NewCard::Link(url) => ("link", json!({ "url": url, "style": "compact" })),
+            NewCard::File {
+                kind,
+                relative_path,
+            } => {
+                let mut fields = json!({ "relativePath": relative_path });
+                match kind {
+                    "image" | "video" => fields["rotation"] = json!(0),
+                    "markdown" => {
+                        fields["fileId"] = json!(Uuid::new_v4());
+                        fields["rendersRichContent"] = json!(true);
+                    }
+                    _ => return None,
+                }
+                (kind, fields)
+            }
+        };
+        let id = Uuid::new_v4();
+        self.edit(|cards| {
+            let z_index = next_z_index(cards);
+            cards.push(Card {
+                id,
+                kind: kind.into(),
+                position,
+                size,
+                z_index,
+                fields: fields
+                    .as_object()
+                    .expect("card fields are an object")
+                    .clone(),
+            });
+        });
+        Some(id)
+    }
+
+    pub fn set_geometry(&mut self, id: Uuid, position: Position, size: Size) -> bool {
+        valid_geometry(position, size)
+            && self.edit_card(id, |card| {
+                card.position = position;
+                card.size = size;
+            })
+    }
+
+    pub fn set_text(&mut self, id: Uuid, text: &str) -> bool {
+        self.edit_card(id, |card| {
+            if card.can_edit_text() && card.plain_text().as_deref() != Some(text) {
+                card.set_text(text);
+            }
+        })
+    }
+
+    pub fn remove(&mut self, id: Uuid) -> bool {
+        self.edit(|cards| cards.retain(|card| card.id != id))
+    }
+
+    pub fn duplicate(&mut self, id: Uuid) -> Option<Uuid> {
+        let mut copy = self.cards().iter().find(|card| card.id == id)?.clone();
+        copy.id = Uuid::new_v4();
+        copy.position.x += 24.0;
+        copy.position.y += 24.0;
+        let new_id = copy.id;
+        self.edit(|cards| {
+            copy.z_index = next_z_index(cards);
+            cards.push(copy);
+        });
+        Some(new_id)
+    }
+
+    pub fn reorder(&mut self, id: Uuid, to_front: bool) -> bool {
+        let mut order: Vec<_> = (0..self.cards().len()).collect();
+        order.sort_by_key(|&index| self.cards()[index].z_index);
+        let Some(index) = order.iter().position(|&index| self.cards()[index].id == id) else {
+            return false;
+        };
+        let target = if to_front { order.len() - 1 } else { 0 };
+        if index == target {
+            return false;
+        }
+        let card = order.remove(index);
+        order.insert(target, card);
+        self.edit(|cards| {
+            for (z_index, index) in order.into_iter().enumerate() {
+                cards[index].z_index = z_index as i64;
+            }
+        })
+    }
+
+    pub fn undo(&mut self) -> bool {
+        restore(&mut self.board, &mut self.undo, &mut self.redo)
+    }
+
+    pub fn redo(&mut self) -> bool {
+        restore(&mut self.board, &mut self.redo, &mut self.undo)
+    }
+
+    fn edit_card(&mut self, id: Uuid, apply: impl FnOnce(&mut Card)) -> bool {
+        let Some(index) = self.cards().iter().position(|card| card.id == id) else {
+            return false;
+        };
+        self.edit(|cards| apply(&mut cards[index]))
+    }
+
+    fn edit(&mut self, apply: impl FnOnce(&mut Vec<Card>)) -> bool {
+        let old = self.board.objects.clone();
+        apply(&mut self.board.objects);
+        if self.board.objects == old {
+            return false;
+        }
+        if self.undo.len() == HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        self.undo.push(old);
+        self.redo.clear();
+        self.board.modified = timestamp();
+        true
+    }
+}
+
+fn next_z_index(cards: &mut [Card]) -> i64 {
+    match cards.iter().map(|card| card.z_index).max() {
+        Some(i64::MAX) => {
+            let mut order: Vec<_> = (0..cards.len()).collect();
+            order.sort_by_key(|&index| cards[index].z_index);
+            for (z_index, index) in order.into_iter().enumerate() {
+                cards[index].z_index = z_index as i64;
+            }
+            cards.len() as i64
+        }
+        Some(index) => index + 1,
+        None => 0,
+    }
+}
+
+fn restore(board: &mut Board, from: &mut Vec<Vec<Card>>, to: &mut Vec<Vec<Card>>) -> bool {
+    let Some(objects) = from.pop() else {
+        return false;
+    };
+    to.push(std::mem::replace(&mut board.objects, objects));
+    board.modified = timestamp();
+    true
+}
+
+fn valid_geometry(position: Position, size: Size) -> bool {
+    position.x.is_finite()
+        && position.y.is_finite()
+        && size.width.is_finite()
+        && size.height.is_finite()
+        && size.width >= 0.0
+        && size.height >= 0.0
+        && (position.x + size.width).is_finite()
+        && (position.y + size.height).is_finite()
+}
+
+fn timestamp() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn invalid_json(error: serde_json::Error) -> String {
+    format!("Invalid canvas JSON: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APPKIT_BOARD: &[u8] = br##"{
+        "schemaVersion": 1,
+        "id": "41B7ADAA-2533-4341-B8BC-FCAFFB00AB35",
+        "created": "2026-02-13T04:05:06Z",
+        "modified": "2026-02-13T04:05:06Z",
+        "objects": [
+            {
+                "type": "text",
+                "id": "1946629E-1AC8-4EB4-BBF8-849A9E9B231D",
+                "position": { "x": -80.25, "y": 17 },
+                "size": { "width": 200, "height": 80 },
+                "zIndex": 4,
+                "fontSize": 16,
+                "alignment": "left",
+                "isFixedWidth": true,
+                "content": [{ "text": "Draft", "styles": ["bold"], "color": "#fff" }]
+            },
+            {
+                "type": "web",
+                "id": "7E7C608F-F1B0-456D-AAAB-1BEF0D8C8B83",
+                "position": { "x": 400, "y": 200 },
+                "size": { "width": 800, "height": 600 },
+                "zIndex": 0,
+                "url": "https://example.com",
+                "scrollOffset": { "x": 0, "y": 150.25 },
+                "magnification": 1.5
+            }
+        ],
+        "extra": ["keep"]
+    }"##;
+
+    #[test]
+    fn geometry_edits_preserve_appkit_payloads() {
+        let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
+        let original = document.cards().to_vec();
+        assert_eq!(original[0].plain_text().as_deref(), Some("Draft"));
+        assert!(!document.set_text(original[0].id, "Replaced"));
+        assert!(document.set_geometry(
+            original[0].id,
+            Position {
+                x: -300.75,
+                y: 120.0
+            },
+            original[0].size,
+        ));
+        assert!(document.reorder(original[0].id, false));
+
+        let bytes = document.encode().unwrap();
+        let reopened = CanvasDocument::read(&bytes).unwrap();
+        assert_eq!(reopened.cards()[0].position.x, -300.75);
+        assert!(reopened.cards()[0].z_index < reopened.cards()[1].z_index);
+        assert_eq!(reopened.cards()[0].fields, original[0].fields);
+        assert_eq!(reopened.cards()[1].fields, original[1].fields);
+        assert_eq!(reopened.board.fields["extra"], json!(["keep"]));
+    }
+
+    #[test]
+    fn reads_legacy_core_graphics_geometry() {
+        let mut board: Value = serde_json::from_slice(APPKIT_BOARD).unwrap();
+        board["objects"][0]["position"] = json!([-20.5, 15]);
+        board["objects"][0]["size"] = json!([240, 100]);
+        board["objects"][1]["scrollOffset"] = json!([0, 150.25]);
+        let document = CanvasDocument::read(board.to_string().as_bytes()).unwrap();
+        assert_eq!(document.cards()[0].position, Position { x: -20.5, y: 15.0 });
+        assert_eq!(
+            document.cards()[0].size,
+            Size {
+                width: 240.0,
+                height: 100.0
+            }
+        );
+        assert_eq!(
+            document.cards()[1].fields["scrollOffset"],
+            json!({ "x": 0.0, "y": 150.25 })
+        );
+    }
+
+    #[test]
+    fn undo_and_redo_follow_the_saved_revision() {
+        let mut document = CanvasDocument::default();
+        let id = document
+            .add(Position { x: -10.0, y: -20.0 }, NewCard::Text)
+            .unwrap();
+        document.set_text(id, "A new idea");
+        document.mark_saved();
+        assert!(document.undo());
+        assert!(document.is_modified());
+        assert!(document.redo());
+        assert!(!document.is_modified());
+
+        let copy = document.duplicate(id).unwrap();
+        assert_ne!(copy, id);
+        assert!(document.remove(id));
+        assert!(document.undo());
+        assert_eq!(document.cards().len(), 2);
+        assert!(document.undo());
+        assert!(!document.is_modified());
+    }
+
+    #[test]
+    fn rejects_newer_versions_invalid_geometry_and_duplicate_ids() {
+        let mut board: Value = serde_json::from_slice(APPKIT_BOARD).unwrap();
+        board["schemaVersion"] = json!(2);
+        assert!(CanvasDocument::read(board.to_string().as_bytes())
+            .err()
+            .unwrap()
+            .contains("version 2"));
+
+        board["schemaVersion"] = json!(1);
+        board["objects"][0]["size"]["width"] = json!(-1);
+        assert!(CanvasDocument::read(board.to_string().as_bytes()).is_err());
+
+        board["objects"][0]["size"]["width"] = json!(120);
+        board["objects"][0]["id"] = board["objects"][1]["id"].clone();
+        assert!(CanvasDocument::read(board.to_string().as_bytes()).is_err());
+    }
+}

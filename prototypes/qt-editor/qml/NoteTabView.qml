@@ -8,6 +8,9 @@ Item {
     id: root
 
     readonly property bool isNoteTab: true
+    readonly property bool isEditableDocument: true
+    readonly property string fileName: noteName
+    readonly property string fileUrl: noteUrl
     property int tabId: 0
     property real topInset: 0
     property Item scrollBarOverlay: null
@@ -119,7 +122,7 @@ Item {
         return true
     }
 
-    function saveNote(url) {
+    function saveDocument(url) {
         const error = url === undefined ? note.saveFile(editor.textDocument)
                                         : note.saveFileAs(url, editor.textDocument)
         if (error) {

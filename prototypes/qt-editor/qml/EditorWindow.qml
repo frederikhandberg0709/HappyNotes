@@ -16,7 +16,7 @@ AppearanceWindow {
             const mod = activeTabInfo.modified ? "*" : "";
             prefix = mod + (activeTabInfo.displayTitle || activeTabInfo.title || qsTr("Untitled"));
         }
-        return prefix + wsSuffix + " — " + qsTr("Markdown Editor Prototype");
+        return prefix + wsSuffix + " — " + qsTr("HappyNotes");
     }
 
     property int windowId: 0
@@ -55,10 +55,13 @@ AppearanceWindow {
     }
     property var activeTabInfo: null
     property var activeTabView: null
+    readonly property var activeDocumentView: activeTabView?.isEditableDocument ? activeTabView : null
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
     readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
-    readonly property bool modalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || helpDialogs.anyOpened
+    readonly property bool modalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened
+        || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
+        || helpDialogs.anyOpened || !!activeTabView?.hasOpenDialog
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
     property var pendingPreview: null
@@ -599,7 +602,7 @@ AppearanceWindow {
         const keys = Object.keys(tabViews);
         for (let i = 0; i < keys.length; ++i) {
             const view = tabViews[keys[i]];
-            if (view && view.isNoteTab) {
+            if (view && view.isEditableDocument) {
                 view.updateModified();
                 tabManager.setTabModified(view.tabId, view.modified);
             }
@@ -643,7 +646,7 @@ AppearanceWindow {
 
     function prepareFileTabView(url, name, kind, silent) {
         const view = tabViewFactory.createTabView(kind, window, 0, url, name);
-        if (view && view.isNoteTab && !view.loadFile(url, silent)) {
+        if (view && view.isEditableDocument && !view.loadFile(url, silent)) {
             view.destroy();
             return null;
         }
@@ -654,14 +657,14 @@ AppearanceWindow {
         dismissHoverPreview("all", true, false);
         destroyTabView(tabId);
         view.tabId = tabId;
-        if (!view.isNoteTab) {
+        if (!view.isEditableDocument) {
             const info = tabManager.tabById(tabId);
             view.fileUrl = info.fileUrl;
             view.fileName = info.title;
         }
         tabViews[tabId] = view;
         syncTabState();
-        if (view.isNoteTab)
+        if (view.isEditableDocument)
             Qt.callLater(view.focusEditor);
     }
 
@@ -669,7 +672,7 @@ AppearanceWindow {
         if (target === window || !target || closedNotified || target.closedNotified)
             return false;
         const view = tabViews[tabId];
-        if (view && view.isNoteTab) {
+        if (view && view.isEditableDocument) {
             view.updateModified();
             tabManager.setTabModified(tabId, view.modified);
         }
@@ -724,8 +727,8 @@ AppearanceWindow {
     function setSidebarShown(shown) {
         if (!shown) {
             if (noteSidebar.activeFocus) {
-                if (activeNoteView)
-                    activeNoteView.focusEditor();
+                if (activeDocumentView)
+                    activeDocumentView.focusEditor();
                 else
                     workspaceArea.forceActiveFocus();
             }
@@ -784,11 +787,12 @@ AppearanceWindow {
                     tabManager.closeTab(tabId);
                 }
             } else if (item.fileUrl && item.fileUrl.length > 0) {
-                const view = prepareFileTabView(item.fileUrl, item.title || "", item.kind, true);
+                const kind = fileTabKind(item.fileUrl, item.kind);
+                const view = prepareFileTabView(item.fileUrl, item.title || "", kind, true);
                 if (!view)
                     continue;
-                const res = tabManager.appendFileTab(view.isNoteTab ? view.noteUrl : item.fileUrl,
-                    view.isNoteTab ? view.noteName : (item.title || ""), item.kind);
+                const res = tabManager.appendFileTab(view.isEditableDocument ? view.fileUrl : item.fileUrl,
+                    view.isEditableDocument ? view.fileName : (item.title || ""), kind);
                 if (!res || !res.tabId) {
                     view.destroy();
                     continue;
@@ -834,9 +838,15 @@ AppearanceWindow {
             openFileInTab(entry.url, entry.name || "", entry.kind || "note");
     }
 
+    function fileTabKind(url, kind) {
+        if (kind === "image" || kind === "video" || kind === "canvas")
+            return kind;
+        const detected = workspaceNote.fileKind(url);
+        return detected === "canvas" || detected === "image" || detected === "video" ? detected : "note";
+    }
+
     function openFileInTab(url, name, kind, onOpened) {
-        // The sidebar also sends generic file, Markdown, and text kinds.
-        kind = kind === "image" || kind === "video" ? kind : "note";
+        kind = fileTabKind(url, kind);
         const existingId = tabManager.findTabIdByUrl(url);
         if (existingId > 0) {
             selectTabById(existingId);
@@ -848,8 +858,8 @@ AppearanceWindow {
         const view = prepareFileTabView(url, name, kind, false);
         if (!view)
             return;
-        const result = tabManager.openFileTab(view.isNoteTab ? view.noteUrl : url,
-            view.isNoteTab ? view.noteName : name, kind);
+        const result = tabManager.openFileTab(view.isEditableDocument ? view.fileUrl : url,
+            view.isEditableDocument ? view.fileName : name, kind);
         if (!result || !result.tabId) {
             view.destroy();
             return;
@@ -888,8 +898,8 @@ AppearanceWindow {
             installFileTabView(tabId, view);
         } else {
             dismissHoverPreview("all", true, false);
-            if (activeNoteView)
-                Qt.callLater(activeNoteView.focusEditor);
+            if (activeDocumentView)
+                Qt.callLater(activeDocumentView.focusEditor);
         }
     }
 
@@ -900,27 +910,27 @@ AppearanceWindow {
     function selectTabById(tabId) {
         if (!tabManager.selectTab(tabId))
             return;
-        if (activeNoteView)
-            Qt.callLater(activeNoteView.focusEditor);
+        if (activeDocumentView)
+            Qt.callLater(activeDocumentView.focusEditor);
     }
 
     function performCloseTab(tabId) {
         const result = tabManager.closeTab(tabId);
         destroyTabView(tabId);
         syncTabState();
-        if (result && result.closed && activeNoteView)
-            Qt.callLater(activeNoteView.focusEditor);
+        if (result && result.closed && activeDocumentView)
+            Qt.callLater(activeDocumentView.focusEditor);
     }
 
     function requestCloseTab(tabId, afterClose) {
         const view = tabViews[tabId];
-        if (view && view.isNoteTab) {
+        if (view && view.isEditableDocument) {
             view.updateModified();
             tabManager.setTabModified(tabId, view.modified);
             if (view.modified) {
                 tabManager.selectTab(tabId);
                 unsavedDialog.targetTabId = tabId;
-                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+                unsavedDialog.targetTitle = view.fileName || qsTr("Untitled");
                 unsavedDialog.onProceed = function () {
                     performCloseTab(tabId);
                     if (afterClose)
@@ -976,13 +986,13 @@ AppearanceWindow {
         };
 
         const view = tabViews[tabId];
-        if (view && view.isNoteTab) {
+        if (view && view.isEditableDocument) {
             view.updateModified();
             tabManager.setTabModified(tabId, view.modified);
             if (view.modified) {
                 tabManager.selectTab(tabId);
                 unsavedDialog.targetTabId = tabId;
-                unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+                unsavedDialog.targetTitle = view.fileName || qsTr("Untitled");
                 unsavedDialog.onProceed = finishMoveToNewWindow;
                 unsavedDialog.onCancel = null;
                 unsavedDialog.open();
@@ -1024,10 +1034,11 @@ AppearanceWindow {
             workspaceNote.copyTextToClipboard(path);
     }
 
-    function createMarkdownFileInFolder(folderUrl) {
+    function createFileInFolder(folderUrl, kind) {
         if (!folderUrl)
             return;
-        const result = workspaceNote.createMarkdownFile(folderUrl);
+        const result = kind === "canvas" ? workspaceNote.createCanvasFile(folderUrl)
+            : workspaceNote.createMarkdownFile(folderUrl);
         if (!result || result.error) {
             showFileError(qsTr("Could not create file"), (result && result.error) || qsTr("An error occurred."));
             return;
@@ -1036,7 +1047,7 @@ AppearanceWindow {
             noteSidebar.expandFolder(folderUrl, false);
         if (workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true);
-        openFileInTab(result.url, "", "note", function () {
+        openFileInTab(result.url, "", kind, function () {
             noteSidebar.selectUrl(result.url);
             openRenameDialog(result);
         });
@@ -1111,7 +1122,7 @@ AppearanceWindow {
                 const view = tabViews[tab.id];
                 if (!view)
                     continue;
-                if (view.isNoteTab) {
+                if (view.isEditableDocument) {
                     view.relocateFile(tab.fileUrl);
                 } else {
                     view.fileUrl = tab.fileUrl;
@@ -1123,7 +1134,7 @@ AppearanceWindow {
             if (relocated && relocated.id) {
                 const view = tabViews[relocated.id];
                 if (view) {
-                    if (view.isNoteTab) {
+                    if (view.isEditableDocument) {
                         view.relocateFile(relocated.fileUrl);
                     } else {
                         view.fileUrl = relocated.fileUrl;
@@ -1191,25 +1202,22 @@ AppearanceWindow {
         const affectedTabIds = tabManager.handleItemTrashed(targetUrl, !!isDir) || [];
         for (const tabId of affectedTabIds)
             destroyTabView(tabId);
-        if (affectedTabIds.length > 0 && activeNoteView)
-            Qt.callLater(activeNoteView.focusEditor);
+        if (affectedTabIds.length > 0 && activeDocumentView)
+            Qt.callLater(activeDocumentView.focusEditor);
         if (workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true);
     }
 
     function requestSaveForTab(tabId, afterSave, onCancel) {
         const view = tabViews[tabId];
-        if (!view || !view.isNoteTab) {
+        if (!view || !view.isEditableDocument) {
             if (onCancel)
                 onCancel();
             return;
         }
-        if (!view.noteName) {
-            saveDialog.targetTabId = tabId;
-            saveDialog.afterSave = afterSave || null;
-            saveDialog.onCancel = onCancel || null;
-            saveDialog.open();
-        } else if (view.saveNote()) {
+        if (!view.fileName) {
+            openSaveDialog(tabId, afterSave, onCancel);
+        } else if (view.saveDocument()) {
             if (afterSave)
                 afterSave();
         } else if (onCancel) {
@@ -1218,13 +1226,20 @@ AppearanceWindow {
     }
 
     function requestSaveActive(afterSave) {
-        if (!activeNoteView)
-            return;
-        requestSaveForTab(activeNoteView.tabId, afterSave);
+        if (activeDocumentView)
+            requestSaveForTab(activeDocumentView.tabId, afterSave);
+    }
+
+    function openSaveDialog(tabId, afterSave, onCancel) {
+        saveDialog.targetTabId = tabId;
+        saveDialog.afterSave = afterSave || null;
+        saveDialog.onCancel = onCancel || null;
+        saveDialog.forCanvas = !!tabViews[tabId]?.isCanvasTab;
+        saveDialog.open();
     }
 
     function handleCloseShortcut() {
-        if (unsavedDialog.opened || closeWindowConfirmDialog.opened || errorDialog.visible)
+        if (modalBlocked)
             return;
         const viewer = activeTabView?.mediaViewer;
         if (viewer?.opened) {
@@ -1266,7 +1281,7 @@ AppearanceWindow {
         }
         const tabId = modifiedIds[index];
         const view = tabViews[tabId];
-        if (!view || !view.isNoteTab) {
+        if (!view || !view.isEditableDocument) {
             promptUnsavedTabsForWindowClose(modifiedIds, index + 1);
             return;
         }
@@ -1277,7 +1292,7 @@ AppearanceWindow {
         }
         tabManager.selectTab(tabId);
         unsavedDialog.targetTabId = tabId;
-        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+        unsavedDialog.targetTitle = view.fileName || qsTr("Untitled");
         unsavedDialog.onProceed = function () {
             promptUnsavedTabsForWindowClose(modifiedIds, index + 1);
         };
@@ -1299,7 +1314,7 @@ AppearanceWindow {
         }
         const tabId = modifiedIds[index];
         const view = tabViews[tabId];
-        if (!view || !view.isNoteTab) {
+        if (!view || !view.isEditableDocument) {
             promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled);
             return;
         }
@@ -1310,7 +1325,7 @@ AppearanceWindow {
         }
         tabManager.selectTab(tabId);
         unsavedDialog.targetTabId = tabId;
-        unsavedDialog.targetTitle = view.noteName || qsTr("Untitled");
+        unsavedDialog.targetTitle = view.fileName || qsTr("Untitled");
         unsavedDialog.onProceed = function () {
             promptUnsavedTabsForQuitStep(modifiedIds, index + 1, onApproved, onCancelled);
         };
@@ -1410,6 +1425,16 @@ AppearanceWindow {
             }
             MenuSeparator {}
             Action {
+                text: qsTr("New &Canvas…")
+                enabled: window.active && !window.modalBlocked
+                onTriggered: {
+                    if (window.workspaceFolder.toString().length > 0)
+                        window.createFileInFolder(window.workspaceFolder, "canvas");
+                    else
+                        canvasFolderDialog.open();
+                }
+            }
+            Action {
                 text: qsTr("&Open…")
                 shortcut: StandardKey.Open
                 enabled: window.active && !window.modalBlocked
@@ -1424,20 +1449,14 @@ AppearanceWindow {
             Action {
                 text: qsTr("&Save")
                 shortcut: StandardKey.Save
-                enabled: window.active && window.activeNoteView !== null && !window.modalBlocked
+                enabled: window.active && window.activeDocumentView !== null && !window.modalBlocked
                 onTriggered: window.requestSaveActive()
             }
             Action {
                 text: qsTr("Save &As…")
                 shortcut: StandardKey.SaveAs
-                enabled: window.active && window.activeNoteView !== null && !window.modalBlocked
-                onTriggered: {
-                    if (!window.activeNoteView)
-                        return;
-                    saveDialog.targetTabId = window.activeNoteView.tabId;
-                    saveDialog.afterSave = null;
-                    saveDialog.open();
-                }
+                enabled: window.active && window.activeDocumentView !== null && !window.modalBlocked
+                onTriggered: window.openSaveDialog(window.activeDocumentView.tabId)
             }
             MenuSeparator {}
             Menu {
@@ -1455,8 +1474,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(1);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1465,8 +1484,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(2);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1475,8 +1494,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(3);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1485,8 +1504,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(4);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1495,8 +1514,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(5);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1505,8 +1524,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(6);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1515,8 +1534,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(7);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1525,8 +1544,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked
                     onTriggered: {
                         tabManager.switchToShortcutIndex(8);
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 MenuSeparator {}
@@ -1536,8 +1555,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked && tabManager.tabCount > 0
                     onTriggered: {
                         tabManager.switchToPreviousTab();
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
                 Action {
@@ -1546,8 +1565,8 @@ AppearanceWindow {
                     enabled: window.active && !window.modalBlocked && tabManager.tabCount > 0
                     onTriggered: {
                         tabManager.switchToNextTab();
-                        if (window.activeNoteView)
-                            Qt.callLater(window.activeNoteView.focusEditor);
+                        if (window.activeDocumentView)
+                            Qt.callLater(window.activeDocumentView.focusEditor);
                     }
                 }
             }
@@ -1835,10 +1854,16 @@ AppearanceWindow {
         onAccepted: window.openFolder(selectedFolder)
     }
 
+    NativeDialogs.FolderDialog {
+        id: canvasFolderDialog
+        title: qsTr("Choose a folder for the new canvas")
+        onAccepted: window.createFileInFolder(selectedFolder, "canvas")
+    }
+
     NativeDialogs.FileDialog {
         id: openDialog
         title: qsTr("Open File")
-        nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
+        nameFilters: [qsTr("Notes and canvases (*.md *.markdown *.canvas.json)"), qsTr("All files (*)")]
         onAccepted: {
             const folder = currentFolder;
             window.openFileInTab(selectedFile, "", workspaceNote.fileKind(selectedFile),
@@ -1851,11 +1876,13 @@ AppearanceWindow {
         property int targetTabId: 0
         property var afterSave: null
         property var onCancel: null
+        property bool forCanvas: false
 
-        title: qsTr("Save Markdown File")
+        title: forCanvas ? qsTr("Save Canvas File") : qsTr("Save Markdown File")
         fileMode: NativeDialogs.FileDialog.SaveFile
-        nameFilters: [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
-        defaultSuffix: "md"
+        nameFilters: forCanvas ? [qsTr("Canvas files (*.canvas.json)")]
+            : [qsTr("Markdown files (*.md *.markdown)"), qsTr("All files (*)")]
+        defaultSuffix: forCanvas ? "" : "md"
         onRejected: {
             const cancel = onCancel;
             targetTabId = 0;
@@ -1872,7 +1899,17 @@ AppearanceWindow {
             afterSave = null;
             onCancel = null;
             const view = window.tabViews[tabId];
-            if (view && view.isNoteTab && view.saveNote(selectedFile)) {
+            if (view?.isCanvasTab) {
+                const destination = view.saveDestination(selectedFile);
+                const existing = destination ? tabManager.findTabIdByUrl(destination) : 0;
+                if (existing > 0 && existing !== tabId) {
+                    window.showFileError(qsTr("Could not save canvas"), qsTr("That canvas is already open in another tab."));
+                    if (cancel)
+                        Qt.callLater(cancel);
+                    return;
+                }
+            }
+            if (view && view.isEditableDocument && view.saveDocument(selectedFile)) {
                 openDialog.currentFolder = currentFolder;
                 if (proceed)
                     proceed();
@@ -1890,14 +1927,19 @@ AppearanceWindow {
         property var onCancel: null
 
         anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(420, Math.max(300, window.width - 64))
         title: qsTr("Save changes?")
         modal: true
         focus: true
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         closePolicy: Popup.CloseOnEscape
 
-        Label {
-            text: unsavedDialog.targetTitle.length > 0 ? qsTr("“%1” has unsaved changes.").arg(unsavedDialog.targetTitle) : qsTr("This note has unsaved changes.")
+        contentItem: Label {
+            text: unsavedDialog.targetTitle.length > 0
+                ? qsTr("“%1” has unsaved changes.").arg(unsavedDialog.targetTitle)
+                : qsTr("This document has unsaved changes.")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
 
         onAccepted: {
@@ -2160,7 +2202,8 @@ AppearanceWindow {
         onDuplicateItemRequested: entry => window.duplicateSidebarItem(entry)
         onRevealItemRequested: url => window.revealUrlInFileManager(url)
         onTrashItemRequested: entry => window.openTrashConfirmDialog(entry)
-        onCreateMarkdownFileRequested: folderUrl => window.createMarkdownFileInFolder(folderUrl)
+        onCreateMarkdownFileRequested: folderUrl => window.createFileInFolder(folderUrl, "note")
+        onCreateCanvasFileRequested: folderUrl => window.createFileInFolder(folderUrl, "canvas")
         onCreateFolderRequested: parentUrl => window.createFolderInFolder(parentUrl)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onCopyPathRequested: url => window.copyPathToClipboard(url)

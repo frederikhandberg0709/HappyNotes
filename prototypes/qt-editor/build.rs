@@ -127,6 +127,7 @@ fn main() {
         QmlModule::new("Notes.Editor")
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/ButtonTooltip.qml")
+            .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")
@@ -179,6 +180,7 @@ fn main() {
         "src/workspace_watcher.cpp",
     ])
     .files([
+        "src/canvas_file.rs",
         "src/editor.rs",
         "src/local_note.rs",
         "src/preview_overlay.rs",

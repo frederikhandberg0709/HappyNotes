@@ -1,0 +1,717 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs as NativeDialogs
+import QtQuick.Layouts
+import Notes.Editor
+
+FocusScope {
+    id: root
+
+    readonly property bool isCanvasTab: true
+    readonly property bool isEditableDocument: true
+    property int tabId: 0
+    property real topInset: 0
+    property bool isCurrentTab: false
+    property bool modalBlocked: false
+    property url workspaceFolder
+    property string fileName: ""
+    property string fileUrl: ""
+    property bool modified: false
+
+    signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
+    signal fileError(string heading, string message)
+    signal fileSavedAs(string fileUrl)
+    signal fileRequested(string fileUrl)
+
+    property var cards: []
+    property string selectedId: ""
+    readonly property var selectedCard: cards.find(card => card.id === selectedId) || null
+    property real offsetX: 0
+    property real offsetY: 0
+    property real zoom: 1
+    readonly property real minimumZoom: 0.02
+    readonly property real maximumZoom: 8
+    property bool initialFitPending: false
+    property bool canUndo: false
+    property bool canRedo: false
+    property bool spaceHeld: false
+    property bool editingPointer: false
+    readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
+    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog
+    readonly property bool commandEnabled: inputEnabled && !editingPointer
+    SystemPalette { id: colors }
+    CanvasFile { id: file }
+
+    function notifyMetadata() {
+        if (tabId > 0)
+            metadataChanged(tabId, fileName, fileUrl, modified)
+    }
+
+    function updateModified() {
+        const dirty = file.isModified()
+        if (dirty !== modified) {
+            modified = dirty
+            notifyMetadata()
+        }
+    }
+
+    function refreshCards() {
+        cards = JSON.parse(file.cards())
+        if (!selectedCard)
+            selectedId = ""
+        canUndo = file.canUndo()
+        canRedo = file.canRedo()
+        updateModified()
+    }
+
+    function loadFile(url, silent) {
+        const error = file.load(url, workspaceFolder)
+        if (error) {
+            if (!silent)
+                fileError(qsTr("Could not open canvas"), error)
+            return false
+        }
+        fileName = file.fileName()
+        fileUrl = file.fileUrl()
+        refreshCards()
+        initialFitPending = true
+        return true
+    }
+
+    function saveDestination(url) {
+        return file.saveDestination(url)
+    }
+
+    function saveDocument(url) {
+        const error = url === undefined ? file.save() : file.saveAs(url, workspaceFolder)
+        if (error) {
+            fileError(qsTr("Could not save canvas"), error)
+            return false
+        }
+        fileName = file.fileName()
+        fileUrl = file.fileUrl()
+        modified = file.isModified()
+        notifyMetadata()
+        if (url !== undefined) {
+            refreshCards()
+            fileSavedAs(fileUrl)
+        }
+        return true
+    }
+
+    function relocateFile(url) {
+        if (!file.relocate(url, workspaceFolder))
+            return false
+        fileUrl = file.fileUrl()
+        fileName = file.fileName()
+        refreshCards()
+        notifyMetadata()
+        return true
+    }
+
+    function focusEditor() {
+        if (isCurrentTab)
+            viewport.forceActiveFocus()
+    }
+
+    function zoomAt(factor, x, y) {
+        const next = Math.max(minimumZoom, Math.min(maximumZoom, zoom * factor))
+        if (next === zoom)
+            return
+        const ratio = next / zoom
+        offsetX = x - (x - offsetX) * ratio
+        offsetY = y - (y - offsetY) * ratio
+        zoom = next
+    }
+
+    function centerZoom(factor) {
+        zoomAt(factor, viewport.width / 2, viewport.height / 2)
+    }
+
+    function fitContent() {
+        if (viewport.width < 1 || viewport.height < 1)
+            return
+        initialFitPending = false
+        if (!cards.length) {
+            zoom = 1
+            offsetX = viewport.width / 2
+            offsetY = viewport.height / 2
+            return
+        }
+        let left = Infinity
+        let top = Infinity
+        let right = -Infinity
+        let bottom = -Infinity
+        for (const card of cards) {
+            const angle = card.rotation * Math.PI / 180
+            const cosine = Math.abs(Math.cos(angle))
+            const sine = Math.abs(Math.sin(angle))
+            const centerX = card.position.x + card.size.width / 2
+            const centerY = card.position.y + card.size.height / 2
+            const halfWidth = (card.size.width * cosine + card.size.height * sine) / 2
+            const halfHeight = (card.size.width * sine + card.size.height * cosine) / 2
+            left = Math.min(left, centerX - halfWidth)
+            top = Math.min(top, centerY - halfHeight)
+            right = Math.max(right, centerX + halfWidth)
+            bottom = Math.max(bottom, centerY + halfHeight)
+        }
+        const availableWidth = Math.max(1, viewport.width - 112)
+        const availableHeight = Math.max(1, viewport.height - 148)
+        zoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, right - left),
+            availableHeight / Math.max(1, bottom - top)))
+        offsetX = viewport.width / 2 - (left / 2 + right / 2) * zoom
+        offsetY = viewport.height / 2 - (top / 2 + bottom / 2) * zoom
+    }
+
+    function insertCard(kind, value) {
+        const point = canvasMenu.insertionPoint
+        const result = file.insert(kind, value, point.x, point.y)
+        if (result.error) {
+            fileError(qsTr("Could not add card"), result.error)
+            return
+        }
+        refreshCards()
+        selectedId = result.id
+        if (kind === "text")
+            openTextEditor(selectedCard, true)
+        else
+            focusEditor()
+    }
+
+    function openTextEditor(card, selectAll) {
+        textDialog.cardId = card.id
+        textInput.text = card.text || ""
+        textDialog.open()
+        if (selectAll)
+            textInput.selectAll()
+    }
+
+    function activateCard(card) {
+        if (card.editable) {
+            openTextEditor(card, false)
+        } else if (card.webUrl) {
+            Qt.openUrlExternally(card.webUrl)
+        } else if (card.reference) {
+            const url = file.referenceUrl(card.reference)
+            if (url)
+                fileRequested(url)
+            else
+                fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
+        }
+    }
+
+    function setGeometry(id, x, y, width, height) {
+        if (file.setGeometry(id, x, y, width, height))
+            refreshCards()
+    }
+
+    function deleteSelected() {
+        if (selectedId && file.remove(selectedId))
+            refreshCards()
+        focusEditor()
+    }
+
+    function duplicateSelected() {
+        const id = file.duplicate(selectedId)
+        if (id) {
+            refreshCards()
+            selectedId = id
+        }
+        focusEditor()
+    }
+
+    function reorderSelected(front) {
+        if (file.reorder(selectedId, front))
+            refreshCards()
+        focusEditor()
+    }
+
+    function undo() {
+        if (file.undo())
+            refreshCards()
+        focusEditor()
+    }
+
+    function redo() {
+        if (file.redo())
+            refreshCards()
+        focusEditor()
+    }
+
+    onIsCurrentTabChanged: {
+        if (isCurrentTab) {
+            if (initialFitPending)
+                Qt.callLater(fitContent)
+            Qt.callLater(focusEditor)
+        } else {
+            spaceHeld = false
+        }
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        enabled: root.commandEnabled && root.activeFocus && root.canUndo
+        onActivated: root.undo()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        enabled: root.commandEnabled && root.activeFocus && root.canRedo
+        onActivated: root.redo()
+    }
+
+    Item {
+        id: viewport
+        anchors.fill: parent
+        anchors.topMargin: root.topInset
+        clip: true
+        onWidthChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
+        onHeightChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
+        onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
+
+        Keys.onPressed: event => {
+            if (!root.commandEnabled)
+                return
+            if (event.key === Qt.Key_Space) {
+                root.spaceHeld = true
+                event.accepted = true
+            } else if (event.key === Qt.Key_Escape) {
+                root.selectedId = ""
+                event.accepted = true
+            } else if (root.selectedCard && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) {
+                root.deleteSelected()
+                event.accepted = true
+            } else if (root.selectedCard && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                root.activateCard(root.selectedCard)
+                event.accepted = true
+            } else if (root.selectedCard && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
+                const card = root.selectedCard
+                const step = event.modifiers & Qt.ShiftModifier ? 10 : 1
+                const x = card.position.x + (event.key === Qt.Key_Right ? step : event.key === Qt.Key_Left ? -step : 0)
+                const y = card.position.y + (event.key === Qt.Key_Down ? step : event.key === Qt.Key_Up ? -step : 0)
+                root.setGeometry(card.id, x, y, card.size.width, card.size.height)
+                event.accepted = true
+            }
+        }
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
+                root.spaceHeld = false
+                event.accepted = true
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: colors.window
+        }
+
+        WheelHandler {
+            target: null
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            enabled: root.commandEnabled && !panArea.pressed
+            onWheel: event => {
+                const trackpadScroll = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
+                const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
+                if (trackpadScroll && !zoomGesture) {
+                    root.offsetX += event.pixelDelta.x
+                    root.offsetY += event.pixelDelta.y
+                } else {
+                    const delta = trackpadScroll ? event.pixelDelta.y : event.angleDelta.y
+                    root.zoomAt(Math.pow(1.0018, delta), event.x, event.y)
+                }
+                event.accepted = true
+            }
+        }
+
+        PinchHandler {
+            target: null
+            enabled: root.commandEnabled
+            property real previousScale: 1
+            onActiveChanged: {
+                previousScale = 1
+                previousTranslation = Qt.point(0, 0)
+            }
+            onActiveScaleChanged: {
+                if (active && activeScale > 0) {
+                    root.zoomAt(activeScale / previousScale, centroid.position.x, centroid.position.y)
+                    previousScale = activeScale
+                }
+            }
+            onActiveTranslationChanged: {
+                if (active) {
+                    root.offsetX += activeTranslation.x - previousTranslation.x
+                    root.offsetY += activeTranslation.y - previousTranslation.y
+                    previousTranslation = activeTranslation
+                }
+            }
+            property point previousTranslation: Qt.point(0, 0)
+        }
+
+        MouseArea {
+            id: panArea
+            anchors.fill: parent
+            enabled: root.inputEnabled
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+            readonly property bool panning: (pressedButtons & (Qt.LeftButton | Qt.MiddleButton)) !== 0
+            cursorShape: panning ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property point previousPoint
+            onPressed: mouse => {
+                root.focusEditor()
+                if (mouse.button === Qt.LeftButton && !root.spaceHeld)
+                    root.selectedId = ""
+                previousPoint = Qt.point(mouse.x, mouse.y)
+            }
+            onPositionChanged: mouse => {
+                if (panning) {
+                    root.offsetX += mouse.x - previousPoint.x
+                    root.offsetY += mouse.y - previousPoint.y
+                    previousPoint = Qt.point(mouse.x, mouse.y)
+                }
+            }
+            onClicked: mouse => {
+                if (mouse.button === Qt.RightButton) {
+                    canvasMenu.insertionPoint = Qt.point((mouse.x - root.offsetX) / root.zoom,
+                        (mouse.y - root.offsetY) / root.zoom)
+                    canvasMenu.popup(panArea, mouse.x, mouse.y)
+                }
+            }
+        }
+
+        Repeater {
+            model: root.cards
+            delegate: Item {
+                id: cardItem
+                required property var modelData
+                readonly property bool selected: root.selectedId === modelData.id
+                readonly property bool textCard: modelData.kind === "text"
+                readonly property bool imageCard: modelData.kind === "image"
+                readonly property string reference: modelData.reference || ""
+                readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
+                readonly property string referenceName: reference.split("/").pop() || ""
+                readonly property string heading: modelData.title || referenceName
+                    || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
+                readonly property real cardWidth: Math.max(1, modelData.size.width * root.zoom + resizeArea.delta.x)
+                readonly property real cardHeight: Math.max(1, modelData.size.height * root.zoom + resizeArea.delta.y)
+
+                x: root.offsetX + modelData.position.x * root.zoom + moveArea.delta.x + resizeArea.originShift.x
+                y: root.offsetY + modelData.position.y * root.zoom + moveArea.delta.y + resizeArea.originShift.y
+                width: cardWidth
+                height: cardHeight
+                rotation: modelData.rotation
+                Component.onDestruction: {
+                    if (moveArea.pressed || resizeArea.pressed)
+                        root.editingPointer = false
+                }
+                Accessible.role: Accessible.Button
+                Accessible.name: textCard ? (modelData.text || heading) : heading
+                Accessible.onPressAction: {
+                    root.selectedId = modelData.id
+                    root.activateCard(modelData)
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.min(9, 8 * root.zoom)
+                    color: colors.base
+                    border.width: cardItem.selected ? 2 : 1
+                    border.color: cardItem.selected ? colors.highlight : Qt.alpha(colors.windowText, 0.2)
+                }
+
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: Math.min(12, 8 * root.zoom)
+                    clip: true
+
+                    Image {
+                        id: image
+                        anchors.fill: parent
+                        visible: cardItem.imageCard && status === Image.Ready
+                        source: cardItem.imageCard ? cardItem.referenceUrl : ""
+                        asynchronous: true
+                        fillMode: Image.PreserveAspectFit
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        visible: !image.visible && cardItem.width >= 42 && cardItem.height >= 22
+                        spacing: 5 * root.zoom
+
+                        Label {
+                            Layout.fillWidth: true
+                            visible: !cardItem.textCard
+                            text: cardItem.heading
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            font.bold: true
+                            font.pixelSize: Math.max(1, 15 * root.zoom)
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            text: cardItem.textCard ? (cardItem.modelData.text || "")
+                                : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
+                                : cardItem.imageCard ? qsTr("Image unavailable")
+                                : cardItem.modelData.kind === "markdown" && cardItem.referenceUrl
+                                    ? file.textPreview(cardItem.reference)
+                                : cardItem.modelData.title ? cardItem.modelData.url : ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                            horizontalAlignment: cardItem.modelData.alignment === "center" ? Text.AlignHCenter
+                                : cardItem.modelData.alignment === "right" ? Text.AlignRight : Text.AlignLeft
+                            font.pixelSize: Math.max(1, (cardItem.textCard ? cardItem.modelData.fontSize : 13) * root.zoom)
+                            opacity: cardItem.textCard ? 1 : 0.72
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: moveArea
+                    anchors.fill: parent
+                    enabled: root.inputEnabled && !root.spaceHeld
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    preventStealing: true
+                    cursorShape: dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
+                    property point pressPoint
+                    property point delta: Qt.point(0, 0)
+                    property bool dragging: false
+                    onPressed: mouse => {
+                        root.focusEditor()
+                        root.selectedId = cardItem.modelData.id
+                        if (mouse.button === Qt.LeftButton)
+                            root.editingPointer = true
+                        pressPoint = mapToItem(viewport, mouse.x, mouse.y)
+                    }
+                    onPositionChanged: mouse => {
+                        if (!(pressedButtons & Qt.LeftButton))
+                            return
+                        const point = mapToItem(viewport, mouse.x, mouse.y)
+                        const dx = point.x - pressPoint.x
+                        const dy = point.y - pressPoint.y
+                        if (!dragging && Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
+                            return
+                        dragging = true
+                        delta = Qt.point(dx, dy)
+                    }
+                    onReleased: mouse => {
+                        const card = cardItem.modelData
+                        const x = card.position.x + delta.x / root.zoom
+                        const y = card.position.y + delta.y / root.zoom
+                        if (mouse.button === Qt.LeftButton)
+                            root.editingPointer = false
+                        delta = Qt.point(0, 0)
+                        if (dragging) {
+                            dragging = false
+                            root.setGeometry(card.id, x, y, card.size.width, card.size.height)
+                        } else if (mouse.button === Qt.RightButton) {
+                            cardMenu.popup()
+                        }
+                    }
+                    onCanceled: {
+                        root.editingPointer = false
+                        dragging = false
+                        delta = Qt.point(0, 0)
+                    }
+                    onDoubleClicked: mouse => {
+                        if (mouse.button === Qt.LeftButton)
+                            root.activateCard(cardItem.modelData)
+                    }
+                }
+
+                Rectangle {
+                    width: 10
+                    height: 10
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    radius: 2
+                    color: colors.highlight
+                    visible: cardItem.selected && parent.width > 18 && parent.height > 18
+
+                    MouseArea {
+                        id: resizeArea
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        enabled: root.inputEnabled && !root.spaceHeld
+                        cursorShape: Qt.SizeFDiagCursor
+                        preventStealing: true
+                        property point pressPoint
+                        property point delta: Qt.point(0, 0)
+                        readonly property real angle: cardItem.rotation * Math.PI / 180
+                        readonly property real cosine: Math.cos(angle)
+                        readonly property real sine: Math.sin(angle)
+                        // A center-rotated card shifts its layout origin as it grows to keep
+                        // the opposite (top-left) corner fixed in the viewport.
+                        readonly property point originShift: Qt.point(
+                            (delta.x * cosine - delta.y * sine - delta.x) / 2,
+                            (delta.x * sine + delta.y * cosine - delta.y) / 2)
+
+                        onPressed: mouse => {
+                            root.focusEditor()
+                            root.editingPointer = true
+                            pressPoint = mapToItem(viewport, mouse.x, mouse.y)
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed)
+                                return
+                            const point = mapToItem(viewport, mouse.x, mouse.y)
+                            const dx = point.x - pressPoint.x
+                            const dy = point.y - pressPoint.y
+                            const card = cardItem.modelData
+                            const minWidth = Math.min(48, card.size.width)
+                            const minHeight = Math.min(36, card.size.height)
+                            delta = Qt.point(
+                                Math.max((minWidth - card.size.width) * root.zoom, dx * cosine + dy * sine),
+                                Math.max((minHeight - card.size.height) * root.zoom, -dx * sine + dy * cosine))
+                        }
+                        onReleased: {
+                            const card = cardItem.modelData
+                            const nextX = card.position.x + originShift.x / root.zoom
+                            const nextY = card.position.y + originShift.y / root.zoom
+                            const nextWidth = card.size.width + delta.x / root.zoom
+                            const nextHeight = card.size.height + delta.y / root.zoom
+                            delta = Qt.point(0, 0)
+                            root.editingPointer = false
+                            root.setGeometry(card.id, nextX, nextY, nextWidth, nextHeight)
+                        }
+                        onCanceled: {
+                            root.editingPointer = false
+                            delta = Qt.point(0, 0)
+                        }
+                    }
+                }
+            }
+        }
+
+        Frame {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 12
+            padding: 4
+            background: null
+            enabled: root.commandEnabled
+            RowLayout {
+                spacing: 2
+
+                ToolButton {
+                    text: "−"
+                    Accessible.name: qsTr("Zoom out")
+                    enabled: root.zoom > root.minimumZoom
+                    onClicked: root.centerZoom(1 / 1.25)
+                }
+                ToolButton {
+                    text: qsTr("%1%").arg(Math.round(root.zoom * 100))
+                    Accessible.name: qsTr("Reset zoom to 100 percent")
+                    onClicked: root.centerZoom(1 / root.zoom)
+                }
+                ToolButton {
+                    text: "+"
+                    Accessible.name: qsTr("Zoom in")
+                    enabled: root.zoom < root.maximumZoom
+                    onClicked: root.centerZoom(1.25)
+                }
+            }
+        }
+    }
+
+    Menu {
+        id: canvasMenu
+        property point insertionPoint
+
+        MenuItem {
+            text: qsTr("Add text")
+            onTriggered: root.insertCard("text", "")
+        }
+        MenuItem {
+            text: qsTr("Add link")
+            onTriggered: {
+                linkInput.text = ""
+                linkDialog.open()
+            }
+        }
+        MenuItem {
+            text: qsTr("Add file")
+            onTriggered: {
+                referenceDialog.currentFolder = file.referenceFolder()
+                referenceDialog.open()
+            }
+        }
+    }
+
+    Menu {
+        id: cardMenu
+
+        MenuItem {
+            text: root.selectedCard?.editable ? qsTr("Edit text") : qsTr("Open")
+            enabled: !!(root.selectedCard?.editable || root.selectedCard?.reference || root.selectedCard?.webUrl)
+            onTriggered: root.activateCard(root.selectedCard)
+        }
+        MenuItem {
+            text: qsTr("Duplicate")
+            onTriggered: root.duplicateSelected()
+        }
+        MenuItem {
+            text: qsTr("Bring to front")
+            onTriggered: root.reorderSelected(true)
+        }
+        MenuItem {
+            text: qsTr("Send to back")
+            onTriggered: root.reorderSelected(false)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Delete")
+            onTriggered: root.deleteSelected()
+        }
+    }
+
+    Dialog {
+        id: textDialog
+        property string cardId: ""
+        title: qsTr("Edit text")
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.width - 32, 500)
+        standardButtons: Dialog.Save | Dialog.Cancel
+        onOpened: textInput.forceActiveFocus()
+        onClosed: root.focusEditor()
+        onAccepted: {
+            if (file.setText(cardId, textInput.text))
+                root.refreshCards()
+        }
+        contentItem: ScrollView {
+            implicitHeight: 180
+            TextArea {
+                id: textInput
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+                Accessible.name: qsTr("Card text")
+            }
+        }
+    }
+
+    Dialog {
+        id: linkDialog
+        title: qsTr("Add link")
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.width - 32, 420)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: linkInput.forceActiveFocus()
+        onClosed: root.focusEditor()
+        onAccepted: root.insertCard("link", linkInput.text)
+        contentItem: TextField {
+            id: linkInput
+            placeholderText: "https://"
+            Accessible.name: qsTr("Web address")
+            onAccepted: linkDialog.accept()
+        }
+    }
+
+    NativeDialogs.FileDialog {
+        id: referenceDialog
+        title: qsTr("Add a workspace file")
+        onAccepted: root.insertCard("file", selectedFile.toString())
+        onRejected: root.focusEditor()
+    }
+}

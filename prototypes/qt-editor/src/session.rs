@@ -28,6 +28,7 @@ pub enum SavedTabKind {
     Note,
     Image,
     Video,
+    Canvas,
 }
 
 impl SavedTabKind {
@@ -38,6 +39,7 @@ impl SavedTabKind {
             Self::Note => "note",
             Self::Image => "image",
             Self::Video => "video",
+            Self::Canvas => "canvas",
         }
     }
 
@@ -48,12 +50,13 @@ impl SavedTabKind {
             "note" => Some(Self::Note),
             "image" => Some(Self::Image),
             "video" => Some(Self::Video),
+            "canvas" => Some(Self::Canvas),
             _ => None,
         }
     }
 
     pub fn is_file_backed(self) -> bool {
-        matches!(self, Self::Note | Self::Image | Self::Video)
+        matches!(self, Self::Note | Self::Image | Self::Video | Self::Canvas)
     }
 }
 
@@ -843,6 +846,11 @@ mod tests {
                             kind: SavedTabKind::Video,
                             path: Some("/Users/test/clip.mp4".into()),
                             title: "clip.mp4".into(),
+                        },
+                        SavedTab {
+                            kind: SavedTabKind::Canvas,
+                            path: Some("/Users/test/board.canvas.json".into()),
+                            title: "board.canvas.json".into(),
                         },
                     ],
                     selected_tab_index: Some(3),

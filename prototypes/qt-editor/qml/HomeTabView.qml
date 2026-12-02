@@ -158,7 +158,8 @@ Item {
                                 Label {
                                     text: recentRow.modelData.kind === "image"
                                           ? qsTr("Image")
-                                          : (recentRow.modelData.kind === "video" ? qsTr("Video") : qsTr("Note"))
+                                          : (recentRow.modelData.kind === "video" ? qsTr("Video")
+                                          : recentRow.modelData.kind === "canvas" ? qsTr("Canvas") : qsTr("Note"))
                                     font.pixelSize: 11
                                     color: Qt.alpha(recentRow.palette.windowText, 0.5)
                                 }

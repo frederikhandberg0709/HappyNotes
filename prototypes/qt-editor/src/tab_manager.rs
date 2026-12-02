@@ -258,6 +258,7 @@ enum TabKind {
     Note,
     Image,
     Video,
+    Canvas,
 }
 
 impl TabKind {
@@ -267,6 +268,7 @@ impl TabKind {
             Self::Note => "note",
             Self::Image => "image",
             Self::Video => "video",
+            Self::Canvas => "canvas",
         }
     }
 
@@ -275,6 +277,8 @@ impl TabKind {
             Self::Image
         } else if kind.eq_ignore_ascii_case("video") {
             Self::Video
+        } else if kind.eq_ignore_ascii_case("canvas") {
+            Self::Canvas
         } else {
             Self::Note
         }
@@ -534,10 +538,10 @@ impl WindowTabs {
         kind: TabKind,
         replace_empty: bool,
     ) -> OpenFileTabResult {
-        let kind = match kind {
-            TabKind::Image => TabKind::Image,
-            TabKind::Video => TabKind::Video,
-            TabKind::Empty | TabKind::Note => TabKind::Note,
+        let kind = if kind == TabKind::Empty {
+            TabKind::Note
+        } else {
+            kind
         };
         let title = if file_name.trim().is_empty() {
             "Untitled".to_string()
@@ -712,23 +716,17 @@ impl WindowTabs {
                         }
                     }
                 },
-                TabKind::Image => tab
+                TabKind::Image | TabKind::Video | TabKind::Canvas => tab
                     .file
                     .as_ref()
                     .and_then(|id| id.local_path.as_ref().or(id.canonical_key.as_ref()))
                     .and_then(|p| p.to_str())
                     .map(|path_str| SavedTab {
-                        kind: SavedTabKind::Image,
-                        path: Some(path_str.to_string()),
-                        title: tab.title.clone(),
-                    }),
-                TabKind::Video => tab
-                    .file
-                    .as_ref()
-                    .and_then(|id| id.local_path.as_ref().or(id.canonical_key.as_ref()))
-                    .and_then(|p| p.to_str())
-                    .map(|path_str| SavedTab {
-                        kind: SavedTabKind::Video,
+                        kind: match tab.kind {
+                            TabKind::Image => SavedTabKind::Image,
+                            TabKind::Video => SavedTabKind::Video,
+                            _ => SavedTabKind::Canvas,
+                        },
                         path: Some(path_str.to_string()),
                         title: tab.title.clone(),
                     }),
@@ -2234,7 +2232,7 @@ mod tests {
             .open_file_tab(
                 file("/notes/System.canvas.json"),
                 "System.canvas.json",
-                TabKind::Note,
+                TabKind::Canvas,
             )
             .tab_id;
         let img_id = tabs

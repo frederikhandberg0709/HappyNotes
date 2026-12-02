@@ -1,3 +1,4 @@
+mod canvas_file;
 mod editor;
 mod heading_collapse_store;
 mod local_note;

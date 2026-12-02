@@ -3,6 +3,7 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 mod autolinks;
+pub mod canvas;
 mod code_blocks;
 mod editing;
 mod formatting;
