@@ -948,9 +948,9 @@ AppearanceWindow {
 
                                 ValueSlider {
                                     label: textSizeRow.title
-                                    from: 0.75
-                                    to: 2.0
-                                    stepSize: 0.05
+                                    from: MarkdownEditorSettings.minimumTextScale
+                                    to: MarkdownEditorSettings.maximumTextScale
+                                    stepSize: MarkdownEditorSettings.textScaleStep
                                     snapMode: Slider.SnapAlways
                                     value: MarkdownEditorSettings.textScale
                                     onMoved: MarkdownEditorSettings.textScale = value

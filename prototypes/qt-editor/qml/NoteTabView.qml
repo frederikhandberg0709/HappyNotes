@@ -41,6 +41,7 @@ Item {
 
     readonly property bool inTable: editor.inTable
     readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
+    readonly property bool canZoom: isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
     readonly property alias mediaViewer: viewer
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
@@ -309,6 +310,24 @@ Item {
         displayMode = MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
         mediaStore.setNoteGeneration(noteGeneration)
         note.rememberSource(editor.textDocument)
+    }
+
+    Shortcut {
+        sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
+        enabled: root.canZoom
+        onActivated: MarkdownEditorSettings.textScale += MarkdownEditorSettings.textScaleStep
+    }
+
+    Shortcut {
+        sequence: "Ctrl+-"
+        enabled: root.canZoom
+        onActivated: MarkdownEditorSettings.textScale -= MarkdownEditorSettings.textScaleStep
+    }
+
+    Shortcut {
+        sequence: "Ctrl+0"
+        enabled: root.canZoom
+        onActivated: MarkdownEditorSettings.textScale = MarkdownEditorSettings.defaultTextScale
     }
 
     Rectangle {
@@ -2051,6 +2070,22 @@ Item {
                     Qt.callLater(refreshMarkdown)
                 }
                 onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
+        }
+    }
+
+    // Keep the pinch area fixed in the viewport while the document reflows.
+    Item {
+        anchors.fill: parent
+        anchors.topMargin: root.topInset
+
+        PinchHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            target: null
+            enabled: root.canZoom
+            onScaleChanged: factor => {
+                if (active && factor > 0)
+                    MarkdownEditorSettings.textScale *= factor
+            }
         }
     }
 

@@ -6,12 +6,6 @@ namespace {
 
 constexpr auto textScaleKey = "markdownEditor/textScale";
 constexpr auto defaultSourceModeKey = "markdownEditor/defaultSourceMode";
-constexpr qreal defaultTextScale = 1.0;
-
-qreal boundedTextScale(qreal scale)
-{
-    return qIsFinite(scale) ? qBound(0.75, scale, 2.0) : defaultTextScale;
-}
 
 } // namespace
 
@@ -24,13 +18,18 @@ void registerMarkdownEditorSettingsQmlType()
 MarkdownEditorSettings::MarkdownEditorSettings(QObject *parent)
     : QObject(parent),
       settings_(QStringLiteral("HAPPYDIAMOND"), QStringLiteral("HappyNotes")),
-      textScale_(defaultTextScale),
+      textScale_(defaultTextScale()),
       defaultSourceMode_(settings_.value(defaultSourceModeKey, false).toBool())
 {
     bool valid = false;
     const qreal scale = settings_.value(textScaleKey).toDouble(&valid);
     if (valid)
         textScale_ = boundedTextScale(scale);
+}
+
+qreal MarkdownEditorSettings::boundedTextScale(qreal scale) const
+{
+    return qIsFinite(scale) ? qBound(minimumTextScale(), scale, maximumTextScale()) : defaultTextScale();
 }
 
 void MarkdownEditorSettings::setTextScale(qreal scale)
