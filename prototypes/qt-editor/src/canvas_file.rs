@@ -6,21 +6,19 @@ use std::{
 };
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
+use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::canvas::{CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::local_note::{
-    classify_file_kind, load_markdown_preview, local_path, parse_file_display_name, path_url,
-    read_file, result_field, same_path, write_file_atomically, EntryKind,
+    classify_file_kind, local_path, parse_file_display_name, path_url, read_file, result_field,
+    same_path, write_file_atomically, EntryKind,
 };
 
 #[cxx_qt::bridge]
 mod ffi {
     unsafe extern "C++" {
-        include!("cxx-qt-lib/qcolor.h");
-        type QColor = cxx_qt_lib::QColor;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qstringlist.h");
@@ -71,17 +69,6 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "referenceFolder"]
         fn reference_folder(self: &CanvasFile) -> QString;
-
-        #[qinvokable]
-        #[cxx_name = "markdownPreview"]
-        fn markdown_preview(
-            self: &CanvasFile,
-            reference: &QString,
-            width: i32,
-            device_pixel_ratio: f64,
-            background: &QColor,
-            foreground: &QColor,
-        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "isModified"]
@@ -327,34 +314,6 @@ impl ffi::CanvasFile {
             .as_ref()
             .and_then(|disk| path_url(&disk.reference_root))
             .unwrap_or_default()
-    }
-
-    fn markdown_preview(
-        &self,
-        reference: &QString,
-        width: i32,
-        device_pixel_ratio: f64,
-        background: &QColor,
-        foreground: &QColor,
-    ) -> QVariant {
-        let result = self
-            .resolve_reference(reference)
-            .ok_or_else(|| "Missing file".to_owned())
-            .and_then(|path| {
-                load_markdown_preview(
-                    &path,
-                    self.disk.as_ref().map(|disk| disk.reference_root.as_path()),
-                    width,
-                    device_pixel_ratio,
-                    background,
-                    foreground,
-                    true,
-                )
-            });
-        match result {
-            Ok(preview) => preview,
-            Err(error) => result_field("error", &QString::from(&error)),
-        }
     }
 
     fn resolve_reference(&self, reference: &QString) -> Option<PathBuf> {

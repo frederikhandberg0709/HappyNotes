@@ -331,7 +331,6 @@ impl ffi::LocalNote {
                 device_pixel_ratio,
                 background,
                 foreground,
-                false,
             )
         });
         match result {
@@ -1222,23 +1221,18 @@ fn decode_source(bytes: &[u8]) -> Result<&str, String> {
         .map_err(|_| "This file is not UTF-8 text.".into())
 }
 
-pub(crate) fn load_markdown_preview(
+fn load_markdown_preview(
     path: &Path,
     workspace_dir: Option<&Path>,
     width: i32,
     device_pixel_ratio: f64,
     background: &QColor,
     foreground: &QColor,
-    full_document: bool,
 ) -> Result<QVariant, String> {
     if classify_file_kind(path) != EntryKind::Markdown {
         return Err("The selection is not a Markdown file.".into());
     }
-    let source = if full_document {
-        read_file(path)?
-    } else {
-        read_markdown_preview_source(path)?
-    };
+    let source = read_markdown_preview_source(path)?;
     Ok(markdown_preview_document(
         decode_source(&source)?,
         path.parent(),
@@ -1247,12 +1241,11 @@ pub(crate) fn load_markdown_preview(
         device_pixel_ratio,
         background,
         foreground,
-        full_document,
     ))
 }
 
 fn read_markdown_preview_source(path: &Path) -> Result<Vec<u8>, String> {
-    // Only read the beginning of the file for the fixed-size card.
+    // Sidebar previews only need the beginning of the file.
     const LIMIT: usize = 8 * 1024;
     if !fs::metadata(path).map_err(|error| error.to_string())?.is_file() {
         return Err("The selection is not a Markdown file.".into());
@@ -1281,7 +1274,6 @@ fn markdown_preview_document(
     device_pixel_ratio: f64,
     background: &QColor,
     foreground: &QColor,
-    full_document: bool,
 ) -> QVariant {
     let mut spans: Vec<_> = document_spans(source)
         .media
@@ -1347,7 +1339,7 @@ fn markdown_preview_document(
             device_pixel_ratio,
             background,
             foreground,
-            !full_document,
+            true,
         );
         if image.is_valid() {
             replacements.push((block.source, attachments.len(), true));

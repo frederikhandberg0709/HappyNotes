@@ -16,7 +16,18 @@ Item {
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
     property bool embeddedInCanvas: false
+    property bool canvasPreview: false
     property bool finishingCanvasEdit: false
+    onCanvasPreviewChanged: {
+        if (!canvasPreview)
+            return
+        editor.clearActiveTableCell()
+        editor.deselect()
+        editorScrollView.cancelFlick()
+        editorScrollView.contentY = 0
+        finishingCanvasEdit = false
+        Qt.callLater(editor.refreshMarkdown)
+    }
     property string editorLayoutMode: "page"
     readonly property bool showsPage: !embeddedInCanvas && editorLayoutMode !== "continuous"
     readonly property bool isPaginated: showsPage && editorLayoutMode === "page"
@@ -92,12 +103,19 @@ Item {
         return !embeddedInCanvas && MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
     }
 
-    function loadFile(url, silent) {
+    function loadFile(url, silent, reuseLayout) {
         const result = note.openFile(url)
         if (result.error) {
             if (!silent)
                 fileError(qsTr("Could not open file"), result.error)
             return false
+        }
+
+        // Reopening a canvas card checks the file on disk without rebuilding the same layout.
+        if (reuseLayout && noteUrl === note.fileUrl() && editor.text === result.source.replace(/\r\n?/g, "\n")) {
+            inspector.resetDocumentUndo(editor.textDocument)
+            editor.syncUndoState()
+            return true
         }
 
         noteGeneration += 1
@@ -402,7 +420,7 @@ Item {
         anchors.fill: parent
         visible: !root.embeddedInCanvas && (!root.showsPage || !AppearanceSettings.translucent)
         color: root.showsPage ? root.palette.window
-            : Qt.alpha(editor.palette.base, AppearanceSettings.panelBackgroundOpacity)
+            : Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
     }
 
     Flickable {
@@ -439,8 +457,8 @@ Item {
                 width: root.pageWidth
                 height: root.isPaginated ? root.pageHeight - root.pageGap : editor.height
                 radius: 20
-                color: Qt.alpha(editor.palette.base, AppearanceSettings.panelBackgroundOpacity)
-                border.color: Qt.alpha(editor.palette.text, 0.08)
+                color: Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
+                border.color: Qt.alpha(editor.color, 0.08)
             }
         }
 
@@ -479,11 +497,13 @@ Item {
             readonly property int pageCount: Math.max(1, Math.ceil(documentHeight / root.pageHeight))
             property real documentHeight: 0
 
-            color: palette.text
+            // Read each canvas color from the active group so bindings track palette changes.
+            readonly property color documentBaseColor: root.embeddedInCanvas ? palette.active.base : palette.base
+            color: root.embeddedInCanvas ? palette.active.text : palette.text
             font.pointSize: Math.max(1, root.baseFontSize * MarkdownEditorSettings.textScale)
-            selectionColor: palette.highlight
-            selectedTextColor: palette.highlightedText
-            placeholderTextColor: palette.placeholderText
+            selectionColor: root.embeddedInCanvas ? palette.active.highlight : palette.highlight
+            selectedTextColor: root.embeddedInCanvas ? palette.active.highlightedText : palette.highlightedText
+            placeholderTextColor: root.embeddedInCanvas ? palette.active.placeholderText : palette.placeholderText
             verticalAlignment: TextEdit.AlignTop
             leftPadding: root.embeddedInCanvas ? Math.min(20, width / 4) : root.showsPage ? 0 : 28
             rightPadding: leftPadding
@@ -495,7 +515,7 @@ Item {
                 // TODO: Use the user's Markdown delimiter color when editor settings are available.
                 // Fall back to the theme's muted text color when no preference is set.
                 property color markdownMarkerColor: placeholderTextColor
-                readonly property bool isDarkMode: palette.base.hslLightness < 0.5
+                readonly property bool isDarkMode: documentBaseColor.hslLightness < 0.5
                 // Markdown links keep their own colors when the app accent changes.
                 readonly property color markdownLinkColor: isDarkMode ? "#8ac5ff" : "#0054a8"
                 property int formattedSelectionStart: -1
@@ -538,7 +558,7 @@ Item {
                     root.windowActive && root.isCurrentTab && !root.modalBlocked && !root.mediaViewer.opened
 
                 Accessible.name: root.readingMode ? qsTr("Markdown document") : qsTr("Markdown source")
-                readOnly: root.readingMode
+                readOnly: root.readingMode || root.canvasPreview
                 cursorVisible: !readOnly && activeFocus
                 selectByMouse: true
                 persistentSelection: true
@@ -758,10 +778,10 @@ Item {
                                 anchors.fill: parent
                                 radius: 8
                                 color: editor.isDarkMode
-                                    ? Qt.tint(editor.palette.base, Qt.alpha("#ffffff", 0.045))
-                                    : Qt.tint(editor.palette.base, Qt.alpha(editor.palette.text, 0.035))
+                                    ? Qt.tint(editor.documentBaseColor, Qt.alpha("#ffffff", 0.045))
+                                    : Qt.tint(editor.documentBaseColor, Qt.alpha(editor.color, 0.035))
                                 border.width: 1
-                                border.color: Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.12 : 0.10)
+                                border.color: Qt.alpha(editor.color, editor.isDarkMode ? 0.12 : 0.10)
                                 antialiasing: true
                                 clip: true
 
@@ -774,7 +794,7 @@ Item {
                                     height: 29
                                     topLeftRadius: 7
                                     topRightRadius: 7
-                                    color: Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.03 : 0.025)
+                                    color: Qt.alpha(editor.color, editor.isDarkMode ? 0.03 : 0.025)
                                 }
 
                                 // Hairline divider below header bar.
@@ -783,7 +803,7 @@ Item {
                                     y: 30
                                     width: Math.max(0, parent.width - 2)
                                     height: 1
-                                    color: Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.09 : 0.07)
+                                    color: Qt.alpha(editor.color, editor.isDarkMode ? 0.09 : 0.07)
                                 }
                             }
                         }
@@ -837,11 +857,11 @@ Item {
                                 radius: 5
                                 antialiasing: true
                                 color: codeHeaderItem.isDropdownOpenForThis
-                                    ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.14 : 0.10)
+                                    ? Qt.alpha(editor.color, editor.isDarkMode ? 0.14 : 0.10)
                                     : (langMouse.pressed
-                                       ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.12 : 0.09)
+                                       ? Qt.alpha(editor.color, editor.isDarkMode ? 0.12 : 0.09)
                                        : (langMouse.containsMouse
-                                          ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.08 : 0.06)
+                                          ? Qt.alpha(editor.color, editor.isDarkMode ? 0.08 : 0.06)
                                           : "transparent"))
 
                                 Row {
@@ -855,8 +875,8 @@ Item {
                                         font.pixelSize: 12
                                         font.weight: Font.Medium
                                         color: (langMouse.containsMouse || codeHeaderItem.isDropdownOpenForThis)
-                                            ? editor.palette.text
-                                            : Qt.alpha(editor.palette.text, 0.68)
+                                            ? editor.color
+                                            : Qt.alpha(editor.color, 0.68)
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
 
@@ -869,8 +889,8 @@ Item {
                                         antialiasing: true
                                         readonly property color strokeColor:
                                             (langMouse.containsMouse || codeHeaderItem.isDropdownOpenForThis)
-                                            ? editor.palette.text
-                                            : Qt.alpha(editor.palette.text, 0.55)
+                                            ? editor.color
+                                            : Qt.alpha(editor.color, 0.55)
                                         onStrokeColorChanged: requestPaint()
                                         onAvailableChanged: if (available) requestPaint()
                                         onVisibleChanged: if (visible) requestPaint()
@@ -927,6 +947,7 @@ Item {
                             // Subtle Copy button on the right edge of the code block header.
                             Rectangle {
                                 id: copyButton
+                                visible: !root.canvasPreview
                                 anchors.right: parent.right
                                 anchors.rightMargin: 8
                                 anchors.verticalCenter: parent.verticalCenter
@@ -935,9 +956,9 @@ Item {
                                 radius: 5
                                 antialiasing: true
                                 color: copyMouse.pressed
-                                    ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.12 : 0.09)
+                                    ? Qt.alpha(editor.color, editor.isDarkMode ? 0.12 : 0.09)
                                     : (copyMouse.containsMouse
-                                       ? Qt.alpha(editor.palette.text, editor.isDarkMode ? 0.08 : 0.06)
+                                       ? Qt.alpha(editor.color, editor.isDarkMode ? 0.08 : 0.06)
                                        : "transparent")
 
                                 Text {
@@ -948,10 +969,10 @@ Item {
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
                                     color: codeHeaderItem.recentlyCopied
-                                        ? editor.palette.highlight
+                                        ? editor.selectionColor
                                         : (copyMouse.containsMouse
-                                           ? editor.palette.text
-                                           : Qt.alpha(editor.palette.text, 0.56))
+                                           ? editor.color
+                                           : Qt.alpha(editor.color, 0.56))
                                 }
 
                                 MouseArea {
@@ -1043,7 +1064,7 @@ Item {
                                     anchors.centerIn: parent
                                     antialiasing: true
                                     color: markerItem.isChecked
-                                        ? editor.palette.highlight
+                                        ? editor.selectionColor
                                         : (checkboxMouse.containsMouse ? Qt.alpha(editor.color, 0.08) : "transparent")
                                     border.width: markerItem.isChecked ? 0 : 1.4
                                     border.color: checkboxMouse.containsMouse
@@ -1058,7 +1079,7 @@ Item {
                                         height: 1.7
                                         radius: 0.85
                                         rotation: 45
-                                        color: editor.palette.highlightedText
+                                        color: editor.selectedTextColor
                                         antialiasing: true
                                     }
 
@@ -1070,7 +1091,7 @@ Item {
                                         height: 1.7
                                         radius: 0.85
                                         rotation: -45
-                                        color: editor.palette.highlightedText
+                                        color: editor.selectedTextColor
                                         antialiasing: true
                                     }
                                 }
@@ -1123,6 +1144,7 @@ Item {
                             tableData: currentTable
                             spanInspector: inspector
                             readingMode: root.readingMode
+                            useActivePalette: root.embeddedInCanvas
                             baseFont: editor.font
                             markerColor: editor.markdownMarkerColor
                             linkColor: editor.markdownLinkColor
@@ -1323,7 +1345,7 @@ Item {
                                 width: Math.max(50, editor.textWidth)
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
-                                color: editor.palette.placeholderText
+                                color: editor.placeholderTextColor
                                 text: {
                                     const name = media.altText || media.fileName
                                     const missing = media.remoteFailed || !media.fileUrl ||
@@ -1353,7 +1375,7 @@ Item {
                         y: firstLine.y + (rule ? 8 : 0)
                         width: rule ? editor.textWidth : 2
                         height: rule ? 1 : Math.max(firstLine.height, lastLine.y + lastLine.height - firstLine.y)
-                        color: Qt.alpha(editor.palette.text, 0.22)
+                        color: Qt.alpha(editor.color, 0.22)
                     }
                 }
 
@@ -2185,7 +2207,7 @@ Item {
         id: scrollBarHost
         parent: root.scrollBarOverlay ? root.scrollBarOverlay : root
         anchors.fill: parent
-        visible: root.visible && !mediaViewer.opened
+        visible: root.visible && !root.canvasPreview && !mediaViewer.opened
 
         OverlayScrollBar {
             id: editorScrollBar

@@ -11,7 +11,8 @@ Item {
 
     property var tableData: null
     property var spanInspector: null
-    property color markerColor: palette.placeholderText
+    property bool useActivePalette: false
+    property color markerColor: useActivePalette ? palette.active.placeholderText : palette.placeholderText
     property color linkColor: palette.link
     property font baseFont
     property real maxWidth: 400
@@ -53,8 +54,8 @@ Item {
     readonly property int columnCount: tableData ? Math.max(1, tableData.columns) : 1
     readonly property int rowCount: tableData ? Math.max(1, tableData.rowCount) : 1
 
-    readonly property color borderColor: Qt.alpha(palette.text, 0.22)
-    readonly property color cellBackground: palette.base
+    readonly property color borderColor: Qt.alpha(useActivePalette ? palette.active.text : palette.text, 0.22)
+    readonly property color cellBackground: useActivePalette ? palette.active.base : palette.base
     readonly property color buttonHoverBackground: Qt.tint(palette.base, Qt.alpha(palette.text, 0.08))
     readonly property color dragColumnTint: Qt.tint(palette.base, Qt.alpha(palette.highlight, 0.12))
     readonly property color handleColor: Qt.alpha(palette.text, 0.45)
@@ -510,7 +511,7 @@ Item {
                         text: cellBox.cellData ? cellBox.cellData.html : ""
                         textFormat: Text.RichText
                         font: root.resolvedFont(cellBox.isHeader)
-                        color: palette.text
+                        color: root.useActivePalette ? palette.active.text : palette.text
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignLeft
                     }

@@ -4,7 +4,6 @@ import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
-import "markdownPreview.js" as MarkdownPreview
 
 FocusScope {
     id: root
@@ -160,7 +159,7 @@ FocusScope {
     function closeMarkdownEditor(editor) {
         editor.finishingCanvasEdit = true
         markdownEditor = null
-        // Let the editor's queued layout and focus handlers finish before unloading it.
+        // Switch back to the passive preview after the current input handler returns.
         const closedId = markdownEditingId
         Qt.callLater(() => {
             if (!markdownEditor && markdownEditingId === closedId)
@@ -721,9 +720,15 @@ FocusScope {
                         root.fileError(qsTr("Could not open Markdown"), qsTr("The referenced file could not be found in this workspace."))
                         return
                     }
-                    inlineMarkdown.initialPoint = point ? inlineMarkdown.mapFromItem(moveArea, point) : Qt.point(0, 0)
+                    if (!inlineMarkdown.loadNote(false, true))
+                        return
+                    const editor = inlineMarkdown.item
+                    const editorPoint = point ? editor.mapFromItem(moveArea, point) : Qt.point(0, 0)
+                    root.editingPointer = false
                     root.selectedIds = new Set([modelData.id])
                     root.markdownEditingId = modelData.id
+                    root.markdownEditor = editor
+                    editor.focusAt(editorPoint)
                 }
 
                 x: root.offsetX + moveArea.geometryPreview.x * root.zoom + (selected ? root.cardDragDelta.x : 0)
@@ -765,6 +770,7 @@ FocusScope {
 
                 Rectangle {
                     id: cardBackground
+                    z: -2
                     anchors.fill: parent
                     visible: !cardItem.mediaCard
                     radius: Math.min(9, 8 * root.zoom)
@@ -800,73 +806,20 @@ FocusScope {
                     height: width
                 }
 
-                Loader {
-                    id: markdownContent
-                    // Wrap Markdown at the card's canvas size so zoom scales the laid-out text.
-                    readonly property real horizontalInset: Math.min(20, moveArea.geometryPreview.width / 4)
-                    readonly property real topInset: 20
-                    x: horizontalInset * scale
-                    y: topInset * scale
-                    width: moveArea.geometryPreview.width - 2 * horizontalInset
-                    height: Math.max(0, moveArea.geometryPreview.height - topInset)
+                Text {
+                    readonly property real inset: Math.min(20, inlineMarkdown.width / 4)
+                    x: inset * scale
+                    y: 20 * scale
+                    width: inlineMarkdown.width - 2 * inset
+                    height: Math.max(0, inlineMarkdown.height - 20)
+                    clip: true
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
-                    clip: true
-                    active: cardItem.markdownCard
-                    visible: !cardItem.editingMarkdown && cardItem.width >= 42 && cardItem.height >= 22
-
-                    sourceComponent: Text {
-                        id: markdownText
-                        readonly property real dpr: Screen.devicePixelRatio
-                        // Text wraps live while embedded previews use the committed card width.
-                        readonly property real cardWidth: cardItem.modelData.size.width
-                        readonly property int previewWidth: Math.max(1, Math.floor(cardWidth - 2 * Math.min(20, cardWidth / 4)))
-                        property int savedRevision: 0
-                        readonly property var preview: {
-                            savedRevision
-                            return cardItem.referenceUrl ? file.markdownPreview(
-                                cardItem.reference, previewWidth, dpr, colors.base, colors.text) : null
-                        }
-                        property var attachmentTags: []
-                        property string markdownHtml: ""
-
-                        function updateAttachments(key) {
-                            if (!preview?.html)
-                                return
-                            const html = MarkdownPreview.render(preview, attachmentTags, mediaStore,
-                                0, previewWidth, dpr, key)
-                            if (html !== null)
-                                markdownHtml = html
-                        }
-
-                        onPreviewChanged: {
-                            attachmentTags = []
-                            markdownHtml = ""
-                            updateAttachments("")
-                        }
-                        Connections {
-                            target: root
-                            function onMarkdownSaved(url) {
-                                if (url === cardItem.referenceUrl)
-                                    markdownText.savedRevision += 1
-                            }
-                        }
-                        Connections {
-                            target: mediaStore
-                            function onMediaUpdated(generation, key) {
-                                if (generation === 0)
-                                    markdownText.updateAttachments(key)
-                            }
-                        }
-
-                        enabled: false
-                        text: !cardItem.referenceUrl ? qsTr("Missing file")
-                            : preview?.error ? qsTr("Unable to load Markdown") : markdownHtml
-                        textFormat: preview?.html ? Text.RichText : Text.PlainText
-                        wrapMode: Text.Wrap
-                        color: colors.text
-                        font.pixelSize: 13
-                    }
+                    visible: inlineMarkdown.visible && !inlineMarkdown.noteLoaded
+                    text: cardItem.referenceUrl ? qsTr("Unable to load Markdown") : qsTr("Missing file")
+                    color: colors.text
+                    font.pointSize: Math.max(1, 9.75 * MarkdownEditorSettings.textScale)
+                    elide: Text.ElideRight
                 }
 
                 Item {
@@ -1102,31 +1055,48 @@ FocusScope {
 
                 Loader {
                     id: inlineMarkdown
-                    property point initialPoint
+                    z: cardItem.editingMarkdown ? 1 : -1
+                    property bool noteLoaded: false
                     width: moveArea.geometryPreview.width
                     height: moveArea.geometryPreview.height
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     clip: true
-                    active: cardItem.editingMarkdown
+                    active: cardItem.markdownCard
+                    enabled: cardItem.editingMarkdown
+                    visible: active && (enabled || (cardItem.width >= 42 && cardItem.height >= 22))
 
-                    onLoaded: {
-                        root.editingPointer = false
-                        if (!item.loadFile(cardItem.referenceUrl)) {
-                            root.closeMarkdownEditor(item)
-                            return
+                    function loadNote(silent, reuseLayout) {
+                        noteLoaded = !!cardItem.referenceUrl && item.loadFile(cardItem.referenceUrl, silent, reuseLayout)
+                        return noteLoaded
+                    }
+
+                    onLoaded: loadNote(true)
+                    Connections {
+                        target: cardItem
+                        function onReferenceUrlChanged() {
+                            if (inlineMarkdown.item && !cardItem.editingMarkdown)
+                                inlineMarkdown.loadNote(true)
                         }
-                        root.markdownEditor = item
-                        item.focusAt(initialPoint)
+                    }
+                    Connections {
+                        target: root
+                        enabled: inlineMarkdown.item !== null && !cardItem.editingMarkdown
+                        function onMarkdownSaved(url) {
+                            if (url === cardItem.referenceUrl)
+                                inlineMarkdown.loadNote(true)
+                        }
                     }
 
                     sourceComponent: NoteTabView {
                         id: inlineEditor
                         embeddedInCanvas: true
+                        canvasPreview: !cardItem.editingMarkdown
+                        visible: inlineMarkdown.noteLoaded
                         baseFontSize: 9.75
                         devicePixelRatio: Screen.devicePixelRatio
                         workspaceDirectory: root.workspaceDirectory
-                        isCurrentTab: root.isCurrentTab
+                        isCurrentTab: root.isCurrentTab && cardItem.editingMarkdown
                         windowActive: root.Window.window?.active === true
                         modalBlocked: root.modalBlocked
                         linkModifierHeld: root.linkModifierHeld
