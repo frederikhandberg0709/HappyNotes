@@ -695,11 +695,11 @@ FocusScope {
                     id: markdownContent
                     // Wrap Markdown at the card's canvas size so zoom scales the laid-out text.
                     readonly property real horizontalInset: Math.min(20, moveArea.geometryPreview.width / 4)
-                    readonly property real verticalInset: 8
+                    readonly property real topInset: 20
                     x: horizontalInset * scale
-                    y: verticalInset * scale
+                    y: topInset * scale
                     width: moveArea.geometryPreview.width - 2 * horizontalInset
-                    height: Math.max(0, moveArea.geometryPreview.height - 2 * verticalInset)
+                    height: Math.max(0, moveArea.geometryPreview.height - topInset)
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     clip: true
