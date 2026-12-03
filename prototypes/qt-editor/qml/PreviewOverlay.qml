@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
+import "markdownPreview.js" as MarkdownPreview
 
 // Floating hover preview card for Markdown, images, and video thumbnails.
 Item {
@@ -55,37 +56,11 @@ Item {
         if (!markdownPreview)
             return
 
-        const attachments = markdownPreview.attachments || []
         const dpr = root.Window.window?.screen?.devicePixelRatio || 1
-        const availableWidth = cardWidth - 2 * markdownInset
-        for (let i = 0; i < attachments.length; ++i) {
-            const attachment = attachments[i]
-            if (key && attachment.key !== key)
-                continue
-            const caption = attachment.alt.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-            let src = attachment.imageUrl
-            let width = attachment.width
-            let height = attachment.height
-            if (!src) {
-                const media = markdownMediaStore.requestMedia(
-                    attachment.url, attachment.key, markdownGeneration, availableWidth,
-                    attachment.requestedWidth, attachment.isWiki, false, dpr, attachment.isVideo
-                )
-                width = Math.max(1, Math.round(media.mediaWidth || availableWidth))
-                height = Math.max(1, Math.round(media.mediaHeight || width * 9 / 16))
-                src = markdownMediaStore.previewImageUrl(media.cacheKey, Qt.size(width, height), dpr, attachment.isVideo)
-            }
-            markdownTags[i] = src
-                ? '<img src="' + src + '" width="' + width + '" height="' + height + '" alt="' + caption + '" />'
-                : caption
-        }
-
-        // The backend emits these placeholder tags only for resolved attachments.
-        markdownHtml = markdownPreview.html.replace(
-            /<img\b[^>]*\bsrc="happynotes-preview:(\d+)"[^>]*>/g,
-            (tag, id) => markdownTags[Number(id)] || ""
-        )
+        const html = MarkdownPreview.render(markdownPreview, markdownTags, markdownMediaStore,
+            markdownGeneration, cardWidth - 2 * markdownInset, dpr, key)
+        if (html !== null)
+            markdownHtml = html
     }
 
     function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, nextMarkdownPreview) {

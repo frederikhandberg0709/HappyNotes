@@ -159,7 +159,8 @@ fn main() {
             .qml_file("qml/TabBarView.qml")
             .qml_file("qml/VideoPlayGlyph.qml")
             .qml_file("qml/VideoTabView.qml")
-            .qml_file("qml/WindowMenu.qml"),
+            .qml_file("qml/WindowMenu.qml")
+            .qml_file("qml/markdownPreview.js"),
     )
     .qrc(shaders_qrc)
     .qrc_resources(["assets/hidden-syntax.ttf"])

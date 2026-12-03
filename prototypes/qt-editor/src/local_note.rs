@@ -324,16 +324,14 @@ impl ffi::LocalNote {
         foreground: &QColor,
     ) -> QVariant {
         let result = local_path(url).and_then(|path| {
-            let source = read_markdown_preview_source(&path)?;
-            Ok(markdown_preview_document(
-                &source,
-                path.parent(),
+            load_markdown_preview(
+                &path,
                 self.workspace_folder.as_deref(),
                 width,
                 device_pixel_ratio,
                 background,
                 foreground,
-            ))
+            )
         });
         match result {
             Ok(preview) => preview,
@@ -1221,6 +1219,26 @@ fn decode_source(bytes: &[u8]) -> Result<&str, String> {
     }
     std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
         .map_err(|_| "This file is not UTF-8 text.".into())
+}
+
+pub(crate) fn load_markdown_preview(
+    path: &Path,
+    workspace_dir: Option<&Path>,
+    width: i32,
+    device_pixel_ratio: f64,
+    background: &QColor,
+    foreground: &QColor,
+) -> Result<QVariant, String> {
+    let source = read_markdown_preview_source(path)?;
+    Ok(markdown_preview_document(
+        &source,
+        path.parent(),
+        workspace_dir,
+        width,
+        device_pixel_ratio,
+        background,
+        foreground,
+    ))
 }
 
 fn read_markdown_preview_source(path: &Path) -> Result<String, String> {

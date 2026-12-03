@@ -4,6 +4,7 @@ import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
+import "markdownPreview.js" as MarkdownPreview
 
 FocusScope {
     id: root
@@ -690,17 +691,66 @@ FocusScope {
                     height: width
                 }
 
-                Item {
-                    id: cardContent
+                Loader {
+                    id: markdownContent
                     // Wrap Markdown at the card's canvas size so zoom scales the laid-out text.
-                    readonly property real layoutZoom: cardItem.markdownCard ? 1 : root.zoom
-                    readonly property real inset: Math.min(12, 8 * layoutZoom)
-                    x: inset * scale
-                    y: inset * scale
-                    width: Math.max(0, (cardItem.markdownCard ? moveArea.geometryPreview.width : cardItem.width) - 2 * inset)
-                    height: Math.max(0, (cardItem.markdownCard ? moveArea.geometryPreview.height : cardItem.height) - 2 * inset)
-                    scale: cardItem.markdownCard ? root.zoom : 1
+                    readonly property real horizontalInset: Math.min(20, moveArea.geometryPreview.width / 4)
+                    readonly property real verticalInset: 8
+                    x: horizontalInset * scale
+                    y: verticalInset * scale
+                    width: moveArea.geometryPreview.width - 2 * horizontalInset
+                    height: Math.max(0, moveArea.geometryPreview.height - 2 * verticalInset)
+                    scale: root.zoom
                     transformOrigin: Item.TopLeft
+                    clip: true
+                    active: cardItem.markdownCard
+                    visible: cardItem.width >= 42 && cardItem.height >= 22
+
+                    sourceComponent: Text {
+                        id: markdownText
+                        readonly property real dpr: Screen.devicePixelRatio
+                        readonly property int previewWidth: Math.max(1, Math.floor(markdownContent.width))
+                        readonly property var preview: cardItem.referenceUrl ? file.markdownPreview(
+                            cardItem.reference, previewWidth, dpr, colors.base, colors.text) : null
+                        property var attachmentTags: []
+                        property string markdownHtml: ""
+
+                        function updateAttachments(key) {
+                            if (!preview?.html)
+                                return
+                            const html = MarkdownPreview.render(preview, attachmentTags, mediaStore,
+                                0, previewWidth, dpr, key)
+                            if (html !== null)
+                                markdownHtml = html
+                        }
+
+                        onPreviewChanged: {
+                            attachmentTags = []
+                            markdownHtml = ""
+                            updateAttachments("")
+                        }
+                        Connections {
+                            target: mediaStore
+                            function onMediaUpdated(generation, key) {
+                                if (generation === 0)
+                                    markdownText.updateAttachments(key)
+                            }
+                        }
+
+                        enabled: false
+                        text: !cardItem.referenceUrl ? qsTr("Missing file")
+                            : preview?.error ? qsTr("Unable to load Markdown") : markdownHtml
+                        textFormat: preview?.html ? Text.RichText : Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: colors.text
+                        font.pixelSize: 13
+                    }
+                }
+
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: Math.min(12, 8 * root.zoom)
+                    visible: !cardItem.markdownCard
                     clip: true
 
                     ColumnLayout {
@@ -708,7 +758,7 @@ FocusScope {
                         visible: cardItem.width >= 42 && cardItem.height >= 22
                             && (!cardItem.mediaCard || !cardItem.referenceUrl
                                 || cardItem.mediaPreview?.status === "failed")
-                        spacing: 5 * cardContent.layoutZoom
+                        spacing: 5 * root.zoom
 
                         Label {
                             Layout.fillWidth: true
@@ -717,7 +767,7 @@ FocusScope {
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.bold: true
-                            font.pixelSize: Math.max(1, 15 * cardContent.layoutZoom)
+                            font.pixelSize: Math.max(1, 15 * root.zoom)
                         }
 
                         Label {
@@ -726,15 +776,13 @@ FocusScope {
                             text: cardItem.textCard ? (cardItem.modelData.text || "")
                                 : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
                                 : cardItem.mediaCard ? qsTr("Media unavailable")
-                                : cardItem.markdownCard && cardItem.referenceUrl
-                                    ? file.textPreview(cardItem.reference)
                                 : cardItem.modelData.title ? cardItem.modelData.url : ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             elide: Text.ElideRight
                             horizontalAlignment: cardItem.modelData.alignment === "center" ? Text.AlignHCenter
                                 : cardItem.modelData.alignment === "right" ? Text.AlignRight : Text.AlignLeft
-                            font.pixelSize: Math.max(1, (cardItem.textCard ? cardItem.modelData.fontSize : 13) * cardContent.layoutZoom)
+                            font.pixelSize: Math.max(1, (cardItem.textCard ? cardItem.modelData.fontSize : 13) * root.zoom)
                             opacity: cardItem.textCard ? 1 : 0.72
                         }
                     }

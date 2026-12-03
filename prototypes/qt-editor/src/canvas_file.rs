@@ -1,25 +1,26 @@
 use std::{
     collections::HashSet,
     fs,
-    io::Read,
     path::{Component, Path, PathBuf},
     pin::Pin,
 };
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
+use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
 use notes_core::canvas::{CanvasDocument, NewCard, Position, Size};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::local_note::{
-    classify_file_kind, local_path, path_url, read_file, result_field, same_path,
+    classify_file_kind, load_markdown_preview, local_path, path_url, read_file, result_field, same_path,
     write_file_atomically, EntryKind,
 };
 
 #[cxx_qt::bridge]
 mod ffi {
     unsafe extern "C++" {
+        include!("cxx-qt-lib/qcolor.h");
+        type QColor = cxx_qt_lib::QColor;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qstringlist.h");
@@ -72,8 +73,15 @@ mod ffi {
         fn reference_folder(self: &CanvasFile) -> QString;
 
         #[qinvokable]
-        #[cxx_name = "textPreview"]
-        fn text_preview(self: &CanvasFile, reference: &QString) -> QString;
+        #[cxx_name = "markdownPreview"]
+        fn markdown_preview(
+            self: &CanvasFile,
+            reference: &QString,
+            width: i32,
+            device_pixel_ratio: f64,
+            background: &QColor,
+            foreground: &QColor,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "isModified"]
@@ -304,21 +312,31 @@ impl ffi::CanvasFile {
             .unwrap_or_default()
     }
 
-    fn text_preview(&self, reference: &QString) -> QString {
-        let Some(path) = self.resolve_reference(reference) else {
-            return QString::default();
-        };
-        if classify_file_kind(&path) != EntryKind::Markdown {
-            return QString::default();
+    fn markdown_preview(
+        &self,
+        reference: &QString,
+        width: i32,
+        device_pixel_ratio: f64,
+        background: &QColor,
+        foreground: &QColor,
+    ) -> QVariant {
+        let result = self
+            .resolve_reference(reference)
+            .ok_or_else(|| "Missing file".to_owned())
+            .and_then(|path| {
+                load_markdown_preview(
+                    &path,
+                    self.disk.as_ref().map(|disk| disk.reference_root.as_path()),
+                    width,
+                    device_pixel_ratio,
+                    background,
+                    foreground,
+                )
+            });
+        match result {
+            Ok(preview) => preview,
+            Err(error) => result_field("error", &QString::from(&error)),
         }
-        let mut text = Vec::new();
-        if fs::File::open(path)
-            .and_then(|file| file.take(2048).read_to_end(&mut text))
-            .is_err()
-        {
-            return QString::default();
-        }
-        QString::from(String::from_utf8_lossy(&text).trim_start_matches('\u{feff}'))
     }
 
     fn resolve_reference(&self, reference: &QString) -> Option<PathBuf> {
