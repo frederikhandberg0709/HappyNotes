@@ -492,6 +492,11 @@ FocusScope {
                 }
             }
 
+            function rectsOverlap(a, b) {
+                return a.x < b.x + b.width && a.x + a.width > b.x
+                    && a.y < b.y + b.height && a.y + a.height > b.y
+            }
+
             function updateMarquee(x, y) {
                 const startX = root.offsetX + marqueeAnchor.x * root.zoom
                 const startY = root.offsetY + marqueeAnchor.y * root.zoom
@@ -499,16 +504,17 @@ FocusScope {
                 marquee.y = Math.min(startY, y)
                 marquee.width = Math.abs(x - startX)
                 marquee.height = Math.abs(y - startY)
-                const right = marquee.x + marquee.width
-                const bottom = marquee.y + marquee.height
+                const selection = Qt.rect(marquee.x, marquee.y, marquee.width, marquee.height)
                 const hits = new Set()
                 for (let i = 0; i < cardItems.count; i++) {
                     const card = cardItems.itemAt(i)
                     if (!card)
                         continue
-                    const rect = card.mapToItem(viewport, 0, 0, card.width, card.height)
-                    if (rect.x < right && rect.x + rect.width > marquee.x
-                            && rect.y < bottom && rect.y + rect.height > marquee.y)
+                    const area = card.selectionArea
+                    const bounds = Qt.rect(0, 0, area.width, area.height)
+                    // Test both coordinate spaces to exclude the empty corners around rotated cards.
+                    if (rectsOverlap(selection, area.mapToItem(viewport, bounds))
+                            && rectsOverlap(bounds, area.mapFromItem(viewport, selection)))
                         hits.add(card.modelData.id)
                 }
                 root.selectedIds = hits
@@ -598,6 +604,7 @@ FocusScope {
             delegate: Item {
                 id: cardItem
                 required property var modelData
+                readonly property alias selectionArea: moveArea
                 readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
                 readonly property bool markdownCard: modelData.kind === "markdown"
@@ -656,19 +663,16 @@ FocusScope {
 
                 RoundedMediaImage {
                     id: mediaImage
-                    anchors.fill: parent
+                    anchors.fill: moveArea
                     visible: cacheKey.length > 0
                     store: mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: root.mediaPreviewRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
-                    preserveAspectFit: true
                 }
 
                 Rectangle {
-                    anchors.centerIn: parent
-                    width: cardItem.visibleSize.width
-                    height: cardItem.visibleSize.height
+                    anchors.fill: moveArea
                     visible: cardItem.mediaCard && cardItem.selected
                     radius: mediaImage.cornerRadius
                     color: "transparent"
@@ -738,7 +742,10 @@ FocusScope {
 
                 MouseArea {
                     id: moveArea
-                    anchors.fill: parent
+                    anchors.centerIn: parent
+                    anchors.alignWhenCentered: false
+                    width: cardItem.visibleSize.width
+                    height: cardItem.visibleSize.height
                     enabled: root.inputEnabled && !root.spaceHeld
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     preventStealing: true
@@ -786,18 +793,14 @@ FocusScope {
                     }
 
                     function edgeAt(x, y) {
-                        if (!cardItem.selected)
+                        if (!cardItem.selected || !contains(Qt.point(x, y)))
                             return Qt.point(0, 0)
-                        const size = cardItem.visibleSize
-                        const dx = x - width / 2
-                        const dy = y - height / 2
-                        const halfWidth = size.width / 2
-                        const halfHeight = size.height / 2
+                        const halfWidth = width / 2
+                        const halfHeight = height / 2
+                        const dx = x - halfWidth
+                        const dy = y - halfHeight
                         const marginX = Math.min(7, halfWidth / 2)
                         const marginY = Math.min(7, halfHeight / 2)
-                        if (Math.abs(dx) > halfWidth + marginX || Math.abs(dy) > halfHeight + marginY
-                                || cardItem.modelData.size.width <= 0 || cardItem.modelData.size.height <= 0)
-                            return Qt.point(0, 0)
 
                         return Qt.point(
                             Math.abs(dx) >= halfWidth - marginX ? Math.sign(dx) : 0,
@@ -831,8 +834,7 @@ FocusScope {
 
                         resizeEdge = edgeAt(mouse.x, mouse.y)
                         if (resizeEdge.x || resizeEdge.y) {
-                            resizeStartSize = Qt.size(cardItem.visibleSize.width / root.zoom,
-                                cardItem.visibleSize.height / root.zoom)
+                            resizeStartSize = Qt.size(width / root.zoom, height / root.zoom)
                             resizePoint = pressPoint
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
                             root.selectedIds = new Set([cardItem.modelData.id])
