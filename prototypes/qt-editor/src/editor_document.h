@@ -12,6 +12,7 @@ bool isOnLastVisualLine(const QVariant &document, std::int32_t position);
 double mediaSourceHeight(const QVariant &document, std::int32_t position);
 double mathLineAscent(const QVariant &document, std::int32_t position);
 QString noteText(const QVariant &document);
+QString renderMarkdownPreview(const QString &source);
 QString writeNoteFile(const QString &path, const QByteArray &bytes);
 bool replaceDocumentRange(const QVariant &document, std::int32_t start,
                           std::int32_t end, const QString &replacement);

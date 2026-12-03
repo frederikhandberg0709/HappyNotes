@@ -444,7 +444,7 @@ AppearanceWindow {
         }
     }
 
-    function presentHoverPreview(target, status, cacheKey, width, height) {
+    function presentHoverPreview(target, status, cacheKey, width, height, markdownHtml) {
         if (!isPreviewTargetStillEligible(target))
             return;
         const controller = previewControllerFor(target.source);
@@ -468,7 +468,7 @@ AppearanceWindow {
             width: width,
             height: height
         };
-        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y);
+        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, markdownHtml);
     }
 
     function triggerHoverPreview() {
@@ -490,6 +490,14 @@ AppearanceWindow {
                 activePreview = target;
                 target.anchorItem.shown = true;
             }
+            return;
+        }
+
+        if (target.kind === "markdown") {
+            pendingPreview = null;
+            const preview = workspaceNote.markdownPreview(target.url);
+            const status = preview.error ? "failed" : (preview.html ? "ready" : "empty");
+            presentHoverPreview(target, status, "", 200, 250, preview.html);
             return;
         }
 
@@ -519,7 +527,7 @@ AppearanceWindow {
         if (!fileUrl)
             return;
         const target = (pendingPreview && pendingPreview.url === fileUrl) ? pendingPreview : ((activePreview && activePreview.url === fileUrl) ? activePreview : null);
-        if (!target)
+        if (!target || (target.kind !== "image" && target.kind !== "video"))
             return;
         hoverPreviewLoadingTimer.stop();
         if (!isPreviewTargetStillEligible(target))
@@ -546,7 +554,11 @@ AppearanceWindow {
     function handleTabHoverEntered(tabInfo, tabItem) {
         if (!tabInfo || !tabInfo.tabId)
             return;
-        handleHoverEntered("tab", "tab:" + tabInfo.tabId, tabInfo.url || "", tabInfo.kind || "", tabInfo.tabId, tabItem, "below");
+        const url = tabInfo.url || "";
+        let kind = tabInfo.kind || "";
+        if (kind === "note" && url && workspaceNote.fileKind(url) === "markdown")
+            kind = "markdown";
+        handleHoverEntered("tab", "tab:" + tabInfo.tabId, url, kind, tabInfo.tabId, tabItem, "below");
     }
 
     function handleTabHoverExited(tabId) {

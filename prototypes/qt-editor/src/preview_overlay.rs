@@ -202,7 +202,7 @@ pub struct TooltipLayout {
 
 /// Returns whether the target kind supports a timed hover overlay.
 pub fn supports_hover_preview_kind(kind: &str) -> bool {
-    matches!(kind, "image" | "video" | "folder" | "button-tooltip")
+    matches!(kind, "image" | "video" | "markdown" | "folder" | "button-tooltip")
 }
 
 /// Exact port of AppKit's `ImagePreviewOverlayUtility.calculatePreviewSize(for:)`.
@@ -926,10 +926,10 @@ mod tests {
         state.hover_enter("file:///a.png", "image", 1000);
         assert!(state.mark_preview_shown("file:///a.png"));
 
-        // Move straight onto a markdown file (unsupported for now): dismisses A and arms window.
-        let enter_md = state.hover_enter("file:///note.md", "markdown", 2200);
+        // An unsupported file dismisses A and arms the acceleration window.
+        let enter_text = state.hover_enter("file:///note.txt", "file", 2200);
         assert_eq!(
-            enter_md,
+            enter_text,
             HoverEnterDecision {
                 should_schedule: false,
                 delay_ms: 0,
@@ -962,7 +962,7 @@ mod tests {
         assert!(supports_hover_preview_kind("video"));
         assert!(supports_hover_preview_kind("folder"));
         assert!(supports_hover_preview_kind("button-tooltip"));
-        assert!(!supports_hover_preview_kind("markdown"));
+        assert!(supports_hover_preview_kind("markdown"));
         assert!(!supports_hover_preview_kind("note"));
         assert!(!supports_hover_preview_kind("empty"));
         assert!(!supports_hover_preview_kind("file"));
@@ -993,7 +993,19 @@ mod tests {
         );
         assert!(state.mark_preview_shown("file:///photo.png"));
 
-        // Moving directly from image to folder shares acceleration (100ms) and dismisses image preview.
+        // Moving directly from image to Markdown shares acceleration.
+        let enter_markdown = state.hover_enter("file:///notes/plan.md", "markdown", 2400);
+        assert_eq!(
+            enter_markdown,
+            HoverEnterDecision {
+                should_schedule: true,
+                delay_ms: ACCELERATED_HOVER_DELAY_MS,
+                dismiss_current: true,
+            }
+        );
+        assert!(state.mark_preview_shown("file:///notes/plan.md"));
+
+        // Moving from Markdown to a folder also accelerates.
         let enter_folder = state.hover_enter("file:///notes/Fashion", "folder", 2500);
         assert_eq!(
             enter_folder,

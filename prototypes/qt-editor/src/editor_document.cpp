@@ -1132,6 +1132,42 @@ QString noteText(const QVariant &document)
     return rawDocumentText(editorDocument(document));
 }
 
+QString renderMarkdownPreview(const QString &source)
+{
+    QTextDocument document;
+    document.setLayoutEnabled(false);
+    auto font = document.defaultFont();
+    font.setPixelSize(13);
+    document.setDefaultFont(font);
+    auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub);
+    features |= QTextDocument::MarkdownNoHTML;
+    document.setMarkdown(source, features);
+
+    // Hovering a note should only display its text. Replace embeds with their
+    // alt text before handing the document to Qt Quick's rich text renderer.
+    std::vector<std::pair<int, QString>> images;
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const auto format = fragment.charFormat();
+            if (!format.isImageFormat())
+                continue;
+            const auto alt = format.stringProperty(QTextFormat::ImageAltText);
+            for (int offset = 0; offset < fragment.length(); ++offset)
+                images.emplace_back(fragment.position() + offset, alt);
+        }
+    }
+
+    QTextCursor cursor(&document);
+    for (auto it = images.rbegin(); it != images.rend(); ++it) {
+        cursor.setPosition(it->first);
+        cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+        cursor.insertText(it->second, QTextCharFormat{});
+    }
+
+    return document.toPlainText().trimmed().isEmpty() ? QString{} : document.toHtml();
+}
+
 QString writeNoteFile(const QString &path, const QByteArray &bytes)
 {
     QSaveFile file(path);

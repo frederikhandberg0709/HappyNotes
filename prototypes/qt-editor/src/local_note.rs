@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     pin::Pin,
     time::UNIX_EPOCH,
@@ -31,6 +31,8 @@ mod ffi {
         include!("editor_document.h");
         #[cxx_name = "noteText"]
         fn note_text(document: &QVariant) -> QString;
+        #[cxx_name = "renderMarkdownPreview"]
+        fn render_markdown_preview(source: &QString) -> QString;
         #[cxx_name = "writeNoteFile"]
         fn write_note_file(path: &QString, bytes: &QByteArray) -> QString;
         #[cxx_name = "setClipboardText"]
@@ -98,6 +100,10 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "fileKind"]
         fn file_kind(self: &LocalNote, url: &QUrl) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "markdownPreview"]
+        fn markdown_preview(self: &LocalNote, url: &QUrl) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "openFile"]
@@ -284,6 +290,16 @@ impl ffi::LocalNote {
             return QString::from(EntryKind::Folder.as_str());
         }
         QString::from(classify_file_kind(&path).as_str())
+    }
+
+    fn markdown_preview(&self, url: &QUrl) -> QVariant {
+        let result = local_path(url).and_then(|path| read_markdown_preview_source(&path));
+        match result {
+            Ok(source) => {
+                result_field("html", &ffi::render_markdown_preview(&QString::from(&source)))
+            }
+            Err(error) => result_field("error", &QString::from(&error)),
+        }
     }
 
     fn open_file(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
@@ -1137,6 +1153,30 @@ fn decode_source(bytes: &[u8]) -> Result<&str, String> {
     }
     std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
         .map_err(|_| "This file is not UTF-8 text.".into())
+}
+
+fn read_markdown_preview_source(path: &Path) -> Result<String, String> {
+    // Only read the beginning of the file for the fixed-size card.
+    const LIMIT: usize = 8 * 1024;
+    if classify_file_kind(path) != EntryKind::Markdown
+        || !fs::metadata(path).map_err(|error| error.to_string())?.is_file()
+    {
+        return Err("The selection is not a Markdown file.".into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take((LIMIT + 1) as u64).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > LIMIT {
+        bytes.truncate(LIMIT);
+        // The byte limit can fall in the middle of a UTF-8 character.
+        if let Err(error) = std::str::from_utf8(&bytes) {
+            if error.error_len().is_none() {
+                bytes.truncate(error.valid_up_to());
+            }
+        }
+    }
+    decode_source(&bytes).map(str::to_owned)
 }
 
 fn encode_source(source: &str, original: Option<&[u8]>) -> Vec<u8> {

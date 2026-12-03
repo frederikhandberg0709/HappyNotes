@@ -4,22 +4,22 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
 
-// Floating hover preview card matching AppKit's PreviewOverlay + ImagePreviewOverlay styling.
-// Supports image and video thumbnails (with centered play icon) and is structured as a reusable
-// container shell so additional file types (e.g. markdown) can plug in later.
+// Floating hover preview card for Markdown, images, and video thumbnails.
 Item {
     id: root
 
     property var imageStore: null
     property string previewUrl: ""
     property string previewKind: ""
-    property string status: "idle" // "idle" | "loading" | "ready" | "failed"
+    property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed"
     property string cacheKey: ""
     property int cacheRevision: 0
+    property string markdownHtml: ""
     property string errorMessage: ""
     readonly property string resolvedErrorMessage: errorMessage.length > 0
         ? errorMessage
-        : (previewKind === "video" ? qsTr("Failed to load video") : qsTr("Failed to load image"))
+        : previewKind === "markdown" ? qsTr("Failed to load Markdown")
+        : previewKind === "video" ? qsTr("Failed to load video") : qsTr("Failed to load image")
 
     property real cardWidth: 200
     property real cardHeight: 250
@@ -39,7 +39,7 @@ Item {
     scale: 0.95
     visible: opacity > 0.005
 
-    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY) {
+    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, nextMarkdownHtml) {
         const sameTargetAlreadyVisible = isOpen && previewUrl === url && url.length > 0
 
         hideAnim.stop()
@@ -47,6 +47,7 @@ Item {
         previewKind = kind || ""
         status = nextStatus || "loading"
         cacheKey = nextCacheKey || ""
+        markdownHtml = nextMarkdownHtml || ""
         cacheRevision += 1
         cardWidth = nextWidth > 0 ? nextWidth : 200
         cardHeight = nextHeight > 0 ? nextHeight : 250
@@ -84,6 +85,7 @@ Item {
             previewKind = ""
             status = "idle"
             cacheKey = ""
+            markdownHtml = ""
             return
         }
 
@@ -135,7 +137,7 @@ Item {
         radius: root.cornerRadius
         color: root.palette.window
         antialiasing: true
-        visible: false
+        visible: root.previewKind === "markdown"
     }
 
     MultiEffect {
@@ -164,6 +166,26 @@ Item {
         cornerRadius: root.cornerRadius
         revision: root.cacheRevision
         preserveAspectFit: true
+    }
+
+    Text {
+        anchors.fill: parent
+        anchors.margins: 14
+        enabled: false
+        visible: root.previewKind === "markdown" && root.status === "ready"
+        text: root.markdownHtml
+        textFormat: Text.RichText
+        wrapMode: Text.Wrap
+        color: root.palette.windowText
+        clip: true
+    }
+
+    Label {
+        anchors.centerIn: parent
+        visible: root.status === "empty"
+        text: qsTr("No text to preview")
+        font.pixelSize: 11
+        color: Qt.alpha(root.palette.windowText, 0.6)
     }
 
     // Centered video play glyph (matches RenderedMedia.qml / AppKit `play.circle.fill` styling).
