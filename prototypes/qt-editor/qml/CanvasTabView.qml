@@ -688,12 +688,11 @@ FocusScope {
                 }
 
                 Rectangle {
+                    id: cardBackground
                     anchors.fill: parent
                     visible: !cardItem.mediaCard
                     radius: Math.min(9, 8 * root.zoom)
                     color: colors.base
-                    border.width: cardItem.selected ? 2 : 1
-                    border.color: cardItem.selected ? colors.highlight : Qt.alpha(colors.windowText, 0.2)
                 }
 
                 RoundedMediaImage {
@@ -822,6 +821,16 @@ FocusScope {
                             opacity: cardItem.textCard ? 1 : 0.72
                         }
                     }
+                }
+
+                Rectangle {
+                    anchors.fill: cardBackground
+                    visible: cardBackground.visible
+                    radius: cardBackground.radius
+                    color: "transparent"
+                    border.width: cardItem.selected ? 2 : 1
+                    border.color: cardItem.selected ? colors.highlight
+                        : Qt.tint(cardBackground.color, Qt.alpha(colors.windowText, 0.2))
                 }
 
                 MouseArea {
