@@ -1265,35 +1265,23 @@ Item {
                 }
 
                 Repeater {
+                    id: mathRepeater
                     model: editor.renderedMath.length
 
-                    Item {
+                    Image {
                         required property int index
                         readonly property var formula: editor.renderedMath[index]
-                        readonly property bool validFormula: formula && formula.url !== undefined
-                        readonly property real scaleToFit: validFormula
-                            ? Math.min(1, editor.textWidth / Math.max(1, formula.width)) : 1
-                        x: editor.textLeft
-                        y: editor.mediaLayoutVersion >= 0 && editor.contentHeight >= 0 && formula
-                            ? editor.positionToRectangle(formula.start).y : 0
-                        width: editor.textWidth
-                        height: validFormula ? Math.ceil(formula.height * scaleToFit) : 28
-
-                        Image {
-                            anchors.centerIn: parent
-                            visible: parent.validFormula
-                            width: parent.validFormula ? parent.formula.width * parent.scaleToFit : 0
-                            height: parent.height
-                            source: parent.validFormula ? parent.formula.url : ""
-                            fillMode: Image.PreserveAspectFit
-                            Accessible.name: qsTr("Math formula")
-                        }
-                        Label {
-                            anchors.centerIn: parent
-                            visible: !parent.validFormula
-                            text: qsTr("Unable to render formula")
-                            color: editor.palette.placeholderText
-                        }
+                        readonly property rect anchorRect: editor.mediaLayoutVersion >= 0
+                            ? editor.positionToRectangle(formula.start) : Qt.rect(0, 0, 0, 0)
+                        readonly property real lineAscent: editor.mediaLayoutVersion >= 0 && !formula.display
+                            ? inspector.mathLineAscent(editor.textDocument, formula.start) : 0
+                        x: formula.display ? editor.textLeft + (editor.textWidth - width) / 2 : anchorRect.x
+                        y: anchorRect.y + (formula.display ? 0 : lineAscent - formula.ascent)
+                        width: formula.width
+                        height: formula.height
+                        source: formula.url
+                        sourceSize.width: Math.max(1, Math.ceil(width * root.devicePixelRatio))
+                        Accessible.name: qsTr("Math formula")
                     }
                 }
 
@@ -1336,6 +1324,15 @@ Item {
                                 position, point.x, point.y, rect.x, rect.y, rect.height)
                             root.openReadingLink(url)
                             return
+                        }
+                        const point = eventPoint.position
+                        for (let i = 0; i < mathRepeater.count; ++i) {
+                            const image = mathRepeater.itemAt(i)
+                            if (image && image.contains(image.mapFromItem(editor, point.x, point.y))) {
+                                editor.cursorPosition = image.formula.editPosition
+                                Qt.callLater(editor.refreshMarkdown)
+                                return
+                            }
                         }
                         Qt.callLater(editor.adjustHeadingTap, editor.formattedSelectionStart,
                                      editor.formattedSelectionEnd)
@@ -1877,22 +1874,23 @@ Item {
 
                     formattedSelectionStart = activeFocus && !readOnly ? selectionStart : -1
                     formattedSelectionEnd = activeFocus && !readOnly ? selectionEnd : -1
+                    const pixelSize = font.pixelSize > 0 ? font.pixelSize : font.pointSize * 96 / 72
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
                         root.sourceMode, root.readingMode, markdownMarkerColor, markdownLinkColor, isDarkMode,
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
-                        root.workspaceDirectory)
+                        root.workspaceDirectory, pixelSize, color, editor.textWidth)
                     updateDocumentLayout()
                     readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
+                    renderedMath = (overlayResult && overlayResult.math) || []
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
                     renderedHeadings = (overlayResult && overlayResult.headings) ? overlayResult.headings : []
                     renderedCodeBlocks = (overlayResult && overlayResult.codeBlocks) ? overlayResult.codeBlocks : []
                     if (root.sourceMode) {
                         renderedMedia = []
-                        renderedMath = []
                         mediaMetrics = ({})
                         return
                     }
@@ -1903,30 +1901,6 @@ Item {
                     const nextMetrics = ({})
                     const activeOccIds = ({})
                     let heightsChanged = false
-
-                    if (root.readingMode) {
-                        const pixelSize = font.pixelSize > 0 ? font.pixelSize : font.pointSize * 96 / 72
-                        const formulas = inspector.readingMath(text, pixelSize, color)
-                        const collapsedHeadings = renderedHeadings.filter(heading => heading.collapsed)
-                        const visibleFormulas = []
-                        for (const formula of formulas) {
-                            if (collapsedHeadings.some(heading => formula.start >= heading.bodyStart
-                                                       && formula.start < heading.bodyEnd))
-                                continue
-                            visibleFormulas.push(formula)
-                            activeOccIds[formula.key] = true
-                            const scale = formula.url === undefined ? 1
-                                : Math.min(1, editor.textWidth / Math.max(1, formula.width))
-                            const height = formula.url === undefined ? 28 : Math.max(1, Math.ceil(formula.height * scale))
-                            if (mediaHeights[formula.key] !== height) {
-                                mediaHeights[formula.key] = height
-                                heightsChanged = true
-                            }
-                        }
-                        renderedMath = visibleFormulas
-                    } else {
-                        renderedMath = []
-                    }
 
                     for (let i = 0; i < mediaList.length; ++i) {
                         const item = mediaList[i]
@@ -2057,6 +2031,7 @@ Item {
                 onSelectionEndChanged: if (!root.readingMode) Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
+                onColorChanged: Qt.callLater(refreshMarkdown)
                 onIsDarkModeChanged: Qt.callLater(refreshMarkdown)
                 onFontChanged: {
                     tableHeights = ({})

@@ -4,11 +4,6 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use crate::{MediaSpan, MediaSyntax};
 
-pub struct DisplayMath {
-    pub source: Range<usize>,
-    pub tex: String,
-}
-
 pub struct ReadingSpans {
     pub hidden_blocks: Vec<Range<usize>>,
     pub links: Vec<(Range<usize>, String)>,
@@ -18,7 +13,6 @@ pub struct ReadingSpans {
     pub headings: Vec<crate::HeadingSpan>,
     pub quotes: Vec<Range<usize>>,
     pub rules: Vec<Range<usize>>,
-    pub math_blocks: Vec<DisplayMath>,
 }
 
 pub fn reading_spans(source: &str) -> ReadingSpans {
@@ -39,7 +33,6 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
         headings: Vec::new(),
         quotes: Vec::new(),
         rules: Vec::new(),
-        math_blocks: Vec::new(),
     };
     let mut image: Option<MediaSpan> = None;
     let mut quote_end = 0;
@@ -143,18 +136,6 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
                 }
             }
             Event::Code(_) => result.inline_code.push(range),
-            Event::DisplayMath(tex) => {
-                // A block overlay claims complete document lines. Leave adjacent
-                // prose alone when a display expression shares a line with it.
-                let before = source[..range.start].rsplit(['\r', '\n']).next().unwrap();
-                let after = source[range.end..].split(['\r', '\n']).next().unwrap();
-                if before.trim().is_empty() && after.trim().is_empty() {
-                    result.math_blocks.push(DisplayMath {
-                        source: range.start - before.len()..range.end + after.len(),
-                        tex: tex.into_string(),
-                    });
-                }
-            }
             _ => {}
         }
     }

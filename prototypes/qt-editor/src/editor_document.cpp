@@ -7,6 +7,7 @@
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QFontDatabase>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -268,6 +269,7 @@ public:
                               && matches(ranges.code_blocks, codeBlocks_)
                               && matches(ranges.syntax_tokens, syntaxTokens_)
                               && matches(ranges.inline_code, inlineCode_)
+                              && matches(ranges.inline_math, inlineMath_)
                               && matches(ranges.table_pipes, tablePipes_)
                               && matches(ranges.bold, bold_)
                               && matches(ranges.italic, italic_)
@@ -297,6 +299,7 @@ public:
         codeBlocks_.assign(ranges.code_blocks.begin(), ranges.code_blocks.end());
         syntaxTokens_.assign(ranges.syntax_tokens.begin(), ranges.syntax_tokens.end());
         inlineCode_.assign(ranges.inline_code.begin(), ranges.inline_code.end());
+        inlineMath_.assign(ranges.inline_math.begin(), ranges.inline_math.end());
         tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
         bold_.assign(ranges.bold.begin(), ranges.bold.end());
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
@@ -397,6 +400,7 @@ protected:
                 setFormat(listBlock.separator_pos - blockStart, 1, hiddenSeparator);
             }
         }
+        formatInlineMath(blockStart, length);
     }
 
 private:
@@ -628,9 +632,9 @@ private:
         }
     }
 
-    QFont hiddenSyntaxFont() const
+    QFont hiddenSyntaxFont(bool hideDuringSelection = false) const
     {
-        if (!readingMode_)
+        if (!readingMode_ && !hideDuringSelection)
             return baseFont_;
 
         // Qt Quick paints selected glyphs with the selection foreground, even
@@ -645,17 +649,44 @@ private:
         return font;
     }
 
-    QTextCharFormat hiddenCharFormat() const
+    QTextCharFormat hiddenCharFormat(bool hideDuringSelection = false) const
     {
         QTextCharFormat hidden;
         hidden.setForeground(Qt::transparent);
         // Keep the actual source characters in the document for native undo
         // and input methods, while minimizing the space used by their glyphs.
-        QFont markerFont = hiddenSyntaxFont();
+        QFont markerFont = hiddenSyntaxFont(hideDuringSelection);
         markerFont.setPixelSize(1);
         markerFont.setLetterSpacing(QFont::PercentageSpacing, 1);
         hidden.setFont(markerFont);
         return hidden;
+    }
+
+    void formatInlineMath(int blockStart, int length)
+    {
+        const auto first = std::lower_bound(inlineMath_.begin(), inlineMath_.end(), blockStart,
+            [](const InlineMathFormat &math, int pos) { return math.start < pos; });
+        for (auto it = first; it != inlineMath_.end() && it->end <= blockStart + length; ++it) {
+            const int start = it->start - blockStart;
+            auto hidden = hiddenCharFormat(true);
+            setFormat(start + 1, it->end - it->start - 1, hidden);
+
+            // The first dollar reserves the SVG's advance without changing the source buffer.
+            auto font = hiddenSyntaxFont(true);
+            const QFontMetricsF baseMetrics(font);
+            const qreal scale = std::max({1.0, it->ascent / std::max(1.0, baseMetrics.ascent()),
+                it->descent / std::max(1.0, baseMetrics.descent())});
+            if (scale > 1.0) {
+                if (font.pixelSize() > 0)
+                    font.setPixelSize(std::ceil(font.pixelSize() * scale));
+                else
+                    font.setPointSizeF(std::ceil(font.pointSizeF() * scale));
+            }
+            const qreal glyphAdvance = QFontMetricsF(font).horizontalAdvance(u'$');
+            font.setLetterSpacing(QFont::AbsoluteSpacing, it->width - glyphAdvance);
+            hidden.setFont(font);
+            setFormat(start, 1, hidden);
+        }
     }
 
     QTextCharFormat hiddenLineHeightCharFormat() const
@@ -1040,6 +1071,7 @@ private:
     std::vector<CodeBlockFormat> codeBlocks_;
     std::vector<SyntaxHighlightSpan> syntaxTokens_;
     std::vector<std::int32_t> inlineCode_;
+    std::vector<InlineMathFormat> inlineMath_;
     std::vector<std::int32_t> tablePipes_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;
@@ -1189,6 +1221,18 @@ std::int32_t visualLineStart(const QVariant &document, std::int32_t position)
     cursor.setPosition(position);
     cursor.movePosition(QTextCursor::StartOfLine);
     return cursor.position();
+}
+
+double mathLineAscent(const QVariant &document, std::int32_t position)
+{
+    auto *doc = editorDocument(document);
+    if (!doc)
+        return 0;
+    const QTextBlock block = doc->findBlock(position);
+    if (!block.isValid() || !block.layout())
+        return 0;
+    const QTextLine line = block.layout()->lineForTextPosition(position - block.position());
+    return line.isValid() ? line.ascent() : 0;
 }
 
 bool isOnFirstVisualLine(const QVariant &document, std::int32_t position)

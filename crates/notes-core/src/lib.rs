@@ -200,6 +200,22 @@ pub struct DocumentSpans {
     pub media: Vec<MediaSpan>,
     /// Top-level fenced code blocks in source order.
     pub code_blocks: Vec<CodeBlockSpan>,
+    /// Inline and standalone display formulas in source order.
+    pub math: Vec<MathSpan>,
+}
+
+pub struct MathSpan {
+    /// Full UTF-8 source range, including the dollar delimiters.
+    pub source: Range<usize>,
+    /// Complete source lines for standalone display math.
+    pub block: Option<Range<usize>>,
+    pub tex: String,
+}
+
+impl MathSpan {
+    pub fn is_active(&self, selection: &Range<usize>) -> bool {
+        range_is_active(self.block.as_ref().unwrap_or(&self.source), selection)
+    }
 }
 
 struct ParagraphTracker {
@@ -238,7 +254,10 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut pending_image: Option<PendingImage> = None;
     for (event, mut range) in Parser::new_ext(
         source,
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS,
+        Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TABLES
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_MATH,
     )
     .into_offset_iter()
     {
@@ -545,6 +564,35 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     para.code_or_html_ranges.push(range);
                 }
             }
+            Event::InlineMath(tex) | Event::DisplayMath(tex) => {
+                if let Some(img) = pending_image.as_mut() {
+                    img.alt.push_str(&source[range]);
+                    continue;
+                }
+                let display = source[range.clone()].starts_with("$$");
+                let block = if display {
+                    let before = source[..range.start].rsplit(['\r', '\n']).next().unwrap();
+                    let after = source[range.end..].split(['\r', '\n']).next().unwrap();
+                    // A display overlay replaces complete lines, so it cannot share
+                    // a line with prose or a Markdown container's opening marker.
+                    if !before.trim().is_empty() || !after.trim().is_empty() {
+                        continue;
+                    }
+                    let lines = range.start - before.len()..range.end + after.len();
+                    excluded_list_ranges.push(lines.clone());
+                    Some(lines)
+                } else {
+                    if source[range.clone()].contains(['\r', '\n']) {
+                        continue;
+                    }
+                    None
+                };
+                spans.math.push(MathSpan {
+                    source: range,
+                    block,
+                    tex: tex.into_string(),
+                });
+            }
             Event::Html(_) => {
                 excluded_list_ranges.push(range.clone());
                 if let Some(para) = current_paragraph.as_mut() {
@@ -743,6 +791,24 @@ fn scan_highlights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_math_without_treating_code_or_escaped_dollars_as_formulas() {
+        let source = concat!(
+            "📝 $a_b$ costs $5 or $10.\n\n",
+            "Escaped \\$x$ and inline code `$y$`.\n\n",
+            "$$\n\\frac{1}{2}\n$$\n\n",
+            "Prose before $$z$$ stays intact.\n\n",
+            "```text\n$$w$$\n```\n",
+        );
+        let spans = document_spans(source);
+        assert_eq!(spans.math.len(), 2);
+        assert_eq!(&source[spans.math[0].source.clone()], "$a_b$");
+        assert!(spans.math[0].block.is_none());
+        let block = spans.math[1].block.clone().unwrap();
+        assert_eq!(&source[block], "$$\n\\frac{1}{2}\n$$");
+        assert_eq!(spans.math[1].tex.trim(), "\\frac{1}{2}");
+    }
 
     #[test]
     fn finds_link_labels_without_scanning_inside_them_or_the_destination() {
