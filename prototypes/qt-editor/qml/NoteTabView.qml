@@ -427,8 +427,9 @@ Item {
                 // TODO: Use the user's Markdown delimiter color when editor settings are available.
                 // Fall back to the theme's muted text color when no preference is set.
                 property color markdownMarkerColor: placeholderTextColor
-                readonly property color markdownLinkColor: palette.link
                 readonly property bool isDarkMode: palette.base.hslLightness < 0.5
+                // Markdown links keep their own colors when the app accent changes.
+                readonly property color markdownLinkColor: isDarkMode ? "#8ac5ff" : "#0054a8"
                 property int formattedSelectionStart: -1
                 property int formattedSelectionEnd: -1
                 property var renderedTables: []
