@@ -48,6 +48,7 @@ Item {
     readonly property var sidebarDropKinds: ["image", "video"]
     readonly property bool canZoom: !embeddedInCanvas && isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
     readonly property alias mediaViewer: viewer
+    readonly property alias scrollViewport: editorScrollView
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)

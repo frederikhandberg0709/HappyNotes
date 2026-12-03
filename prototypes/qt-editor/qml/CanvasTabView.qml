@@ -51,7 +51,8 @@ FocusScope {
     readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
-    readonly property bool commandEnabled: inputEnabled && !editingPointer && !markdownEditingId
+    readonly property bool zoomEnabled: inputEnabled && !editingPointer && markdownEditor?.mediaViewer.opened !== true
+    readonly property bool commandEnabled: zoomEnabled && !markdownEditingId
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
     property int mediaPreviewRevision: 0
@@ -184,6 +185,12 @@ FocusScope {
     function zoomAt(factor, x, y) {
         zoomAnimation.stop()
         applyZoomAt(boundedZoom(zoom * factor), x, y)
+    }
+
+    function zoomWithWheel(event, anchor) {
+        const delta = event.pixelDelta.x || event.pixelDelta.y ? event.pixelDelta.y : event.angleDelta.y
+        if (delta)
+            zoomAt(Math.pow(1.0018, delta), anchor.x, anchor.y)
     }
 
     function centerZoom(factor) {
@@ -381,7 +388,7 @@ FocusScope {
             spaceHeld = false
         }
     }
-    onCommandEnabledChanged: if (!commandEnabled) zoomAnimation.stop()
+    onZoomEnabledChanged: if (!zoomEnabled) zoomAnimation.stop()
     onAnimatedZoomChanged: applyZoomAt(animatedZoom, viewport.width / 2, viewport.height / 2)
 
     NumberAnimation {
@@ -395,7 +402,7 @@ FocusScope {
     Shortcut {
         id: zoomInShortcut
         sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
-        enabled: root.commandEnabled && !panArea.pressed
+        enabled: root.zoomEnabled && !panArea.pressed
         onActivated: {
             zoomInButton.flashPress()
             root.animateCenterZoom(1.25)
@@ -405,7 +412,7 @@ FocusScope {
     Shortcut {
         id: zoomOutShortcut
         sequence: "Ctrl+-"
-        enabled: root.commandEnabled && !panArea.pressed
+        enabled: root.zoomEnabled && !panArea.pressed
         onActivated: {
             zoomOutButton.flashPress()
             root.animateCenterZoom(1 / 1.25)
@@ -480,9 +487,10 @@ FocusScope {
         WheelHandler {
             target: null
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            enabled: root.inputEnabled && !root.editingPointer && !panArea.pressed
+            enabled: root.zoomEnabled && !panArea.pressed
             onWheel: event => {
-                if (root.markdownEditor) {
+                const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
+                if (!zoomGesture && root.markdownEditor) {
                     const editor = root.markdownEditor
                     if (editor.contains(editor.mapFromItem(viewport, point.position))) {
                         event.accepted = false
@@ -492,14 +500,12 @@ FocusScope {
                 const hasPixelDelta = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
                 const trackpadScroll = hasPixelDelta && (event.phase !== Qt.NoScrollPhase
                     || event.device.type === PointerDevice.TouchPad)
-                const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
                 if (trackpadScroll && !zoomGesture) {
                     zoomAnimation.stop()
                     root.offsetX += event.pixelDelta.x
                     root.offsetY += event.pixelDelta.y
                 } else {
-                    const delta = hasPixelDelta ? event.pixelDelta.y : event.angleDelta.y
-                    root.zoomAt(Math.pow(1.0018, delta), point.position.x, point.position.y)
+                    root.zoomWithWheel(event, point.position)
                 }
                 event.accepted = true
             }
@@ -508,7 +514,7 @@ FocusScope {
         PinchHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             target: null
-            enabled: root.commandEnabled && !panArea.selecting
+            enabled: root.zoomEnabled && !panArea.selecting
             // Native zoom gestures report cursor movement as translation. Trackpad pan comes from wheel events.
             onScaleChanged: factor => {
                 if (active && factor > 0)
@@ -519,7 +525,7 @@ FocusScope {
         PinchHandler {
             acceptedDevices: PointerDevice.TouchScreen
             target: null
-            enabled: root.commandEnabled
+            enabled: root.zoomEnabled
             property real previousScale: 1
             property point previousCenter
 
@@ -1115,6 +1121,7 @@ FocusScope {
                     }
 
                     sourceComponent: NoteTabView {
+                        id: inlineEditor
                         embeddedInCanvas: true
                         baseFontSize: 9.75
                         devicePixelRatio: Screen.devicePixelRatio
@@ -1133,6 +1140,16 @@ FocusScope {
                         onEditingFinished: {
                             if (root.finishMarkdownEditing())
                                 root.focusEditor()
+                        }
+
+                        CanvasZoomWheel {
+                            parent: inlineEditor.scrollViewport
+                            acceptedModifiers: Qt.ControlModifier
+                        }
+
+                        CanvasZoomWheel {
+                            parent: inlineEditor.scrollViewport
+                            acceptedModifiers: Qt.MetaModifier
                         }
                     }
                 }
@@ -1214,6 +1231,13 @@ FocusScope {
         }
     }
 
+    component CanvasZoomWheel: WheelHandler {
+        target: null
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        enabled: root.zoomEnabled && !panArea.pressed
+        onWheel: event => root.zoomWithWheel(event, viewport.mapFromItem(parent, point.position))
+    }
+
     component ZoomButton: ToolButton {
         id: button
 
@@ -1235,6 +1259,7 @@ FocusScope {
         implicitWidth: 34
         implicitHeight: 34
         padding: 0
+        focusPolicy: Qt.TabFocus
         hoverEnabled: true
         ButtonTooltip {
             anchorItem: button
@@ -1343,7 +1368,7 @@ FocusScope {
         anchors.bottom: viewport.bottom
         anchors.bottomMargin: 16
         spacing: 6
-        enabled: root.commandEnabled
+        enabled: root.zoomEnabled
 
         ZoomButton {
             id: zoomOutButton
@@ -1360,6 +1385,7 @@ FocusScope {
             implicitWidth: 56
             implicitHeight: 34
             padding: 0
+            focusPolicy: Qt.TabFocus
             background: null
             contentItem: Text {
                 text: parent.text
