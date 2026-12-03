@@ -20,6 +20,11 @@ pub struct Size {
     pub height: f64,
 }
 
+pub const MIN_MARKDOWN_CARD_SIZE: Size = Size {
+    width: 160.0,
+    height: 120.0,
+};
+
 // Early AppKit versions used CoreGraphics' two-element array encoding.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -211,13 +216,6 @@ impl CanvasDocument {
     }
 
     pub fn add(&mut self, position: Position, content: NewCard<'_>) -> Option<Uuid> {
-        let size = Size {
-            width: 280.0,
-            height: 170.0,
-        };
-        if !valid_geometry(position, size) {
-            return None;
-        }
         let (kind, fields) = match content {
             NewCard::Text => (
                 "text",
@@ -243,6 +241,18 @@ impl CanvasDocument {
                 (kind, fields)
             }
         };
+        let width = 280.0;
+        let size = Size {
+            width,
+            height: if kind == "markdown" {
+                width * 297.0 / 210.0
+            } else {
+                170.0
+            },
+        };
+        if !valid_geometry(position, size) {
+            return None;
+        }
         let id = Uuid::new_v4();
         self.edit(|cards| {
             let z_index = next_z_index(cards);
@@ -264,6 +274,13 @@ impl CanvasDocument {
     pub fn set_geometry(&mut self, id: Uuid, position: Position, size: Size) -> bool {
         valid_geometry(position, size)
             && self.edit_card(id, |card| {
+                if card.kind == "markdown"
+                    && ((size.width != card.size.width && size.width < MIN_MARKDOWN_CARD_SIZE.width)
+                        || (size.height != card.size.height
+                            && size.height < MIN_MARKDOWN_CARD_SIZE.height))
+                {
+                    return;
+                }
                 card.position = position;
                 card.size = size;
             })
@@ -420,6 +437,53 @@ fn invalid_json(error: serde_json::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_cards_start_at_a4_and_enforce_minimum_resize_dimensions() {
+        let mut document = CanvasDocument::default();
+        let position = Position { x: 10.0, y: 20.0 };
+        let id = document
+            .add(
+                position,
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "Note.md",
+                },
+            )
+            .unwrap();
+        let initial_size = document.cards()[0].size;
+        assert_eq!(initial_size.width / initial_size.height, 210.0 / 297.0);
+        assert!(!document.set_geometry(
+            id,
+            position,
+            Size {
+                width: 159.0,
+                ..initial_size
+            }
+        ));
+        assert!(!document.set_geometry(
+            id,
+            position,
+            Size {
+                height: 119.0,
+                ..initial_size
+            }
+        ));
+        assert!(document.set_geometry(id, position, MIN_MARKDOWN_CARD_SIZE));
+
+        document.edit_card(id, |card| card.size.width = 48.0);
+        let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        assert!(reopened.set_geometry(
+            id,
+            position,
+            Size { width: 48.0, height: 160.0 }
+        ));
+        assert!(reopened.set_geometry(
+            id,
+            position,
+            Size { width: 160.0, height: 160.0 }
+        ));
+    }
 
     const APPKIT_BOARD: &[u8] = br##"{
         "schemaVersion": 1,

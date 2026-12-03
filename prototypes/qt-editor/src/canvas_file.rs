@@ -7,7 +7,7 @@ use std::{
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
-use notes_core::canvas::{CanvasDocument, NewCard, Position, Size};
+use notes_core::canvas::{CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -293,6 +293,7 @@ impl ffi::CanvasFile {
                 "kind": card.kind,
                 "position": card.position,
                 "size": card.size,
+                "minimumSize": (card.kind == "markdown").then_some(MIN_MARKDOWN_CARD_SIZE),
                 "text": if card.kind == "text" { card.plain_text() } else { None },
                 "editable": card.can_edit_text(),
                 "fontSize": card.fields.get("fontSize").and_then(|size| size.as_f64()).unwrap_or(16.0).clamp(8.0, 144.0),

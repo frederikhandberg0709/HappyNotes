@@ -865,10 +865,12 @@ FocusScope {
                         const dy = (resizePoint.y - pressPoint.y) / root.zoom
                         if (cardItem.markdownCard) {
                             const multiplier = resizeFromCenter ? 2 : 1
-                            const width = Math.max(Math.min(48, card.size.width),
-                                card.size.width + resizeEdge.x * dx * multiplier)
-                            const height = Math.max(Math.min(36, card.size.height),
-                                card.size.height + resizeEdge.y * dy * multiplier)
+                            const widthDelta = resizeEdge.x * dx * multiplier
+                            const heightDelta = resizeEdge.y * dy * multiplier
+                            const width = widthDelta === 0 ? card.size.width
+                                : Math.max(card.minimumSize.width, card.size.width + widthDelta)
+                            const height = heightDelta === 0 ? card.size.height
+                                : Math.max(card.minimumSize.height, card.size.height + heightDelta)
                             const anchorX = resizeFromCenter ? 0.5 : resizeEdge.x < 0 ? 1 : 0
                             const anchorY = resizeFromCenter ? 0.5 : resizeEdge.y < 0 ? 1 : 0
                             return Qt.rect(card.position.x - (width - card.size.width) * anchorX,
