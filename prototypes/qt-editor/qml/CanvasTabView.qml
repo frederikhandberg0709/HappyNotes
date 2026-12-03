@@ -325,12 +325,14 @@ FocusScope {
     }
 
     Shortcut {
+        id: zoomInShortcut
         sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
         enabled: root.commandEnabled && !panArea.pressed
         onActivated: root.animateCenterZoom(1.25)
     }
 
     Shortcut {
+        id: zoomOutShortcut
         sequence: "Ctrl+-"
         enabled: root.commandEnabled && !panArea.pressed
         onActivated: root.animateCenterZoom(1 / 1.25)
@@ -644,6 +646,7 @@ FocusScope {
                 }
 
                 RoundedMediaImage {
+                    id: mediaImage
                     anchors.fill: parent
                     visible: cacheKey.length > 0
                     store: mediaStore
@@ -651,6 +654,17 @@ FocusScope {
                     revision: root.mediaPreviewRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
                     preserveAspectFit: true
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: cardItem.visibleSize.width
+                    height: cardItem.visibleSize.height
+                    visible: cardItem.mediaCard && cardItem.selected
+                    radius: mediaImage.cornerRadius
+                    color: "transparent"
+                    border.width: 2
+                    border.color: colors.highlight
                 }
 
                 Loader {
@@ -713,7 +727,8 @@ FocusScope {
                     preventStealing: true
                     hoverEnabled: true
                     cursorShape: dragging ? Qt.ClosedHandCursor
-                        : cursorForEdge(resizing ? resizeEdge : edgeAt(mouseX, mouseY))
+                        : cursorForEdge(resizing ? resizeEdge
+                            : (pressedButtons & Qt.LeftButton) ? Qt.point(0, 0) : edgeAt(mouseX, mouseY))
                     property point pressPoint
                     property bool dragging: false
                     property bool pressedPlay: false
@@ -754,6 +769,8 @@ FocusScope {
                     }
 
                     function edgeAt(x, y) {
+                        if (!cardItem.selected)
+                            return Qt.point(0, 0)
                         const size = cardItem.visibleSize
                         const dx = x - width / 2
                         const dy = y - height / 2
@@ -782,16 +799,17 @@ FocusScope {
                     onPressed: mouse => {
                         if (resizing)
                             return
+                        const wasSelected = cardItem.selected
                         root.focusEditor()
                         if (mouse.button === Qt.LeftButton) {
                             zoomAnimation.stop()
                             root.editingPointer = true
                         }
-                        if (!cardItem.selected)
+                        if (!wasSelected)
                             root.selectedIds = new Set([cardItem.modelData.id])
                         pressPoint = mapToItem(viewport, mouse.x, mouse.y)
                         pressedPlay = mouse.button === Qt.LeftButton && isPlayButtonAt(mouse.x, mouse.y)
-                        if (mouse.button !== Qt.LeftButton || pressedPlay)
+                        if (mouse.button !== Qt.LeftButton || pressedPlay || !wasSelected)
                             return
 
                         resizeEdge = edgeAt(mouse.x, mouse.y)
@@ -888,9 +906,9 @@ FocusScope {
         }
 
         Frame {
-            anchors.right: parent.right
+            anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.margins: 12
+            anchors.bottomMargin: 12
             padding: 4
             background: null
             enabled: root.commandEnabled
@@ -901,6 +919,10 @@ FocusScope {
                     text: "−"
                     Accessible.name: qsTr("Zoom out")
                     enabled: root.zoom > root.minimumZoom
+                    hoverEnabled: true
+                    ToolTip.visible: enabled && hovered && !down
+                    ToolTip.delay: 450
+                    ToolTip.text: qsTr("%1 (%2)").arg(Accessible.name).arg(zoomOutShortcut.nativeText)
                     onClicked: root.centerZoom(1 / 1.25)
                 }
                 ToolButton {
@@ -912,6 +934,10 @@ FocusScope {
                     text: "+"
                     Accessible.name: qsTr("Zoom in")
                     enabled: root.zoom < root.maximumZoom
+                    hoverEnabled: true
+                    ToolTip.visible: enabled && hovered && !down
+                    ToolTip.delay: 450
+                    ToolTip.text: qsTr("%1 (%2)").arg(Accessible.name).arg(zoomInShortcut.nativeText)
                     onClicked: root.centerZoom(1.25)
                 }
             }
