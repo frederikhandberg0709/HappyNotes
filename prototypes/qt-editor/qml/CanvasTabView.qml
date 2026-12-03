@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as NativeDialogs
+import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
 
@@ -13,6 +14,7 @@ FocusScope {
     property real topInset: 0
     property bool isCurrentTab: false
     property bool modalBlocked: false
+    property var tooltipHost: null
     property url workspaceFolder
     property string fileName: ""
     property string fileUrl: ""
@@ -328,14 +330,20 @@ FocusScope {
         id: zoomInShortcut
         sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
         enabled: root.commandEnabled && !panArea.pressed
-        onActivated: root.animateCenterZoom(1.25)
+        onActivated: {
+            zoomInButton.flashPress()
+            root.animateCenterZoom(1.25)
+        }
     }
 
     Shortcut {
         id: zoomOutShortcut
         sequence: "Ctrl+-"
         enabled: root.commandEnabled && !panArea.pressed
-        onActivated: root.animateCenterZoom(1 / 1.25)
+        onActivated: {
+            zoomOutButton.flashPress()
+            root.animateCenterZoom(1 / 1.25)
+        }
     }
 
     Shortcut {
@@ -904,43 +912,176 @@ FocusScope {
                 easing.type: Easing.OutCubic
             }
         }
+    }
 
-        Frame {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 12
-            padding: 4
-            background: null
-            enabled: root.commandEnabled
-            RowLayout {
-                spacing: 2
+    component ZoomButton: ToolButton {
+        id: button
 
-                ToolButton {
-                    text: "−"
-                    Accessible.name: qsTr("Zoom out")
-                    enabled: root.zoom > root.minimumZoom
-                    hoverEnabled: true
-                    ToolTip.visible: enabled && hovered && !down
-                    ToolTip.delay: 450
-                    ToolTip.text: qsTr("%1 (%2)").arg(Accessible.name).arg(zoomOutShortcut.nativeText)
-                    onClicked: root.centerZoom(1 / 1.25)
-                }
-                ToolButton {
-                    text: qsTr("%1%").arg(Math.round(root.zoom * 100))
-                    Accessible.name: qsTr("Reset zoom to 100 percent")
-                    onClicked: root.centerZoom(1 / root.zoom)
-                }
-                ToolButton {
-                    text: "+"
-                    Accessible.name: qsTr("Zoom in")
-                    enabled: root.zoom < root.maximumZoom
-                    hoverEnabled: true
-                    ToolTip.visible: enabled && hovered && !down
-                    ToolTip.delay: 450
-                    ToolTip.text: qsTr("%1 (%2)").arg(Accessible.name).arg(zoomInShortcut.nativeText)
-                    onClicked: root.centerZoom(1.25)
+        required property string shortcutSequence
+        property bool showsPlus: false
+        readonly property bool blurAvailable: GraphicsInfo.api !== GraphicsInfo.Software
+        readonly property bool visuallyPressed: down || shortcutPressTimer.running
+
+        function flashPress() {
+            if (enabled)
+                shortcutPressTimer.restart()
+        }
+
+        Timer {
+            id: shortcutPressTimer
+            interval: 110
+        }
+
+        implicitWidth: 34
+        implicitHeight: 34
+        padding: 0
+        hoverEnabled: true
+        ButtonTooltip {
+            anchorItem: button
+            hoverHost: root.tooltipHost
+            hoverSource: "tab"
+            hoverKey: "button:canvas:" + root.tabId + (button.showsPlus ? ":zoom-in" : ":zoom-out")
+            hovered: !!root.tooltipHost?.active && button.visible && button.enabled && button.hovered && !button.down
+            text: button.Accessible.name
+            shortcut: button.shortcutSequence
+            aboveAnchor: true
+        }
+
+        background: null
+        contentItem: Item {
+            id: surface
+
+            readonly property real cornerRadius: 10
+            readonly property real blurPadding: 12
+
+            scale: button.visuallyPressed ? 0.92 : button.hovered && button.enabled ? 1.10 : 1
+            Behavior on scale {
+                NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+            }
+
+            ShaderEffectSource {
+                id: backdrop
+                anchors.fill: mask
+                visible: false
+                sourceItem: button.blurAvailable && button.visible ? viewport : null
+                // Include pixels beyond the rounded mask so blur can sample across its edges.
+                sourceRect: {
+                    const w = (surface.width + 2 * surface.blurPadding) * surface.scale
+                    const h = (surface.height + 2 * surface.blurPadding) * surface.scale
+                    const x = zoomControls.x + button.x + button.width / 2 - viewport.x
+                    const y = zoomControls.y + button.y + button.height / 2 - viewport.y
+                    return Qt.rect(x - w / 2, y - h / 2, w, h)
                 }
             }
+
+            Item {
+                id: mask
+                anchors.fill: parent
+                anchors.margins: -surface.blurPadding
+                visible: false
+                layer.enabled: button.blurAvailable
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: surface.blurPadding
+                    radius: surface.cornerRadius
+                }
+            }
+
+            MultiEffect {
+                anchors.fill: mask
+                visible: button.blurAvailable
+                source: backdrop
+                autoPaddingEnabled: false
+                blurEnabled: true
+                blur: 0.8
+                blurMax: 16
+                maskEnabled: true
+                maskSource: mask
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: surface.cornerRadius
+                color: Qt.rgba(0.10, 0.10, 0.12, !button.blurAvailable ? 0.85
+                    : button.visuallyPressed ? 0.63 : button.hovered ? 0.48 : 0.56)
+                border.color: Qt.rgba(1, 1, 1, 0.23)
+                Behavior on color {
+                    ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
+                }
+            }
+
+            Item {
+                anchors.centerIn: parent
+                width: 14
+                height: 14
+                opacity: button.enabled ? 1 : 0.4
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: 2
+                    radius: 1
+                    color: "white"
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 2
+                    height: parent.height
+                    radius: 1
+                    color: "white"
+                    visible: button.showsPlus
+                }
+            }
+        }
+    }
+
+    RowLayout {
+        id: zoomControls
+        anchors.horizontalCenter: viewport.horizontalCenter
+        anchors.bottom: viewport.bottom
+        anchors.bottomMargin: 16
+        spacing: 6
+        enabled: root.commandEnabled
+
+        ZoomButton {
+            id: zoomOutButton
+            text: "−"
+            Accessible.name: qsTr("Zoom out")
+            shortcutSequence: zoomOutShortcut.sequence
+            enabled: root.zoom > root.minimumZoom
+            onClicked: root.centerZoom(1 / 1.25)
+        }
+
+        ToolButton {
+            text: qsTr("%1%").arg(Math.round(root.zoom * 100))
+            Accessible.name: qsTr("Reset zoom to 100 percent")
+            implicitWidth: 56
+            implicitHeight: 34
+            padding: 0
+            background: null
+            contentItem: Text {
+                text: parent.text
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                color: "white"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                style: Text.Raised
+                styleColor: Qt.rgba(0, 0, 0, 0.75)
+            }
+            onClicked: root.centerZoom(1 / root.zoom)
+        }
+
+        ZoomButton {
+            id: zoomInButton
+            text: "+"
+            showsPlus: true
+            Accessible.name: qsTr("Zoom in")
+            shortcutSequence: zoomInShortcut.sequences[0]
+            enabled: root.zoom < root.maximumZoom
+            onClicked: root.centerZoom(1.25)
         }
     }
 

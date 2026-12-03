@@ -9,6 +9,7 @@ Rectangle {
     required property string hoverKey
     required property string text
     property var shortcut
+    property bool aboveAnchor: false
     property bool hovered: false
     property bool shown: false
     property string displayedText
@@ -38,7 +39,7 @@ Rectangle {
     z: 1001
     x: parent ? Math.round(Math.max(8, Math.min(anchorPosition.x + (anchorItem.width - width) / 2,
                                                  parent.width - width - 8))) : 0
-    y: Math.round(anchorPosition.y + anchorItem.height + 5)
+    y: Math.round(aboveAnchor ? anchorPosition.y - height - 5 : anchorPosition.y + anchorItem.height + 5)
     width: tooltipRow.implicitWidth + 20
     height: Math.max(28, tooltipRow.implicitHeight + 8)
     radius: height / 2
@@ -46,7 +47,7 @@ Rectangle {
     border.color: Qt.alpha("white", 0.12)
     enabled: false
     visible: shown || opacity > 0
-    transformOrigin: Item.Top
+    transformOrigin: aboveAnchor ? Item.Bottom : Item.Top
     opacity: shown ? 1 : 0
     scale: shown ? 1 : 0.96
 

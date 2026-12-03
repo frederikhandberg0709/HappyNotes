@@ -56,6 +56,7 @@ QtObject {
             topInset: tabHost.tabBarHeight
             workspaceFolder: tabHost.workspaceFolder
             modalBlocked: tabHost.modalBlocked
+            tooltipHost: tabHost
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url, modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
