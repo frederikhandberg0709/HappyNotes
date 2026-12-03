@@ -794,6 +794,7 @@ mod ffi {
             math_size: f64,
             math_ink: &QColor,
             text_width: f64,
+            device_pixel_ratio: f64,
         ) -> QVariant;
 
         #[qinvokable]
@@ -2217,6 +2218,7 @@ impl ffi::SpanInspector {
         math_size: f64,
         math_ink: &QColor,
         text_width: f64,
+        device_pixel_ratio: f64,
     ) -> QVariant {
         if source_mode {
             let mut rust = self.as_mut().rust_mut();
@@ -2287,7 +2289,7 @@ impl ffi::SpanInspector {
             )
         };
         let rendered_math = self.as_mut().rust_mut().math_cache.format(
-            &source, &mut ranges, math_size, math_ink, text_width,
+            &source, &mut ranges, math_size, math_ink, text_width, device_pixel_ratio,
         );
         ffi::apply_markdown_formatting(
             document,
@@ -2402,7 +2404,8 @@ fn resolved_reading_url(note_url: &QString, url: &QUrl) -> QString {
 }
 
 struct RenderedFormula {
-    url: QUrl,
+    svg: String,
+    image: Option<((u32, u32), QUrl)>,
     width: f64,
     ascent: f64,
     descent: f64,
@@ -2422,16 +2425,39 @@ impl RenderedFormula {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return None;
         }
-        let url = QUrl::from(&QString::from(&format!(
-            "data:image/svg+xml,{}",
-            encode_svg_data(&picture.svg),
-        )));
         Some(Self {
-            url,
+            svg: picture.svg,
+            image: None,
             width,
             ascent: picture.height * size,
             descent: picture.depth * size,
         })
+    }
+
+    fn image_url(&mut self, width: f64, height: f64, device_pixel_ratio: f64) -> Option<&QUrl> {
+        // Qt Quick's data-URL SVG loader uses the SVG's intrinsic dimensions.
+        // Size those dimensions in device pixels and leave the vector viewBox intact.
+        const MAX_IMAGE_DIMENSION: f64 = 4096.0;
+        let scale = device_pixel_ratio.max(1.0).min(MAX_IMAGE_DIMENSION / width.max(height));
+        let width = (width * scale).ceil().max(1.0) as u32;
+        let height = (height * scale).ceil().max(1.0) as u32;
+        let size = (width, height);
+        if self.image.as_ref().is_none_or(|(cached_size, _)| *cached_size != size) {
+            let (header, body) = self.svg.split_at(self.svg.find('>')?);
+            let mut svg = header.to_owned();
+            for (attribute, pixels) in [(" width=\"", width), (" height=\"", height)] {
+                let start = svg.find(attribute)? + attribute.len();
+                let end = start + svg[start..].find('"')?;
+                svg.replace_range(start..end, &pixels.to_string());
+            }
+            svg.push_str(body);
+            let url = QUrl::from(&QString::from(&format!(
+                "data:image/svg+xml,{}",
+                encode_svg_data(&svg),
+            )));
+            self.image = Some((size, url));
+        }
+        self.image.as_ref().map(|(_, url)| url)
     }
 }
 
@@ -2449,6 +2475,7 @@ impl MathRenderCache {
         size: f64,
         ink: &QColor,
         text_width: f64,
+        device_pixel_ratio: f64,
     ) -> QList<QVariant> {
         let mut overlays = QList::default();
         if size <= 0.0 || text_width <= 1.0 {
@@ -2462,7 +2489,8 @@ impl MathRenderCache {
             self.style = Some((size, ink.clone()));
         }
         let position = |byte: usize| source[..byte].encode_utf16().count() as i32;
-        for math in std::mem::take(&mut ranges.math) {
+        let mut active_previews = HashMap::<i32, usize>::new();
+        for (math, active) in std::mem::take(&mut ranges.math) {
             let display = math.block.is_some();
             let formula = self.formulas.entry((math.tex, display)).or_insert_with_key(|key| {
                 previous.remove(key)
@@ -2479,7 +2507,41 @@ impl MathRenderCache {
             let ascent = formula.ascent * scale;
             let descent = formula.descent * scale;
             let height = ascent + descent;
-            let anchor = if let Some(block) = math.block {
+            let Some(url) = formula.image_url(width, height, device_pixel_ratio) else { continue };
+            let reserved_height = height.ceil() as i32;
+            let mut item = VariantMap::default();
+            let anchor = if active {
+                let (preview_start, preview_end) = if let Some(block) = math.block {
+                    (position(block.start), position(block.end))
+                } else {
+                    // Place the preview after the whole paragraph, including any wrapped lines.
+                    let end = math.source.end + source[math.source.end..]
+                        .find(['\r', '\n']).unwrap_or(source.len() - math.source.end);
+                    (start, position(end))
+                };
+                let offset = if let Some(&index) = active_previews.get(&preview_end) {
+                    let media = &mut ranges.media[index];
+                    let offset = media.bottom_margin;
+                    media.bottom_margin += reserved_height + MEDIA_BOTTOM_PADDING;
+                    media.reserved_height = media.bottom_margin;
+                    offset
+                } else {
+                    active_previews.insert(preview_end, ranges.media.len());
+                    let bottom_margin = MEDIA_REVEALED_GAP + reserved_height + MEDIA_BOTTOM_PADDING;
+                    ranges.media.push(ffi::MediaBlockFormat {
+                        start: preview_start,
+                        end: preview_end,
+                        active: true,
+                        reserved_height: bottom_margin,
+                        top_margin: if display { MEDIA_TOP_PADDING } else { 0 },
+                        bottom_margin,
+                    });
+                    MEDIA_REVEALED_GAP
+                };
+                item.insert(QString::from("previewEnd"), QVariant::from(&preview_end));
+                item.insert(QString::from("previewOffset"), QVariant::from(&offset));
+                preview_start
+            } else if let Some(block) = math.block {
                 let first_line_end = block.start + source[block.clone()]
                     .find(['\r', '\n']).unwrap_or(block.len());
                 let block_start = position(block.start);
@@ -2487,7 +2549,7 @@ impl MathRenderCache {
                     start: block_start,
                     end: position(first_line_end),
                     active: false,
-                    reserved_height: height.ceil() as i32,
+                    reserved_height,
                     top_margin: MEDIA_TOP_PADDING,
                     bottom_margin: MEDIA_BOTTOM_PADDING,
                 });
@@ -2510,12 +2572,11 @@ impl MathRenderCache {
                 start
             };
 
-            let mut item = VariantMap::default();
             item.insert(QString::from("start"), QVariant::from(&anchor));
             let edit_position = start + if display { 2 } else { 1 };
             item.insert(QString::from("editPosition"), QVariant::from(&edit_position));
             item.insert(QString::from("display"), QVariant::from(&display));
-            item.insert(QString::from("url"), QVariant::from(&formula.url));
+            item.insert(QString::from("url"), QVariant::from(url));
             item.insert(QString::from("width"), QVariant::from(&width));
             item.insert(QString::from("height"), QVariant::from(&height));
             item.insert(QString::from("ascent"), QVariant::from(&ascent));
@@ -2604,7 +2665,7 @@ struct MarkdownFormatting {
     syntax_tokens: Vec<ffi::SyntaxHighlightSpan>,
     inline_code: Vec<i32>,
     inline_math: Vec<ffi::InlineMathFormat>,
-    math: Vec<MathSpan>,
+    math: Vec<(MathSpan, bool)>,
     table_pipes: Vec<i32>,
     bold: Vec<i32>,
     italic: Vec<i32>,
@@ -3689,11 +3750,14 @@ fn markdown_formatting_with_collapse(
     ranges.math = spans.math.into_iter()
         .filter(|math| {
             let start = position(math.source.start);
-            !selection.as_ref().is_some_and(|selection| math.is_active(selection))
-                && !spans.tables.iter().any(|table| table.source.contains(&math.source.start))
+            !spans.tables.iter().any(|table| table.source.contains(&math.source.start))
                 && !media_spans.iter().any(|media| media.source.contains(&math.source.start))
                 && !ranges.collapsed_ranges.chunks_exact(2)
                     .any(|range| (range[0]..range[1]).contains(&start))
+        })
+        .map(|math| {
+            let active = selection.as_ref().is_some_and(|selection| math.is_active(selection));
+            (math, active)
         })
         .collect();
     (
@@ -4023,7 +4087,7 @@ mod tests {
         assert!(hidden.contains(&"![image](missing.png)"));
         assert_eq!(formatting.collapsed_ranges.len(), 2);
         let pictures = MathRenderCache::default().format(
-            source, &mut formatting, 16.0, &cxx_qt_lib::QColor::from_rgb(0, 0, 0), 400.0,
+            source, &mut formatting, 16.0, &cxx_qt_lib::QColor::from_rgb(0, 0, 0), 400.0, 1.0,
         );
         assert_eq!(pictures.len(), 1);
         assert_eq!(formatting.media.len(), 2);
@@ -4033,12 +4097,12 @@ mod tests {
     }
 
     #[test]
-    fn live_math_reveals_selected_source_and_only_reserves_space_for_valid_formulas() {
+    fn live_math_keeps_previews_below_editable_source_and_skips_invalid_formulas() {
         let source = "😀 $x^2$ and $\\invalidcommand$\n\n$$\n\\frac{1}{2}\n$$\nnext";
         let mut cache = MathRenderCache::default();
         let ink = cxx_qt_lib::QColor::from_rgb(0, 0, 0);
         let mut inactive = markdown_formatting(source, -1, -1);
-        assert_eq!(cache.format(source, &mut inactive, 16.0, &ink, 400.0).len(), 2);
+        assert_eq!(cache.format(source, &mut inactive, 16.0, &ink, 400.0, 1.0).len(), 2);
         assert_eq!(inactive.inline_math.len(), 1);
         assert_eq!(inactive.inline_math[0].start, 3);
         assert_eq!(inactive.inline_math[0].end, 8);
@@ -4050,14 +4114,34 @@ mod tests {
         );
 
         let mut inline_active = markdown_formatting(source, 4, 4);
-        assert_eq!(cache.format(source, &mut inline_active, 16.0, &ink, 400.0).len(), 1);
+        assert_eq!(cache.format(source, &mut inline_active, 16.0, &ink, 400.0, 1.0).len(), 2);
         assert!(inline_active.inline_math.is_empty());
+        assert!(inline_active.media[0].active);
+        assert_eq!(byte_offset(source, inline_active.media[0].end), source.find('\n'));
+        assert!(inline_active.media[0].bottom_margin > super::MEDIA_REVEALED_GAP);
 
         let start = source[..source.find("\\frac").unwrap()].encode_utf16().count() as i32;
         let mut block_selected = markdown_formatting(source, start, start + 2);
-        assert_eq!(cache.format(source, &mut block_selected, 16.0, &ink, 400.0).len(), 1);
-        assert!(block_selected.media.is_empty());
+        assert_eq!(cache.format(source, &mut block_selected, 16.0, &ink, 400.0, 1.0).len(), 2);
+        assert_eq!(block_selected.media.len(), 1);
+        assert!(block_selected.media[0].active);
+        assert_eq!(&source[byte_offset(source, block_selected.media[0].end).unwrap()..], "\nnext");
         assert!(block_selected.collapsed_ranges.is_empty());
+    }
+
+    #[test]
+    fn selected_inline_formulas_share_one_margin_for_their_previews() {
+        let source = "$x$ and $y$\nnext";
+        let ink = cxx_qt_lib::QColor::from_rgb(0, 0, 0);
+        let mut cache = MathRenderCache::default();
+        let mut one = markdown_formatting(source, 1, 1);
+        cache.format(source, &mut one, 16.0, &ink, 400.0, 1.0);
+
+        let mut both = markdown_formatting(source, 0, 11);
+        assert_eq!(cache.format(source, &mut both, 16.0, &ink, 400.0, 1.0).len(), 2);
+        assert!(both.inline_math.is_empty());
+        assert_eq!(both.media.len(), 1);
+        assert!(both.media[0].bottom_margin > one.media[0].bottom_margin);
     }
 
     #[test]

@@ -662,7 +662,7 @@ Item {
                             cellInspector.updateMarkdown(
                                 textDocument, text, formattedSelectionStart, formattedSelectionEnd, false, false,
                                 root.markerColor, root.linkColor, palette.base.hslLightness < 0.5,
-                                "", "", "", "", 0, color, 0)
+                                "", "", "", "", 0, color, 0, 1)
                         }
 
                         function applyCellFormat(bold) {

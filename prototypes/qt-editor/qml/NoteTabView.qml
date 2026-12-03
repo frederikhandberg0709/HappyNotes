@@ -32,6 +32,7 @@ Item {
     property bool modalBlocked: false
     property var tooltipHost: null
     property real devicePixelRatio: 1.0
+    onDevicePixelRatioChanged: Qt.callLater(root.refreshMarkdown)
     property string workspaceDirectory: ""
     property string noteName: ""
     property string noteUrl: ""
@@ -1271,16 +1272,28 @@ Item {
                     Image {
                         required property int index
                         readonly property var formula: editor.renderedMath[index]
+                        readonly property bool showingSource: formula.previewEnd !== undefined
                         readonly property rect anchorRect: editor.mediaLayoutVersion >= 0
                             ? editor.positionToRectangle(formula.start) : Qt.rect(0, 0, 0, 0)
-                        readonly property real lineAscent: editor.mediaLayoutVersion >= 0 && !formula.display
+                        readonly property real lineAscent: editor.mediaLayoutVersion >= 0 && !formula.display && !showingSource
                             ? inspector.mathLineAscent(editor.textDocument, formula.start) : 0
-                        x: formula.display ? editor.textLeft + (editor.textWidth - width) / 2 : anchorRect.x
-                        y: anchorRect.y + (formula.display ? 0 : lineAscent - formula.ascent)
+                        x: {
+                            if (formula.display)
+                                return editor.textLeft + (editor.textWidth - width) / 2
+                            if (showingSource)
+                                return Math.min(anchorRect.x, editor.textLeft + editor.textWidth - width)
+                            return anchorRect.x
+                        }
+                        y: {
+                            if (editor.mediaLayoutVersion >= 0 && showingSource) {
+                                const endRect = editor.positionToRectangle(formula.previewEnd)
+                                return endRect.y + endRect.height + formula.previewOffset
+                            }
+                            return anchorRect.y + (formula.display ? 0 : lineAscent - formula.ascent)
+                        }
                         width: formula.width
                         height: formula.height
                         source: formula.url
-                        sourceSize.width: Math.max(1, Math.ceil(width * root.devicePixelRatio))
                         Accessible.name: qsTr("Math formula")
                     }
                 }
@@ -1881,7 +1894,7 @@ Item {
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
-                        root.workspaceDirectory, pixelSize, color, editor.textWidth)
+                        root.workspaceDirectory, pixelSize, color, editor.textWidth, root.devicePixelRatio)
                     updateDocumentLayout()
                     readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
                     renderedMath = (overlayResult && overlayResult.math) || []
