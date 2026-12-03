@@ -2,6 +2,8 @@
 #include "notes-qt-editor/src/editor.cxxqt.h"
 
 #include <QAbstractAnimation>
+#include <QAbstractTextDocumentLayout>
+#include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QCursor>
@@ -13,6 +15,8 @@
 #include <QKeySequence>
 #include <QMetaObject>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickTextDocument>
@@ -31,6 +35,59 @@
 #include <vector>
 
 namespace {
+QTextCharFormat syntaxStyle(std::uint8_t kind, bool darkMode, const QColor &markerColor)
+{
+    QTextCharFormat fmt;
+    switch (kind) {
+    case 1: // Keyword
+        fmt.setForeground(darkMode ? QColor(0xC6, 0x78, 0xDD) : QColor(0xA6, 0x26, 0xA4));
+        break;
+    case 2: // Type
+        fmt.setForeground(darkMode ? QColor(0x56, 0xB6, 0xC2) : QColor(0x0B, 0x72, 0x85));
+        break;
+    case 3: // String
+        fmt.setForeground(darkMode ? QColor(0x98, 0xC3, 0x79) : QColor(0x2A, 0x7E, 0x3B));
+        break;
+    case 4: // Number
+        fmt.setForeground(darkMode ? QColor(0xD1, 0x9A, 0x66) : QColor(0xB7, 0x53, 0x01));
+        break;
+    case 5: // Comment
+        fmt.setForeground(darkMode ? QColor(0x7F, 0x84, 0x8E) : QColor(0x6E, 0x77, 0x81));
+        fmt.setFontItalic(true);
+        break;
+    case 6: // Function
+        fmt.setForeground(darkMode ? QColor(0x61, 0xAF, 0xEF) : QColor(0x28, 0x57, 0xA4));
+        break;
+    case 7: // Property
+        fmt.setForeground(darkMode ? QColor(0xE0, 0x6C, 0x75) : QColor(0x95, 0x38, 0x00));
+        break;
+    case 8: // Operator
+        fmt.setForeground(darkMode ? QColor(0x56, 0xB6, 0xC2) : QColor(0x01, 0x84, 0xBC));
+        break;
+    case 9: // Macro / Attribute / Decorator
+        fmt.setForeground(darkMode ? QColor(0xE5, 0xC0, 0x7B) : QColor(0x8A, 0x4B, 0x08));
+        break;
+    case 10: // Constant
+        fmt.setForeground(darkMode ? QColor(0xD1, 0x9A, 0x66) : QColor(0x05, 0x50, 0xAE));
+        break;
+    case 11: // Tag
+        fmt.setForeground(darkMode ? QColor(0xE0, 0x6C, 0x75) : QColor(0xC8, 0x37, 0x37));
+        break;
+    case 12: // DiffAdded
+        fmt.setForeground(darkMode ? QColor(0x73, 0xC9, 0x91) : QColor(0x1A, 0x7F, 0x37));
+        break;
+    case 13: // DiffRemoved
+        fmt.setForeground(darkMode ? QColor(0xF4, 0x87, 0x71) : QColor(0xCF, 0x22, 0x2E));
+        break;
+    case 14: // Delimiter
+        fmt.setForeground(markerColor);
+        break;
+    default:
+        break;
+    }
+    return fmt;
+}
+
 QTextDocument *editorDocument(const QVariant &document)
 {
     auto *quickDocument = document.value<QQuickTextDocument *>();
@@ -735,58 +792,6 @@ private:
         return mono;
     }
 
-    QTextCharFormat syntaxStyle(std::uint8_t kind) const
-    {
-        QTextCharFormat fmt;
-        switch (kind) {
-        case 1: // Keyword
-            fmt.setForeground(darkMode_ ? QColor(0xC6, 0x78, 0xDD) : QColor(0xA6, 0x26, 0xA4));
-            break;
-        case 2: // Type
-            fmt.setForeground(darkMode_ ? QColor(0x56, 0xB6, 0xC2) : QColor(0x0B, 0x72, 0x85));
-            break;
-        case 3: // String
-            fmt.setForeground(darkMode_ ? QColor(0x98, 0xC3, 0x79) : QColor(0x2A, 0x7E, 0x3B));
-            break;
-        case 4: // Number
-            fmt.setForeground(darkMode_ ? QColor(0xD1, 0x9A, 0x66) : QColor(0xB7, 0x53, 0x01));
-            break;
-        case 5: // Comment
-            fmt.setForeground(darkMode_ ? QColor(0x7F, 0x84, 0x8E) : QColor(0x6E, 0x77, 0x81));
-            fmt.setFontItalic(true);
-            break;
-        case 6: // Function
-            fmt.setForeground(darkMode_ ? QColor(0x61, 0xAF, 0xEF) : QColor(0x28, 0x57, 0xA4));
-            break;
-        case 7: // Property
-            fmt.setForeground(darkMode_ ? QColor(0xE0, 0x6C, 0x75) : QColor(0x95, 0x38, 0x00));
-            break;
-        case 8: // Operator
-            fmt.setForeground(darkMode_ ? QColor(0x56, 0xB6, 0xC2) : QColor(0x01, 0x84, 0xBC));
-            break;
-        case 9: // Macro / Attribute / Decorator
-            fmt.setForeground(darkMode_ ? QColor(0xE5, 0xC0, 0x7B) : QColor(0x8A, 0x4B, 0x08));
-            break;
-        case 10: // Constant
-            fmt.setForeground(darkMode_ ? QColor(0xD1, 0x9A, 0x66) : QColor(0x05, 0x50, 0xAE));
-            break;
-        case 11: // Tag
-            fmt.setForeground(darkMode_ ? QColor(0xE0, 0x6C, 0x75) : QColor(0xC8, 0x37, 0x37));
-            break;
-        case 12: // DiffAdded
-            fmt.setForeground(darkMode_ ? QColor(0x73, 0xC9, 0x91) : QColor(0x1A, 0x7F, 0x37));
-            break;
-        case 13: // DiffRemoved
-            fmt.setForeground(darkMode_ ? QColor(0xF4, 0x87, 0x71) : QColor(0xCF, 0x22, 0x2E));
-            break;
-        case 14: // Delimiter
-            fmt.setForeground(markerColor_);
-            break;
-        default:
-            break;
-        }
-        return fmt;
-    }
 
     void formatMathSource(int blockStart, int length)
     {
@@ -805,7 +810,7 @@ private:
             const int start = std::max(blockStart, it->start) - blockStart;
             const int end = std::min(blockEnd, it->end) - blockStart;
             auto styled = format(start);
-            styled.merge(syntaxStyle(it->kind));
+            styled.merge(syntaxStyle(it->kind, darkMode_, markerColor_));
             setFormat(start, end - start, styled);
         }
     }
@@ -874,7 +879,7 @@ private:
                     const int e = std::min(blockEnd, it->end);
                     if (s < e) {
                         auto styled = baseCodeFmt;
-                        styled.merge(syntaxStyle(it->kind));
+                        styled.merge(syntaxStyle(it->kind, darkMode_, markerColor_));
                         setFormat(s - blockStart, e - s, styled);
                     }
                 }
@@ -1224,6 +1229,92 @@ QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCoun
     }
 
     return document.toPlainText().trimmed().isEmpty() ? QString{} : document.toHtml();
+}
+
+QVariant renderCodePreview(const QString &language, const QString &code,
+                           rust::Slice<const SyntaxHighlightSpan> tokens,
+                           std::int32_t width, double devicePixelRatio,
+                           const QColor &background, const QColor &foreground)
+{
+    constexpr int padding = 8;
+    constexpr int toolbarHeight = 22;
+    const int cardWidth = std::clamp<int>(width, 2 * padding + 1, 400);
+    const qreal dpr = std::clamp(devicePixelRatio, 1.0, 3.0);
+    const bool darkMode = background.lightnessF() < 0.5;
+    auto ink = [&foreground](qreal opacity) {
+        auto color = foreground;
+        color.setAlphaF(opacity);
+        return color;
+    };
+
+    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    mono.setPixelSize(10);
+    QTextDocument document;
+    document.setDefaultFont(mono);
+    document.setDocumentMargin(0);
+    QTextOption option = document.defaultTextOption();
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    option.setTabStopDistance(QFontMetricsF(mono).horizontalAdvance(QStringLiteral("    ")));
+    document.setDefaultTextOption(option);
+    document.setPlainText(code);
+    document.setTextWidth(cardWidth - 2 * padding);
+    QTextCursor cursor(&document);
+    for (const auto &token : tokens) {
+        cursor.setPosition(token.start);
+        cursor.setPosition(token.end, QTextCursor::KeepAnchor);
+        cursor.mergeCharFormat(syntaxStyle(token.kind, darkMode, ink(0.6)));
+    }
+
+    // Nothing below a full card height is visible in the hover preview.
+    const qreal contentHeight = std::min(document.size().height(), 250.0);
+    const int height = std::min(250, toolbarHeight + 2 * padding + qCeil(contentHeight));
+    const QRectF bounds(0, 0, cardWidth, height);
+    QImage image(qCeil(cardWidth * dpr), qCeil(height * dpr), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(dpr);
+    image.fill(Qt::transparent);
+    {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath outline;
+        outline.addRoundedRect(bounds, 8, 8);
+        painter.setClipPath(outline);
+        painter.fillRect(bounds, background);
+        painter.fillRect(bounds, ink(darkMode ? 0.045 : 0.035));
+        painter.fillRect(QRectF(0, 0, cardWidth, toolbarHeight), ink(darkMode ? 0.03 : 0.025));
+        painter.fillRect(QRectF(0, toolbarHeight, cardWidth, 1), ink(0.09));
+
+        auto labelFont = QGuiApplication::font();
+        labelFont.setPixelSize(10);
+        labelFont.setWeight(QFont::Medium);
+        painter.setFont(labelFont);
+        painter.setPen(ink(0.68));
+        const auto label = QFontMetricsF(labelFont).elidedText(language, Qt::ElideRight, cardWidth - 2 * padding);
+        painter.drawText(QRectF(padding, 0, cardWidth - 2 * padding, toolbarHeight),
+                         Qt::AlignLeft | Qt::AlignVCenter, label);
+
+        painter.save();
+        painter.translate(padding, toolbarHeight + padding);
+        QAbstractTextDocumentLayout::PaintContext context;
+        context.palette.setColor(QPalette::Text, foreground);
+        context.clip = QRectF(0, 0, cardWidth - 2 * padding, height - toolbarHeight - 2 * padding);
+        painter.setClipRect(context.clip, Qt::IntersectClip);
+        document.documentLayout()->draw(&painter, context);
+        painter.restore();
+        painter.setPen(QPen(ink(darkMode ? 0.12 : 0.10), 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), 7.5, 7.5);
+    }
+
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+        return {};
+    return QVariantMap{
+        {QStringLiteral("imageUrl"), QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64())},
+        {QStringLiteral("width"), cardWidth},
+        {QStringLiteral("height"), height},
+        {QStringLiteral("alt"), language},
+    };
 }
 
 QString writeNoteFile(const QString &path, const QByteArray &bytes)

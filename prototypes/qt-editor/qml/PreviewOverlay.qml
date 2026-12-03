@@ -64,16 +64,20 @@ Item {
                 continue
             const caption = attachment.alt.replace(/&/g, "&amp;").replace(/</g, "&lt;")
                 .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-            const media = markdownMediaStore.requestMedia(
-                attachment.url, attachment.key, markdownGeneration, availableWidth,
-                attachment.requestedWidth, attachment.isWiki, false, dpr, attachment.isVideo
-            )
-            const width = media.mediaWidth || availableWidth
-            const height = media.mediaHeight || width * 9 / 16
-            const size = Qt.size(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)))
-            const src = markdownMediaStore.previewImageUrl(media.cacheKey, size, dpr, attachment.isVideo)
+            let src = attachment.imageUrl
+            let width = attachment.width
+            let height = attachment.height
+            if (!src) {
+                const media = markdownMediaStore.requestMedia(
+                    attachment.url, attachment.key, markdownGeneration, availableWidth,
+                    attachment.requestedWidth, attachment.isWiki, false, dpr, attachment.isVideo
+                )
+                width = Math.max(1, Math.round(media.mediaWidth || availableWidth))
+                height = Math.max(1, Math.round(media.mediaHeight || width * 9 / 16))
+                src = markdownMediaStore.previewImageUrl(media.cacheKey, Qt.size(width, height), dpr, attachment.isVideo)
+            }
             markdownTags[i] = src
-                ? '<img src="' + src + '" width="' + size.width + '" height="' + size.height + '" alt="' + caption + '" />'
+                ? '<img src="' + src + '" width="' + width + '" height="' + height + '" alt="' + caption + '" />'
                 : caption
         }
 

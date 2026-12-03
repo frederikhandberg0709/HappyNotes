@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+
 use crate::{
     document_spans, range_is_active,
     syntax::{canonical_language_id, language_display_name},
@@ -56,6 +58,60 @@ impl CodeBlockSpan {
     pub fn code_text<'a>(&self, source: &'a str) -> &'a str {
         source.get(self.content.clone()).unwrap_or("")
     }
+}
+
+pub struct CodePreviewBlock {
+    pub source: Range<usize>,
+    pub language: String,
+    pub code: String,
+}
+
+/// Read top-level fenced and indented code blocks with Markdown indentation removed.
+pub fn code_preview_blocks(source: &str) -> Vec<CodePreviewBlock> {
+    let mut blocks = Vec::new();
+    let mut current: Option<CodePreviewBlock> = None;
+    let mut depth = 0;
+    let parser = Parser::new_ext(source, Options::ENABLE_TABLES | Options::ENABLE_MATH);
+    for (event, range) in parser.into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if let Tag::CodeBlock(kind) = tag {
+                    if depth == 0 {
+                        let language = match kind {
+                            CodeBlockKind::Fenced(info) => {
+                                info.split_whitespace().next().unwrap_or("").to_owned()
+                            }
+                            CodeBlockKind::Indented => String::new(),
+                        };
+                        current = Some(CodePreviewBlock {
+                            source: range,
+                            language,
+                            code: String::new(),
+                        });
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(tag) => {
+                depth -= 1;
+                if tag == TagEnd::CodeBlock {
+                    if let Some(mut block) = current.take() {
+                        if block.code.ends_with('\n') {
+                            block.code.pop();
+                        }
+                        blocks.push(block);
+                    }
+                }
+            }
+            Event::Text(text) => {
+                if let Some(block) = &mut current {
+                    block.code.push_str(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+    blocks
 }
 
 /// Parse exact fence, language, and content ranges from a fenced `Tag::CodeBlock` byte range.
@@ -622,6 +678,18 @@ fn detect_line_ending(source: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_blocks_keep_top_level_code_and_strip_markdown_indentation() {
+        let source = "Intro\r\n\r\n~~~rs title=demo\r\n  let x = 1;\r\n~~~\r\n\r\n    plain\r\n\r\n> ```js\r\n> nested\r\n> ```";
+        let blocks = code_preview_blocks(source);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].language, "rs");
+        assert_eq!(blocks[0].code, "  let x = 1;");
+        assert!(source[blocks[0].source.clone()].starts_with("~~~rs"));
+        assert_eq!(blocks[1].language, "");
+        assert_eq!(blocks[1].code, "plain");
+    }
 
     #[test]
     fn parses_closed_unclosed_tilde_and_empty_code_blocks() {

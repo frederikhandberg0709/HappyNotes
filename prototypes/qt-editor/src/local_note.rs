@@ -9,9 +9,9 @@ use std::{
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{
-    QByteArray, QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant,
+    QByteArray, QColor, QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant,
 };
-use notes_core::{document_spans, reading_spans, MediaSyntax};
+use notes_core::{code_preview_blocks, document_spans, reading_spans, MediaSyntax};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -20,6 +20,8 @@ mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qbytearray.h");
         type QByteArray = cxx_qt_lib::QByteArray;
+        include!("cxx-qt-lib/qcolor.h");
+        type QColor = cxx_qt_lib::QColor;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qstringlist.h");
@@ -104,7 +106,14 @@ mod ffi {
 
         #[qinvokable]
         #[cxx_name = "markdownPreview"]
-        fn markdown_preview(self: &LocalNote, url: &QUrl) -> QVariant;
+        fn markdown_preview(
+            self: &LocalNote,
+            url: &QUrl,
+            width: i32,
+            device_pixel_ratio: f64,
+            background: &QColor,
+            foreground: &QColor,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "openFile"]
@@ -293,13 +302,24 @@ impl ffi::LocalNote {
         QString::from(classify_file_kind(&path).as_str())
     }
 
-    fn markdown_preview(&self, url: &QUrl) -> QVariant {
+    fn markdown_preview(
+        &self,
+        url: &QUrl,
+        width: i32,
+        device_pixel_ratio: f64,
+        background: &QColor,
+        foreground: &QColor,
+    ) -> QVariant {
         let result = local_path(url).and_then(|path| {
             let source = read_markdown_preview_source(&path)?;
             Ok(markdown_preview_document(
                 &source,
                 path.parent(),
                 self.workspace_folder.as_deref(),
+                width,
+                device_pixel_ratio,
+                background,
+                foreground,
             ))
         });
         match result {
@@ -1189,6 +1209,10 @@ fn markdown_preview_document(
     source: &str,
     note_dir: Option<&Path>,
     workspace_dir: Option<&Path>,
+    width: i32,
+    device_pixel_ratio: f64,
+    background: &QColor,
+    foreground: &QColor,
 ) -> QVariant {
     let mut spans: Vec<_> = document_spans(source)
         .media
@@ -1204,7 +1228,7 @@ fn markdown_preview_document(
     spans.sort_by_key(|(span, _)| span.source.start);
 
     let mut attachments = QList::<QVariant>::default();
-    let mut markup = String::new();
+    let mut replacements = Vec::new();
     let mut offset = 0;
     for (span, standalone) in spans {
         if span.source.start < offset {
@@ -1240,21 +1264,42 @@ fn markdown_preview_document(
             QVariant::from(&span.requested_width.unwrap_or_default()),
         );
 
-        markup.push_str(&source[offset..span.source.start]);
+        let end = span.source.end;
+        replacements.push((span.source, attachments.len(), standalone));
+        attachments.append(QVariant::from(&attachment));
+        offset = end;
+    }
+
+    for block in code_preview_blocks(source) {
+        let image = crate::editor::code_preview_image(
+            &block.language,
+            &block.code,
+            width,
+            device_pixel_ratio,
+            background,
+            foreground,
+        );
+        if image.is_valid() {
+            replacements.push((block.source, attachments.len(), true));
+            attachments.append(image);
+        }
+    }
+    replacements.sort_by_key(|(range, _, _)| range.start);
+
+    let mut markup = String::new();
+    let mut offset = 0;
+    for (range, index, standalone) in replacements {
+        markup.push_str(&source[offset..range.start]);
         // The editor treats an attachment on its own line as a block, even
         // when Markdown would join that line to the surrounding paragraph.
         if standalone {
             markup.push_str("\n\n");
         }
-        markup.push_str(&format!(
-            "![attachment](happynotes-preview:{})",
-            attachments.len()
-        ));
+        markup.push_str(&format!("![attachment](happynotes-preview:{index})"));
         if standalone {
             markup.push_str("\n\n");
         }
-        attachments.append(QVariant::from(&attachment));
-        offset = span.source.end;
+        offset = range.end;
     }
     markup.push_str(&source[offset..]);
 

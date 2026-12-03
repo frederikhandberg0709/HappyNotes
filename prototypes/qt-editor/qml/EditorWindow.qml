@@ -495,9 +495,13 @@ AppearanceWindow {
 
         if (target.kind === "markdown") {
             pendingPreview = null;
-            const preview = workspaceNote.markdownPreview(target.url);
+            const width = 200;
+            const preview = workspaceNote.markdownPreview(
+                target.url, width - 2 * hoverPreviewOverlay.markdownInset,
+                window.screen?.devicePixelRatio || 1, window.palette.base, window.palette.text
+            );
             const status = preview.error ? "failed" : (preview.html ? "ready" : "empty");
-            presentHoverPreview(target, status, "", 200, 250, preview);
+            presentHoverPreview(target, status, "", width, 250, preview);
             return;
         }
 

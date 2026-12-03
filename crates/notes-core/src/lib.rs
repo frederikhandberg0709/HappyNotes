@@ -15,7 +15,8 @@ mod syntax;
 mod tables;
 
 pub use code_blocks::{
-    code_block_enter, code_block_tab, insert_code_block, set_code_block_language, CodeBlockSpan,
+    code_block_enter, code_block_tab, code_preview_blocks, insert_code_block, set_code_block_language,
+    CodeBlockSpan, CodePreviewBlock,
 };
 pub use editing::{
     context_menu_selection, cut_paragraph, duplicate_paragraph, insert_new_line, move_paragraph,

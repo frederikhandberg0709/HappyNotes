@@ -150,6 +150,16 @@ mod ffi {
         include!("editor_document.h");
         #[cxx_name = "noteText"]
         fn note_text(document: &QVariant) -> QString;
+        #[cxx_name = "renderCodePreview"]
+        fn render_code_preview(
+            language: &QString,
+            code: &QString,
+            tokens: &[SyntaxHighlightSpan],
+            width: i32,
+            device_pixel_ratio: f64,
+            background: &QColor,
+            foreground: &QColor,
+        ) -> QVariant;
         #[cxx_name = "replaceDocumentRange"]
         fn replace_document_range(
             document: &QVariant,
@@ -2823,6 +2833,27 @@ impl MarkdownFormatting {
             }
         }
     }
+}
+
+pub(crate) fn code_preview_image(
+    language: &str,
+    code: &str,
+    width: i32,
+    device_pixel_ratio: f64,
+    background: &QColor,
+    foreground: &QColor,
+) -> QVariant {
+    let mut tokens = Vec::new();
+    append_syntax_spans(&mut tokens, code, 0, highlight_code(code, language));
+    ffi::render_code_preview(
+        &QString::from(&notes_core::language_display_name(language)),
+        &QString::from(code),
+        &tokens,
+        width,
+        device_pixel_ratio,
+        background,
+        foreground,
+    )
 }
 
 fn append_syntax_spans(
