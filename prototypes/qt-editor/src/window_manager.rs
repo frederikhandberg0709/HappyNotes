@@ -39,6 +39,10 @@ mod ffi {
         #[cxx_name = "registerMarkdownEditorSettingsQmlType"]
         fn register_markdown_editor_settings_qml_type();
 
+        include!("general_settings.h");
+        #[cxx_name = "registerGeneralSettingsQmlType"]
+        fn register_general_settings_qml_type();
+
         include!("macos_window_menu.h");
         #[cxx_name = "installNativeMacOSWindowMenu"]
         fn install_native_macos_window_menu();
@@ -209,6 +213,10 @@ pub fn register_appearance_settings_qml_type() {
 
 pub fn register_markdown_editor_settings_qml_type() {
     ffi::register_markdown_editor_settings_qml_type();
+}
+
+pub fn register_general_settings_qml_type() {
+    ffi::register_general_settings_qml_type();
 }
 
 pub struct WindowManagerRust {

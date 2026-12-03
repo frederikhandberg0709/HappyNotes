@@ -20,6 +20,8 @@ FocusScope {
     property bool linkModifierHeld: false
     property string fileName: ""
     property string fileUrl: ""
+    readonly property string diskWarning: diskMonitor.warning
+    onDiskWarningChanged: if (!diskWarning.length) autoSave.documentEdited()
     property bool canvasModified: false
     property bool modified: false
 
@@ -59,10 +61,21 @@ FocusScope {
     property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    DocumentDiskMonitor {
+        id: diskMonitor
+        fileUrl: root.fileUrl
+        fileName: root.fileName
+        modified: root.canvasModified
+        reloadBlocked: root.modalBlocked || root.hasOpenDialog || root.editingPointer || panArea.pressed
+            || root.markdownEditingId.length > 0
+        diskChanged: () => file.diskChanged()
+        hasLocalEdits: () => file.isModified()
+        reloadFromDisk: () => root.reloadFromDisk()
+    }
     DocumentAutoSave {
         id: autoSave
         pending: root.canvasModified && root.fileUrl.length > 0
-        paused: root.modalBlocked || root.hasOpenDialog
+        paused: root.modalBlocked || root.hasOpenDialog || root.diskWarning.length > 0
         writeDocument: showError => root.saveCanvasFile(undefined, showError)
     }
     ListModel { id: cardModel }
@@ -150,6 +163,13 @@ FocusScope {
         return file.saveDestination(url)
     }
 
+    function reloadFromDisk() {
+        if (file.load(fileUrl, workspaceFolder))
+            return false
+        refreshCards()
+        return true
+    }
+
     function saveDocument(url) {
         return finishMarkdownEditing(true) && saveCanvasFile(url)
     }
@@ -163,7 +183,9 @@ FocusScope {
     function saveCanvasFile(url, showError = true) {
         const error = url === undefined ? file.save() : file.saveAs(url, workspaceFolder)
         if (error) {
-            if (showError)
+            if (url === undefined && file.isModified())
+                diskMonitor.check()
+            if (showError && (url !== undefined || !diskWarning.length))
                 fileError(qsTr("Could not save canvas"), error)
             return false
         }
@@ -203,7 +225,7 @@ FocusScope {
         if (!markdownEditor)
             return true
         if (markdownEditor.isDocumentModified()) {
-            if (!saveRequested && !GeneralSettings.autoSave) {
+            if (!saveRequested && (!GeneralSettings.autoSave || markdownEditor.diskWarning.length > 0)) {
                 inlineSaveDialog.open()
                 return false
             }

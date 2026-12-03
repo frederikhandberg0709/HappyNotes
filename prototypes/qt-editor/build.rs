@@ -130,6 +130,7 @@ fn main() {
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")
+            .qml_file("qml/DocumentDiskMonitor.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")
             .qml_file("qml/EmptyTabView.qml")

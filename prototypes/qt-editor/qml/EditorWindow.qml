@@ -56,6 +56,12 @@ AppearanceWindow {
     property var activeTabInfo: null
     property var activeTabView: null
     readonly property var activeDocumentView: activeTabView?.isEditableDocument ? activeTabView : null
+    readonly property var diskWarningView: {
+        if (activeDocumentView?.diskWarning)
+            return activeDocumentView;
+        const inlineNote = activeDocumentView?.isCanvasTab ? activeDocumentView.markdownEditor : null;
+        return inlineNote?.diskWarning ? inlineNote : null;
+    }
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
     readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
@@ -676,7 +682,7 @@ AppearanceWindow {
     function refreshNoteFromCanvas(url) {
         const view = tabViews[tabManager.findTabIdByUrl(url)];
         if (view?.isNoteTab)
-            view.reloadFromCanvasSave(url);
+            view.checkDiskForChanges();
     }
 
     function createNoteTabView(tabId) {
@@ -2382,7 +2388,10 @@ AppearanceWindow {
 
         Item {
             id: tabContentContainer
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: diskWarningBanner.top
             z: 0
 
             // Keep the capture opaque in solid modes for the tab bar's blur.
@@ -2419,6 +2428,48 @@ AppearanceWindow {
                 onOpenRecentRequested: entry => window.requestOpenFile(entry)
                 onOpenFileRequested: openDialog.open()
                 onStartBlankNoteRequested: window.startBlankNoteInCurrentEmptyTab()
+            }
+        }
+
+        Rectangle {
+            id: diskWarningBanner
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            visible: window.diskWarningView !== null
+            height: visible ? warningLayout.implicitHeight + 16 : 0
+            color: window.palette.alternateBase
+            z: 9
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 1
+                color: Qt.alpha(window.palette.windowText, 0.18)
+            }
+
+            RowLayout {
+                id: warningLayout
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 8
+                anchors.bottomMargin: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: window.diskWarningView?.diskWarning ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+
+                Button {
+                    visible: window.diskWarningView === window.activeDocumentView
+                    text: qsTr("Save As…")
+                    enabled: !window.modalBlocked
+                    onClicked: window.openSaveDialog(window.activeDocumentView.tabId)
+                }
             }
         }
 

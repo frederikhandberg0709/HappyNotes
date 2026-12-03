@@ -16,6 +16,7 @@
 void registerWorkspaceQmlTypes()
 {
     qmlRegisterType<WorkspaceWatcher>("Notes.Editor", 1, 0, "WorkspaceWatcher");
+    qmlRegisterType<DocumentWatcher>("Notes.Editor", 1, 0, "DocumentWatcher");
 }
 
 QString watchedLocalPathFromUrl(const QString &urlOrPath)
@@ -173,4 +174,87 @@ void WorkspaceWatcher::onDirectoryChanged(const QString &path)
 {
     Q_UNUSED(path);
     debounceTimer_.start();
+}
+
+DocumentWatcher::DocumentWatcher(QObject *parent)
+    : QObject(parent)
+{
+    debounceTimer_.setSingleShot(true);
+    debounceTimer_.setInterval(120);
+    availabilityTimer_.setInterval(1500);
+    // Some backends miss notifications when files are replaced or parent directories disappear.
+    connect(&availabilityTimer_, &QTimer::timeout, this, &DocumentWatcher::checkFileStamp);
+    connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this] {
+        debounceTimer_.start();
+    });
+    connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, &DocumentWatcher::checkFileStamp);
+    connect(&debounceTimer_, &QTimer::timeout, this, [this] {
+        refreshPaths();
+        emit changed();
+    });
+}
+
+void DocumentWatcher::setFileUrl(const QString &url)
+{
+    if (fileUrl_ == url)
+        return;
+
+    debounceTimer_.stop();
+    availabilityTimer_.stop();
+    const auto paths = watcher_.files() + watcher_.directories();
+    if (!paths.isEmpty())
+        watcher_.removePaths(paths);
+
+    fileUrl_ = url;
+    path_ = watchedLocalPathFromUrl(url);
+    observedStamp_.reset();
+    if (!path_.isEmpty()) {
+        refreshPaths();
+        debounceTimer_.start();
+        availabilityTimer_.start();
+    }
+    emit fileUrlChanged();
+}
+
+std::optional<DocumentWatcher::FileStamp> DocumentWatcher::fileStamp() const
+{
+    const QFileInfo file(path_);
+    if (!file.isFile())
+        return std::nullopt;
+    return FileStamp{file.size(), file.lastModified(), file.metadataChangeTime()};
+}
+
+void DocumentWatcher::checkFileStamp()
+{
+    if (debounceTimer_.isActive() || path_.isEmpty())
+        return;
+    const auto current = fileStamp();
+    if (current != observedStamp_ || (current && watcher_.files().isEmpty()))
+        debounceTimer_.start();
+}
+
+void DocumentWatcher::refreshPaths()
+{
+    if (path_.isEmpty())
+        return;
+
+    // Atomic replacements remove the file watch. Its directory lets us watch the new file.
+    const auto current = fileStamp();
+    if (current != observedStamp_ && watcher_.files().contains(path_))
+        watcher_.removePath(path_);
+    if (current && !watcher_.files().contains(path_))
+        watcher_.addPath(path_);
+    observedStamp_ = current;
+
+    QDir directory(QFileInfo(path_).absolutePath());
+    while (!directory.exists() && !directory.isRoot())
+        directory.setPath(QDir::cleanPath(directory.absolutePath() + QStringLiteral("/..")));
+    const auto watched = watcher_.directories();
+    const auto path = directory.absolutePath();
+    if (watched.contains(path))
+        return;
+    if (!watched.isEmpty())
+        watcher_.removePaths(watched);
+    if (directory.exists())
+        watcher_.addPath(path);
 }

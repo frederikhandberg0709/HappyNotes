@@ -11,6 +11,8 @@ Item {
     readonly property bool isEditableDocument: true
     readonly property string fileName: noteName
     readonly property string fileUrl: noteUrl
+    readonly property string diskWarning: diskMonitor.warning
+    onDiskWarningChanged: if (!diskWarning.length) autoSave.documentEdited()
     property int tabId: 0
     property real topInset: 0
     property Item scrollBarOverlay: null
@@ -70,10 +72,21 @@ Item {
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
+    DocumentDiskMonitor {
+        id: diskMonitor
+        fileUrl: root.canvasPreview ? "" : root.fileUrl
+        fileName: root.fileName
+        modified: root.modified
+        reloadBlocked: root.modalBlocked || !root.canSwitchDisplayMode || root.switchingDisplayMode
+        diskChanged: () => note.diskChanged()
+        hasLocalEdits: () => root.isDocumentModified()
+        reloadFromDisk: () => root.reloadFromDisk()
+    }
     DocumentAutoSave {
         id: autoSave
         pending: root.modified && root.fileUrl.length > 0 && !root.canvasPreview
-        paused: root.modalBlocked || editor.inputMethodComposing || editor.activeTableIsComposing()
+        paused: root.modalBlocked || root.diskWarning.length > 0
+            || editor.inputMethodComposing || editor.activeTableIsComposing()
         writeDocument: showError => root.saveDocument(undefined, showError)
     }
 
@@ -180,7 +193,9 @@ Item {
         const error = url === undefined ? note.saveFile(editor.textDocument)
                                         : note.saveFileAs(url, editor.textDocument)
         if (error) {
-            if (showError)
+            if (url === undefined && isDocumentModified())
+                diskMonitor.check()
+            if (showError && (url !== undefined || !diskWarning.length))
                 fileError(qsTr("Could not save note"), error)
             return false
         }
@@ -198,21 +213,30 @@ Item {
         return true
     }
 
-    function reloadFromCanvasSave(url) {
-        updateModified()
-        if (modified)
-            return
+    function checkDiskForChanges() {
+        diskMonitor.check()
+    }
+
+    function reloadFromDisk() {
         const position = editor.cursorPosition
+        const start = editor.selectionStart
+        const end = editor.selectionEnd
         const mode = displayMode
         const scroll = editorScrollView.contentY
-        if (!loadFile(url, true))
-            return
+        if (!loadFile(fileUrl, true, true))
+            return false
         displayMode = mode
+        editorScrollView.cancelFlick()
         editor.cursorPosition = Math.min(position, editor.length)
+        if (start !== end) {
+            const anchor = position === start ? end : start
+            editor.select(Math.min(anchor, editor.length), editor.cursorPosition)
+        }
         Qt.callLater(() => {
             editorScrollView.contentY = Math.min(scroll,
                 Math.max(0, editorScrollView.contentHeight - editorScrollView.height))
         })
+        return true
     }
 
     function relocateFile(newUrl) {

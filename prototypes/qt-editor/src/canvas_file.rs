@@ -12,8 +12,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::local_note::{
-    classify_file_kind, local_path, parse_file_display_name, path_url, read_file, result_field,
-    same_path, write_file_atomically, EntryKind,
+    classify_file_kind, file_contents_match, local_path, parse_file_display_name, path_url,
+    read_file, result_field, same_path, write_file_atomically, EntryKind,
 };
 
 #[cxx_qt::bridge]
@@ -73,6 +73,10 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "isModified"]
         fn is_modified(self: &CanvasFile) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "diskChanged"]
+        fn disk_changed(self: &CanvasFile) -> bool;
 
         #[qinvokable]
         #[cxx_name = "canUndo"]
@@ -152,7 +156,7 @@ impl CanvasFileRust {
             .as_ref()
             .ok_or("Open a canvas before saving it.")?;
         let same_file = same_path(&original.path, &path);
-        if same_file && read_file(&path).as_ref() != Ok(&original.bytes) {
+        if same_file && !file_contents_match(&path, &original.bytes) {
             return Err("The canvas changed on disk or can no longer be read. Use Save As to keep your edits in a different file.".into());
         }
 
@@ -323,6 +327,12 @@ impl ffi::CanvasFile {
 
     fn is_modified(&self) -> bool {
         self.document.is_modified()
+    }
+
+    fn disk_changed(&self) -> bool {
+        self.disk
+            .as_ref()
+            .is_some_and(|disk| !file_contents_match(&disk.path, &disk.bytes))
     }
 
     fn can_undo(&self) -> bool {

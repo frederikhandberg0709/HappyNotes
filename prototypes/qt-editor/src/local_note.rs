@@ -69,6 +69,10 @@ mod ffi {
         fn is_modified(self: &LocalNote, document: &QVariant) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "diskChanged"]
+        fn disk_changed(self: &LocalNote) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "fileName"]
         fn file_name(self: &LocalNote) -> QString;
 
@@ -212,6 +216,12 @@ impl ffi::LocalNote {
 
     fn is_modified(&self, document: &QVariant) -> bool {
         self.saved_source != ffi::note_text(document)
+    }
+
+    fn disk_changed(&self) -> bool {
+        self.file
+            .as_ref()
+            .is_some_and(|file| !file_contents_match(&file.path, &file.bytes))
     }
 
     fn file_name(&self) -> QString {
@@ -369,7 +379,7 @@ impl ffi::LocalNote {
         let source = ffi::note_text(document);
         let original = self.file.as_ref();
         if let Some(file) = original.filter(|file| same_path(&file.path, &path)) {
-            if read_file(&path).as_ref() != Ok(&file.bytes) {
+            if !file_contents_match(&path, &file.bytes) {
                 return Err("The file changed on disk or can no longer be read. Use Save As to keep your edits in a different file.".into());
             }
             if source == self.saved_source {
@@ -1199,6 +1209,10 @@ pub(crate) fn same_path(first: &Path, second: &Path) -> bool {
             .ok()
             .zip(fs::canonicalize(second).ok())
             .is_some_and(|(first, second)| first == second)
+}
+
+pub(crate) fn file_contents_match(path: &Path, expected: &[u8]) -> bool {
+    read_file(path).is_ok_and(|bytes| bytes == expected)
 }
 
 pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, String> {

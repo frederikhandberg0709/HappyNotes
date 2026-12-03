@@ -1,12 +1,15 @@
 #ifndef NOTES_QT_EDITOR_WORKSPACE_WATCHER_H
 #define NOTES_QT_EDITOR_WORKSPACE_WATCHER_H
 
+#include <QDateTime>
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <optional>
+#include <tuple>
 
 void registerWorkspaceQmlTypes();
 QString watchedLocalPathFromUrl(const QString &urlOrPath);
@@ -34,6 +37,34 @@ private:
     QFileSystemWatcher watcher_;
     QTimer debounceTimer_;
     QSet<QString> desiredPaths_;
+};
+
+class DocumentWatcher : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString fileUrl READ fileUrl WRITE setFileUrl NOTIFY fileUrlChanged)
+
+public:
+    explicit DocumentWatcher(QObject *parent = nullptr);
+    QString fileUrl() const { return fileUrl_; }
+    void setFileUrl(const QString &url);
+
+signals:
+    void fileUrlChanged();
+    void changed();
+
+private:
+    using FileStamp = std::tuple<qint64, QDateTime, QDateTime>;
+
+    std::optional<FileStamp> fileStamp() const;
+    void checkFileStamp();
+    void refreshPaths();
+
+    QFileSystemWatcher watcher_;
+    QTimer debounceTimer_;
+    QTimer availabilityTimer_;
+    QString fileUrl_;
+    QString path_;
+    std::optional<FileStamp> observedStamp_;
 };
 
 #endif // NOTES_QT_EDITOR_WORKSPACE_WATCHER_H
