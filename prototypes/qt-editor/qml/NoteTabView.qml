@@ -64,11 +64,19 @@ Item {
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
     signal fileSavedAs(string fileUrl)
+    signal inlineNoteSaved(string fileUrl)
     signal noteLinkRequested(string fileUrl)
     signal editingFinished()
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
+    DocumentAutoSave {
+        id: autoSave
+        pending: root.modified && root.fileUrl.length > 0 && !root.canvasPreview
+        paused: root.modalBlocked || editor.inputMethodComposing || editor.activeTableIsComposing()
+        writeDocument: showError => root.saveDocument(undefined, showError)
+    }
+
     MediaImageStore {
         id: mediaStore
         onMediaUpdated: function(generation, freshnessKey) {
@@ -97,6 +105,16 @@ Item {
 
     function isDocumentModified() {
         return note.isModified(editor.textDocument)
+    }
+
+    function sourceEdited() {
+        updateModified()
+        autoSave.documentEdited()
+    }
+
+    function flushAutoSave() {
+        updateModified()
+        autoSave.flush()
     }
 
     function initialDisplayMode() {
@@ -157,11 +175,13 @@ Item {
         return true
     }
 
-    function saveDocument(url) {
+    function saveDocument(url, showError = true) {
+        const notifyCanvas = embeddedInCanvas && isDocumentModified()
         const error = url === undefined ? note.saveFile(editor.textDocument)
                                         : note.saveFileAs(url, editor.textDocument)
         if (error) {
-            fileError(qsTr("Could not save note"), error)
+            if (showError)
+                fileError(qsTr("Could not save note"), error)
             return false
         }
         noteName = note.fileName()
@@ -171,8 +191,10 @@ Item {
         if (url !== undefined) {
             inspector.bindNoteFileUrl(noteUrl)
             fileSavedAs(noteUrl)
+            Qt.callLater(editor.refreshMarkdown)
         }
-        Qt.callLater(editor.refreshMarkdown)
+        if (notifyCanvas)
+            inlineNoteSaved(noteUrl)
         return true
     }
 
@@ -2142,7 +2164,7 @@ Item {
                         else
                             Qt.callLater(refreshMarkdown)
                     }
-                    Qt.callLater(root.updateModified)
+                    Qt.callLater(root.sourceEdited)
                 }
                 onCursorPositionChanged: {
                     if (root.readingMode || restoringViewerSelection)

@@ -20,6 +20,7 @@ FocusScope {
     property bool linkModifierHeld: false
     property string fileName: ""
     property string fileUrl: ""
+    property bool canvasModified: false
     property bool modified: false
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
@@ -48,6 +49,7 @@ FocusScope {
     property string markdownEditingId: ""
     property Item markdownEditor: null
     readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
+        || inlineSaveDialog.visible
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && markdownEditor?.mediaViewer.opened !== true
@@ -57,6 +59,12 @@ FocusScope {
     property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    DocumentAutoSave {
+        id: autoSave
+        pending: root.canvasModified && root.fileUrl.length > 0
+        paused: root.modalBlocked || root.hasOpenDialog
+        writeDocument: showError => root.saveCanvasFile(undefined, showError)
+    }
     ListModel { id: cardModel }
     MediaImageStore {
         id: mediaStore
@@ -69,7 +77,8 @@ FocusScope {
     }
 
     function updateModified() {
-        const dirty = file.isModified() || markdownEditor?.isDocumentModified() === true
+        canvasModified = file.isModified()
+        const dirty = canvasModified || markdownEditor?.isDocumentModified() === true
         if (dirty !== modified) {
             modified = dirty
             notifyMetadata()
@@ -120,6 +129,7 @@ FocusScope {
         canUndo = file.canUndo()
         canRedo = file.canRedo()
         updateModified()
+        autoSave.documentEdited()
     }
 
     function loadFile(url, silent) {
@@ -141,19 +151,28 @@ FocusScope {
     }
 
     function saveDocument(url) {
-        if (!finishMarkdownEditing())
-            return false
+        return finishMarkdownEditing(true) && saveCanvasFile(url)
+    }
+
+    function flushAutoSave() {
+        markdownEditor?.flushAutoSave()
+        updateModified()
+        autoSave.flush()
+    }
+
+    function saveCanvasFile(url, showError = true) {
         const error = url === undefined ? file.save() : file.saveAs(url, workspaceFolder)
         if (error) {
-            fileError(qsTr("Could not save canvas"), error)
+            if (showError)
+                fileError(qsTr("Could not save canvas"), error)
             return false
         }
         fileName = file.fileName()
         fileUrl = file.fileUrl()
-        modified = file.isModified()
-        notifyMetadata()
+        updateModified()
         if (url !== undefined) {
             refreshCards(true)
+            notifyMetadata()
             fileSavedAs(fileUrl)
         }
         return true
@@ -180,18 +199,18 @@ FocusScope {
             viewport.forceActiveFocus()
     }
 
-    function finishMarkdownEditing() {
+    function finishMarkdownEditing(saveRequested = false) {
         if (!markdownEditor)
             return true
-        let savedUrl = ""
         if (markdownEditor.isDocumentModified()) {
+            if (!saveRequested && !GeneralSettings.autoSave) {
+                inlineSaveDialog.open()
+                return false
+            }
             if (!markdownEditor.saveDocument())
                 return false
-            savedUrl = markdownEditor.fileUrl
         }
         closeMarkdownEditor(markdownEditor)
-        if (savedUrl)
-            markdownSaved(savedUrl)
         return true
     }
 
@@ -1142,6 +1161,7 @@ FocusScope {
                         linkModifierHeld: root.linkModifierHeld
                         tooltipHost: root.tooltipHost
                         onFileError: (heading, message) => root.fileError(heading, message)
+                        onInlineNoteSaved: url => root.markdownSaved(url)
                         onNoteLinkRequested: url => {
                             if (root.finishMarkdownEditing())
                                 root.fileRequested(url)
@@ -1506,6 +1526,36 @@ FocusScope {
             enabled: root.selectedIds.size > 0
             onTriggered: root.deleteSelected()
         }
+    }
+
+    Dialog {
+        id: inlineSaveDialog
+
+        anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(420, Math.max(300, root.width - 64))
+        title: qsTr("Save changes?")
+        modal: true
+        focus: true
+        standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
+
+        contentItem: Label {
+            text: qsTr("“%1” has unsaved changes.").arg(root.markdownEditor?.fileName ?? "")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+        }
+
+        onAccepted: {
+            if (root.finishMarkdownEditing(true))
+                root.focusEditor()
+        }
+        onDiscarded: {
+            const editor = root.markdownEditor
+            root.closeMarkdownEditor(editor)
+            editor.loadFile(editor.fileUrl, true)
+            close()
+            root.focusEditor()
+        }
+        onRejected: root.focusEditor()
     }
 
     Dialog {

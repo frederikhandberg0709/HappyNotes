@@ -129,6 +129,7 @@ fn main() {
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
+            .qml_file("qml/DocumentAutoSave.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")
             .qml_file("qml/EmptyTabView.qml")
@@ -173,6 +174,8 @@ fn main() {
         "src/app_lifecycle.cpp",
         "src/appearance_settings.h",
         "src/appearance_settings.cpp",
+        "src/general_settings.h",
+        "src/general_settings.cpp",
         "src/markdown_editor_settings.h",
         "src/markdown_editor_settings.cpp",
         "src/media_image.h",

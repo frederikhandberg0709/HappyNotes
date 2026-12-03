@@ -23,6 +23,7 @@ fn main() -> ExitCode {
         .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
     window_manager::install_native_window_menu();
     window_manager::register_app_lifecycle_qml_types();
+    window_manager::register_general_settings_qml_type();
     window_manager::register_appearance_settings_qml_type();
     window_manager::register_markdown_editor_settings_qml_type();
     editor::register_media_qml_types();

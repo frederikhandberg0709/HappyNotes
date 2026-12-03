@@ -114,6 +114,12 @@ AppearanceWindow {
     }
 
     Shortcut {
+        id: saveShortcut
+        sequences: [StandardKey.Save]
+        enabled: false
+    }
+
+    Shortcut {
         sequence: "Escape"
         enabled: searchField.activeFocus || searchField.length > 0
         onActivated: {
@@ -669,6 +675,27 @@ AppearanceWindow {
                         visible: window.hasResults
                         Layout.fillWidth: true
                         spacing: 20
+
+                        SettingsGroup {
+                            page: SettingsWindow.General
+                            title: qsTr("Saving")
+
+                            SettingRow {
+                                id: autoSaveRow
+                                title: qsTr("Auto Save")
+                                description: qsTr("Automatically save changes to existing notes and canvases. When off, press %1 to save manually.")
+                                    .arg(saveShortcut.nativeText)
+                                searchKeywords: qsTr("autosave manual save shortcut")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.autoSave
+                                    Accessible.name: autoSaveRow.title
+                                    onToggled: GeneralSettings.autoSave = checked
+                                }
+                            }
+                        }
 
                         SettingsGroup {
                             page: SettingsWindow.General

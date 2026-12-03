@@ -60,7 +60,7 @@ AppearanceWindow {
     readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
     readonly property bool modalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened
-        || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible
+        || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || saveDialog.visible
         || helpDialogs.anyOpened || !!activeTabView?.hasOpenDialog
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
@@ -128,7 +128,7 @@ AppearanceWindow {
     }
 
     function hasModifiedTabs() {
-        syncAllModifiedStates();
+        syncAllModifiedStates(true);
         const modifiedIds = tabManager.modifiedTabIds() || [];
         return modifiedIds.length > 0;
     }
@@ -628,12 +628,15 @@ AppearanceWindow {
             tabsSessionChanged(windowId, tabManager.serializeSessionTabs());
     }
 
-    function syncAllModifiedStates() {
+    function syncAllModifiedStates(flushAutoSave = false) {
         const keys = Object.keys(tabViews);
         for (let i = 0; i < keys.length; ++i) {
             const view = tabViews[keys[i]];
             if (view && view.isEditableDocument) {
-                view.updateModified();
+                if (flushAutoSave)
+                    view.flushAutoSave();
+                else
+                    view.updateModified();
                 tabManager.setTabModified(view.tabId, view.modified);
             }
         }
@@ -961,7 +964,7 @@ AppearanceWindow {
     function requestCloseTab(tabId, afterClose) {
         const view = tabViews[tabId];
         if (view && view.isEditableDocument) {
-            view.updateModified();
+            view.flushAutoSave();
             tabManager.setTabModified(tabId, view.modified);
             if (view.modified) {
                 tabManager.selectTab(tabId);
@@ -1023,7 +1026,7 @@ AppearanceWindow {
 
         const view = tabViews[tabId];
         if (view && view.isEditableDocument) {
-            view.updateModified();
+            view.flushAutoSave();
             tabManager.setTabModified(tabId, view.modified);
             if (view.modified) {
                 tabManager.selectTab(tabId);
@@ -1295,6 +1298,7 @@ AppearanceWindow {
     }
 
     function openCloseWindowConfirmation() {
+        syncAllModifiedStates(true);
         const count = tabManager.tabCount;
         const modCount = tabManager.modifiedTabCount();
         let msg = count === 1 ? qsTr("This window has 1 open tab. Are you sure you want to close it?") : qsTr("This window has %1 open tabs. Are you sure you want to close it?").arg(count);
@@ -1404,8 +1408,8 @@ AppearanceWindow {
     }
 
     onClosing: function (event) {
-        syncAllModifiedStates();
         if (!allowClose) {
+            syncAllModifiedStates(true);
             const modifiedIds = tabManager.modifiedTabIds() || [];
             if (modifiedIds.length > 0) {
                 event.accepted = false;
