@@ -36,8 +36,8 @@ pub use lists::{
 pub use media::{MediaSpan, MediaSyntax};
 pub use reading::{reading_spans, ReadingSpans};
 pub use syntax::{
-    canonical_language_id, highlight_code, language_display_name, resolve_language, LanguageInfo,
-    SyntaxToken, SyntaxTokenKind, SUPPORTED_LANGUAGES,
+    canonical_language_id, highlight_code, highlight_math, language_display_name, resolve_language,
+    LanguageInfo, SyntaxToken, SyntaxTokenKind, SUPPORTED_LANGUAGES,
 };
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,

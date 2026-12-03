@@ -270,6 +270,8 @@ public:
                               && matches(ranges.syntax_tokens, syntaxTokens_)
                               && matches(ranges.inline_code, inlineCode_)
                               && matches(ranges.inline_math, inlineMath_)
+                              && matches(ranges.math_source, mathSource_)
+                              && matches(ranges.math_tokens, mathTokens_)
                               && matches(ranges.table_pipes, tablePipes_)
                               && matches(ranges.bold, bold_)
                               && matches(ranges.italic, italic_)
@@ -300,6 +302,8 @@ public:
         syntaxTokens_.assign(ranges.syntax_tokens.begin(), ranges.syntax_tokens.end());
         inlineCode_.assign(ranges.inline_code.begin(), ranges.inline_code.end());
         inlineMath_.assign(ranges.inline_math.begin(), ranges.inline_math.end());
+        mathSource_.assign(ranges.math_source.begin(), ranges.math_source.end());
+        mathTokens_.assign(ranges.math_tokens.begin(), ranges.math_tokens.end());
         tablePipes_.assign(ranges.table_pipes.begin(), ranges.table_pipes.end());
         bold_.assign(ranges.bold.begin(), ranges.bold.end());
         italic_.assign(ranges.italic.begin(), ranges.italic.end());
@@ -380,6 +384,8 @@ protected:
         link.setForeground(linkColor_);
         link.setFontUnderline(true);
         mergeStyle(links_, length, link);
+
+        formatMathSource(blockStart, length);
 
         QTextCharFormat revealed;
         revealed.setForeground(markerColor_);
@@ -729,10 +735,9 @@ private:
         return mono;
     }
 
-    QTextCharFormat syntaxCharFormat(const QFont &mono, std::uint8_t kind) const
+    QTextCharFormat syntaxStyle(std::uint8_t kind) const
     {
         QTextCharFormat fmt;
-        fmt.setFont(mono);
         switch (kind) {
         case 1: // Keyword
             fmt.setForeground(darkMode_ ? QColor(0xC6, 0x78, 0xDD) : QColor(0xA6, 0x26, 0xA4));
@@ -774,10 +779,35 @@ private:
         case 13: // DiffRemoved
             fmt.setForeground(darkMode_ ? QColor(0xF4, 0x87, 0x71) : QColor(0xCF, 0x22, 0x2E));
             break;
+        case 14: // Delimiter
+            fmt.setForeground(markerColor_);
+            break;
         default:
             break;
         }
         return fmt;
+    }
+
+    void formatMathSource(int blockStart, int length)
+    {
+        if (mathSource_.empty())
+            return;
+        QTextCharFormat sourceFont;
+        sourceFont.setFontFamilies(fixedFont().families());
+        sourceFont.setFontFixedPitch(true);
+        sourceFont.setFontStyleHint(QFont::Monospace);
+        mergeStyle(mathSource_, length, sourceFont);
+
+        const int blockEnd = blockStart + length;
+        auto it = std::lower_bound(mathTokens_.begin(), mathTokens_.end(), blockStart,
+            [](const SyntaxHighlightSpan &token, int pos) { return token.end <= pos; });
+        for (; it != mathTokens_.end() && it->start < blockEnd; ++it) {
+            const int start = std::max(blockStart, it->start) - blockStart;
+            const int end = std::min(blockEnd, it->end) - blockStart;
+            auto styled = format(start);
+            styled.merge(syntaxStyle(it->kind));
+            setFormat(start, end - start, styled);
+        }
     }
 
     bool formatCodeBlock(int blockStart, int length)
@@ -843,7 +873,9 @@ private:
                     const int s = std::max(blockStart, it->start);
                     const int e = std::min(blockEnd, it->end);
                     if (s < e) {
-                        setFormat(s - blockStart, e - s, syntaxCharFormat(mono, it->kind));
+                        auto styled = baseCodeFmt;
+                        styled.merge(syntaxStyle(it->kind));
+                        setFormat(s - blockStart, e - s, styled);
                     }
                 }
             }
@@ -1072,6 +1104,8 @@ private:
     std::vector<SyntaxHighlightSpan> syntaxTokens_;
     std::vector<std::int32_t> inlineCode_;
     std::vector<InlineMathFormat> inlineMath_;
+    std::vector<std::int32_t> mathSource_;
+    std::vector<SyntaxHighlightSpan> mathTokens_;
     std::vector<std::int32_t> tablePipes_;
     std::vector<std::int32_t> bold_;
     std::vector<std::int32_t> italic_;

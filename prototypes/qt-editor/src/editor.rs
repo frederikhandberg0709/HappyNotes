@@ -10,7 +10,7 @@ use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, 
 use notes_core::{
     code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
     context_menu_selection, cut_paragraph, delete_table, document_spans, duplicate_paragraph,
-    format_table, heading_sections, highlight_code, insert_code_block, insert_new_line,
+    format_table, heading_sections, highlight_code, highlight_math, insert_code_block, insert_new_line,
     insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace,
     list_enter, list_line_content_start, list_shift_enter, list_tab, move_paragraph,
     position_after_table, position_before_table, reading_spans, reconcile_collapsed_on_edit,
@@ -23,7 +23,7 @@ use notes_core::{
     InlineFormat, InlineKind, InlineSpan,
     LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MathSpan, MediaSpan,
     MediaSyntax, ParagraphDuplicateDirection, ParagraphMoveDirection, ReadingSpans,
-    TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
+    SyntaxToken, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
 };
 
 use crate::{
@@ -121,6 +121,8 @@ mod ffi {
         syntax_tokens: &'a [SyntaxHighlightSpan],
         inline_code: &'a [i32],
         inline_math: &'a [InlineMathFormat],
+        math_source: &'a [i32],
+        math_tokens: &'a [SyntaxHighlightSpan],
         table_pipes: &'a [i32],
         bold: &'a [i32],
         italic: &'a [i32],
@@ -2478,7 +2480,12 @@ impl MathRenderCache {
         device_pixel_ratio: f64,
     ) -> QList<QVariant> {
         let mut overlays = QList::default();
+        let position = |byte: usize| source[..byte].encode_utf16().count() as i32;
+        let math_spans = std::mem::take(&mut ranges.math);
         if size <= 0.0 || text_width <= 1.0 {
+            for (math, _) in math_spans {
+                ranges.add_math_highlighting(math.source, math.block.is_some(), source, &position);
+            }
             return overlays;
         }
         let mut previous = std::mem::take(&mut self.formulas);
@@ -2488,17 +2495,19 @@ impl MathRenderCache {
             previous.clear();
             self.style = Some((size, ink.clone()));
         }
-        let position = |byte: usize| source[..byte].encode_utf16().count() as i32;
         let mut active_previews = HashMap::<i32, usize>::new();
-        for (math, active) in std::mem::take(&mut ranges.math) {
-            let display = math.block.is_some();
-            let formula = self.formulas.entry((math.tex, display)).or_insert_with_key(|key| {
+        for (MathSpan { source: source_range, block, tex }, active) in math_spans {
+            let display = block.is_some();
+            let formula = self.formulas.entry((tex, display)).or_insert_with_key(|key| {
                 previous.remove(key)
                     .unwrap_or_else(|| RenderedFormula::new(&key.0, display, size, ink))
             });
+            if active || formula.is_none() {
+                ranges.add_math_highlighting(source_range.clone(), display, source, &position);
+            }
             let Some(formula) = formula else { continue };
 
-            let start = position(math.source.start);
+            let start = position(source_range.start);
             let indent = ranges.list_blocks.iter()
                 .find(|line| (line.start..line.end).contains(&start))
                 .map_or(0.0, |line| f64::from(line.left_margin));
@@ -2511,12 +2520,12 @@ impl MathRenderCache {
             let reserved_height = height.ceil() as i32;
             let mut item = VariantMap::default();
             let anchor = if active {
-                let (preview_start, preview_end) = if let Some(block) = math.block {
+                let (preview_start, preview_end) = if let Some(block) = block {
                     (position(block.start), position(block.end))
                 } else {
                     // Place the preview after the whole paragraph, including any wrapped lines.
-                    let end = math.source.end + source[math.source.end..]
-                        .find(['\r', '\n']).unwrap_or(source.len() - math.source.end);
+                    let end = source_range.end + source[source_range.end..]
+                        .find(['\r', '\n']).unwrap_or(source.len() - source_range.end);
                     (start, position(end))
                 };
                 let offset = if let Some(&index) = active_previews.get(&preview_end) {
@@ -2541,7 +2550,7 @@ impl MathRenderCache {
                 item.insert(QString::from("previewEnd"), QVariant::from(&preview_end));
                 item.insert(QString::from("previewOffset"), QVariant::from(&offset));
                 preview_start
-            } else if let Some(block) = math.block {
+            } else if let Some(block) = block {
                 let first_line_end = block.start + source[block.clone()]
                     .find(['\r', '\n']).unwrap_or(block.len());
                 let block_start = position(block.start);
@@ -2564,7 +2573,7 @@ impl MathRenderCache {
             } else {
                 ranges.inline_math.push(ffi::InlineMathFormat {
                     start,
-                    end: position(math.source.end),
+                    end: position(source_range.end),
                     width,
                     ascent,
                     descent,
@@ -2665,6 +2674,8 @@ struct MarkdownFormatting {
     syntax_tokens: Vec<ffi::SyntaxHighlightSpan>,
     inline_code: Vec<i32>,
     inline_math: Vec<ffi::InlineMathFormat>,
+    math_source: Vec<i32>,
+    math_tokens: Vec<ffi::SyntaxHighlightSpan>,
     math: Vec<(MathSpan, bool)>,
     table_pipes: Vec<i32>,
     bold: Vec<i32>,
@@ -2690,6 +2701,8 @@ impl MarkdownFormatting {
             syntax_tokens: &self.syntax_tokens,
             inline_code: &self.inline_code,
             inline_math: &self.inline_math,
+            math_source: &self.math_source,
+            math_tokens: &self.math_tokens,
             table_pipes: &self.table_pipes,
             bold: &self.bold,
             italic: &self.italic,
@@ -2749,21 +2762,34 @@ impl MarkdownFormatting {
         content_start: i32,
     ) {
         let body = block.code_text(source);
-        let mut previous_byte = 0;
-        let mut end = content_start;
-        for token in highlight_code(body, &block.language) {
-            // The token ranges are sorted, so each byte is converted at most once.
-            let start = end + body[previous_byte..token.range.start].encode_utf16().count() as i32;
-            end = start + body[token.range.clone()].encode_utf16().count() as i32;
-            previous_byte = token.range.end;
-            if start < end {
-                self.syntax_tokens.push(ffi::SyntaxHighlightSpan {
-                    start,
-                    end,
-                    kind: token.kind as u8,
-                });
-            }
-        }
+        append_syntax_spans(
+            &mut self.syntax_tokens,
+            body,
+            content_start,
+            highlight_code(body, &block.language),
+        );
+    }
+
+    fn add_math_highlighting(
+        &mut self,
+        range: Range<usize>,
+        display: bool,
+        source: &str,
+        position: &impl Fn(usize) -> i32,
+    ) {
+        let delimiter_width = if display { 2 } else { 1 };
+        let body = &source[range.start + delimiter_width..range.end - delimiter_width];
+        let start = position(range.start);
+        let end = position(range.end);
+        let delimiter_width = delimiter_width as i32;
+        self.math_source.extend([start, end]);
+        self.add_markers(true, [start..start + delimiter_width, end - delimiter_width..end]);
+        append_syntax_spans(
+            &mut self.math_tokens,
+            body,
+            start + delimiter_width,
+            highlight_math(body),
+        );
     }
 
     fn add_markers(&mut self, visible: bool, markers: impl IntoIterator<Item = Range<i32>>) {
@@ -2776,6 +2802,29 @@ impl MarkdownFormatting {
             if !marker.is_empty() {
                 target.extend([marker.start, marker.end]);
             }
+        }
+    }
+}
+
+fn append_syntax_spans(
+    target: &mut Vec<ffi::SyntaxHighlightSpan>,
+    body: &str,
+    content_start: i32,
+    tokens: Vec<SyntaxToken>,
+) {
+    let mut previous_byte = 0;
+    let mut end = content_start;
+    for token in tokens {
+        // The token ranges are sorted, so each byte is converted at most once.
+        let start = end + body[previous_byte..token.range.start].encode_utf16().count() as i32;
+        end = start + body[token.range.clone()].encode_utf16().count() as i32;
+        previous_byte = token.range.end;
+        if start < end {
+            target.push(ffi::SyntaxHighlightSpan {
+                start,
+                end,
+                kind: token.kind as u8,
+            });
         }
     }
 }
@@ -3278,6 +3327,9 @@ fn source_markdown_formatting(source: &str) -> MarkdownFormatting {
     let position = |byte| source[..byte].encode_utf16().count() as i32;
     let qt_range = |range: Range<usize>| position(range.start)..position(range.end);
 
+    for math in &spans.math {
+        ranges.add_math_highlighting(math.source.clone(), math.block.is_some(), source, &position);
+    }
     for heading in &spans.headings {
         ranges.add_heading(heading, true, &qt_range);
     }
@@ -4116,6 +4168,12 @@ mod tests {
         let mut inline_active = markdown_formatting(source, 4, 4);
         assert_eq!(cache.format(source, &mut inline_active, 16.0, &ink, 400.0, 1.0).len(), 2);
         assert!(inline_active.inline_math.is_empty());
+        assert!(inline_active.math_source.chunks_exact(2).any(|range| range == [3, 8]));
+        assert!(inline_active.math_tokens.iter().any(|token| {
+            (token.start, token.end, token.kind) == (6, 7, notes_core::SyntaxTokenKind::Number as u8)
+        }));
+        assert!(source_markdown_formatting(source).math_source.chunks_exact(2)
+            .any(|range| range == [3, 8]));
         assert!(inline_active.media[0].active);
         assert_eq!(byte_offset(source, inline_active.media[0].end), source.find('\n'));
         assert!(inline_active.media[0].bottom_margin > super::MEDIA_REVEALED_GAP);

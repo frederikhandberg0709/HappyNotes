@@ -19,6 +19,7 @@ pub enum SyntaxTokenKind {
     Tag = 11,
     DiffAdded = 12,
     DiffRemoved = 13,
+    Delimiter = 14,
 }
 
 /// A highlighted token span within a code snippet, in UTF-8 byte offsets.
@@ -278,6 +279,54 @@ pub fn highlight_code(code: &str, language: &str) -> Vec<SyntaxToken> {
         }
     }
     deduped
+}
+
+/// Color the syntax of an editable LaTeX formula without interpreting its commands.
+pub fn highlight_math(body: &str) -> Vec<SyntaxToken> {
+    let mut tokens = Vec::new();
+    let mut chars = body.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        let kind = match ch {
+            '\\' => {
+                if chars
+                    .peek()
+                    .is_some_and(|(_, next)| next.is_ascii_alphabetic())
+                {
+                    while chars
+                        .next_if(|(_, next)| next.is_ascii_alphabetic())
+                        .is_some()
+                    {}
+                } else {
+                    chars.next_if(|(_, next)| !matches!(next, '\r' | '\n'));
+                }
+                SyntaxTokenKind::Function
+            }
+            '0'..='9' | '.'
+                if ch != '.' || chars.peek().is_some_and(|(_, next)| next.is_ascii_digit()) =>
+            {
+                while chars.next_if(|(_, next)| next.is_ascii_digit()).is_some() {}
+                if ch != '.' && chars.next_if(|(_, next)| *next == '.').is_some() {
+                    while chars.next_if(|(_, next)| next.is_ascii_digit()).is_some() {}
+                }
+                SyntaxTokenKind::Number
+            }
+            '%' => {
+                while chars
+                    .next_if(|(_, next)| !matches!(next, '\r' | '\n'))
+                    .is_some()
+                {}
+                SyntaxTokenKind::Comment
+            }
+            '{' | '}' | '[' | ']' | '(' | ')' | '_' | '^' | '&' => SyntaxTokenKind::Delimiter,
+            _ => continue,
+        };
+        let end = chars.peek().map_or(body.len(), |&(index, _)| index);
+        tokens.push(SyntaxToken {
+            range: start..end,
+            kind,
+        });
+    }
+    tokens
 }
 
 struct CLikeSpec {
@@ -2473,6 +2522,34 @@ mod tests {
             .into_iter()
             .map(|t| (&code[t.range], t.kind))
             .collect()
+    }
+
+    #[test]
+    fn highlights_math_controls_numbers_and_comment_boundaries() {
+        use SyntaxTokenKind::{Comment, Delimiter, Function, Number};
+        let body = "λ_2=5\\cdot584.5+\\% % \\alpha\r\n\\frac{.5}{b}";
+        let tokens: Vec<_> = highlight_math(body)
+            .into_iter()
+            .map(|token| (&body[token.range], token.kind))
+            .collect();
+        assert_eq!(
+            tokens,
+            [
+                ("_", Delimiter),
+                ("2", Number),
+                ("5", Number),
+                ("\\cdot", Function),
+                ("584.5", Number),
+                ("\\%", Function),
+                ("% \\alpha", Comment),
+                ("\\frac", Function),
+                ("{", Delimiter),
+                (".5", Number),
+                ("}", Delimiter),
+                ("{", Delimiter),
+                ("}", Delimiter),
+            ]
+        );
     }
 
     #[test]
