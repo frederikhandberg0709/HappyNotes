@@ -1039,18 +1039,16 @@ FocusScope {
 
                         const dx = (resizePoint.x - pressPoint.x) / root.zoom
                         const dy = (resizePoint.y - pressPoint.y) / root.zoom
-                        if (cardItem.markdownCard) {
-                            const multiplier = resizeFromCenter ? 2 : 1
-                            const widthDelta = resizeEdge.x * dx * multiplier
-                            const heightDelta = resizeEdge.y * dy * multiplier
-                            const width = widthDelta === 0 ? card.size.width
-                                : Math.max(card.minimumSize.width, card.size.width + widthDelta)
-                            const height = heightDelta === 0 ? card.size.height
-                                : Math.max(card.minimumSize.height, card.size.height + heightDelta)
-                            const anchorX = resizeFromCenter ? 0.5 : resizeEdge.x < 0 ? 1 : 0
-                            const anchorY = resizeFromCenter ? 0.5 : resizeEdge.y < 0 ? 1 : 0
-                            return Qt.rect(card.position.x - (width - card.size.width) * anchorX,
-                                card.position.y - (height - card.size.height) * anchorY, width, height)
+                        const minimumSize = card.minimumSize ?? Qt.size(48, 36)
+                        // Let existing undersized cards grow without a jump to the minimum.
+                        const minWidth = Math.min(card.size.width, minimumSize.width)
+                        const minHeight = Math.min(card.size.height, minimumSize.height)
+                        if ((cardItem.textCard || cardItem.markdownCard) && !resizeFromCenter) {
+                            const width = Math.max(minWidth, card.size.width + resizeEdge.x * dx)
+                            const height = Math.max(minHeight, card.size.height + resizeEdge.y * dy)
+                            const x = resizeEdge.x < 0 ? card.position.x + (card.size.width - width) : card.position.x
+                            const y = resizeEdge.y < 0 ? card.position.y + (card.size.height - height) : card.position.y
+                            return Qt.rect(x, y, width, height)
                         }
 
                         const cosine = Math.cos(rotationAngle)
@@ -1059,17 +1057,18 @@ FocusScope {
                         const axisY = resizeEdge.y * resizeStartSize.height
                         const outward = ((dx * cosine + dy * sine) * axisX
                             + (-dx * sine + dy * cosine) * axisY) / (axisX * axisX + axisY * axisY)
-                        const minimumScale = Math.min(1, Math.max(48 / card.size.width, 36 / card.size.height))
+                        const minimumScale = Math.min(1, Math.max(
+                            minimumSize.width / card.size.width, minimumSize.height / card.size.height))
                         const scale = Math.max(minimumScale, 1 + outward * (resizeFromCenter ? 2 : 1))
-                        const widthDelta = card.size.width * (scale - 1)
-                        const heightDelta = card.size.height * (scale - 1)
+                        const width = Math.max(minWidth, card.size.width * scale)
+                        const height = Math.max(minHeight, card.size.height * scale)
                         // Anchor the opposite edge or corner of the visible content.
                         const shiftX = resizeFromCenter ? 0 : axisX * (scale - 1) / 2
                         const shiftY = resizeFromCenter ? 0 : axisY * (scale - 1) / 2
                         return Qt.rect(
-                            card.position.x + shiftX * cosine - shiftY * sine - widthDelta / 2,
-                            card.position.y + shiftX * sine + shiftY * cosine - heightDelta / 2,
-                            card.size.width + widthDelta, card.size.height + heightDelta)
+                            card.position.x + shiftX * cosine - shiftY * sine + (card.size.width - width) / 2,
+                            card.position.y + shiftX * sine + shiftY * cosine + (card.size.height - height) / 2,
+                            width, height)
                     }
 
                     function isPlayButtonAt(x, y) {

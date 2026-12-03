@@ -275,9 +275,8 @@ impl CanvasDocument {
         valid_geometry(position, size)
             && self.edit_card(id, |card| {
                 if card.kind == "markdown"
-                    && ((size.width != card.size.width && size.width < MIN_MARKDOWN_CARD_SIZE.width)
-                        || (size.height != card.size.height
-                            && size.height < MIN_MARKDOWN_CARD_SIZE.height))
+                    && (size.width < card.size.width.min(MIN_MARKDOWN_CARD_SIZE.width)
+                        || size.height < card.size.height.min(MIN_MARKDOWN_CARD_SIZE.height))
                 {
                     return;
                 }
@@ -491,6 +490,16 @@ mod tests {
             id,
             position,
             Size { width: 48.0, height: 160.0 }
+        ));
+        assert!(reopened.set_geometry(
+            id,
+            position,
+            Size { width: 50.0, height: 166.0 }
+        ));
+        assert!(!reopened.set_geometry(
+            id,
+            position,
+            Size { width: 49.0, height: 165.0 }
         ));
         assert!(reopened.set_geometry(
             id,
