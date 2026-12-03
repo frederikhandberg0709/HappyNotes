@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Effects
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Notes.Editor
 
 FocusScope {
@@ -49,14 +50,17 @@ FocusScope {
     property bool spaceHeld: false
     property bool editingPointer: false
     property Item resizeTarget: null
+    property Item textEditingCard: null
+    readonly property Item textEditor: textEditingCard?.textEditor ?? null
+    readonly property bool textModified: !!textEditor && textEditor.text !== textEditor.initialText
+    onTextModifiedChanged: updateModified()
     property string markdownEditingId: ""
     property Item markdownEditor: null
-    readonly property bool hasOpenDialog: textDialog.visible || referenceDialog.visible
-        || inlineSaveDialog.visible
+    readonly property bool hasOpenDialog: referenceDialog.visible || inlineSaveDialog.visible
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && markdownEditor?.mediaViewer.opened !== true
-    readonly property bool commandEnabled: zoomEnabled && !markdownEditingId
+    readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
     property int mediaPreviewRevision: 0
@@ -66,17 +70,18 @@ FocusScope {
         id: diskMonitor
         fileUrl: root.fileUrl
         fileName: root.fileName
-        modified: root.canvasModified
+        modified: root.canvasModified || root.textModified
         reloadBlocked: root.modalBlocked || root.hasOpenDialog || root.editingPointer || panArea.pressed
-            || root.markdownEditingId.length > 0
+            || root.markdownEditingId.length > 0 || !!root.textEditingCard
         diskChanged: () => file.diskChanged()
-        hasLocalEdits: () => file.isModified()
+        hasLocalEdits: () => file.isModified() || root.textModified
         reloadFromDisk: () => root.reloadFromDisk()
     }
     DocumentAutoSave {
         id: autoSave
         pending: root.canvasModified && root.fileUrl.length > 0
         paused: root.modalBlocked || root.hasOpenDialog || root.diskWarning.length > 0
+            || !!root.textEditingCard
         writeDocument: showError => root.saveCanvasFile(undefined, showError)
     }
     ListModel { id: cardModel }
@@ -92,7 +97,7 @@ FocusScope {
 
     function updateModified() {
         canvasModified = file.isModified()
-        const dirty = canvasModified || markdownEditor?.isDocumentModified() === true
+        const dirty = canvasModified || textModified || markdownEditor?.isDocumentModified() === true
         if (dirty !== modified) {
             modified = dirty
             notifyMetadata()
@@ -172,10 +177,15 @@ FocusScope {
     }
 
     function saveDocument(url) {
+        if (textEditingCard) {
+            finishTextEditing()
+            focusEditor()
+        }
         return finishMarkdownEditing(true) && saveCanvasFile(url)
     }
 
     function flushAutoSave() {
+        finishTextEditing()
         markdownEditor?.flushAutoSave()
         updateModified()
         autoSave.flush()
@@ -204,6 +214,7 @@ FocusScope {
     function relocateFile(url) {
         if (!file.relocate(url, workspaceFolder))
             return false
+        finishTextEditing()
         fileUrl = file.fileUrl()
         fileName = file.fileName()
         refreshCards(true)
@@ -216,10 +227,25 @@ FocusScope {
             return
         if (viewer.opened)
             viewer.focusViewer()
+        else if (textEditor)
+            textEditor.forceActiveFocus()
         else if (markdownEditor)
             markdownEditor.focusEditor()
         else
             viewport.forceActiveFocus()
+    }
+
+    function finishTextEditing(discard = false) {
+        if (!textEditingCard)
+            return
+        if (!discard && textModified && file.setText(textEditingCard.modelData.id, textEditor.text))
+            refreshCards()
+        textEditingCard = null
+    }
+
+    function finishUnfocusedTextEditing() {
+        if (textEditor && !textEditor.activeFocus)
+            finishTextEditing()
     }
 
     function finishMarkdownEditing(saveRequested = false) {
@@ -334,10 +360,12 @@ FocusScope {
         }
         refreshCards()
         selectedIds = new Set([result.id])
-        if (kind === "text")
-            openTextEditor(selectedCard, true)
-        else
+        if (kind === "text") {
+            activateCard(selectedCard)
+            textEditor?.selectAll()
+        } else {
             focusEditor()
+        }
     }
 
     function chooseReference(title, nameFilter) {
@@ -370,25 +398,18 @@ FocusScope {
             fileError(qsTr("Could not add card"), error)
     }
 
-    function openTextEditor(card, selectAll) {
-        textDialog.cardId = card.id
-        textInput.text = card.text || ""
-        textDialog.open()
-        if (selectAll)
-            textInput.selectAll()
-    }
-
-    function activateCard(card) {
-        if (card.kind === "markdown") {
+    function activateCard(card, point) {
+        if (card.kind === "markdown" || card.editable) {
             for (let i = 0; i < cardItems.count; i++) {
                 const item = cardItems.itemAt(i)
                 if (item?.modelData.id === card.id) {
-                    item.editMarkdown()
+                    if (card.editable)
+                        item.editText(point)
+                    else
+                        item.editMarkdown(point)
                     break
                 }
             }
-        } else if (card.editable) {
-            openTextEditor(card, false)
         } else if (card.webUrl) {
             Qt.openUrlExternally(card.webUrl)
         } else if (card.reference) {
@@ -472,6 +493,7 @@ FocusScope {
                 Qt.callLater(fitContent)
             Qt.callLater(focusEditor)
         } else {
+            finishTextEditing()
             spaceHeld = false
         }
     }
@@ -578,12 +600,10 @@ FocusScope {
             enabled: root.zoomEnabled && !panArea.pressed
             onWheel: event => {
                 const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
-                if (!zoomGesture && root.markdownEditor) {
-                    const editor = root.markdownEditor
-                    if (editor.contains(editor.mapFromItem(viewport, point.position))) {
-                        event.accepted = false
-                        return
-                    }
+                const editor = root.textEditingCard?.textScrollArea ?? root.markdownEditor
+                if (!zoomGesture && editor?.contains(editor.mapFromItem(viewport, point.position))) {
+                    event.accepted = false
+                    return
                 }
                 const hasPixelDelta = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
                 const trackpadScroll = hasPixelDelta && (event.phase !== Qt.NoScrollPhase
@@ -718,6 +738,7 @@ FocusScope {
             }
 
             onPressed: mouse => {
+                root.finishTextEditing()
                 if (!root.finishMarkdownEditing())
                     return
                 zoomAnimation.stop()
@@ -777,11 +798,19 @@ FocusScope {
                 readonly property alias selectionArea: moveArea
                 readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
+                readonly property bool editingText: root.textEditingCard === cardItem
+                readonly property alias textScrollArea: inlineText.item
+                readonly property Item textEditor: textScrollArea?.editor ?? null
+                readonly property real textInset: Math.min(12, 8 * root.zoom)
+                readonly property real textPixelSize: Math.max(1, (textCard ? modelData.fontSize : 13) * root.zoom)
+                readonly property int textAlignment: modelData.alignment === "center" ? Text.AlignHCenter
+                    : modelData.alignment === "right" ? Text.AlignRight : Text.AlignLeft
                 readonly property bool markdownCard: modelData.kind === "markdown"
                 readonly property bool editingMarkdown: root.markdownEditingId === modelData.id
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
-                readonly property bool hovered: moveArea.containsMouse && moveArea.enabled && !panArea.pressed && !editingMarkdown
+                readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
+                    && !panArea.pressed && !editingMarkdown && !editingText
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
                 readonly property string referenceName: reference.split("/").pop() || ""
@@ -803,6 +832,23 @@ FocusScope {
                     ? Qt.size(Math.min(width, height * mediaAspect), Math.min(height, width / mediaAspect))
                     : Qt.size(width, height)
 
+                function editText(point) {
+                    if (editingText || !root.finishMarkdownEditing())
+                        return
+                    root.finishTextEditing()
+                    root.editingPointer = false
+                    root.spaceHeld = false
+                    root.selectedIds = new Set([modelData.id])
+                    root.textEditingCard = cardItem
+                    textEditor.forceActiveFocus()
+                    if (point) {
+                        const position = textEditor.mapFromItem(moveArea, point)
+                        textEditor.cursorPosition = textEditor.positionAt(position.x, position.y)
+                    } else {
+                        textEditor.cursorPosition = textEditor.length
+                    }
+                }
+
                 function editMarkdown(point) {
                     if (editingMarkdown || !root.finishMarkdownEditing())
                         return
@@ -812,6 +858,7 @@ FocusScope {
                     }
                     if (!inlineMarkdown.loadNote(false, true))
                         return
+                    root.finishTextEditing()
                     const editor = inlineMarkdown.item
                     const editorPoint = point ? editor.mapFromItem(moveArea, point) : Qt.point(0, 0)
                     root.editingPointer = false
@@ -914,8 +961,8 @@ FocusScope {
 
                 Item {
                     anchors.fill: parent
-                    anchors.margins: Math.min(12, 8 * root.zoom)
-                    visible: !cardItem.markdownCard
+                    anchors.margins: cardItem.textInset
+                    visible: !cardItem.markdownCard && !cardItem.editingText
                     clip: true
 
                     ColumnLayout {
@@ -945,9 +992,8 @@ FocusScope {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             elide: Text.ElideRight
-                            horizontalAlignment: cardItem.modelData.alignment === "center" ? Text.AlignHCenter
-                                : cardItem.modelData.alignment === "right" ? Text.AlignRight : Text.AlignLeft
-                            font.pixelSize: Math.max(1, (cardItem.textCard ? cardItem.modelData.fontSize : 13) * root.zoom)
+                            horizontalAlignment: cardItem.textAlignment
+                            font.pixelSize: cardItem.textPixelSize
                             opacity: cardItem.textCard ? 1 : 0.72
                         }
                     }
@@ -1055,6 +1101,7 @@ FocusScope {
                     }
 
                     onPressed: mouse => {
+                        root.finishTextEditing()
                         if (!root.finishMarkdownEditing())
                             return
                         if (resizing)
@@ -1135,11 +1182,74 @@ FocusScope {
                         const edge = edgeAt(mouse.x, mouse.y)
                         if (mouse.button !== Qt.LeftButton || edge.x || edge.y) {
                             mouse.accepted = false
-                        } else if (cardItem.markdownCard) {
-                            cardItem.editMarkdown(Qt.point(mouse.x, mouse.y))
                         } else {
-                            root.activateCard(cardItem.modelData)
+                            root.activateCard(cardItem.modelData, Qt.point(mouse.x, mouse.y))
                         }
+                    }
+                }
+
+                Loader {
+                    id: inlineText
+                    z: 1
+                    anchors.fill: parent
+                    anchors.margins: cardItem.textInset
+                    active: cardItem.editingText
+                    enabled: root.inputEnabled
+
+                    sourceComponent: Flickable {
+                        id: textScroll
+                        clip: true
+                        contentWidth: width
+                        contentHeight: Math.max(height, textInput.contentHeight)
+                        flickableDirection: Flickable.VerticalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+                        acceptedButtons: Qt.NoButton
+                        readonly property alias editor: textInput
+
+                        T.TextArea {
+                            id: textInput
+                            property string initialText
+                            width: textScroll.width
+                            height: textScroll.contentHeight
+                            padding: 0
+                            textFormat: TextEdit.PlainText
+                            wrapMode: TextEdit.Wrap
+                            horizontalAlignment: cardItem.textAlignment
+                            font.pixelSize: cardItem.textPixelSize
+                            color: colors.text
+                            selectionColor: colors.highlight
+                            selectedTextColor: colors.highlightedText
+                            selectByMouse: true
+                            Accessible.name: qsTr("Card text")
+
+                            Component.onCompleted: {
+                                text = cardItem.modelData.text || ""
+                                initialText = text
+                            }
+                            onCursorRectangleChanged: {
+                                const top = cursorRectangle.y
+                                const bottom = top + cursorRectangle.height
+                                if (top < textScroll.contentY)
+                                    textScroll.contentY = top
+                                else if (bottom > textScroll.contentY + textScroll.height)
+                                    textScroll.contentY = bottom - textScroll.height
+                            }
+                            onActiveFocusChanged: if (!activeFocus) Qt.callLater(root.finishUnfocusedTextEditing)
+                            Keys.onPressed: event => {
+                                if (inputMethodComposing)
+                                    return
+                                const submit = event.modifiers & Qt.ControlModifier
+                                    && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                if (submit || event.key === Qt.Key_Escape) {
+                                    event.accepted = true
+                                    root.finishTextEditing(!submit)
+                                    root.focusEditor()
+                                }
+                            }
+                        }
+
+                        CanvasZoomWheel { acceptedModifiers: Qt.ControlModifier }
+                        CanvasZoomWheel { acceptedModifiers: Qt.MetaModifier }
                     }
                 }
 
@@ -1616,31 +1726,6 @@ FocusScope {
             root.focusEditor()
         }
         onRejected: root.focusEditor()
-    }
-
-    Dialog {
-        id: textDialog
-        property string cardId: ""
-        title: qsTr("Edit text")
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.width - 32, 500)
-        standardButtons: Dialog.Save | Dialog.Cancel
-        onOpened: textInput.forceActiveFocus()
-        onClosed: root.focusEditor()
-        onAccepted: {
-            if (file.setText(cardId, textInput.text))
-                root.refreshCards()
-        }
-        contentItem: ScrollView {
-            implicitHeight: 180
-            TextArea {
-                id: textInput
-                textFormat: TextEdit.PlainText
-                wrapMode: TextEdit.Wrap
-                Accessible.name: qsTr("Card text")
-            }
-        }
     }
 
     NativeDialogs.FileDialog {
