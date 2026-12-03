@@ -55,6 +55,8 @@ QtObject {
             anchors.fill: parent
             topInset: tabHost.tabBarHeight
             workspaceFolder: tabHost.workspaceFolder
+            workspaceDirectory: tabHost.workspaceDirectory
+            linkModifierHeld: app.appLifecycle.linkModifierHeld
             modalBlocked: tabHost.modalBlocked
             tooltipHost: tabHost
             onMetadataChanged: (id, title, url, modified) =>

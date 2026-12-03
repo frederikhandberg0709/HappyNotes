@@ -17,6 +17,8 @@ FocusScope {
     property bool modalBlocked: false
     property var tooltipHost: null
     property url workspaceFolder
+    property string workspaceDirectory: ""
+    property bool linkModifierHeld: false
     property string fileName: ""
     property string fileUrl: ""
     property bool modified: false
@@ -55,7 +57,6 @@ FocusScope {
     property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
-    LocalNote { id: markdownNote }
     MediaImageStore {
         id: mediaStore
         onMediaUpdated: root.mediaPreviewRevision += 1
@@ -67,7 +68,7 @@ FocusScope {
     }
 
     function updateModified() {
-        const dirty = file.isModified() || !!markdownEditor && markdownNote.isModified(markdownEditor.textDocument)
+        const dirty = file.isModified() || markdownEditor?.isDocumentModified() === true
         if (dirty !== modified) {
             modified = dirty
             notifyMetadata()
@@ -135,7 +136,7 @@ FocusScope {
         if (viewer.opened)
             viewer.focusViewer()
         else if (markdownEditor)
-            markdownEditor.forceActiveFocus()
+            markdownEditor.focusEditor()
         else
             viewport.forceActiveFocus()
     }
@@ -144,20 +145,27 @@ FocusScope {
         if (!markdownEditor)
             return true
         let savedUrl = ""
-        if (markdownNote.isModified(markdownEditor.textDocument)) {
-            const error = markdownNote.saveFile(markdownEditor.textDocument)
-            if (error) {
-                fileError(qsTr("Could not save Markdown"), error)
+        if (markdownEditor.isDocumentModified()) {
+            if (!markdownEditor.saveDocument())
                 return false
-            }
-            savedUrl = markdownNote.fileUrl()
+            savedUrl = markdownEditor.fileUrl
         }
-        markdownEditor = null
-        markdownEditingId = ""
-        updateModified()
+        closeMarkdownEditor(markdownEditor)
         if (savedUrl)
             markdownSaved(savedUrl)
         return true
+    }
+
+    function closeMarkdownEditor(editor) {
+        editor.finishingCanvasEdit = true
+        markdownEditor = null
+        // Let the editor's queued layout and focus handlers finish before unloading it.
+        const closedId = markdownEditingId
+        Qt.callLater(() => {
+            if (!markdownEditor && markdownEditingId === closedId)
+                markdownEditingId = ""
+        })
+        updateModified()
     }
 
     function boundedZoom(scale) {
@@ -475,9 +483,8 @@ FocusScope {
             enabled: root.inputEnabled && !root.editingPointer && !panArea.pressed
             onWheel: event => {
                 if (root.markdownEditor) {
-                    const scroller = root.markdownEditor.scrollViewport
-                    const local = scroller.mapFromItem(viewport, point.position)
-                    if (scroller.contains(local)) {
+                    const editor = root.markdownEditor
+                    if (editor.contains(editor.mapFromItem(viewport, point.position))) {
                         event.accepted = false
                         return
                     }
@@ -708,13 +715,7 @@ FocusScope {
                         root.fileError(qsTr("Could not open Markdown"), qsTr("The referenced file could not be found in this workspace."))
                         return
                     }
-                    const result = markdownNote.openFile(referenceUrl)
-                    if (result.error) {
-                        root.fileError(qsTr("Could not open Markdown"), result.error)
-                        return
-                    }
-                    inlineMarkdown.initialSource = result.source
-                    inlineMarkdown.initialPoint = point ? markdownContent.mapFromItem(moveArea, point) : Qt.point(0, 0)
+                    inlineMarkdown.initialPoint = point ? inlineMarkdown.mapFromItem(moveArea, point) : Qt.point(0, 0)
                     root.selectedIds = new Set([modelData.id])
                     root.markdownEditingId = modelData.id
                 }
@@ -1095,55 +1096,43 @@ FocusScope {
 
                 Loader {
                     id: inlineMarkdown
-                    property string initialSource
                     property point initialPoint
-                    x: markdownContent.x
-                    y: markdownContent.y
-                    width: markdownContent.width
-                    height: markdownContent.height
-                    scale: markdownContent.scale
+                    width: moveArea.geometryPreview.width
+                    height: moveArea.geometryPreview.height
+                    scale: root.zoom
                     transformOrigin: Item.TopLeft
+                    clip: true
                     active: cardItem.editingMarkdown
 
                     onLoaded: {
-                        const editor = item.editor
-                        editor.text = initialSource
-                        markdownNote.rememberSource(editor.textDocument)
-                        root.markdownEditor = editor
                         root.editingPointer = false
-                        editor.forceActiveFocus()
-                        Qt.callLater(item.placeCaret, initialPoint)
+                        if (!item.loadFile(cardItem.referenceUrl)) {
+                            root.closeMarkdownEditor(item)
+                            return
+                        }
+                        root.markdownEditor = item
+                        item.focusAt(initialPoint)
                     }
 
-                    sourceComponent: ScrollView {
-                        id: inlineScroll
-                        readonly property alias editor: sourceEditor
-                        contentWidth: availableWidth
-                        clip: true
-                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
-                        function placeCaret(point) {
-                            sourceEditor.cursorPosition = sourceEditor.positionAt(point.x, point.y)
+                    sourceComponent: NoteTabView {
+                        embeddedInCanvas: true
+                        baseFontSize: 9.75
+                        devicePixelRatio: Screen.devicePixelRatio
+                        workspaceDirectory: root.workspaceDirectory
+                        isCurrentTab: root.isCurrentTab
+                        windowActive: root.Window.window?.active === true
+                        modalBlocked: root.modalBlocked
+                        linkModifierHeld: root.linkModifierHeld
+                        tooltipHost: root.tooltipHost
+                        onFileError: (heading, message) => root.fileError(heading, message)
+                        onNoteLinkRequested: url => {
+                            if (root.finishMarkdownEditing())
+                                root.fileRequested(url)
                         }
-
-                        TextArea {
-                            id: sourceEditor
-                            readonly property Item scrollViewport: inlineScroll
-                            Accessible.name: qsTr("Markdown source")
-                            background: null
-                            padding: 0
-                            bottomPadding: 20
-                            textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.Wrap
-                            font.pixelSize: 13
-                            color: colors.text
-                            selectByMouse: true
-                            onTextChanged: if (root.markdownEditor === sourceEditor) root.updateModified()
-                            Keys.onEscapePressed: event => {
-                                if (root.finishMarkdownEditing())
-                                    root.focusEditor()
-                                event.accepted = true
-                            }
+                        onModifiedChanged: root.updateModified()
+                        onEditingFinished: {
+                            if (root.finishMarkdownEditing())
+                                root.focusEditor()
                         }
                     }
                 }

@@ -15,9 +15,11 @@ Item {
     property real topInset: 0
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
+    property bool embeddedInCanvas: false
+    property bool finishingCanvasEdit: false
     property string editorLayoutMode: "page"
-    readonly property bool showsPage: editorLayoutMode !== "continuous"
-    readonly property bool isPaginated: editorLayoutMode === "page"
+    readonly property bool showsPage: !embeddedInCanvas && editorLayoutMode !== "continuous"
+    readonly property bool isPaginated: showsPage && editorLayoutMode === "page"
     property real baseFontSize: 13
     property string displayMode: "live"
     readonly property bool sourceMode: displayMode === "source"
@@ -44,13 +46,14 @@ Item {
     readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
     readonly property bool acceptsSidebarFileDrop: canFormat && !editor.activeTableIsComposing()
     readonly property var sidebarDropKinds: ["image", "video"]
-    readonly property bool canZoom: isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
+    readonly property bool canZoom: !embeddedInCanvas && isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
     readonly property alias mediaViewer: viewer
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
     signal fileSavedAs(string fileUrl)
     signal noteLinkRequested(string fileUrl)
+    signal editingFinished()
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
@@ -73,11 +76,19 @@ Item {
     }
 
     function updateModified() {
-        const nextModified = note.isModified(editor.textDocument)
+        const nextModified = isDocumentModified()
         if (modified !== nextModified) {
             modified = nextModified
             notifyMetadata()
         }
+    }
+
+    function isDocumentModified() {
+        return note.isModified(editor.textDocument)
+    }
+
+    function initialDisplayMode() {
+        return !embeddedInCanvas && MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
     }
 
     function loadFile(url, silent) {
@@ -91,7 +102,7 @@ Item {
         noteGeneration += 1
         modeSwitchScrollY = -1
         editor.suppressCaretReveal = false
-        displayMode = MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
+        displayMode = initialDisplayMode()
         mediaStore.setNoteGeneration(noteGeneration)
         inspector.resetMediaState()
 
@@ -196,6 +207,14 @@ Item {
             mediaViewer.focusViewer()
         else
             editor.forceActiveFocus()
+    }
+
+    function focusAt(point) {
+        editor.refreshMarkdown()
+        const local = editor.mapFromItem(root, point)
+        editor.cursorPosition = editor.positionAt(local.x, local.y)
+        editor.previousCursorPosition = editor.cursorPosition
+        focusEditor()
     }
 
     function refreshMarkdown() {
@@ -355,7 +374,7 @@ Item {
         Math.max(0, (editorScrollView.width - pageWidth) / 2)
 
     Component.onCompleted: {
-        displayMode = MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
+        displayMode = initialDisplayMode()
         mediaStore.setNoteGeneration(noteGeneration)
         note.rememberSource(editor.textDocument)
     }
@@ -380,7 +399,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        visible: !root.showsPage || !AppearanceSettings.translucent
+        visible: !root.embeddedInCanvas && (!root.showsPage || !AppearanceSettings.translucent)
         color: root.showsPage ? root.palette.window
             : Qt.alpha(editor.palette.base, AppearanceSettings.panelBackgroundOpacity)
     }
@@ -465,9 +484,9 @@ Item {
             selectedTextColor: palette.highlightedText
             placeholderTextColor: palette.placeholderText
             verticalAlignment: TextEdit.AlignTop
-            leftPadding: root.showsPage ? 0 : 28
-            rightPadding: root.showsPage ? 0 : 28
-            topPadding: root.showsPage ? 0 : (root.topInset + 28)
+            leftPadding: root.embeddedInCanvas ? Math.min(20, width / 4) : root.showsPage ? 0 : 28
+            rightPadding: leftPadding
+            topPadding: root.embeddedInCanvas ? 20 : root.showsPage ? 0 : (root.topInset + 28)
             bottomPadding: root.showsPage ? 0 : 20
             textMargin: root.showsPage ? 40 : 0
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
@@ -1759,7 +1778,10 @@ Item {
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
 
                     if (event.key === Qt.Key_Escape && modifiers === Qt.NoModifier) {
-                        if (activeFocus) {
+                        if (root.embeddedInCanvas) {
+                            event.accepted = true
+                            root.editingFinished()
+                        } else if (activeFocus) {
                             event.accepted = true
                             focus = false
                             deselect()
@@ -1968,7 +1990,7 @@ Item {
 
                 function refreshMarkdown() {
                     // Keep the layout used for hit testing until the tap finishes.
-                    if (editorTap.pressed || inputMethodComposing)
+                    if (root.finishingCanvasEdit || editorTap.pressed || inputMethodComposing)
                         return
 
                     formattedSelectionStart = activeFocus && !readOnly ? selectionStart : -1
@@ -2058,6 +2080,8 @@ Item {
                 }
 
                 onActiveFocusChanged: {
+                    if (root.finishingCanvasEdit)
+                        return
                     if (activeFocus) {
                         clearActiveTableCell()
                         // If the caret somehow landed inside a rendered table (e.g. PageUp/Down), enter that cell.
@@ -2126,8 +2150,8 @@ Item {
                     previousCursorPosition = cursorPosition
                     Qt.callLater(refreshMarkdown)
                 }
-                onSelectionStartChanged: if (!root.readingMode) Qt.callLater(refreshMarkdown)
-                onSelectionEndChanged: if (!root.readingMode) Qt.callLater(refreshMarkdown)
+                onSelectionStartChanged: if (!root.readingMode && !root.finishingCanvasEdit) Qt.callLater(refreshMarkdown)
+                onSelectionEndChanged: if (!root.readingMode && !root.finishingCanvasEdit) Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
                 onColorChanged: Qt.callLater(refreshMarkdown)
