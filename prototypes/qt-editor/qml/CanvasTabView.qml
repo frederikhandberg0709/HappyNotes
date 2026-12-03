@@ -51,7 +51,7 @@ FocusScope {
     property Item resizeTarget: null
     property string markdownEditingId: ""
     property Item markdownEditor: null
-    readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
+    readonly property bool hasOpenDialog: textDialog.visible || referenceDialog.visible
         || inlineSaveDialog.visible
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
@@ -338,6 +338,13 @@ FocusScope {
             openTextEditor(selectedCard, true)
         else
             focusEditor()
+    }
+
+    function chooseReference(title, nameFilter) {
+        referenceDialog.title = title
+        referenceDialog.nameFilters = [nameFilter]
+        referenceDialog.currentFolder = file.referenceFolder()
+        referenceDialog.open()
     }
 
     function dropSidebarFiles(urls, point) {
@@ -1491,23 +1498,40 @@ FocusScope {
         popupType: Popup.Native
         property point insertionPoint
 
-        MenuItem {
-            text: qsTr("Add text")
-            onTriggered: root.insertCard("text", "")
-        }
-        MenuItem {
-            text: qsTr("Add link")
-            onTriggered: {
-                linkInput.text = ""
-                linkDialog.open()
+        Menu {
+            title: qsTr("Insert")
+
+            MenuItem {
+                text: qsTr("Text")
+                onTriggered: root.insertCard("text", "")
+            }
+            MenuItem {
+                text: qsTr("Markdown")
+                onTriggered: root.chooseReference(qsTr("Choose a Markdown file"),
+                    qsTr("Markdown files (*.md *.markdown)"))
+            }
+            MenuItem {
+                text: qsTr("Image/Video")
+                onTriggered: root.chooseReference(qsTr("Choose an image or video"),
+                    qsTr("Images and videos (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif *.mp4 *.mov *.avi *.mkv *.m4v *.webm)"))
             }
         }
+
+        MenuSeparator {}
+
         MenuItem {
-            text: qsTr("Add file")
-            onTriggered: {
-                referenceDialog.currentFolder = file.referenceFolder()
-                referenceDialog.open()
-            }
+            text: qsTr("Reset Zoom")
+            onTriggered: root.centerZoom(1 / root.zoom)
+        }
+        MenuItem {
+            text: qsTr("Zoom in")
+            enabled: root.zoom < root.maximumZoom
+            onTriggered: root.centerZoom(1.25)
+        }
+        MenuItem {
+            text: qsTr("Zoom out")
+            enabled: root.zoom > root.minimumZoom
+            onTriggered: root.centerZoom(1 / 1.25)
         }
     }
 
@@ -1619,27 +1643,8 @@ FocusScope {
         }
     }
 
-    Dialog {
-        id: linkDialog
-        title: qsTr("Add link")
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.width - 32, 420)
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onOpened: linkInput.forceActiveFocus()
-        onClosed: root.focusEditor()
-        onAccepted: root.insertCard("link", linkInput.text)
-        contentItem: TextField {
-            id: linkInput
-            placeholderText: "https://"
-            Accessible.name: qsTr("Web address")
-            onAccepted: linkDialog.accept()
-        }
-    }
-
     NativeDialogs.FileDialog {
         id: referenceDialog
-        title: qsTr("Add a workspace file")
         onAccepted: root.insertCard("file", selectedFile.toString())
         onRejected: root.focusEditor()
     }
