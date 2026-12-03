@@ -1190,14 +1190,23 @@ fn markdown_preview_document(
     note_dir: Option<&Path>,
     workspace_dir: Option<&Path>,
 ) -> QVariant {
-    let mut spans = document_spans(source).media;
-    spans.extend(reading_spans(source).inline_media);
-    spans.sort_by_key(|span| span.source.start);
+    let mut spans: Vec<_> = document_spans(source)
+        .media
+        .into_iter()
+        .map(|span| (span, true))
+        .chain(
+            reading_spans(source)
+                .inline_media
+                .into_iter()
+                .map(|span| (span, false)),
+        )
+        .collect();
+    spans.sort_by_key(|(span, _)| span.source.start);
 
     let mut attachments = QList::<QVariant>::default();
     let mut markup = String::new();
     let mut offset = 0;
-    for span in spans {
+    for (span, standalone) in spans {
         if span.source.start < offset {
             continue;
         }
@@ -1232,10 +1241,18 @@ fn markdown_preview_document(
         );
 
         markup.push_str(&source[offset..span.source.start]);
+        // The editor treats an attachment on its own line as a block, even
+        // when Markdown would join that line to the surrounding paragraph.
+        if standalone {
+            markup.push_str("\n\n");
+        }
         markup.push_str(&format!(
             "![attachment](happynotes-preview:{})",
             attachments.len()
         ));
+        if standalone {
+            markup.push_str("\n\n");
+        }
         attachments.append(QVariant::from(&attachment));
         offset = span.source.end;
     }
