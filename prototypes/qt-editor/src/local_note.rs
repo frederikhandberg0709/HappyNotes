@@ -331,6 +331,7 @@ impl ffi::LocalNote {
                 device_pixel_ratio,
                 background,
                 foreground,
+                false,
             )
         });
         match result {
@@ -1228,25 +1229,32 @@ pub(crate) fn load_markdown_preview(
     device_pixel_ratio: f64,
     background: &QColor,
     foreground: &QColor,
+    full_document: bool,
 ) -> Result<QVariant, String> {
-    let source = read_markdown_preview_source(path)?;
+    if classify_file_kind(path) != EntryKind::Markdown {
+        return Err("The selection is not a Markdown file.".into());
+    }
+    let source = if full_document {
+        read_file(path)?
+    } else {
+        read_markdown_preview_source(path)?
+    };
     Ok(markdown_preview_document(
-        &source,
+        decode_source(&source)?,
         path.parent(),
         workspace_dir,
         width,
         device_pixel_ratio,
         background,
         foreground,
+        full_document,
     ))
 }
 
-fn read_markdown_preview_source(path: &Path) -> Result<String, String> {
+fn read_markdown_preview_source(path: &Path) -> Result<Vec<u8>, String> {
     // Only read the beginning of the file for the fixed-size card.
     const LIMIT: usize = 8 * 1024;
-    if classify_file_kind(path) != EntryKind::Markdown
-        || !fs::metadata(path).map_err(|error| error.to_string())?.is_file()
-    {
+    if !fs::metadata(path).map_err(|error| error.to_string())?.is_file() {
         return Err("The selection is not a Markdown file.".into());
     }
     let mut bytes = Vec::new();
@@ -1262,7 +1270,7 @@ fn read_markdown_preview_source(path: &Path) -> Result<String, String> {
             }
         }
     }
-    decode_source(&bytes).map(str::to_owned)
+    Ok(bytes)
 }
 
 fn markdown_preview_document(
@@ -1273,6 +1281,7 @@ fn markdown_preview_document(
     device_pixel_ratio: f64,
     background: &QColor,
     foreground: &QColor,
+    full_document: bool,
 ) -> QVariant {
     let mut spans: Vec<_> = document_spans(source)
         .media
@@ -1338,6 +1347,7 @@ fn markdown_preview_document(
             device_pixel_ratio,
             background,
             foreground,
+            !full_document,
         );
         if image.is_valid() {
             replacements.push((block.source, attachments.len(), true));

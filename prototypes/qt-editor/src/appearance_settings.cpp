@@ -28,6 +28,8 @@ constexpr qreal defaultPanelOpacity = 0.65;
 constexpr auto primaryColorKey = "appearance/primaryColor";
 constexpr auto preferredSidebarWidthKey = "appearance/preferredSidebarWidth";
 constexpr auto sidebarShownKey = "appearance/sidebarShown";
+constexpr auto canvasHoverLabelsKey = "canvas/hoverLabels";
+constexpr auto canvasHoverScaleKey = "canvas/hoverScale";
 constexpr QRgb defaultPrimaryColor = 0xff4275d6;
 constexpr QRgb grayscale = 0xff777777;
 struct PrimaryColorPreset {
@@ -255,6 +257,8 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           defaultClickBackgroundOpacity)),
       preferredSidebarWidth_(qMax(0, settings_.value(preferredSidebarWidthKey).toInt())),
       sidebarShown_(settings_.value(sidebarShownKey, true).toBool()),
+      canvasHoverLabels_(settings_.value(canvasHoverLabelsKey, true).toBool()),
+      canvasHoverScale_(settings_.value(canvasHoverScaleKey, true).toBool()),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);
@@ -313,6 +317,26 @@ void AppearanceSettings::setSidebarShown(bool shown)
     sidebarShown_ = shown;
     settings_.setValue(sidebarShownKey, shown);
     emit sidebarShownChanged();
+}
+
+void AppearanceSettings::setCanvasHoverLabels(bool enabled)
+{
+    if (canvasHoverLabels_ == enabled)
+        return;
+
+    canvasHoverLabels_ = enabled;
+    settings_.setValue(canvasHoverLabelsKey, enabled);
+    emit canvasHoverLabelsChanged();
+}
+
+void AppearanceSettings::setCanvasHoverScale(bool enabled)
+{
+    if (canvasHoverScale_ == enabled)
+        return;
+
+    canvasHoverScale_ = enabled;
+    settings_.setValue(canvasHoverScaleKey, enabled);
+    emit canvasHoverScaleChanged();
 }
 
 void AppearanceSettings::setWindowStyle(WindowStyle style)

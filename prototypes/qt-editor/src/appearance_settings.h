@@ -38,6 +38,8 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(qreal pressedBackgroundOpacity READ pressedBackgroundOpacity NOTIFY pressedBackgroundOpacityChanged)
     Q_PROPERTY(int preferredSidebarWidth READ preferredSidebarWidth WRITE setPreferredSidebarWidth NOTIFY preferredSidebarWidthChanged)
     Q_PROPERTY(bool sidebarShown READ sidebarShown WRITE setSidebarShown NOTIFY sidebarShownChanged)
+    Q_PROPERTY(bool canvasHoverLabels READ canvasHoverLabels WRITE setCanvasHoverLabels NOTIFY canvasHoverLabelsChanged)
+    Q_PROPERTY(bool canvasHoverScale READ canvasHoverScale WRITE setCanvasHoverScale NOTIFY canvasHoverScaleChanged)
     Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
     Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY backdropChanged)
 
@@ -86,6 +88,10 @@ public:
     void setPreferredSidebarWidth(int width);
     bool sidebarShown() const { return sidebarShown_; }
     void setSidebarShown(bool shown);
+    bool canvasHoverLabels() const { return canvasHoverLabels_; }
+    void setCanvasHoverLabels(bool enabled);
+    bool canvasHoverScale() const { return canvasHoverScale_; }
+    void setCanvasHoverScale(bool enabled);
     bool translucent() const { return windowStyle_ != Solid; }
     qreal backgroundOpacity() const;
 
@@ -106,6 +112,8 @@ signals:
     void pressedBackgroundOpacityChanged();
     void preferredSidebarWidthChanged();
     void sidebarShownChanged();
+    void canvasHoverLabelsChanged();
+    void canvasHoverScaleChanged();
     void backdropChanged();
     void openRequested();
 
@@ -142,6 +150,8 @@ private:
     qreal clickBackgroundOpacity_;
     int preferredSidebarWidth_;
     bool sidebarShown_;
+    bool canvasHoverLabels_;
+    bool canvasHoverScale_;
     bool nativeBlurAvailable_;
 };
 

@@ -12,8 +12,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::local_note::{
-    classify_file_kind, load_markdown_preview, local_path, path_url, read_file, result_field, same_path,
-    write_file_atomically, EntryKind,
+    classify_file_kind, load_markdown_preview, local_path, parse_file_display_name, path_url,
+    read_file, result_field, same_path, write_file_atomically, EntryKind,
 };
 
 #[cxx_qt::bridge]
@@ -265,6 +265,10 @@ impl ffi::CanvasFile {
     }
 
     fn cards(&self) -> QString {
+        let reference_root_name = self.disk.as_ref()
+            .and_then(|disk| disk.reference_root.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
         let mut cards: Vec<_> = self.document.cards().iter().collect();
         cards.sort_by_key(|card| card.z_index);
         let presentation: Vec<_> = cards.into_iter().map(|card| {
@@ -276,6 +280,10 @@ impl ffi::CanvasFile {
                 "image" | "video" | "note" | "markdown" => card.field("relativePath"),
                 _ => None,
             };
+            let relative_path = reference.unwrap_or_default();
+            let (folder, filename) = relative_path.rsplit_once('/')
+                .unwrap_or((reference_root_name, relative_path));
+            let display_name = parse_file_display_name(filename);
             let rotation = match card.kind.as_str() {
                 "image" | "video" => card.fields.get("rotation").and_then(|angle| angle.as_f64()).unwrap_or_default(),
                 _ => 0.0,
@@ -293,6 +301,9 @@ impl ffi::CanvasFile {
                 "url": url,
                 "webUrl": http_url(url),
                 "reference": reference,
+                "referenceBaseName": display_name.base_name,
+                "referenceExtension": display_name.visible_extension,
+                "referenceFolder": folder,
                 "rotation": rotation % 360.0,
             })
         }).collect();
@@ -331,6 +342,7 @@ impl ffi::CanvasFile {
                     device_pixel_ratio,
                     background,
                     foreground,
+                    true,
                 )
             });
         match result {

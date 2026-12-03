@@ -611,6 +611,7 @@ FocusScope {
                 readonly property bool markdownCard: modelData.kind === "markdown"
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
+                readonly property bool hovered: moveArea.containsMouse && moveArea.enabled && !panArea.pressed
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
                 readonly property string referenceName: reference.split("/").pop() || ""
@@ -637,6 +638,22 @@ FocusScope {
                 width: Math.max(1, moveArea.geometryPreview.width * root.zoom)
                 height: Math.max(1, moveArea.geometryPreview.height * root.zoom)
                 rotation: modelData.rotation
+                property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
+                    : hovered && AppearanceSettings.canvasHoverScale ? 0.035 : 0
+                Behavior on hoverExpansion {
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+                // Keep the hover outsets fixed during resize so the opposite edge stays anchored.
+                readonly property real presentationScaleX: 1 + hoverExpansion
+                    * Math.max(1, modelData.size.width * root.zoom) / width
+                readonly property real presentationScaleY: 1 + hoverExpansion
+                    * Math.max(1, modelData.size.height * root.zoom) / height
+                transform: Scale {
+                    origin.x: cardItem.width / 2
+                    origin.y: cardItem.height / 2
+                    xScale: cardItem.presentationScaleX
+                    yScale: cardItem.presentationScaleY
+                }
                 Component.onDestruction: {
                     if (moveArea.pressed || root.resizeTarget === moveArea) {
                         if (root.resizeTarget === moveArea)
@@ -709,7 +726,9 @@ FocusScope {
                     sourceComponent: Text {
                         id: markdownText
                         readonly property real dpr: Screen.devicePixelRatio
-                        readonly property int previewWidth: Math.max(1, Math.floor(markdownContent.width))
+                        // Text wraps live while embedded previews use the committed card width.
+                        readonly property real cardWidth: cardItem.modelData.size.width
+                        readonly property int previewWidth: Math.max(1, Math.floor(cardWidth - 2 * Math.min(20, cardWidth / 4)))
                         readonly property var preview: cardItem.referenceUrl ? file.markdownPreview(
                             cardItem.reference, previewWidth, dpr, colors.base, colors.text) : null
                         property var attachmentTags: []
@@ -808,6 +827,7 @@ FocusScope {
                     property point resizeEdge
                     property size resizeStartSize
                     property point resizePoint
+                    property real resizeHoverExpansion: 0
                     property bool resizeFromCenter: false
                     readonly property real rotationAngle: cardItem.rotation * Math.PI / 180
                     readonly property rect geometryPreview: {
@@ -817,6 +837,18 @@ FocusScope {
 
                         const dx = (resizePoint.x - pressPoint.x) / root.zoom
                         const dy = (resizePoint.y - pressPoint.y) / root.zoom
+                        if (cardItem.markdownCard) {
+                            const multiplier = resizeFromCenter ? 2 : 1
+                            const width = Math.max(Math.min(48, card.size.width),
+                                card.size.width + resizeEdge.x * dx * multiplier)
+                            const height = Math.max(Math.min(36, card.size.height),
+                                card.size.height + resizeEdge.y * dy * multiplier)
+                            const anchorX = resizeFromCenter ? 0.5 : resizeEdge.x < 0 ? 1 : 0
+                            const anchorY = resizeFromCenter ? 0.5 : resizeEdge.y < 0 ? 1 : 0
+                            return Qt.rect(card.position.x - (width - card.size.width) * anchorX,
+                                card.position.y - (height - card.size.height) * anchorY, width, height)
+                        }
+
                         const cosine = Math.cos(rotationAngle)
                         const sine = Math.sin(rotationAngle)
                         const axisX = resizeEdge.x * resizeStartSize.width
@@ -882,6 +914,7 @@ FocusScope {
 
                         resizeEdge = edgeAt(mouse.x, mouse.y)
                         if (resizeEdge.x || resizeEdge.y) {
+                            resizeHoverExpansion = cardItem.hoverExpansion
                             resizeStartSize = Qt.size(width / root.zoom, height / root.zoom)
                             resizePoint = pressPoint
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
@@ -948,6 +981,43 @@ FocusScope {
                             root.activateCard(cardItem.modelData)
                         else
                             mouse.accepted = false
+                    }
+                }
+
+                Loader {
+                    parent: viewport
+                    z: 1
+                    active: cardItem.hovered && !root.editingPointer && !cardMenu.visible
+                        && AppearanceSettings.canvasHoverLabels && cardItem.referenceName.length > 0
+                    x: Math.max(0, Math.min(viewport.width - width, cardItem.x + (cardItem.width - width) / 2))
+                    y: cardItem.y + cardItem.height / 2 + 8
+                        + (Math.abs(Math.sin(moveArea.rotationAngle)) * moveArea.width * cardItem.presentationScaleX
+                            + Math.abs(Math.cos(moveArea.rotationAngle)) * moveArea.height * cardItem.presentationScaleY) / 2
+
+                    sourceComponent: Column {
+                        width: Math.min(viewport.width, 320, Math.max(filename.implicitWidth, folder.implicitWidth))
+                        spacing: 2
+
+                        FileDisplayNameLabel {
+                            id: filename
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Math.min(parent.width, implicitWidth)
+                            baseName: cardItem.modelData.referenceBaseName
+                            visibleExtension: cardItem.modelData.referenceExtension
+                            font.pixelSize: 13
+                        }
+
+                        Label {
+                            id: folder
+                            width: parent.width
+                            visible: text.length > 0
+                            text: cardItem.modelData.referenceFolder
+                            textFormat: Text.PlainText
+                            color: Qt.alpha(colors.windowText, 0.6)
+                            font.pixelSize: 11
+                            elide: Text.ElideMiddle
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
             }

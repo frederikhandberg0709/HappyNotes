@@ -1796,6 +1796,23 @@ AppearanceWindow {
             }
         }
         Menu {
+            title: qsTr("&Canvas")
+            enabled: window.active && !window.modalBlocked
+
+            Action {
+                text: qsTr("Show File Details on Hover")
+                checkable: true
+                checked: AppearanceSettings.canvasHoverLabels
+                onTriggered: AppearanceSettings.canvasHoverLabels = checked
+            }
+            Action {
+                text: qsTr("Enlarge Objects on Hover")
+                checkable: true
+                checked: AppearanceSettings.canvasHoverScale
+                onTriggered: AppearanceSettings.canvasHoverScale = checked
+            }
+        }
+        Menu {
             title: qsTr("&View")
 
             Action {

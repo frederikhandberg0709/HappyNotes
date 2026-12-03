@@ -159,6 +159,7 @@ mod ffi {
             device_pixel_ratio: f64,
             background: &QColor,
             foreground: &QColor,
+            truncate: bool,
         ) -> QVariant;
         #[cxx_name = "replaceDocumentRange"]
         fn replace_document_range(
@@ -2842,6 +2843,7 @@ pub(crate) fn code_preview_image(
     device_pixel_ratio: f64,
     background: &QColor,
     foreground: &QColor,
+    truncate: bool,
 ) -> QVariant {
     let mut tokens = Vec::new();
     append_syntax_spans(&mut tokens, code, 0, highlight_code(code, language));
@@ -2853,6 +2855,7 @@ pub(crate) fn code_preview_image(
         device_pixel_ratio,
         background,
         foreground,
+        truncate,
     )
 }
 

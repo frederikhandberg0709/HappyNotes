@@ -18,7 +18,7 @@ struct SyntaxHighlightSpan;
 QVariant renderCodePreview(const QString &language, const QString &code,
                            rust::Slice<const SyntaxHighlightSpan> tokens,
                            std::int32_t width, double devicePixelRatio,
-                           const QColor &background, const QColor &foreground);
+                           const QColor &background, const QColor &foreground, bool truncate);
 QString writeNoteFile(const QString &path, const QByteArray &bytes);
 bool replaceDocumentRange(const QVariant &document, std::int32_t start,
                           std::int32_t end, const QString &replacement);

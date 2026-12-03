@@ -1234,7 +1234,7 @@ QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCoun
 QVariant renderCodePreview(const QString &language, const QString &code,
                            rust::Slice<const SyntaxHighlightSpan> tokens,
                            std::int32_t width, double devicePixelRatio,
-                           const QColor &background, const QColor &foreground)
+                           const QColor &background, const QColor &foreground, bool truncate)
 {
     constexpr int padding = 8;
     constexpr int toolbarHeight = 22;
@@ -1265,9 +1265,12 @@ QVariant renderCodePreview(const QString &language, const QString &code,
         cursor.mergeCharFormat(syntaxStyle(token.kind, darkMode, ink(0.6)));
     }
 
-    // Nothing below a full card height is visible in the hover preview.
-    const qreal contentHeight = std::min(document.size().height(), 250.0);
-    const int height = std::min(250, toolbarHeight + 2 * padding + qCeil(contentHeight));
+    constexpr int maxHeight = 250;
+    const qreal contentHeight = document.size().height();
+    // Resizable cards fall back to the full Markdown code block if the image would clip it.
+    if (!truncate && contentHeight > maxHeight - toolbarHeight - 2 * padding)
+        return {};
+    const int height = std::min(maxHeight, toolbarHeight + 2 * padding + qCeil(std::min(contentHeight, qreal(maxHeight))));
     const QRectF bounds(0, 0, cardWidth, height);
     QImage image(qCeil(cardWidth * dpr), qCeil(height * dpr), QImage::Format_ARGB32_Premultiplied);
     image.setDevicePixelRatio(dpr);
