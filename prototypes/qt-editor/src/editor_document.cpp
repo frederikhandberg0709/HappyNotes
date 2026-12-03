@@ -1248,7 +1248,7 @@ QVariant renderCodePreview(const QString &language, const QString &code,
     };
 
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    mono.setPixelSize(10);
+    mono.setPixelSize(9);
     QTextDocument document;
     document.setDefaultFont(mono);
     document.setDocumentMargin(0);
