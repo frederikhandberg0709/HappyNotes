@@ -39,6 +39,7 @@ FocusScope {
     property bool canRedo: false
     property bool spaceHeld: false
     property bool editingPointer: false
+    property Item resizeTarget: null
     readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
@@ -357,6 +358,11 @@ FocusScope {
         onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
 
         Keys.onPressed: event => {
+            if (event.key === Qt.Key_Alt && root.resizeTarget) {
+                root.resizeTarget.resizeFromCenter = true
+                event.accepted = true
+                return
+            }
             if (!root.commandEnabled || panArea.selecting)
                 return
             if (event.key === Qt.Key_Space) {
@@ -380,6 +386,10 @@ FocusScope {
             }
         }
         Keys.onReleased: event => {
+            if (event.key === Qt.Key_Alt && root.resizeTarget) {
+                root.resizeTarget.resizeFromCenter = false
+                event.accepted = true
+            }
             if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
                 root.spaceHeld = false
                 event.accepted = true
@@ -587,8 +597,6 @@ FocusScope {
                 readonly property string referenceName: reference.split("/").pop() || ""
                 readonly property string heading: modelData.title || referenceName
                     || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
-                readonly property real cardWidth: Math.max(1, modelData.size.width * root.zoom + resizeArea.delta.x)
-                readonly property real cardHeight: Math.max(1, modelData.size.height * root.zoom + resizeArea.delta.y)
                 readonly property var mediaPreview: {
                     if (!mediaCard || !referenceUrl)
                         return null
@@ -598,14 +606,22 @@ FocusScope {
                     return mediaStore.requestMedia(referenceUrl, referenceUrl, 0,
                         previewWidth, previewWidth, true, false, Screen.devicePixelRatio, videoCard)
                 }
+                readonly property real mediaAspect: mediaPreview?.naturalHeight > 0
+                    ? mediaPreview.naturalWidth / mediaPreview.naturalHeight
+                    : videoCard && referenceUrl ? 16 / 9 : 0
+                readonly property size visibleSize: mediaAspect > 0
+                    ? Qt.size(Math.min(width, height * mediaAspect), Math.min(height, width / mediaAspect))
+                    : Qt.size(width, height)
 
-                x: root.offsetX + modelData.position.x * root.zoom + (selected ? root.cardDragDelta.x : 0) + resizeArea.originShift.x
-                y: root.offsetY + modelData.position.y * root.zoom + (selected ? root.cardDragDelta.y : 0) + resizeArea.originShift.y
-                width: cardWidth
-                height: cardHeight
+                x: root.offsetX + moveArea.geometryPreview.x * root.zoom + (selected ? root.cardDragDelta.x : 0)
+                y: root.offsetY + moveArea.geometryPreview.y * root.zoom + (selected ? root.cardDragDelta.y : 0)
+                width: Math.max(1, moveArea.geometryPreview.width * root.zoom)
+                height: Math.max(1, moveArea.geometryPreview.height * root.zoom)
                 rotation: modelData.rotation
                 Component.onDestruction: {
-                    if (moveArea.pressed || resizeArea.pressed) {
+                    if (moveArea.pressed || root.resizeTarget === moveArea) {
+                        if (root.resizeTarget === moveArea)
+                            root.resizeTarget = null
                         root.editingPointer = false
                         root.cardDragDelta = Qt.point(0, 0)
                     }
@@ -643,13 +659,7 @@ FocusScope {
                     active: cardItem.videoCard && !!cardItem.referenceUrl
                     visible: active
                     sourceComponent: VideoPlayGlyph {}
-                    width: {
-                        const preview = cardItem.mediaPreview
-                        const aspect = preview?.naturalHeight > 0
-                            ? preview.naturalWidth / preview.naturalHeight : 16 / 9
-                        const fittedHeight = Math.min(cardItem.height, cardItem.width / aspect)
-                        return Math.min(72, fittedHeight * Math.min(aspect, 1) * 0.30)
-                    }
+                    width: Math.min(72, Math.min(cardItem.visibleSize.width, cardItem.visibleSize.height) * 0.30)
                     height: width
                 }
 
@@ -701,30 +711,108 @@ FocusScope {
                     enabled: root.inputEnabled && !root.spaceHeld
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     preventStealing: true
-                    hoverEnabled: playGlyph.visible
+                    hoverEnabled: true
                     cursorShape: dragging ? Qt.ClosedHandCursor
-                        : isPlayButtonAt(mouseX, mouseY) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        : cursorForEdge(resizing ? resizeEdge : edgeAt(mouseX, mouseY))
                     property point pressPoint
                     property bool dragging: false
                     property bool pressedPlay: false
+                    readonly property bool resizing: root.resizeTarget === moveArea
+                    property point resizeEdge
+                    property size resizeStartSize
+                    property point resizePoint
+                    property bool resizeFromCenter: false
+                    readonly property real rotationAngle: cardItem.rotation * Math.PI / 180
+                    readonly property rect geometryPreview: {
+                        const card = cardItem.modelData
+                        if (!resizing)
+                            return Qt.rect(card.position.x, card.position.y, card.size.width, card.size.height)
+
+                        const dx = (resizePoint.x - pressPoint.x) / root.zoom
+                        const dy = (resizePoint.y - pressPoint.y) / root.zoom
+                        const cosine = Math.cos(rotationAngle)
+                        const sine = Math.sin(rotationAngle)
+                        const axisX = resizeEdge.x * resizeStartSize.width
+                        const axisY = resizeEdge.y * resizeStartSize.height
+                        const outward = ((dx * cosine + dy * sine) * axisX
+                            + (-dx * sine + dy * cosine) * axisY) / (axisX * axisX + axisY * axisY)
+                        const minimumScale = Math.min(1, Math.max(48 / card.size.width, 36 / card.size.height))
+                        const scale = Math.max(minimumScale, 1 + outward * (resizeFromCenter ? 2 : 1))
+                        const widthDelta = card.size.width * (scale - 1)
+                        const heightDelta = card.size.height * (scale - 1)
+                        // Anchor the opposite edge or corner of the visible content.
+                        const shiftX = resizeFromCenter ? 0 : axisX * (scale - 1) / 2
+                        const shiftY = resizeFromCenter ? 0 : axisY * (scale - 1) / 2
+                        return Qt.rect(
+                            card.position.x + shiftX * cosine - shiftY * sine - widthDelta / 2,
+                            card.position.y + shiftX * sine + shiftY * cosine - heightDelta / 2,
+                            card.size.width + widthDelta, card.size.height + heightDelta)
+                    }
 
                     function isPlayButtonAt(x, y) {
                         return playGlyph.visible && playGlyph.contains(playGlyph.mapFromItem(moveArea, x, y))
                     }
 
+                    function edgeAt(x, y) {
+                        const size = cardItem.visibleSize
+                        const dx = x - width / 2
+                        const dy = y - height / 2
+                        const halfWidth = size.width / 2
+                        const halfHeight = size.height / 2
+                        const marginX = Math.min(7, halfWidth / 2)
+                        const marginY = Math.min(7, halfHeight / 2)
+                        if (Math.abs(dx) > halfWidth + marginX || Math.abs(dy) > halfHeight + marginY
+                                || cardItem.modelData.size.width <= 0 || cardItem.modelData.size.height <= 0)
+                            return Qt.point(0, 0)
+
+                        return Qt.point(
+                            Math.abs(dx) >= halfWidth - marginX ? Math.sign(dx) : 0,
+                            Math.abs(dy) >= halfHeight - marginY ? Math.sign(dy) : 0)
+                    }
+
+                    function cursorForEdge(edge) {
+                        if (!edge.x && !edge.y)
+                            return isPlayButtonAt(mouseX, mouseY) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        const angle = Math.atan2(edge.y, edge.x) + rotationAngle
+                        const direction = Math.round(angle / (Math.PI / 4))
+                        return [Qt.SizeHorCursor, Qt.SizeFDiagCursor, Qt.SizeVerCursor, Qt.SizeBDiagCursor]
+                            [(direction % 4 + 4) % 4]
+                    }
+
                     onPressed: mouse => {
+                        if (resizing)
+                            return
                         root.focusEditor()
+                        if (mouse.button === Qt.LeftButton) {
+                            zoomAnimation.stop()
+                            root.editingPointer = true
+                        }
                         if (!cardItem.selected)
                             root.selectedIds = new Set([cardItem.modelData.id])
-                        if (mouse.button === Qt.LeftButton)
-                            root.editingPointer = true
                         pressPoint = mapToItem(viewport, mouse.x, mouse.y)
                         pressedPlay = mouse.button === Qt.LeftButton && isPlayButtonAt(mouse.x, mouse.y)
+                        if (mouse.button !== Qt.LeftButton || pressedPlay)
+                            return
+
+                        resizeEdge = edgeAt(mouse.x, mouse.y)
+                        if (resizeEdge.x || resizeEdge.y) {
+                            resizeStartSize = Qt.size(cardItem.visibleSize.width / root.zoom,
+                                cardItem.visibleSize.height / root.zoom)
+                            resizePoint = pressPoint
+                            resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
+                            root.selectedIds = new Set([cardItem.modelData.id])
+                            root.resizeTarget = moveArea
+                        }
                     }
                     onPositionChanged: mouse => {
                         if (!(pressedButtons & Qt.LeftButton))
                             return
                         const point = mapToItem(viewport, mouse.x, mouse.y)
+                        if (resizing) {
+                            resizePoint = point
+                            resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
+                            return
+                        }
                         const dx = point.x - pressPoint.x
                         const dy = point.y - pressPoint.y
                         if (!dragging && Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
@@ -734,7 +822,19 @@ FocusScope {
                     }
                     onReleased: mouse => {
                         if (mouse.button === Qt.RightButton) {
-                            cardMenu.popup()
+                            if (!resizing)
+                                cardMenu.popup()
+                            return
+                        }
+                        if (resizing) {
+                            const card = cardItem.modelData
+                            resizePoint = mapToItem(viewport, mouse.x, mouse.y)
+                            resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
+                            const { x, y, width, height } = geometryPreview
+                            root.resizeTarget = null
+                            root.editingPointer = false
+                            if (width !== card.size.width || height !== card.size.height)
+                                root.setGeometry(card.id, x, y, width, height)
                             return
                         }
                         const x = root.cardDragDelta.x / root.zoom
@@ -751,75 +851,18 @@ FocusScope {
                         }
                     }
                     onCanceled: {
+                        if (resizing)
+                            root.resizeTarget = null
                         root.editingPointer = false
                         dragging = false
                         root.cardDragDelta = Qt.point(0, 0)
                     }
                     onDoubleClicked: mouse => {
-                        if (mouse.button === Qt.LeftButton)
+                        const edge = edgeAt(mouse.x, mouse.y)
+                        if (mouse.button === Qt.LeftButton && !edge.x && !edge.y)
                             root.activateCard(cardItem.modelData)
-                    }
-                }
-
-                Rectangle {
-                    width: 10
-                    height: 10
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    radius: 2
-                    color: colors.highlight
-                    visible: cardItem.selected && root.selectedIds.size === 1 && parent.width > 18 && parent.height > 18
-
-                    MouseArea {
-                        id: resizeArea
-                        anchors.fill: parent
-                        anchors.margins: -4
-                        enabled: root.inputEnabled && !root.spaceHeld
-                        cursorShape: Qt.SizeFDiagCursor
-                        preventStealing: true
-                        property point pressPoint
-                        property point delta: Qt.point(0, 0)
-                        readonly property real angle: cardItem.rotation * Math.PI / 180
-                        readonly property real cosine: Math.cos(angle)
-                        readonly property real sine: Math.sin(angle)
-                        // A center-rotated card shifts its layout origin as it grows to keep
-                        // the opposite (top-left) corner fixed in the viewport.
-                        readonly property point originShift: Qt.point(
-                            (delta.x * cosine - delta.y * sine - delta.x) / 2,
-                            (delta.x * sine + delta.y * cosine - delta.y) / 2)
-
-                        onPressed: mouse => {
-                            root.focusEditor()
-                            root.editingPointer = true
-                            pressPoint = mapToItem(viewport, mouse.x, mouse.y)
-                        }
-                        onPositionChanged: mouse => {
-                            if (!pressed)
-                                return
-                            const point = mapToItem(viewport, mouse.x, mouse.y)
-                            const dx = point.x - pressPoint.x
-                            const dy = point.y - pressPoint.y
-                            const card = cardItem.modelData
-                            const minWidth = Math.min(48, card.size.width)
-                            const minHeight = Math.min(36, card.size.height)
-                            delta = Qt.point(
-                                Math.max((minWidth - card.size.width) * root.zoom, dx * cosine + dy * sine),
-                                Math.max((minHeight - card.size.height) * root.zoom, -dx * sine + dy * cosine))
-                        }
-                        onReleased: {
-                            const card = cardItem.modelData
-                            const nextX = card.position.x + originShift.x / root.zoom
-                            const nextY = card.position.y + originShift.y / root.zoom
-                            const nextWidth = card.size.width + delta.x / root.zoom
-                            const nextHeight = card.size.height + delta.y / root.zoom
-                            delta = Qt.point(0, 0)
-                            root.editingPointer = false
-                            root.setGeometry(card.id, nextX, nextY, nextWidth, nextHeight)
-                        }
-                        onCanceled: {
-                            root.editingPointer = false
-                            delta = Qt.point(0, 0)
-                        }
+                        else
+                            mouse.accepted = false
                     }
                 }
             }
