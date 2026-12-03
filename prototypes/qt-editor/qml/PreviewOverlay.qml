@@ -58,7 +58,6 @@ Item {
         const attachments = markdownPreview.attachments || []
         const dpr = root.Window.window?.screen?.devicePixelRatio || 1
         const availableWidth = cardWidth - 2 * markdownInset
-        const availableHeight = cardHeight - 2 * markdownInset
         for (let i = 0; i < attachments.length; ++i) {
             const attachment = attachments[i]
             if (key && attachment.key !== key)
@@ -71,8 +70,7 @@ Item {
             )
             const width = media.mediaWidth || availableWidth
             const height = media.mediaHeight || width * 9 / 16
-            const scale = Math.min(1, availableHeight / height)
-            const size = Qt.size(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
+            const size = Qt.size(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)))
             const src = markdownMediaStore.previewImageUrl(media.cacheKey, size, dpr, attachment.isVideo)
             markdownTags[i] = src
                 ? '<img src="' + src + '" width="' + size.width + '" height="' + size.height + '" alt="' + caption + '" />'
@@ -228,7 +226,9 @@ Item {
 
     Text {
         anchors.fill: parent
-        anchors.margins: root.markdownInset
+        anchors.topMargin: root.markdownInset
+        anchors.leftMargin: root.markdownInset
+        anchors.rightMargin: root.markdownInset
         enabled: false
         visible: root.previewKind === "markdown" && root.status === "ready"
         text: root.markdownHtml

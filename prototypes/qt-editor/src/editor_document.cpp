@@ -1173,6 +1173,56 @@ QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCoun
         cursor.insertText(it->second, QTextCharFormat{});
     }
 
+    struct HeadingRun {
+        int start;
+        int end;
+        QTextCharFormat style;
+    };
+    constexpr int headingSizes[] = {16, 14, 13, 12, 11, 11};
+    std::vector<HeadingRun> headings;
+    bool previousAttachment = false;
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        cursor.setPosition(block.position());
+        auto style = block.blockFormat();
+        const int level = style.headingLevel();
+        const bool isHeading = level >= 1 && level <= 6;
+        // Qt Quick applies its own size adjustment to HTML heading tags.
+        // Export these blocks as paragraphs with explicitly sized text runs.
+        if (isHeading)
+            style.setHeadingLevel(0);
+        const auto text = block.text().trimmed();
+        const bool attachment = !text.isEmpty() && std::all_of(text.begin(), text.end(), [](QChar ch) {
+            return ch == QChar::ObjectReplacementCharacter;
+        });
+        if (block.previous().isValid() && !cursor.currentTable()) {
+            if (attachment || previousAttachment)
+                style.setTopMargin(12);
+            else if (!block.textList() && !style.hasProperty(QTextFormat::BlockCodeLanguage))
+                style.setTopMargin(6);
+        }
+        if (style != block.blockFormat())
+            cursor.setBlockFormat(style);
+        previousAttachment = attachment;
+
+        if (!isHeading)
+            continue;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            auto format = fragment.charFormat();
+            if (format.isImageFormat())
+                continue;
+            format.clearProperty(QTextFormat::FontSizeAdjustment);
+            format.setProperty(QTextFormat::FontPixelSize, headingSizes[level - 1]);
+            headings.push_back({fragment.position(), fragment.position() + fragment.length(), format});
+        }
+    }
+
+    for (const auto &heading : headings) {
+        cursor.setPosition(heading.start);
+        cursor.setPosition(heading.end, QTextCursor::KeepAnchor);
+        cursor.setCharFormat(heading.style);
+    }
+
     return document.toPlainText().trimmed().isEmpty() ? QString{} : document.toHtml();
 }
 
