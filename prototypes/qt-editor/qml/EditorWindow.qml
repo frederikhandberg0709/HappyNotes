@@ -444,7 +444,7 @@ AppearanceWindow {
         }
     }
 
-    function presentHoverPreview(target, status, cacheKey, width, height, markdownHtml) {
+    function presentHoverPreview(target, status, cacheKey, width, height, markdownPreview) {
         if (!isPreviewTargetStillEligible(target))
             return;
         const controller = previewControllerFor(target.source);
@@ -468,7 +468,7 @@ AppearanceWindow {
             width: width,
             height: height
         };
-        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, markdownHtml);
+        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, markdownPreview);
     }
 
     function triggerHoverPreview() {
@@ -497,7 +497,7 @@ AppearanceWindow {
             pendingPreview = null;
             const preview = workspaceNote.markdownPreview(target.url);
             const status = preview.error ? "failed" : (preview.html ? "ready" : "empty");
-            presentHoverPreview(target, status, "", 200, 250, preview.html);
+            presentHoverPreview(target, status, "", 200, 250, preview);
             return;
         }
 

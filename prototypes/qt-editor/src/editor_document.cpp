@@ -1132,7 +1132,7 @@ QString noteText(const QVariant &document)
     return rawDocumentText(editorDocument(document));
 }
 
-QString renderMarkdownPreview(const QString &source)
+QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCount)
 {
     QTextDocument document;
     document.setLayoutEnabled(false);
@@ -1143,8 +1143,9 @@ QString renderMarkdownPreview(const QString &source)
     features |= QTextDocument::MarkdownNoHTML;
     document.setMarkdown(source, features);
 
-    // Hovering a note should only display its text. Replace embeds with their
-    // alt text before handing the document to Qt Quick's rich text renderer.
+    // Keep only attachment placeholders resolved by the preview backend. All
+    // other embeds become plain alt text before Qt Quick sees the HTML.
+    const auto prefix = QStringLiteral("happynotes-preview:");
     std::vector<std::pair<int, QString>> images;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
@@ -1152,6 +1153,13 @@ QString renderMarkdownPreview(const QString &source)
             const auto format = fragment.charFormat();
             if (!format.isImageFormat())
                 continue;
+            const auto name = format.toImageFormat().name();
+            if (name.startsWith(prefix)) {
+                bool ok = false;
+                const int index = name.mid(prefix.size()).toInt(&ok);
+                if (ok && index >= 0 && index < attachmentCount)
+                    continue;
+            }
             const auto alt = format.stringProperty(QTextFormat::ImageAltText);
             for (int offset = 0; offset < fragment.length(); ++offset)
                 images.emplace_back(fragment.position() + offset, alt);

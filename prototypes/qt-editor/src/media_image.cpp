@@ -1,6 +1,7 @@
 #include "media_image.h"
 #include "media_viewer_scroll.h"
 
+#include <QBuffer>
 #include <QColor>
 #include <QDateTime>
 #include <QFileInfo>
@@ -724,6 +725,43 @@ QImage MediaImageStore::cachedImage(const QString &cacheKey) const
         return {};
     touchImage(cacheKey);
     return it->second->image;
+}
+
+QString MediaImageStore::previewImageUrl(const QString &cacheKey, const QSize &size,
+                                        bool isVideo) const
+{
+    const QSize bounds = size.boundedTo(QSize(500, 500));
+    if (bounds.isEmpty())
+        return {};
+
+    QImage image = cachedImage(cacheKey);
+    if (image.isNull() && !isVideo)
+        return {};
+    if (image.isNull())
+        image = buildVideoPlaceholder(bounds.width(), bounds.height());
+    if (image.width() > bounds.width() || image.height() > bounds.height())
+        image = image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+
+    if (isVideo) {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        const QPointF center(image.width() / 2.0, image.height() / 2.0);
+        const qreal radius = std::min(image.width(), image.height()) * 0.18;
+        painter.setBrush(QColor(0, 0, 0, 150));
+        painter.drawEllipse(center, radius, radius);
+        painter.setBrush(Qt::white);
+        painter.drawPolygon(QPolygonF()
+            << center + QPointF(-0.25, -0.5) * radius
+            << center + QPointF(0.55, 0) * radius
+            << center + QPointF(-0.25, 0.5) * radius);
+    }
+
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+        return {};
+    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
 }
 
 void MediaImageStore::onDecodeFinished(int noteGeneration,

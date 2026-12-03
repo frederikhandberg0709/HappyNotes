@@ -11,6 +11,7 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{
     QByteArray, QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant,
 };
+use notes_core::{document_spans, reading_spans, MediaSyntax};
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -32,7 +33,7 @@ mod ffi {
         #[cxx_name = "noteText"]
         fn note_text(document: &QVariant) -> QString;
         #[cxx_name = "renderMarkdownPreview"]
-        fn render_markdown_preview(source: &QString) -> QString;
+        fn render_markdown_preview(source: &QString, attachment_count: i32) -> QString;
         #[cxx_name = "writeNoteFile"]
         fn write_note_file(path: &QString, bytes: &QByteArray) -> QString;
         #[cxx_name = "setClipboardText"]
@@ -293,11 +294,16 @@ impl ffi::LocalNote {
     }
 
     fn markdown_preview(&self, url: &QUrl) -> QVariant {
-        let result = local_path(url).and_then(|path| read_markdown_preview_source(&path));
+        let result = local_path(url).and_then(|path| {
+            let source = read_markdown_preview_source(&path)?;
+            Ok(markdown_preview_document(
+                &source,
+                path.parent(),
+                self.workspace_folder.as_deref(),
+            ))
+        });
         match result {
-            Ok(source) => {
-                result_field("html", &ffi::render_markdown_preview(&QString::from(&source)))
-            }
+            Ok(preview) => preview,
             Err(error) => result_field("error", &QString::from(&error)),
         }
     }
@@ -1177,6 +1183,69 @@ fn read_markdown_preview_source(path: &Path) -> Result<String, String> {
         }
     }
     decode_source(&bytes).map(str::to_owned)
+}
+
+fn markdown_preview_document(
+    source: &str,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> QVariant {
+    let mut spans = document_spans(source).media;
+    spans.extend(reading_spans(source).inline_media);
+    spans.sort_by_key(|span| span.source.start);
+
+    let mut attachments = QList::<QVariant>::default();
+    let mut markup = String::new();
+    let mut offset = 0;
+    for span in spans {
+        if span.source.start < offset {
+            continue;
+        }
+        let is_wiki = span.syntax == MediaSyntax::Wiki;
+        let Some(path) = resolve_local_media_path(&span.reference, is_wiki, note_dir, workspace_dir)
+        else {
+            continue;
+        };
+        let (Some(url), Some(key)) = (path_url(&path), file_freshness_key(&path)) else {
+            continue;
+        };
+        let label = if span.alt.is_empty() {
+            path.file_name().unwrap_or_default().to_string_lossy()
+        } else {
+            span.alt.into()
+        };
+        let mut attachment = VariantMap::default();
+        attachment.insert(QString::from("url"), QVariant::from(&url));
+        attachment.insert(QString::from("key"), QVariant::from(&QString::from(&key)));
+        attachment.insert(
+            QString::from("alt"),
+            QVariant::from(&QString::from(label.as_ref())),
+        );
+        attachment.insert(
+            QString::from("isVideo"),
+            QVariant::from(&is_video_path(&path)),
+        );
+        attachment.insert(QString::from("isWiki"), QVariant::from(&is_wiki));
+        attachment.insert(
+            QString::from("requestedWidth"),
+            QVariant::from(&span.requested_width.unwrap_or_default()),
+        );
+
+        markup.push_str(&source[offset..span.source.start]);
+        markup.push_str(&format!(
+            "![attachment](happynotes-preview:{})",
+            attachments.len()
+        ));
+        attachments.append(QVariant::from(&attachment));
+        offset = span.source.end;
+    }
+    markup.push_str(&source[offset..]);
+
+    let html = ffi::render_markdown_preview(&QString::from(&markup), attachments.len() as i32);
+    let mut preview = VariantMap::default();
+    preview.insert(QString::from("html"), QVariant::from(&html));
+    preview.insert(QString::from("attachments"), QVariant::from(&attachments));
+    QVariant::from(&preview)
 }
 
 fn encode_source(source: &str, original: Option<&[u8]>) -> Vec<u8> {

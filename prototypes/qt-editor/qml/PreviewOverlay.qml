@@ -15,6 +15,9 @@ Item {
     property string cacheKey: ""
     property int cacheRevision: 0
     property string markdownHtml: ""
+    property var markdownPreview: null
+    property var markdownTags: []
+    property int markdownGeneration: 0
     property string errorMessage: ""
     readonly property string resolvedErrorMessage: errorMessage.length > 0
         ? errorMessage
@@ -29,6 +32,7 @@ Item {
 
     readonly property real cornerRadius: 12
     readonly property real borderWidth: 1
+    readonly property real markdownInset: 14
 
     x: Math.round(cardX)
     y: Math.round(cardY)
@@ -39,7 +43,53 @@ Item {
     scale: 0.95
     visible: opacity > 0.005
 
-    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, nextMarkdownHtml) {
+    MediaImageStore {
+        id: markdownMediaStore
+        onMediaUpdated: (generation, key) => {
+            if (generation === root.markdownGeneration && root.isOpen)
+                root.updateMarkdownAttachments(key)
+        }
+    }
+
+    function updateMarkdownAttachments(key) {
+        if (!markdownPreview)
+            return
+
+        const attachments = markdownPreview.attachments || []
+        const dpr = root.Window.window?.screen?.devicePixelRatio || 1
+        const availableWidth = cardWidth - 2 * markdownInset
+        const availableHeight = cardHeight - 2 * markdownInset
+        for (let i = 0; i < attachments.length; ++i) {
+            const attachment = attachments[i]
+            if (key && attachment.key !== key)
+                continue
+            const caption = attachment.alt.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+            const media = markdownMediaStore.requestMedia(
+                attachment.url, attachment.key, markdownGeneration, availableWidth,
+                attachment.requestedWidth, attachment.isWiki, false, dpr, attachment.isVideo
+            )
+            const width = media.mediaWidth || availableWidth
+            const height = media.mediaHeight || width * 9 / 16
+            const scale = Math.min(1, availableHeight / height)
+            const size = Qt.size(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
+            const src = markdownMediaStore.previewImageUrl(
+                media.cacheKey, Qt.size(Math.round(size.width * dpr), Math.round(size.height * dpr)),
+                attachment.isVideo
+            )
+            markdownTags[i] = src
+                ? '<img src="' + src + '" width="' + size.width + '" height="' + size.height + '" alt="' + caption + '" />'
+                : caption
+        }
+
+        // The backend emits these placeholder tags only for resolved attachments.
+        markdownHtml = markdownPreview.html.replace(
+            /<img\b[^>]*\bsrc="happynotes-preview:(\d+)"[^>]*>/g,
+            (tag, id) => markdownTags[Number(id)] || ""
+        )
+    }
+
+    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, nextMarkdownPreview) {
         const sameTargetAlreadyVisible = isOpen && previewUrl === url && url.length > 0
 
         hideAnim.stop()
@@ -47,13 +97,19 @@ Item {
         previewKind = kind || ""
         status = nextStatus || "loading"
         cacheKey = nextCacheKey || ""
-        markdownHtml = nextMarkdownHtml || ""
+        markdownPreview = nextMarkdownPreview || null
+        markdownTags = []
+        markdownHtml = ""
         cacheRevision += 1
         cardWidth = nextWidth > 0 ? nextWidth : 200
         cardHeight = nextHeight > 0 ? nextHeight : 250
         cardX = nextX
         cardY = nextY
         isOpen = true
+        if (markdownPreview && status === "ready") {
+            markdownMediaStore.setNoteGeneration(++markdownGeneration)
+            updateMarkdownAttachments("")
+        }
 
         if (!sameTargetAlreadyVisible) {
             showAnim.stop()
@@ -77,6 +133,11 @@ Item {
         showAnim.stop()
         hideAnim.stop()
         isOpen = false
+        if (markdownPreview) {
+            markdownMediaStore.setNoteGeneration(++markdownGeneration)
+            markdownPreview = null
+            markdownTags = []
+        }
 
         if (immediate || opacity <= 0.005) {
             opacity = 0.0
@@ -170,7 +231,7 @@ Item {
 
     Text {
         anchors.fill: parent
-        anchors.margins: 14
+        anchors.margins: root.markdownInset
         enabled: false
         visible: root.previewKind === "markdown" && root.status === "ready"
         text: root.markdownHtml

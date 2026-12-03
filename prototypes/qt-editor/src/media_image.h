@@ -66,6 +66,8 @@ public:
 
     Q_INVOKABLE void cancelVideoThumbnails();
 
+    Q_INVOKABLE QString previewImageUrl(const QString &cacheKey, const QSize &size, bool isVideo) const;
+
     QImage cachedImage(const QString &cacheKey) const;
 
     void onDecodeFinished(int noteGeneration,
