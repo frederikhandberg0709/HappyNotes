@@ -342,12 +342,26 @@ impl CanvasDocument {
     }
 
     pub fn reorder(&mut self, id: Uuid, to_front: bool) -> bool {
+        self.reorder_card(id, |_, last| if to_front { last } else { 0 })
+    }
+
+    pub fn reorder_step(&mut self, id: Uuid, forward: bool) -> bool {
+        self.reorder_card(id, |index, last| {
+            if forward {
+                (index + 1).min(last)
+            } else {
+                index.saturating_sub(1)
+            }
+        })
+    }
+
+    fn reorder_card(&mut self, id: Uuid, target_index: impl FnOnce(usize, usize) -> usize) -> bool {
         let mut order: Vec<_> = (0..self.cards().len()).collect();
         order.sort_by_key(|&index| self.cards()[index].z_index);
         let Some(index) = order.iter().position(|&index| self.cards()[index].id == id) else {
             return false;
         };
-        let target = if to_front { order.len() - 1 } else { 0 };
+        let target = target_index(index, order.len() - 1);
         if index == target {
             return false;
         }
@@ -539,6 +553,32 @@ mod tests {
         assert_eq!(reopened.cards()[0].fields, original[0].fields);
         assert_eq!(reopened.cards()[1].fields, original[1].fields);
         assert_eq!(reopened.board.fields["extra"], json!(["keep"]));
+    }
+
+    #[test]
+    fn reorders_cards_one_layer_at_a_time() {
+        let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
+        let last = document
+            .add(Position { x: 0.0, y: 0.0 }, NewCard::Text)
+            .unwrap();
+        let middle = document.cards()[0].id;
+        let first = document.cards()[1].id;
+        let layer_order = |document: &CanvasDocument| {
+            let mut cards: Vec<_> = document.cards().iter().collect();
+            cards.sort_by_key(|card| card.z_index);
+            cards.iter().map(|card| card.id).collect::<Vec<_>>()
+        };
+
+        assert!(document.reorder_step(first, true));
+        assert_eq!(layer_order(&document), [middle, first, last]);
+        assert!(!document.reorder_step(last, true));
+        assert!(!document.reorder_step(middle, false));
+        assert!(document.undo());
+        assert_eq!(layer_order(&document), [first, middle, last]);
+        assert!(document.redo());
+        assert_eq!(layer_order(&document), [middle, first, last]);
+        assert!(document.reorder_step(last, false));
+        assert_eq!(layer_order(&document), [middle, last, first]);
     }
 
     #[test]

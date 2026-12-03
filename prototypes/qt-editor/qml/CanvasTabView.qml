@@ -361,8 +361,8 @@ FocusScope {
         focusEditor()
     }
 
-    function reorderSelected(front) {
-        if (file.reorder(selectedCard.id, front))
+    function reorderSelected(forward, oneStep = false) {
+        if (file.reorder(selectedCard.id, forward, oneStep))
             refreshCards()
         focusEditor()
     }
@@ -1469,10 +1469,21 @@ FocusScope {
             enabled: !!root.selectedCard
             onTriggered: root.duplicateSelected()
         }
+        MenuSeparator {}
         MenuItem {
             text: qsTr("Bring to front")
             enabled: !!root.selectedCard
             onTriggered: root.reorderSelected(true)
+        }
+        MenuItem {
+            text: qsTr("Bring forward")
+            enabled: !!root.selectedCard
+            onTriggered: root.reorderSelected(true, true)
+        }
+        MenuItem {
+            text: qsTr("Send backward")
+            enabled: !!root.selectedCard
+            onTriggered: root.reorderSelected(false, true)
         }
         MenuItem {
             text: qsTr("Send to back")

@@ -137,7 +137,12 @@ mod ffi {
         fn duplicate(self: Pin<&mut CanvasFile>, id: &QString) -> QString;
 
         #[qinvokable]
-        fn reorder(self: Pin<&mut CanvasFile>, id: &QString, to_front: bool) -> bool;
+        fn reorder(
+            self: Pin<&mut CanvasFile>,
+            id: &QString,
+            forward: bool,
+            one_step: bool,
+        ) -> bool;
     }
 }
 
@@ -493,8 +498,16 @@ impl ffi::CanvasFile {
             .unwrap_or_default()
     }
 
-    fn reorder(mut self: Pin<&mut Self>, id: &QString, to_front: bool) -> bool {
-        parse_id(id).is_some_and(|id| self.as_mut().rust_mut().document.reorder(id, to_front))
+    fn reorder(mut self: Pin<&mut Self>, id: &QString, forward: bool, one_step: bool) -> bool {
+        let Some(id) = parse_id(id) else {
+            return false;
+        };
+        let document = &mut self.as_mut().rust_mut().document;
+        if one_step {
+            document.reorder_step(id, forward)
+        } else {
+            document.reorder(id, forward)
+        }
     }
 }
 
