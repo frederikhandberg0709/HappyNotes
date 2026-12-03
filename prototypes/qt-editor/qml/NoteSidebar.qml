@@ -8,6 +8,7 @@ Pane {
 
     property var localNote: null
     property var editorHost
+    property Item dragOverlay: sidebarRoot
     property real contentOpacity: 1
     property string folderName: ""
     property string folderUrl: ""
@@ -54,6 +55,7 @@ Pane {
     property bool dropTargetIsRoot: false
     property bool dropTargetValid: false
     property bool dropTargetForbidden: false
+    property var documentDropTarget: null
     property string springExpandCandidateUrl: ""
 
     readonly property real desktopDragThreshold: 6
@@ -68,7 +70,7 @@ Pane {
         const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
         if (maxY <= minY)
             return 0
-        if (pointerSidebarX < -16 || pointerSidebarX > sidebarRoot.width + 16)
+        if (pointerSidebarX < -16 || pointerSidebarX >= width - leftPadding)
             return 0
         if (pointerListY >= -8 && pointerListY < dragAutoScrollEdgeZone && fileList.contentY > minY) {
             const clampedY = Math.max(0, pointerListY)
@@ -418,6 +420,7 @@ Pane {
         dropTargetIsRoot = false
         dropTargetValid = false
         dropTargetForbidden = false
+        documentDropTarget = null
         springExpandCandidateUrl = ""
         springExpandTimer.stop()
     }
@@ -428,12 +431,22 @@ Pane {
             return
         }
 
-        const withinHoriz = pointerSidebarX >= -16 && pointerSidebarX <= sidebarRoot.width + 16
+        if (pointerSidebarX >= width - leftPadding) {
+            if (dropTargetUrl)
+                clearDropTarget()
+            documentDropTarget = editorHost?.sidebarFileDropTarget?.(
+                sidebarRoot, pointerSidebarX, pointerSidebarY, dragItems) || null
+            dropTargetForbidden = !documentDropTarget
+            return
+        }
+
+        const withinHoriz = pointerSidebarX >= -16
         const withinVert = pointerSidebarY >= -16 && pointerSidebarY <= sidebarRoot.height + 16
         if (!withinHoriz || !withinVert) {
             clearDropTarget()
             return
         }
+        documentDropTarget = null
 
         let candidateUrl = ""
         let candidateName = ""
@@ -618,6 +631,7 @@ Pane {
 
         if (dragActive) {
             updateDropTarget()
+            const documentTarget = documentDropTarget
             const shouldMove = dropTargetValid && dropTargetUrl.length > 0 && dragItems.length > 0
             const destUrl = dropTargetUrl
             const wasMulti = dragWasMultiSelection
@@ -627,7 +641,9 @@ Pane {
                     sourceUrls.push(dragItems[i].url)
             }
             cancelDrag()
-            if (shouldMove && sourceUrls.length > 0)
+            if (documentTarget)
+                documentTarget.view.dropSidebarFiles(documentTarget.urls, documentTarget.point)
+            else if (shouldMove && sourceUrls.length > 0)
                 moveItemsRequested(sourceUrls, destUrl, wasMulti)
             return
         }
@@ -2136,19 +2152,22 @@ Pane {
         // Floating drag preview card following the pointer (lifted above fingertip on touch).
         Item {
             id: dragGhost
+            parent: sidebar.dragOverlay
+            enabled: false
             visible: sidebar.dragActive && sidebar.dragItems.length > 0
             z: 500
             readonly property var primaryItem: sidebar.dragItems.length > 0 ? sidebar.dragItems[0] : null
             readonly property int itemCount: sidebar.dragItems.length
-            readonly property bool showDestination: sidebar.dropTargetValid && sidebar.dropTargetName.length > 0
-            readonly property bool showForbidden: !sidebar.dropTargetValid && sidebar.dropTargetForbidden
+            readonly property bool showFolderDestination: sidebar.dropTargetValid && sidebar.dropTargetName.length > 0
+            readonly property bool showDestination: showFolderDestination || !!sidebar.documentDropTarget
+            readonly property bool showForbidden: sidebar.dropTargetForbidden
+            readonly property point pointer: sidebarRoot.mapToItem(parent, sidebar.pointerSidebarX, sidebar.pointerSidebarY)
 
             width: Math.min(Math.max(120, sidebarRoot.width - 12), Math.max(120, ghostContent.implicitWidth + 20))
             height: ghostContent.implicitHeight + 14
-            x: Math.max(4, Math.min(Math.max(4, sidebarRoot.width - width - 4), sidebar.pointerSidebarX - 20))
-            y: sidebar.dragUseLongPress
-                ? Math.max(2, Math.min(Math.max(2, sidebarRoot.height - height - 2), sidebar.pointerSidebarY - height - 22))
-                : Math.max(2, Math.min(Math.max(2, sidebarRoot.height - height - 2), sidebar.pointerSidebarY - height * 0.5))
+            x: Math.max(4, Math.min(parent.width - width - 4, pointer.x - 20))
+            y: Math.max(2, Math.min(parent.height - height - 2, pointer.y
+                - (sidebar.dragUseLongPress ? height + 22 : height * 0.5)))
 
             // Soft layered elevation shadow.
             Rectangle {
@@ -2249,7 +2268,7 @@ Pane {
                     }
 
                     Label {
-                        visible: dragGhost.showDestination || dragGhost.showForbidden
+                        visible: dragGhost.showFolderDestination || (dragGhost.showForbidden && sidebar.dropTargetUrl.length > 0)
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         elide: Text.ElideMiddle

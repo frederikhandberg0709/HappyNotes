@@ -221,6 +221,20 @@ AppearanceWindow {
         tabManager.setDragCursorActive(tabBar.dragActive || sidebarClosedHand);
     }
 
+    function sidebarFileDropTarget(source, x, y, entries) {
+        const view = activeDocumentView;
+        if (modalBlocked || !view?.acceptsSidebarFileDrop)
+            return null;
+
+        const point = view.mapFromItem(source, x, y);
+        if (point.x < 0 || point.x >= view.width || point.y < view.topInset || point.y >= view.height)
+            return null;
+
+        const urls = entries.filter(entry => !entry.isDir && view.sidebarDropKinds.includes(entry.kind))
+            .map(entry => entry.url);
+        return urls.length ? { view, point, urls } : null;
+    }
+
     function previewControllerFor(source) {
         return source === "tab" ? tabPreviewController : sidebarPreviewController;
     }
@@ -2197,6 +2211,7 @@ AppearanceWindow {
     NoteSidebar {
         id: noteSidebar
         editorHost: window
+        dragOverlay: window.contentItem
         // Slide the sidebar through the viewport at its full width so its contents stay laid out.
         parent: sidebarViewport
         anchors.right: parent.right

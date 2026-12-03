@@ -42,6 +42,8 @@ FocusScope {
     readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog
     readonly property bool commandEnabled: inputEnabled && !editingPointer
+    readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
+    readonly property var sidebarDropKinds: ["markdown", "image", "video"]
     SystemPalette { id: colors }
     CanvasFile { id: file }
 
@@ -199,6 +201,29 @@ FocusScope {
             openTextEditor(selectedCard, true)
         else
             focusEditor()
+    }
+
+    function dropSidebarFiles(urls, point) {
+        const dropPoint = viewport.mapFromItem(root, point.x, point.y)
+        const inserted = new Set()
+        let error = ""
+        for (const url of urls) {
+            const offset = inserted.size * 20
+            const x = (dropPoint.x + offset - offsetX) / zoom
+            const y = (dropPoint.y + offset - offsetY) / zoom
+            const result = file.insert("file", url, x, y)
+            if (result.id)
+                inserted.add(result.id)
+            else if (!error)
+                error = result.error
+        }
+        if (inserted.size) {
+            refreshCards()
+            selectedIds = inserted
+            focusEditor()
+        }
+        if (error)
+            fileError(qsTr("Could not add card"), error)
     }
 
     function openTextEditor(card, selectAll) {

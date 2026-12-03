@@ -42,6 +42,8 @@ Item {
 
     readonly property bool inTable: editor.inTable
     readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
+    readonly property bool acceptsSidebarFileDrop: canFormat && !editor.activeTableIsComposing()
+    readonly property var sidebarDropKinds: ["image", "video"]
     readonly property bool canZoom: isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
     readonly property alias mediaViewer: viewer
 
@@ -181,6 +183,27 @@ Item {
 
     function refreshMarkdown() {
         editor.refreshMarkdown()
+    }
+
+    function dropSidebarFiles(urls, point) {
+        const embeds = urls.map(url => note.mediaEmbed(url)).filter(embed => embed.length > 0)
+        if (!embeds.length)
+            return
+
+        const dropPoint = editor.mapFromItem(root, point.x, point.y)
+        const hit = editor.positionAt(dropPoint.x, dropPoint.y)
+        const source = editor.text
+        const lineEnd = source.indexOf("\n", Math.max(0, hit))
+        const position = lineEnd < 0 ? editor.length : lineEnd
+        // Keep the embeds on standalone lines without splitting the hovered text line.
+        const prefix = position === 0 ? "" : (source[position - 1] === "\n" ? "\n" : "\n\n")
+        const hasBlankLineAfter = source.startsWith("\n\n", position)
+        const insertion = prefix + embeds.join("\n") + (hasBlankLineAfter ? "" : "\n")
+        editor.clearActiveTableCell()
+        editor.deselect()
+        editor.insert(position, insertion)
+        editor.cursorPosition = position + insertion.length + (hasBlankLineAfter ? 1 : 0)
+        editor.forceActiveFocus()
     }
 
     function captureScrollAnchor() {

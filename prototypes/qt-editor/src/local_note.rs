@@ -105,6 +105,10 @@ mod ffi {
         fn file_kind(self: &LocalNote, url: &QUrl) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "mediaEmbed"]
+        fn media_embed(self: &LocalNote, url: &QUrl) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "markdownPreview"]
         fn markdown_preview(
             self: &LocalNote,
@@ -300,6 +304,15 @@ impl ffi::LocalNote {
             return QString::from(EntryKind::Folder.as_str());
         }
         QString::from(classify_file_kind(&path).as_str())
+    }
+
+    fn media_embed(&self, url: &QUrl) -> QString {
+        let Ok(path) = local_path(url) else {
+            return QString::default();
+        };
+        let directory = self.file.as_ref().and_then(|file| file.path.parent());
+        markdown_media_embed(&path, directory)
+            .map_or_else(QString::default, |embed| QString::from(&embed))
     }
 
     fn markdown_preview(
@@ -631,6 +644,35 @@ pub(crate) fn path_url(path: &Path) -> Option<QString> {
     let url = QUrl::from_local_file(&QString::from(path.to_str()?));
     // Provide one encoded form for both the list and the open note's identity in QML.
     Some(QString::from(url.to_encoded().to_string()))
+}
+
+fn markdown_media_embed(path: &Path, note_dir: Option<&Path>) -> Option<String> {
+    let kind = classify_file_kind(path);
+    if !path.is_file() || !matches!(kind, EntryKind::Image | EntryKind::Video) {
+        return None;
+    }
+
+    let url = String::from(&path_url(path)?);
+    let relative = note_dir.and_then(|directory| {
+        directory
+            .ancestors()
+            .enumerate()
+            .find_map(|(levels, ancestor)| {
+                let base = String::from(&path_url(ancestor)?);
+                let relative = url
+                    .strip_prefix(base.trim_end_matches('/'))?
+                    .strip_prefix('/')?;
+                let prefix = if levels == 0 {
+                    "./".to_owned()
+                } else {
+                    "../".repeat(levels)
+                };
+                Some(format!("{prefix}{relative}"))
+            })
+    });
+    // Encode ampersands so Markdown cannot interpret a filename as an HTML entity.
+    let destination = relative.unwrap_or(url).replace('&', "%26");
+    Some(format!("![](<{destination}>)"))
 }
 
 /// Resolve a Markdown or wiki media reference to an existing local regular file.
@@ -1819,8 +1861,8 @@ fn error_message(result: Result<(), String>) -> QString {
 mod tests {
     use super::{
         ancestor_folder_paths, decode_source, directory_entries, encode_source, ffi,
-        file_freshness_key, local_path, path_url, percent_decode_once, resolve_local_media_path,
-        EntryKind,
+        file_freshness_key, local_path, markdown_media_embed, path_url, percent_decode_once,
+        resolve_local_media_path, EntryKind,
     };
     use cxx_qt_lib::QUrl;
     use std::{
@@ -1846,6 +1888,34 @@ mod tests {
         assert_eq!(percent_decode_once("My%20%23100%25.png"), "My #100%.png");
         assert_eq!(percent_decode_once("file%2520name.png"), "file%20name.png");
         assert_eq!(percent_decode_once("100% ok #1.png"), "100% ok #1.png");
+    }
+
+    #[test]
+    fn dropped_media_embed_resolves_escaped_filenames() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("notes_media_embed_{stamp}"));
+        let note_dir = root.join("notes");
+        fs::create_dir_all(&note_dir).unwrap();
+        let asset = root.join("My #100% &copy; (🎬).mp4");
+        fs::write(&asset, b"video").unwrap();
+
+        for directory in [Some(note_dir.as_path()), None] {
+            let embed = markdown_media_embed(&asset, directory).unwrap();
+            if directory.is_some() {
+                assert!(embed.starts_with("![](<../"));
+            }
+            let spans = notes_core::document_spans(&embed);
+            assert_eq!(spans.media.len(), 1);
+            let resolved =
+                resolve_local_media_path(&spans.media[0].reference, false, directory, None)
+                    .unwrap();
+            assert!(super::same_path(&resolved, &asset));
+        }
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
