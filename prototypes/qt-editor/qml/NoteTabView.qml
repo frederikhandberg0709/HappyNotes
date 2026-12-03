@@ -146,6 +146,23 @@ Item {
         return true
     }
 
+    function reloadFromCanvasSave(url) {
+        updateModified()
+        if (modified)
+            return
+        const position = editor.cursorPosition
+        const mode = displayMode
+        const scroll = editorScrollView.contentY
+        if (!loadFile(url, true))
+            return
+        displayMode = mode
+        editor.cursorPosition = Math.min(position, editor.length)
+        Qt.callLater(() => {
+            editorScrollView.contentY = Math.min(scroll,
+                Math.max(0, editorScrollView.contentHeight - editorScrollView.height))
+        })
+    }
+
     function relocateFile(newUrl) {
         const oldUrl = note.fileUrl()
         if (!note.rebindFilePath(newUrl))

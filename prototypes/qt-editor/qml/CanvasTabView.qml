@@ -25,6 +25,7 @@ FocusScope {
     signal fileError(string heading, string message)
     signal fileSavedAs(string fileUrl)
     signal fileRequested(string fileUrl)
+    signal markdownSaved(string fileUrl)
 
     property var cards: []
     property var selectedIds: new Set()
@@ -43,15 +44,18 @@ FocusScope {
     property bool spaceHeld: false
     property bool editingPointer: false
     property Item resizeTarget: null
+    property string markdownEditingId: ""
+    property Item markdownEditor: null
     readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
-    readonly property bool commandEnabled: inputEnabled && !editingPointer
+    readonly property bool commandEnabled: inputEnabled && !editingPointer && !markdownEditingId
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
     property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    LocalNote { id: markdownNote }
     MediaImageStore {
         id: mediaStore
         onMediaUpdated: root.mediaPreviewRevision += 1
@@ -63,7 +67,7 @@ FocusScope {
     }
 
     function updateModified() {
-        const dirty = file.isModified()
+        const dirty = file.isModified() || !!markdownEditor && markdownNote.isModified(markdownEditor.textDocument)
         if (dirty !== modified) {
             modified = dirty
             notifyMetadata()
@@ -97,6 +101,8 @@ FocusScope {
     }
 
     function saveDocument(url) {
+        if (!finishMarkdownEditing())
+            return false
         const error = url === undefined ? file.save() : file.saveAs(url, workspaceFolder)
         if (error) {
             fileError(qsTr("Could not save canvas"), error)
@@ -128,8 +134,30 @@ FocusScope {
             return
         if (viewer.opened)
             viewer.focusViewer()
+        else if (markdownEditor)
+            markdownEditor.forceActiveFocus()
         else
             viewport.forceActiveFocus()
+    }
+
+    function finishMarkdownEditing() {
+        if (!markdownEditor)
+            return true
+        let savedUrl = ""
+        if (markdownNote.isModified(markdownEditor.textDocument)) {
+            const error = markdownNote.saveFile(markdownEditor.textDocument)
+            if (error) {
+                fileError(qsTr("Could not save Markdown"), error)
+                return false
+            }
+            savedUrl = markdownNote.fileUrl()
+        }
+        markdownEditor = null
+        markdownEditingId = ""
+        updateModified()
+        if (savedUrl)
+            markdownSaved(savedUrl)
+        return true
     }
 
     function boundedZoom(scale) {
@@ -249,19 +277,31 @@ FocusScope {
     }
 
     function activateCard(card) {
-        if (card.editable) {
+        if (card.kind === "markdown") {
+            for (let i = 0; i < cardItems.count; i++) {
+                const item = cardItems.itemAt(i)
+                if (item?.modelData.id === card.id) {
+                    item.editMarkdown()
+                    break
+                }
+            }
+        } else if (card.editable) {
             openTextEditor(card, false)
         } else if (card.webUrl) {
             Qt.openUrlExternally(card.webUrl)
         } else if (card.reference) {
-            const url = file.referenceUrl(card.reference)
-            if (url && card.kind === "video")
-                viewer.openMedia(url, "", card.reference.split("/").pop(), true)
-            else if (url)
-                fileRequested(url)
-            else
-                fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
+            openReference(card)
         }
+    }
+
+    function openReference(card) {
+        const url = file.referenceUrl(card.reference)
+        if (url && card.kind === "video")
+            viewer.openMedia(url, "", card.reference.split("/").pop(), true)
+        else if (url)
+            fileRequested(url)
+        else
+            fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
     }
 
     function setGeometry(id, x, y, width, height) {
@@ -432,8 +472,16 @@ FocusScope {
         WheelHandler {
             target: null
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            enabled: root.commandEnabled && !panArea.pressed
+            enabled: root.inputEnabled && !root.editingPointer && !panArea.pressed
             onWheel: event => {
+                if (root.markdownEditor) {
+                    const scroller = root.markdownEditor.scrollViewport
+                    const local = scroller.mapFromItem(viewport, point.position)
+                    if (scroller.contains(local)) {
+                        event.accepted = false
+                        return
+                    }
+                }
                 const hasPixelDelta = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
                 const trackpadScroll = hasPixelDelta && (event.phase !== Qt.NoScrollPhase
                     || event.device.type === PointerDevice.TouchPad)
@@ -569,6 +617,8 @@ FocusScope {
             }
 
             onPressed: mouse => {
+                if (!root.finishMarkdownEditing())
+                    return
                 zoomAnimation.stop()
                 root.focusEditor()
                 if (gestureButton !== Qt.NoButton || mouse.button === Qt.RightButton)
@@ -608,7 +658,7 @@ FocusScope {
                 endGesture()
             }
             onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
+                if (mouse.button === Qt.RightButton && !root.markdownEditor) {
                     canvasMenu.insertionPoint = Qt.point((mouse.x - root.offsetX) / root.zoom,
                         (mouse.y - root.offsetY) / root.zoom)
                     canvasMenu.popup(panArea, mouse.x, mouse.y)
@@ -626,9 +676,10 @@ FocusScope {
                 readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
                 readonly property bool markdownCard: modelData.kind === "markdown"
+                readonly property bool editingMarkdown: root.markdownEditingId === modelData.id
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
-                readonly property bool hovered: moveArea.containsMouse && moveArea.enabled && !panArea.pressed
+                readonly property bool hovered: moveArea.containsMouse && moveArea.enabled && !panArea.pressed && !editingMarkdown
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
                 readonly property string referenceName: reference.split("/").pop() || ""
@@ -649,6 +700,24 @@ FocusScope {
                 readonly property size visibleSize: mediaAspect > 0
                     ? Qt.size(Math.min(width, height * mediaAspect), Math.min(height, width / mediaAspect))
                     : Qt.size(width, height)
+
+                function editMarkdown(point) {
+                    if (editingMarkdown || !root.finishMarkdownEditing())
+                        return
+                    if (!referenceUrl) {
+                        root.fileError(qsTr("Could not open Markdown"), qsTr("The referenced file could not be found in this workspace."))
+                        return
+                    }
+                    const result = markdownNote.openFile(referenceUrl)
+                    if (result.error) {
+                        root.fileError(qsTr("Could not open Markdown"), result.error)
+                        return
+                    }
+                    inlineMarkdown.initialSource = result.source
+                    inlineMarkdown.initialPoint = point ? markdownContent.mapFromItem(moveArea, point) : Qt.point(0, 0)
+                    root.selectedIds = new Set([modelData.id])
+                    root.markdownEditingId = modelData.id
+                }
 
                 x: root.offsetX + moveArea.geometryPreview.x * root.zoom + (selected ? root.cardDragDelta.x : 0)
                 y: root.offsetY + moveArea.geometryPreview.y * root.zoom + (selected ? root.cardDragDelta.y : 0)
@@ -737,7 +806,7 @@ FocusScope {
                     transformOrigin: Item.TopLeft
                     clip: true
                     active: cardItem.markdownCard
-                    visible: cardItem.width >= 42 && cardItem.height >= 22
+                    visible: !cardItem.editingMarkdown && cardItem.width >= 42 && cardItem.height >= 22
 
                     sourceComponent: Text {
                         id: markdownText
@@ -745,8 +814,12 @@ FocusScope {
                         // Text wraps live while embedded previews use the committed card width.
                         readonly property real cardWidth: cardItem.modelData.size.width
                         readonly property int previewWidth: Math.max(1, Math.floor(cardWidth - 2 * Math.min(20, cardWidth / 4)))
-                        readonly property var preview: cardItem.referenceUrl ? file.markdownPreview(
-                            cardItem.reference, previewWidth, dpr, colors.base, colors.text) : null
+                        property int savedRevision: 0
+                        readonly property var preview: {
+                            savedRevision
+                            return cardItem.referenceUrl ? file.markdownPreview(
+                                cardItem.reference, previewWidth, dpr, colors.base, colors.text) : null
+                        }
                         property var attachmentTags: []
                         property string markdownHtml: ""
 
@@ -763,6 +836,13 @@ FocusScope {
                             attachmentTags = []
                             markdownHtml = ""
                             updateAttachments("")
+                        }
+                        Connections {
+                            target: root
+                            function onMarkdownSaved(url) {
+                                if (url === cardItem.referenceUrl)
+                                    markdownText.savedRevision += 1
+                            }
                         }
                         Connections {
                             target: mediaStore
@@ -925,6 +1005,8 @@ FocusScope {
                     }
 
                     onPressed: mouse => {
+                        if (!root.finishMarkdownEditing())
+                            return
                         if (resizing)
                             return
                         const wasSelected = cardItem.selected
@@ -951,7 +1033,7 @@ FocusScope {
                         }
                     }
                     onPositionChanged: mouse => {
-                        if (!(pressedButtons & Qt.LeftButton))
+                        if (root.markdownEditor || !(pressedButtons & Qt.LeftButton))
                             return
                         const point = mapToItem(viewport, mouse.x, mouse.y)
                         if (resizing) {
@@ -967,6 +1049,8 @@ FocusScope {
                         root.cardDragDelta = Qt.point(dx, dy)
                     }
                     onReleased: mouse => {
+                        if (root.markdownEditor)
+                            return
                         if (mouse.button === Qt.RightButton) {
                             if (!resizing)
                                 cardMenu.popup()
@@ -999,10 +1083,68 @@ FocusScope {
                     }
                     onDoubleClicked: mouse => {
                         const edge = edgeAt(mouse.x, mouse.y)
-                        if (mouse.button === Qt.LeftButton && !edge.x && !edge.y)
-                            root.activateCard(cardItem.modelData)
-                        else
+                        if (mouse.button !== Qt.LeftButton || edge.x || edge.y) {
                             mouse.accepted = false
+                        } else if (cardItem.markdownCard) {
+                            cardItem.editMarkdown(Qt.point(mouse.x, mouse.y))
+                        } else {
+                            root.activateCard(cardItem.modelData)
+                        }
+                    }
+                }
+
+                Loader {
+                    id: inlineMarkdown
+                    property string initialSource
+                    property point initialPoint
+                    x: markdownContent.x
+                    y: markdownContent.y
+                    width: markdownContent.width
+                    height: markdownContent.height
+                    scale: markdownContent.scale
+                    transformOrigin: Item.TopLeft
+                    active: cardItem.editingMarkdown
+
+                    onLoaded: {
+                        const editor = item.editor
+                        editor.text = initialSource
+                        markdownNote.rememberSource(editor.textDocument)
+                        root.markdownEditor = editor
+                        root.editingPointer = false
+                        editor.forceActiveFocus()
+                        Qt.callLater(item.placeCaret, initialPoint)
+                    }
+
+                    sourceComponent: ScrollView {
+                        id: inlineScroll
+                        readonly property alias editor: sourceEditor
+                        contentWidth: availableWidth
+                        clip: true
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                        function placeCaret(point) {
+                            sourceEditor.cursorPosition = sourceEditor.positionAt(point.x, point.y)
+                        }
+
+                        TextArea {
+                            id: sourceEditor
+                            readonly property Item scrollViewport: inlineScroll
+                            Accessible.name: qsTr("Markdown source")
+                            background: null
+                            padding: 0
+                            bottomPadding: 20
+                            textFormat: TextEdit.PlainText
+                            wrapMode: TextEdit.Wrap
+                            font.pixelSize: 13
+                            color: colors.text
+                            selectByMouse: true
+                            onTextChanged: if (root.markdownEditor === sourceEditor) root.updateModified()
+                            Keys.onEscapePressed: event => {
+                                if (root.finishMarkdownEditing())
+                                    root.focusEditor()
+                                event.accepted = true
+                            }
+                        }
                     }
                 }
 
@@ -1265,6 +1407,7 @@ FocusScope {
 
     Menu {
         id: canvasMenu
+        popupType: Popup.Native
         property point insertionPoint
 
         MenuItem {
@@ -1289,11 +1432,22 @@ FocusScope {
 
     Menu {
         id: cardMenu
+        popupType: Popup.Native
 
         MenuItem {
-            text: root.selectedCard?.editable ? qsTr("Edit text") : qsTr("Open")
+            text: root.selectedCard?.editable ? qsTr("Edit text")
+                : root.selectedCard?.kind === "markdown" ? qsTr("Open in New Tab")
+                : qsTr("Open")
             enabled: !!(root.selectedCard?.editable || root.selectedCard?.reference || root.selectedCard?.webUrl)
-            onTriggered: root.activateCard(root.selectedCard)
+            onTriggered: {
+                const card = root.selectedCard
+                if (!card)
+                    return
+                if (card.kind === "markdown")
+                    root.openReference(card)
+                else
+                    root.activateCard(card)
+            }
         }
         MenuItem {
             text: qsTr("Duplicate")

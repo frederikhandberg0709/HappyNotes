@@ -62,6 +62,7 @@ QtObject {
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onFileRequested: url => tabHost.openFileInTab(url, "", "")
+            onMarkdownSaved: url => tabHost.refreshNoteFromCanvas(url)
         }
     }
     readonly property Component imageTabComponent: Component {

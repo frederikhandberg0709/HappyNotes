@@ -670,6 +670,12 @@ AppearanceWindow {
         }
     }
 
+    function refreshNoteFromCanvas(url) {
+        const view = tabViews[tabManager.findTabIdByUrl(url)];
+        if (view?.isNoteTab)
+            view.reloadFromCanvasSave(url);
+    }
+
     function createNoteTabView(tabId) {
         return tabViewFactory.createTabView("note", window, tabId);
     }
