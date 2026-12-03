@@ -211,6 +211,9 @@ Item {
         Label {
             id: baseLabel
             anchors.left: parent.left
+            anchors.leftMargin: root.hasExtension && root.horizontalAlignment === Text.AlignHCenter
+                ? Math.max(0, (parent.width - implicitWidth - (extLabel.visible ? extLabel.implicitWidth : 0)) / 2)
+                : 0
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: root.hasExtension ? implicitWidth : parent.width

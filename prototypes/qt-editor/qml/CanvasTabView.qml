@@ -994,29 +994,46 @@ FocusScope {
                         + (Math.abs(Math.sin(moveArea.rotationAngle)) * moveArea.width * cardItem.presentationScaleX
                             + Math.abs(Math.cos(moveArea.rotationAngle)) * moveArea.height * cardItem.presentationScaleY) / 2
 
-                    sourceComponent: Column {
-                        width: Math.min(viewport.width, 320, Math.max(filename.implicitWidth, folder.implicitWidth))
-                        spacing: 2
+                    sourceComponent: Rectangle {
+                        id: fileDetails
+                        readonly property int horizontalPadding: 6
+                        readonly property int verticalPadding: 4
+                        width: Math.min(viewport.width, 160,
+                            Math.max(filename.implicitWidth, folder.implicitWidth) + 2 * horizontalPadding)
+                        height: detailsColumn.implicitHeight + 2 * verticalPadding
+                        radius: 5
+                        color: Qt.darker(colors.window, 1.16)
+                        border.color: Qt.tint(color, Qt.alpha("white", 0.19))
+                        border.width: 1
 
-                        FileDisplayNameLabel {
-                            id: filename
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: Math.min(parent.width, implicitWidth)
-                            baseName: cardItem.modelData.referenceBaseName
-                            visibleExtension: cardItem.modelData.referenceExtension
-                            font.pixelSize: 13
-                        }
+                        Column {
+                            id: detailsColumn
+                            anchors.centerIn: parent
+                            width: Math.max(0, fileDetails.width - 2 * fileDetails.horizontalPadding)
+                            spacing: 1
 
-                        Label {
-                            id: folder
-                            width: parent.width
-                            visible: text.length > 0
-                            text: cardItem.modelData.referenceFolder
-                            textFormat: Text.PlainText
-                            color: Qt.alpha(colors.windowText, 0.6)
-                            font.pixelSize: 11
-                            elide: Text.ElideMiddle
-                            horizontalAlignment: Text.AlignHCenter
+                            FileDisplayNameLabel {
+                                id: filename
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: Math.min(parent.width, implicitWidth)
+                                baseName: cardItem.modelData.referenceBaseName
+                                visibleExtension: cardItem.modelData.referenceExtension
+                                font.pixelSize: 10
+                                elideMode: Text.ElideMiddle
+                                horizontalAlignment: Text.AlignHCenter
+                            }
+
+                            Label {
+                                id: folder
+                                width: parent.width
+                                visible: text.length > 0
+                                text: cardItem.modelData.referenceFolder
+                                textFormat: Text.PlainText
+                                color: Qt.alpha(colors.windowText, 0.6)
+                                font.pixelSize: 9
+                                elide: Text.ElideMiddle
+                                horizontalAlignment: Text.AlignHCenter
+                            }
                         }
                     }
                 }
