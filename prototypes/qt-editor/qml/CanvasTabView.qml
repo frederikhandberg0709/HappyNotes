@@ -40,12 +40,18 @@ FocusScope {
     property bool spaceHeld: false
     property bool editingPointer: false
     readonly property bool hasOpenDialog: textDialog.visible || linkDialog.visible || referenceDialog.visible
-    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog
+    readonly property alias mediaViewer: viewer
+    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
     readonly property bool commandEnabled: inputEnabled && !editingPointer
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
+    property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    MediaImageStore {
+        id: mediaStore
+        onMediaUpdated: root.mediaPreviewRevision += 1
+    }
 
     function notifyMetadata() {
         if (tabId > 0)
@@ -114,7 +120,11 @@ FocusScope {
     }
 
     function focusEditor() {
-        if (isCurrentTab)
+        if (!isCurrentTab)
+            return
+        if (viewer.opened)
+            viewer.focusViewer()
+        else
             viewport.forceActiveFocus()
     }
 
@@ -241,7 +251,9 @@ FocusScope {
             Qt.openUrlExternally(card.webUrl)
         } else if (card.reference) {
             const url = file.referenceUrl(card.reference)
-            if (url)
+            if (url && card.kind === "video")
+                viewer.openMedia(url, "", card.reference.split("/").pop(), true)
+            else if (url)
                 fileRequested(url)
             else
                 fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
@@ -568,7 +580,8 @@ FocusScope {
                 required property var modelData
                 readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
-                readonly property bool imageCard: modelData.kind === "image"
+                readonly property bool videoCard: modelData.kind === "video"
+                readonly property bool mediaCard: modelData.kind === "image" || videoCard
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
                 readonly property string referenceName: reference.split("/").pop() || ""
@@ -576,6 +589,15 @@ FocusScope {
                     || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
                 readonly property real cardWidth: Math.max(1, modelData.size.width * root.zoom + resizeArea.delta.x)
                 readonly property real cardHeight: Math.max(1, modelData.size.height * root.zoom + resizeArea.delta.y)
+                readonly property var mediaPreview: {
+                    if (!mediaCard || !referenceUrl)
+                        return null
+                    // Retry queued previews as the shared decoder completes each asset.
+                    root.mediaPreviewRevision
+                    const previewWidth = videoCard ? 1200 : Math.ceil(width / 128) * 128
+                    return mediaStore.requestMedia(referenceUrl, referenceUrl, 0,
+                        previewWidth, previewWidth, true, false, Screen.devicePixelRatio, videoCard)
+                }
 
                 x: root.offsetX + modelData.position.x * root.zoom + (selected ? root.cardDragDelta.x : 0) + resizeArea.originShift.x
                 y: root.offsetY + modelData.position.y * root.zoom + (selected ? root.cardDragDelta.y : 0) + resizeArea.originShift.y
@@ -589,7 +611,8 @@ FocusScope {
                     }
                 }
                 Accessible.role: Accessible.Button
-                Accessible.name: textCard ? (modelData.text || heading) : heading
+                Accessible.name: videoCard ? qsTr("Play video: %1").arg(heading)
+                    : textCard ? (modelData.text || heading) : heading
                 Accessible.onPressAction: {
                     root.selectedIds = new Set([modelData.id])
                     root.activateCard(modelData)
@@ -597,10 +620,37 @@ FocusScope {
 
                 Rectangle {
                     anchors.fill: parent
+                    visible: !cardItem.mediaCard
                     radius: Math.min(9, 8 * root.zoom)
                     color: colors.base
                     border.width: cardItem.selected ? 2 : 1
                     border.color: cardItem.selected ? colors.highlight : Qt.alpha(colors.windowText, 0.2)
+                }
+
+                RoundedMediaImage {
+                    anchors.fill: parent
+                    visible: cacheKey.length > 0
+                    store: mediaStore
+                    cacheKey: cardItem.mediaPreview?.cacheKey || ""
+                    revision: root.mediaPreviewRevision
+                    cornerRadius: Math.min(10, 8 * root.zoom)
+                    preserveAspectFit: true
+                }
+
+                Loader {
+                    id: playGlyph
+                    anchors.centerIn: parent
+                    active: cardItem.videoCard && !!cardItem.referenceUrl
+                    visible: active
+                    sourceComponent: VideoPlayGlyph {}
+                    width: {
+                        const preview = cardItem.mediaPreview
+                        const aspect = preview?.naturalHeight > 0
+                            ? preview.naturalWidth / preview.naturalHeight : 16 / 9
+                        const fittedHeight = Math.min(cardItem.height, cardItem.width / aspect)
+                        return Math.min(72, fittedHeight * Math.min(aspect, 1) * 0.30)
+                    }
+                    height: width
                 }
 
                 Item {
@@ -608,18 +658,11 @@ FocusScope {
                     anchors.margins: Math.min(12, 8 * root.zoom)
                     clip: true
 
-                    Image {
-                        id: image
-                        anchors.fill: parent
-                        visible: cardItem.imageCard && status === Image.Ready
-                        source: cardItem.imageCard ? cardItem.referenceUrl : ""
-                        asynchronous: true
-                        fillMode: Image.PreserveAspectFit
-                    }
-
                     ColumnLayout {
                         anchors.fill: parent
-                        visible: !image.visible && cardItem.width >= 42 && cardItem.height >= 22
+                        visible: cardItem.width >= 42 && cardItem.height >= 22
+                            && (!cardItem.mediaCard || !cardItem.referenceUrl
+                                || cardItem.mediaPreview?.status === "failed")
                         spacing: 5 * root.zoom
 
                         Label {
@@ -637,7 +680,7 @@ FocusScope {
                             Layout.fillHeight: true
                             text: cardItem.textCard ? (cardItem.modelData.text || "")
                                 : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
-                                : cardItem.imageCard ? qsTr("Image unavailable")
+                                : cardItem.mediaCard ? qsTr("Media unavailable")
                                 : cardItem.modelData.kind === "markdown" && cardItem.referenceUrl
                                     ? file.textPreview(cardItem.reference)
                                 : cardItem.modelData.title ? cardItem.modelData.url : ""
@@ -658,9 +701,17 @@ FocusScope {
                     enabled: root.inputEnabled && !root.spaceHeld
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     preventStealing: true
-                    cursorShape: dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
+                    hoverEnabled: playGlyph.visible
+                    cursorShape: dragging ? Qt.ClosedHandCursor
+                        : isPlayButtonAt(mouseX, mouseY) ? Qt.PointingHandCursor : Qt.ArrowCursor
                     property point pressPoint
                     property bool dragging: false
+                    property bool pressedPlay: false
+
+                    function isPlayButtonAt(x, y) {
+                        return playGlyph.visible && playGlyph.contains(playGlyph.mapFromItem(moveArea, x, y))
+                    }
+
                     onPressed: mouse => {
                         root.focusEditor()
                         if (!cardItem.selected)
@@ -668,6 +719,7 @@ FocusScope {
                         if (mouse.button === Qt.LeftButton)
                             root.editingPointer = true
                         pressPoint = mapToItem(viewport, mouse.x, mouse.y)
+                        pressedPlay = mouse.button === Qt.LeftButton && isPlayButtonAt(mouse.x, mouse.y)
                     }
                     onPositionChanged: mouse => {
                         if (!(pressedButtons & Qt.LeftButton))
@@ -692,6 +744,8 @@ FocusScope {
                         if (dragging) {
                             dragging = false
                             root.moveSelected(x, y)
+                        } else if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
+                            root.activateCard(cardItem.modelData)
                         } else {
                             root.selectedIds = new Set([cardItem.modelData.id])
                         }
@@ -819,6 +873,15 @@ FocusScope {
                 }
             }
         }
+    }
+
+    MediaViewer {
+        id: viewer
+        anchors.fill: parent
+        topInset: root.topInset
+        activeTab: root.isCurrentTab
+        inputBlocked: root.modalBlocked
+        onViewerClosed: root.focusEditor()
     }
 
     Menu {
