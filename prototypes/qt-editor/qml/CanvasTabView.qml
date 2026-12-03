@@ -7,6 +7,7 @@ import Notes.Editor
 
 FocusScope {
     id: root
+    clip: true
 
     readonly property bool isCanvasTab: true
     readonly property bool isEditableDocument: true
@@ -513,8 +514,8 @@ FocusScope {
     Item {
         id: viewport
         anchors.fill: parent
+        // Keep the camera inset while allowing cards to extend under the tab bar.
         anchors.topMargin: root.topInset
-        clip: true
         onWidthChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
         onHeightChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
         onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
@@ -560,6 +561,7 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
+            anchors.topMargin: -root.topInset
             color: colors.window
         }
 
@@ -1281,6 +1283,18 @@ FocusScope {
                 easing.type: Easing.OutCubic
             }
         }
+    }
+
+    // The toolbar handles input above this area, including over cards behind it.
+    MouseArea {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: root.topInset
+        visible: height > 0
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        onWheel: event => event.accepted = true
     }
 
     component CanvasZoomWheel: WheelHandler {

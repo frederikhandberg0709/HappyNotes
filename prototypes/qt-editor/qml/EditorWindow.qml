@@ -1813,16 +1813,17 @@ AppearanceWindow {
         }
         Menu {
             title: qsTr("&Canvas")
-            enabled: window.active && !window.modalBlocked
 
             Action {
                 text: qsTr("Show File Details on Hover")
+                enabled: window.active && !window.modalBlocked
                 checkable: true
                 checked: AppearanceSettings.canvasHoverLabels
                 onTriggered: AppearanceSettings.canvasHoverLabels = checked
             }
             Action {
                 text: qsTr("Enlarge Objects on Hover")
+                enabled: window.active && !window.modalBlocked
                 checkable: true
                 checked: AppearanceSettings.canvasHoverScale
                 onTriggered: AppearanceSettings.canvasHoverScale = checked
