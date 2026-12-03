@@ -600,6 +600,7 @@ FocusScope {
                 required property var modelData
                 readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
+                readonly property bool markdownCard: modelData.kind === "markdown"
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
                 readonly property string reference: modelData.reference || ""
@@ -686,8 +687,16 @@ FocusScope {
                 }
 
                 Item {
-                    anchors.fill: parent
-                    anchors.margins: Math.min(12, 8 * root.zoom)
+                    id: cardContent
+                    // Wrap Markdown at the card's canvas size so zoom scales the laid-out text.
+                    readonly property real layoutZoom: cardItem.markdownCard ? 1 : root.zoom
+                    readonly property real inset: Math.min(12, 8 * layoutZoom)
+                    x: inset * scale
+                    y: inset * scale
+                    width: Math.max(0, (cardItem.markdownCard ? moveArea.geometryPreview.width : cardItem.width) - 2 * inset)
+                    height: Math.max(0, (cardItem.markdownCard ? moveArea.geometryPreview.height : cardItem.height) - 2 * inset)
+                    scale: cardItem.markdownCard ? root.zoom : 1
+                    transformOrigin: Item.TopLeft
                     clip: true
 
                     ColumnLayout {
@@ -695,7 +704,7 @@ FocusScope {
                         visible: cardItem.width >= 42 && cardItem.height >= 22
                             && (!cardItem.mediaCard || !cardItem.referenceUrl
                                 || cardItem.mediaPreview?.status === "failed")
-                        spacing: 5 * root.zoom
+                        spacing: 5 * cardContent.layoutZoom
 
                         Label {
                             Layout.fillWidth: true
@@ -704,7 +713,7 @@ FocusScope {
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.bold: true
-                            font.pixelSize: Math.max(1, 15 * root.zoom)
+                            font.pixelSize: Math.max(1, 15 * cardContent.layoutZoom)
                         }
 
                         Label {
@@ -713,7 +722,7 @@ FocusScope {
                             text: cardItem.textCard ? (cardItem.modelData.text || "")
                                 : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
                                 : cardItem.mediaCard ? qsTr("Media unavailable")
-                                : cardItem.modelData.kind === "markdown" && cardItem.referenceUrl
+                                : cardItem.markdownCard && cardItem.referenceUrl
                                     ? file.textPreview(cardItem.reference)
                                 : cardItem.modelData.title ? cardItem.modelData.url : ""
                             textFormat: Text.PlainText
@@ -721,7 +730,7 @@ FocusScope {
                             elide: Text.ElideRight
                             horizontalAlignment: cardItem.modelData.alignment === "center" ? Text.AlignHCenter
                                 : cardItem.modelData.alignment === "right" ? Text.AlignRight : Text.AlignLeft
-                            font.pixelSize: Math.max(1, (cardItem.textCard ? cardItem.modelData.fontSize : 13) * root.zoom)
+                            font.pixelSize: Math.max(1, (cardItem.textCard ? cardItem.modelData.fontSize : 13) * cardContent.layoutZoom)
                             opacity: cardItem.textCard ? 1 : 0.72
                         }
                     }
