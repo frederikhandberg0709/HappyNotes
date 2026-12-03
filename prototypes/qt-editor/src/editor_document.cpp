@@ -1137,7 +1137,7 @@ QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCoun
     QTextDocument document;
     document.setLayoutEnabled(false);
     auto font = document.defaultFont();
-    font.setPixelSize(13);
+    font.setPixelSize(11);
     document.setDefaultFont(font);
     auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub);
     features |= QTextDocument::MarkdownNoHTML;

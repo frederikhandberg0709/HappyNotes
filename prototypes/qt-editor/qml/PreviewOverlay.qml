@@ -73,10 +73,7 @@ Item {
             const height = media.mediaHeight || width * 9 / 16
             const scale = Math.min(1, availableHeight / height)
             const size = Qt.size(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
-            const src = markdownMediaStore.previewImageUrl(
-                media.cacheKey, Qt.size(Math.round(size.width * dpr), Math.round(size.height * dpr)),
-                attachment.isVideo
-            )
+            const src = markdownMediaStore.previewImageUrl(media.cacheKey, size, dpr, attachment.isVideo)
             markdownTags[i] = src
                 ? '<img src="' + src + '" width="' + size.width + '" height="' + size.height + '" alt="' + caption + '" />'
                 : caption

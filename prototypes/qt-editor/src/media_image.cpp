@@ -728,9 +728,9 @@ QImage MediaImageStore::cachedImage(const QString &cacheKey) const
 }
 
 QString MediaImageStore::previewImageUrl(const QString &cacheKey, const QSize &size,
-                                        bool isVideo) const
+                                        qreal devicePixelRatio, bool isVideo) const
 {
-    const QSize bounds = size.boundedTo(QSize(500, 500));
+    const QSize bounds = (size * devicePixelRatio).boundedTo(QSize(500, 500));
     if (bounds.isEmpty())
         return {};
 
@@ -742,24 +742,36 @@ QString MediaImageStore::previewImageUrl(const QString &cacheKey, const QSize &s
     if (image.width() > bounds.width() || image.height() > bounds.height())
         image = image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 
-    if (isVideo) {
-        QPainter painter(&image);
+    QImage preview(image.size(), QImage::Format_ARGB32_Premultiplied);
+    preview.fill(Qt::transparent);
+    {
+        QPainter painter(&preview);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        const QPointF center(image.width() / 2.0, image.height() / 2.0);
-        const qreal radius = std::min(image.width(), image.height()) * 0.18;
-        painter.setBrush(QColor(0, 0, 0, 150));
-        painter.drawEllipse(center, radius, radius);
-        painter.setBrush(Qt::white);
-        painter.drawPolygon(QPolygonF()
-            << center + QPointF(-0.25, -0.5) * radius
-            << center + QPointF(0.55, 0) * radius
-            << center + QPointF(-0.25, 0.5) * radius);
+        // Match the Markdown editor's 10-point radius in the encoded bitmap.
+        const qreal radius = 10.0 * std::min(qreal(image.width()) / size.width(),
+                                             qreal(image.height()) / size.height());
+        QPainterPath clipPath;
+        clipPath.addRoundedRect(QRectF(preview.rect()), radius, radius);
+        painter.setClipPath(clipPath);
+        painter.drawImage(preview.rect(), image);
+
+        if (isVideo) {
+            painter.setPen(Qt::NoPen);
+            const QPointF center(preview.width() / 2.0, preview.height() / 2.0);
+            const qreal badgeRadius = std::min(preview.width(), preview.height()) * 0.18;
+            painter.setBrush(QColor(0, 0, 0, 150));
+            painter.drawEllipse(center, badgeRadius, badgeRadius);
+            painter.setBrush(Qt::white);
+            painter.drawPolygon(QPolygonF()
+                << center + QPointF(-0.25, -0.5) * badgeRadius
+                << center + QPointF(0.55, 0) * badgeRadius
+                << center + QPointF(-0.25, 0.5) * badgeRadius);
+        }
     }
 
     QByteArray bytes;
     QBuffer buffer(&bytes);
-    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+    if (!buffer.open(QIODevice::WriteOnly) || !preview.save(&buffer, "PNG"))
         return {};
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
 }
