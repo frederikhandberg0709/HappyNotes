@@ -29,6 +29,7 @@ Item {
         && !editorTap.pressed && !editor.activeTableIsComposing()
     readonly property bool switchingDisplayMode: modeSwitchScrollY >= 0
     property bool windowActive: false
+    property bool linkModifierHeld: false
     property bool modalBlocked: false
     property var tooltipHost: null
     property real devicePixelRatio: 1.0
@@ -155,11 +156,18 @@ Item {
         return true
     }
 
-    function openReadingLink(url) {
-        if (/^(https?:|mailto:)/i.test(url))
-            Qt.openUrlExternally(url)
-        else if (/^file:.*\.(md|markdown|txt)$/i.test(url) && url !== noteUrl)
+    function canOpenLink(url) {
+        return /^(https?:|mailto:)/i.test(url)
+            || (/^file:.*\.(md|markdown|txt)$/i.test(url) && url !== noteUrl)
+    }
+
+    function openLink(url) {
+        if (!canOpenLink(url))
+            return
+        if (/^file:/i.test(url))
             noteLinkRequested(url)
+        else
+            Qt.openUrlExternally(url)
     }
 
     function focusEditor() {
@@ -1047,6 +1055,7 @@ Item {
                         model: editor.renderedTables.length
 
                         RenderedTable {
+                            required property int index
                             readonly property var currentTable: editor.renderedTables[index] || null
                             readonly property real availableWidth: Math.max(120, editor.textWidth)
 
@@ -1069,8 +1078,11 @@ Item {
                                ? editor.positionToRectangle(currentTable.start).y
                                : 0
 
-                            onReadingLinkActivated: link => root.openReadingLink(
-                                inspector.resolveReadingLink(link, root.noteUrl))
+                            linkModifierHeld: root.linkModifierHeld
+                            linkInteractionEnabled: editor.mediaInteractionAllowed
+                            noteUrl: root.noteUrl
+                            canOpenLink: root.canOpenLink
+                            onLinkActivated: link => root.openLink(link)
 
                             onCellActivated: function(row, col, mode, clickX, clickY) {
                                 editor.enterTableCell(index, row, col, mode, clickX, clickY)
@@ -1323,6 +1335,25 @@ Item {
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 }
 
+                function linkAt(x, y) {
+                    if (editor.mapToItem(root, x, y).y < root.topInset)
+                        return ""
+                    const position = positionAt(x, y)
+                    const rect = positionToRectangle(position)
+                    const url = inspector.linkAt(textDocument, text, root.noteUrl,
+                        position, x, y, rect.x, rect.y, rect.height)
+                    return root.canOpenLink(url) ? url : ""
+                }
+
+                LinkMouseArea {
+                    anchors.fill: parent
+                    enabled: !root.readingMode && editor.mediaInteractionAllowed && !editor.inputMethodComposing
+                    modifierHeld: root.linkModifierHeld
+                    layoutVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
+                    linkAt: (x, y) => editor.linkAt(x, y)
+                    onActivated: url => root.openLink(url)
+                }
+
                 HeadingCollapseOverlay {
                     id: headingCollapseOverlay
                     anchors.fill: parent
@@ -1350,12 +1381,7 @@ Item {
                         if (root.readingMode) {
                             if (editor.selectionStart !== editor.selectionEnd)
                                 return
-                            const point = eventPoint.position
-                            const position = editor.positionAt(point.x, point.y)
-                            const rect = editor.positionToRectangle(position)
-                            const url = inspector.readingLinkAt(editor.textDocument, editor.text, root.noteUrl,
-                                position, point.x, point.y, rect.x, rect.y, rect.height)
-                            root.openReadingLink(url)
+                            root.openLink(editor.linkAt(eventPoint.position.x, eventPoint.position.y))
                             return
                         }
                         const point = eventPoint.position

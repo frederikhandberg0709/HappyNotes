@@ -141,6 +141,7 @@ fn main() {
             .qml_file("qml/HomeTabView.qml")
             .qml_file("qml/ImageTabView.qml")
             .qml_file("qml/LaunchWindow.qml")
+            .qml_file("qml/LinkMouseArea.qml")
             .qml_file("qml/Main.qml")
             .qml_file("qml/MediaViewer.qml")
             .qml_file("qml/NavigationButton.qml")

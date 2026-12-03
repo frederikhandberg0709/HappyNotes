@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QInputEvent>
 #include <QtQml/qqml.h>
 
 void registerAppLifecycleQmlTypes()
@@ -67,6 +68,35 @@ void AppLifecycle::onCommitDataRequest(QSessionManager &manager)
 
 bool AppLifecycle::eventFilter(QObject *watched, QEvent *event)
 {
+    bool linkModifierHeld = linkModifierHeld_;
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease: {
+        // Qt maps Command on macOS and Ctrl on other platforms to ControlModifier.
+        const auto *keyEvent = static_cast<QKeyEvent *>(event);
+        auto modifiers = keyEvent->modifiers();
+        if (keyEvent->key() == Qt::Key_Control)
+            modifiers.setFlag(Qt::ControlModifier, event->type() == QEvent::KeyPress);
+        linkModifierHeld = modifiers == Qt::ControlModifier;
+        break;
+    }
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+        linkModifierHeld = static_cast<QInputEvent *>(event)->modifiers() == Qt::ControlModifier;
+        break;
+    case QEvent::ApplicationStateChange:
+        linkModifierHeld = QGuiApplication::applicationState() == Qt::ApplicationActive
+            && QGuiApplication::queryKeyboardModifiers() == Qt::ControlModifier;
+        break;
+    default:
+        break;
+    }
+    if (linkModifierHeld_ != linkModifierHeld) {
+        linkModifierHeld_ = linkModifierHeld;
+        emit linkModifierHeldChanged();
+    }
+
     if (watched == QCoreApplication::instance()
         && (event->type() == QEvent::Close || event->type() == QEvent::Quit)) {
         if (completingQuit_ || handlingQuit_)

@@ -22,7 +22,18 @@ Item {
     property bool canUndo: false
     property bool canRedo: false
 
-    signal readingLinkActivated(string link)
+    property bool linkModifierHeld: false
+    property bool linkInteractionEnabled: false
+    property string noteUrl: ""
+    required property var canOpenLink
+    signal linkActivated(string link)
+
+    function openableLink(link) {
+        if (!link)
+            return ""
+        const url = spanInspector.resolveLink(link, noteUrl)
+        return canOpenLink(url) ? url : ""
+    }
     signal cellActivated(int row, int col, string mode, real clickX, real clickY)
     signal cellTextEdited(int row, int col, string text)
     signal appendColumnRequested()
@@ -517,7 +528,7 @@ Item {
                             wrapMode: TextEdit.Wrap
                             readOnly: true
                             selectByMouse: true
-                            onLinkActivated: link => root.readingLinkActivated(link)
+                            onLinkActivated: link => root.linkActivated(root.openableLink(link))
                         }
                     }
 
@@ -530,6 +541,14 @@ Item {
                                 return
                             root.cellActivated(cellBox.cellRow, cellBox.cellCol, "point", mouse.x, mouse.y)
                         }
+                    }
+
+                    LinkMouseArea {
+                        anchors.fill: cellText
+                        enabled: root.linkInteractionEnabled && cellText.visible
+                        modifierHeld: root.linkModifierHeld
+                        linkAt: (x, y) => root.openableLink(cellText.linkAt(x, y))
+                        onActivated: url => root.linkActivated(url)
                     }
 
                     // Live in-cell Markdown editor when this cell is active.
@@ -663,6 +682,20 @@ Item {
                                 textDocument, text, formattedSelectionStart, formattedSelectionEnd, false, false,
                                 root.markerColor, root.linkColor, palette.base.hslLightness < 0.5,
                                 "", "", "", "", 0, color, 0, 1)
+                        }
+
+                        LinkMouseArea {
+                            anchors.fill: parent
+                            enabled: root.linkInteractionEnabled && cellEditor.visible && !cellEditor.inputMethodComposing
+                            modifierHeld: root.linkModifierHeld
+                            linkAt: (x, y) => {
+                                const position = cellEditor.positionAt(x, y)
+                                const rect = cellEditor.positionToRectangle(position)
+                                const url = cellInspector.linkAt(cellEditor.textDocument, cellEditor.text,
+                                    root.noteUrl, position, x, y, rect.x, rect.y, rect.height)
+                                return root.canOpenLink(url) ? url : ""
+                            }
+                            onActivated: url => root.linkActivated(url)
                         }
 
                         function applyCellFormat(bold) {

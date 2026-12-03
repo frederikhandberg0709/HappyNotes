@@ -35,6 +35,7 @@ QtObject {
             topInset: tabHost.tabBarHeight
             scrollBarOverlay: tabHost.tabScrollBarOverlay
             windowActive: tabHost.active
+            linkModifierHeld: app.appLifecycle.linkModifierHeld
             modalBlocked: tabHost.modalBlocked
             tooltipHost: tabHost
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0

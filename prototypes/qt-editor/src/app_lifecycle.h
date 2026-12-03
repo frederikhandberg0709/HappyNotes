@@ -13,6 +13,7 @@ void registerAppLifecycleQmlTypes();
 class AppLifecycle : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool quitAllowed READ quitAllowed WRITE setQuitAllowed)
+    Q_PROPERTY(bool linkModifierHeld READ linkModifierHeld NOTIFY linkModifierHeldChanged)
 
 public:
     explicit AppLifecycle(QObject *parent = nullptr);
@@ -20,12 +21,14 @@ public:
 
     bool quitAllowed() const { return quitAllowed_; }
     void setQuitAllowed(bool allowed) { quitAllowed_ = allowed; }
+    bool linkModifierHeld() const { return linkModifierHeld_; }
 
     Q_INVOKABLE void completeQuit();
 
 signals:
     void quitRequested();
     void quitAborted();
+    void linkModifierHeldChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -37,6 +40,7 @@ private:
     void onQuitAbortTimeout();
 
     bool quitAllowed_ = true;
+    bool linkModifierHeld_ = false;
     bool handlingQuit_ = false;
     bool completingQuit_ = false;
     bool explicitQuit_ = false;

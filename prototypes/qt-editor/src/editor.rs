@@ -804,9 +804,9 @@ mod ffi {
         fn copy_reading_selection(self: &SpanInspector, document: &QVariant, start: i32, end: i32);
 
         #[qinvokable]
-        #[cxx_name = "readingLinkAt"]
-        fn reading_link_at(
-            self: &SpanInspector,
+        #[cxx_name = "linkAt"]
+        fn link_at(
+            self: Pin<&mut SpanInspector>,
             document: &QVariant,
             source: &QString,
             note_url: &QString,
@@ -819,8 +819,8 @@ mod ffi {
         ) -> QString;
 
         #[qinvokable]
-        #[cxx_name = "resolveReadingLink"]
-        fn resolve_reading_link(self: &SpanInspector, url: &QString, note_url: &QString) -> QString;
+        #[cxx_name = "resolveLink"]
+        fn resolve_link(self: &SpanInspector, url: &QString, note_url: &QString) -> QString;
 
         #[qinvokable]
         #[cxx_name = "mathLineAscent"]
@@ -1160,10 +1160,56 @@ fn note_key_from_url_qstring(url: &QString) -> Option<String> {
 #[derive(Default)]
 pub struct SpanInspectorRust {
     source_formatting: Option<(QString, MarkdownFormatting)>,
-    reading_spans: Option<(QString, ReadingSpans)>,
+    reading_spans: Option<(QString, ParsedReadingSpans)>,
     math_cache: MathRenderCache,
     media_tracker: OccurrenceTracker,
     heading_collapse: HeadingCollapseTracker,
+}
+
+struct ParsedReadingSpans {
+    spans: ReadingSpans,
+    links: Vec<(Range<i32>, String)>,
+}
+
+fn parsed_reading_spans<'a>(
+    cache: &'a mut Option<(QString, ParsedReadingSpans)>,
+    source: &QString,
+) -> &'a ParsedReadingSpans {
+    if cache.as_ref().is_some_and(|(cached, _)| cached != source) {
+        *cache = None;
+    }
+    &cache.get_or_insert_with(|| (source.clone(), collect_link_targets(&String::from(source)))).1
+}
+
+fn collect_link_targets(source: &str) -> ParsedReadingSpans {
+    let mut spans = reading_spans(source);
+    let mut links = Vec::new();
+    for link in document_spans(source).links {
+        let url = if link.label == link.source {
+            let label = &source[link.label.clone()];
+            let url = if label.starts_with("www.") {
+                format!("https://{label}")
+            } else if label.contains('@') && !label.contains(':') {
+                format!("mailto:{label}")
+            } else {
+                label.to_owned()
+            };
+            spans.links.push((link.source.clone(), url.clone()));
+            url
+        } else {
+            let Some((_, url)) = spans.links.iter().find(|(range, _)| *range == link.source) else {
+                continue;
+            };
+            url.clone()
+        };
+        let destination = link.editable_url().filter(|range| *range != link.label);
+        for range in std::iter::once(link.label).chain(destination) {
+            let start = source[..range.start].encode_utf16().count() as i32;
+            let end = start + source[range].encode_utf16().count() as i32;
+            links.push((start..end, url.clone()));
+        }
+    }
+    ParsedReadingSpans { spans, links }
 }
 
 impl ffi::SpanInspector {
@@ -2131,8 +2177,8 @@ impl ffi::SpanInspector {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn reading_link_at(
-        &self,
+    fn link_at(
+        mut self: Pin<&mut Self>,
         document: &QVariant,
         source: &QString,
         note_url: &QString,
@@ -2143,40 +2189,19 @@ impl ffi::SpanInspector {
         caret_y: f64,
         caret_height: f64,
     ) -> QString {
-        let rust = self.rust();
-        let Some((cached_source, spans)) = rust.reading_spans.as_ref() else {
-            return QString::default();
-        };
-        if source != cached_source {
-            return QString::default();
-        }
         let hit = ffi::hit_test_document(document, position, x, y, caret_x, caret_y, caret_height);
         if !hit.on_text {
             return QString::default();
         }
-        let source = String::from(source);
-        let Some(byte) = byte_offset(&source, hit.position) else {
-            return QString::default();
-        };
-        let url = if let Some((_, url)) = spans.links.iter().find(|(range, _)| range.contains(&byte)) {
-            QUrl::from(url)
-        } else {
-            let Some(link) = document_spans(&source).links.into_iter()
-                .find(|link| link.label.contains(&byte)) else {
-                return QString::default();
-            };
-            let text = &source[link.label];
-            if text.starts_with("www.") {
-                QUrl::from(&format!("https://{text}"))
-            } else {
-                QUrl::from(text)
-            }
-        };
-        resolved_reading_url(note_url, &url)
+        let mut rust = self.as_mut().rust_mut();
+        let parsed = parsed_reading_spans(&mut rust.reading_spans, source);
+        parsed.links.iter()
+            .find(|(range, _)| range.contains(&hit.position))
+            .map_or_else(QString::default, |(_, url)| resolved_link_url(note_url, &QUrl::from(url)))
     }
 
-    fn resolve_reading_link(&self, url: &QString, note_url: &QString) -> QString {
-        resolved_reading_url(note_url, &QUrl::from(url))
+    fn resolve_link(&self, url: &QString, note_url: &QString) -> QString {
+        resolved_link_url(note_url, &QUrl::from(url))
     }
 
     fn math_line_ascent(&self, document: &QVariant, position: i32) -> f64 {
@@ -2268,14 +2293,7 @@ impl ffi::SpanInspector {
         ) = {
             let mut rust = self.as_mut().rust_mut();
             let rust = &mut *rust;
-            if reading_mode
-                && rust.reading_spans.as_ref().is_none_or(|(cached, _)| cached != source_key)
-            {
-                rust.reading_spans = Some((source_key.clone(), reading_spans(&source)));
-            }
-            let reading = rust.reading_spans.as_ref()
-                .filter(|_| reading_mode)
-                .map(|(_, spans)| spans);
+            let spans = &parsed_reading_spans(&mut rust.reading_spans, source_key).spans;
             markdown_formatting_with_collapse(
                 &source,
                 start,
@@ -2287,7 +2305,8 @@ impl ffi::SpanInspector {
                 workspace_dir_path,
                 &mut rust.media_tracker,
                 &mut rust.heading_collapse,
-                reading,
+                reading_mode.then_some(spans),
+                &spans.links,
             )
         };
         let rendered_math = self.as_mut().rust_mut().math_cache.format(
@@ -2400,7 +2419,7 @@ impl ffi::SpanInspector {
     }
 }
 
-fn resolved_reading_url(note_url: &QString, url: &QUrl) -> QString {
+fn resolved_link_url(note_url: &QString, url: &QUrl) -> QString {
     let url = QUrl::from(note_url).resolved(url);
     QString::from(url.to_encoded().to_string())
 }
@@ -3264,6 +3283,7 @@ fn markdown_formatting_with_overlays(
         tracker,
         &mut collapse,
         None,
+        &[],
     );
     (ranges, tables, media, list_markers)
 }
@@ -3420,6 +3440,7 @@ fn markdown_formatting_with_collapse(
     tracker: &mut OccurrenceTracker,
     collapse_tracker: &mut HeadingCollapseTracker,
     reading: Option<&ReadingSpans>,
+    links: &[(Range<usize>, String)],
 ) -> (
     MarkdownFormatting,
     Vec<RenderedTable>,
@@ -3534,7 +3555,7 @@ fn markdown_formatting_with_collapse(
             range,
             link_color_hex,
             &position,
-            reading.map_or(&[], |spans| spans.links.as_slice()),
+            links,
         ));
     }
 
@@ -4127,6 +4148,7 @@ mod tests {
             &mut tracker,
             &mut collapse,
             Some(&spans),
+            &spans.links,
         );
         let hidden: Vec<&str> = formatting.hidden.chunks_exact(2)
             .map(|r| &source[byte_offset(source, r[0]).unwrap()..byte_offset(source, r[1]).unwrap()])
@@ -4242,6 +4264,23 @@ mod tests {
         assert!(formatting.list_blocks.is_empty());
         assert!(formatting.tables.is_empty());
         assert!(formatting.media.is_empty());
+    }
+
+    #[test]
+    fn resolves_only_link_labels_and_destinations() {
+        let source = "📝 [site](https://example.com) www.youtube.com. https://youtube.com `https://example.org`";
+        let parsed = super::collect_link_targets(source);
+        let targets: Vec<_> = parsed.links.iter().map(|(range, url)| {
+            let start = byte_offset(source, range.start).unwrap();
+            let end = byte_offset(source, range.end).unwrap();
+            (&source[start..end], url.as_str())
+        }).collect();
+        assert_eq!(targets, [
+            ("site", "https://example.com"),
+            ("https://example.com", "https://example.com"),
+            ("www.youtube.com", "https://www.youtube.com"),
+            ("https://youtube.com", "https://youtube.com"),
+        ]);
     }
 
     #[test]
@@ -5237,6 +5276,7 @@ mod tests {
             &mut media_tracker,
             &mut collapse,
             None,
+            &[],
         );
         assert!(fmt0.collapsed_ranges.is_empty());
         assert_eq!(tables0.len(), 2);
@@ -5275,6 +5315,7 @@ mod tests {
             &mut media_tracker,
             &mut collapse,
             None,
+            &[],
         );
         assert_eq!(fmt1.collapsed_ranges.len(), 2);
         assert_eq!(tables1.len(), 1);
@@ -5321,6 +5362,7 @@ mod tests {
             &mut media_tracker,
             &mut reopened,
             None,
+            &[],
         );
         assert_eq!(tables2.len(), 2);
         assert_eq!(media2.len(), 1);
@@ -5453,6 +5495,7 @@ mod tests {
             &mut tracker,
             &mut collapse,
             None,
+            &[],
         );
         assert_eq!(fmt.code_blocks.len(), 1);
         assert_eq!(code_blocks.len(), 1);
@@ -5493,6 +5536,7 @@ mod tests {
             &mut tracker,
             &mut collapse,
             None,
+            &[],
         );
         assert!(fmt_open.code_blocks[0].opening_active);
         assert!(!fmt_open.code_blocks[0].closing_active);
@@ -5513,6 +5557,7 @@ mod tests {
             &mut tracker,
             &mut collapse,
             None,
+            &[],
         );
         assert!(fmt_collapsed.code_blocks.is_empty());
         assert!(fmt_collapsed.syntax_tokens.is_empty());
