@@ -274,6 +274,23 @@ FocusScope {
             refreshCards()
     }
 
+    // Committing geometry replaces the delegates. Keep the hover badge hidden until that is done.
+    function finishCardMove() {
+        const x = cardDragDelta.x / zoom
+        const y = cardDragDelta.y / zoom
+        cardDragDelta = Qt.point(0, 0)
+        moveSelected(x, y)
+        editingPointer = false
+    }
+
+    function finishCardResize(card, geometry) {
+        const { x, y, width, height } = geometry
+        resizeTarget = null
+        if (width !== card.size.width || height !== card.size.height)
+            setGeometry(card.id, x, y, width, height)
+        editingPointer = false
+    }
+
     function deleteSelected() {
         if (file.removeCards(Array.from(selectedIds)))
             refreshCards()
@@ -658,8 +675,8 @@ FocusScope {
                     if (moveArea.pressed || root.resizeTarget === moveArea) {
                         if (root.resizeTarget === moveArea)
                             root.resizeTarget = null
-                        root.editingPointer = false
                         root.cardDragDelta = Qt.point(0, 0)
+                        root.editingPointer = false
                     }
                 }
                 Accessible.role: Accessible.Button
@@ -945,24 +962,18 @@ FocusScope {
                             return
                         }
                         if (resizing) {
-                            const card = cardItem.modelData
                             resizePoint = mapToItem(viewport, mouse.x, mouse.y)
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
-                            const { x, y, width, height } = geometryPreview
-                            root.resizeTarget = null
-                            root.editingPointer = false
-                            if (width !== card.size.width || height !== card.size.height)
-                                root.setGeometry(card.id, x, y, width, height)
+                            root.finishCardResize(cardItem.modelData, geometryPreview)
                             return
                         }
-                        const x = root.cardDragDelta.x / root.zoom
-                        const y = root.cardDragDelta.y / root.zoom
-                        root.editingPointer = false
-                        root.cardDragDelta = Qt.point(0, 0)
                         if (dragging) {
                             dragging = false
-                            root.moveSelected(x, y)
-                        } else if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
+                            root.finishCardMove()
+                            return
+                        }
+                        root.editingPointer = false
+                        if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
                             root.activateCard(cardItem.modelData)
                         } else {
                             root.selectedIds = new Set([cardItem.modelData.id])
@@ -971,9 +982,9 @@ FocusScope {
                     onCanceled: {
                         if (resizing)
                             root.resizeTarget = null
-                        root.editingPointer = false
                         dragging = false
                         root.cardDragDelta = Qt.point(0, 0)
+                        root.editingPointer = false
                     }
                     onDoubleClicked: mouse => {
                         const edge = edgeAt(mouse.x, mouse.y)
@@ -987,8 +998,9 @@ FocusScope {
                 Loader {
                     parent: viewport
                     z: 1
-                    active: cardItem.hovered && !root.editingPointer && !cardMenu.visible
+                    active: cardItem.parent === viewport && cardItem.hovered && !root.editingPointer && !cardMenu.visible
                         && AppearanceSettings.canvasHoverLabels && cardItem.referenceName.length > 0
+                    visible: active
                     x: Math.max(0, Math.min(viewport.width - width, cardItem.x + (cardItem.width - width) / 2))
                     y: cardItem.y + cardItem.height / 2 + 8
                         + (Math.abs(Math.sin(moveArea.rotationAngle)) * moveArea.width * cardItem.presentationScaleX
