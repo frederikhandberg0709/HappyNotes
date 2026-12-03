@@ -57,6 +57,7 @@ FocusScope {
     property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    ListModel { id: cardModel }
     MediaImageStore {
         id: mediaStore
         onMediaUpdated: root.mediaPreviewRevision += 1
@@ -75,9 +76,47 @@ FocusScope {
         }
     }
 
-    function refreshCards() {
-        cards = JSON.parse(file.cards())
-        selectedIds = new Set(cards.filter(card => selectedIds.has(card.id)).map(card => card.id))
+    function refreshCards(reset = false) {
+        const nextCards = JSON.parse(file.cards())
+        const nextIds = new Set(nextCards.map(card => card.id))
+        const previous = new Map()
+        if (reset) {
+            cardModel.clear()
+        } else {
+            for (const card of cards)
+                previous.set(card.id, card)
+            for (let i = cardModel.count - 1; i >= 0; --i) {
+                if (!nextIds.has(cardModel.get(i).cardId))
+                    cardModel.remove(i)
+            }
+        }
+
+        for (let i = 0; i < nextCards.length; ++i) {
+            const card = nextCards[i]
+            const oldCard = previous.get(card.id)
+            if (!oldCard) {
+                cardModel.insert(i, { cardId: card.id, cardData: card })
+                continue
+            }
+            if (cardModel.get(i).cardId !== card.id) {
+                // Move a run of cards together when it already has the desired order.
+                let from = i + 1
+                while (cardModel.get(from).cardId !== card.id)
+                    ++from
+                let count = 1
+                while (from + count < cardModel.count
+                       && cardModel.get(from + count).cardId === nextCards[i + count].id)
+                    ++count
+                cardModel.move(from, i, count)
+            }
+            if (JSON.stringify(oldCard) !== JSON.stringify(card))
+                cardModel.setProperty(i, "cardData", card)
+        }
+
+        cards = nextCards
+        const remainingSelection = new Set(Array.from(selectedIds).filter(id => nextIds.has(id)))
+        if (remainingSelection.size !== selectedIds.size)
+            selectedIds = remainingSelection
         canUndo = file.canUndo()
         canRedo = file.canRedo()
         updateModified()
@@ -92,7 +131,7 @@ FocusScope {
         }
         fileName = file.fileName()
         fileUrl = file.fileUrl()
-        refreshCards()
+        refreshCards(true)
         initialFitPending = true
         return true
     }
@@ -114,7 +153,7 @@ FocusScope {
         modified = file.isModified()
         notifyMetadata()
         if (url !== undefined) {
-            refreshCards()
+            refreshCards(true)
             fileSavedAs(fileUrl)
         }
         return true
@@ -125,7 +164,7 @@ FocusScope {
             return false
         fileUrl = file.fileUrl()
         fileName = file.fileName()
-        refreshCards()
+        refreshCards(true)
         notifyMetadata()
         return true
     }
@@ -328,7 +367,7 @@ FocusScope {
             refreshCards()
     }
 
-    // Committing geometry replaces the delegates. Keep the hover badge hidden until that is done.
+    // Keep the hover badge hidden until the new geometry is committed.
     function finishCardMove() {
         const x = cardDragDelta.x / zoom
         const y = cardDragDelta.y / zoom
@@ -680,10 +719,11 @@ FocusScope {
 
         Repeater {
             id: cardItems
-            model: root.cards
+            model: cardModel
             delegate: Item {
                 id: cardItem
-                required property var modelData
+                required property var cardData
+                readonly property var modelData: cardData
                 readonly property alias selectionArea: moveArea
                 readonly property bool selected: root.selectedIds.has(modelData.id)
                 readonly property bool textCard: modelData.kind === "text"
