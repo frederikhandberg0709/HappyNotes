@@ -106,6 +106,7 @@ Item {
     property int searchActiveIndex: -1
     property string searchRegexError: ""
     property real searchOverlayClearance: 0
+    property bool searchDocked: false
     readonly property bool searchHasMatches: searchMatchCount > 0 && searchRegexError.length === 0
     readonly property bool editorReadOnly: editor.readOnly
     readonly property bool editorDarkMode: editor.isDarkMode
@@ -1804,8 +1805,8 @@ Item {
                             syncToken: editor.tableSyncToken
                             canUndo: editor.customCanUndo
                             canRedo: editor.customCanRedo
-                            searchOpened: root.searchOpened
-                            onDismissSearchRequested: root.dismissSearch(true)
+                            searchOpened: root.searchOpened && !root.searchDocked
+                            onDismissSearchRequested: if (!root.searchDocked) root.dismissSearch(true)
                             x: editor.textLeft
                             y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
                                 && currentTable && currentTable.start <= editor.length)
@@ -2492,7 +2493,7 @@ Item {
                     }
 
                     if (event.key === Qt.Key_Escape && modifiers === Qt.NoModifier) {
-                        if (root.searchOpened) {
+                        if (root.searchOpened && !root.searchDocked) {
                             event.accepted = true
                             root.dismissSearch(true)
                         } else if (root.embeddedInCanvas) {

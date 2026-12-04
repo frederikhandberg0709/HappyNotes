@@ -38,6 +38,7 @@ QtObject {
             linkModifierHeld: app.appLifecycle.linkModifierHeld
             modalBlocked: tabHost.modalBlocked
             tooltipHost: tabHost
+            searchDocked: tabHost.searchDocked
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
             workspaceDirectory: tabHost.workspaceDirectory
             editorLayoutMode: tabHost.editorLayoutMode

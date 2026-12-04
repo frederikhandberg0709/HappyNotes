@@ -22,7 +22,7 @@ Pane {
     property real preferredFloatingWidth: 308
 
     property string searchQuery: ""
-    property string typeFilter: "all" // "all" | "images" | "documents" | "missing"
+    property var selectedFilters: []
     property string selectedAttachmentId: ""
     property var occurrenceCursorById: ({})
     property var contextMenuAttachment: null
@@ -38,37 +38,26 @@ Pane {
         ? qsTr("Reveal in Finder")
         : (Qt.platform.os === "windows" ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
 
-    readonly property int imageCount: {
-        let count = 0
-        for (let i = 0; i < attachments.length; ++i) {
-            if (attachments[i].category === "image")
-                count += 1
+    readonly property var attachmentCounts: {
+        const counts = { image: 0, video: 0, audio: 0, document: 0 }
+        for (const item of attachments) {
+            if (item)
+                counts[attachmentFilterKind(item)] += 1
         }
-        return count
-    }
-    readonly property int documentMediaCount: {
-        let count = 0
-        for (let i = 0; i < attachments.length; ++i) {
-            if (attachments[i].category !== "image")
-                count += 1
-        }
-        return count
+        return counts
     }
 
     readonly property var filteredAttachments: {
         const list = attachments || []
         const query = searchQuery.trim().toLowerCase()
-        const filter = typeFilter
+        const filters = selectedFilters
         const out = []
         for (let i = 0; i < list.length; ++i) {
             const item = list[i]
             if (!item)
                 continue
-            if (filter === "images" && item.category !== "image")
-                continue
-            if (filter === "documents" && item.category === "image")
-                continue
-            if (filter === "missing" && !item.isMissing)
+            if (filters.length > 0 && !filters.includes(attachmentFilterKind(item))
+                    && !(item.isMissing && filters.includes("missing")))
                 continue
             if (query.length > 0) {
                 const hay = (
@@ -84,6 +73,19 @@ Pane {
             out.push(item)
         }
         return out
+    }
+
+    function attachmentFilterKind(item): string {
+        return item.kind === "file" ? "document" : item.kind
+    }
+
+    function toggleFilter(filter: string) {
+        if (filter === "all")
+            selectedFilters = []
+        else if (selectedFilters.includes(filter))
+            selectedFilters = selectedFilters.filter(selected => selected !== filter)
+        else
+            selectedFilters = selectedFilters.concat(filter)
     }
 
     signal jumpRequested(int start, int end)
@@ -128,7 +130,8 @@ Pane {
         selectedAttachmentId = ""
         occurrenceCursorById = ({})
         searchQuery = ""
-        typeFilter = "all"
+        selectedFilters = []
+        filterScroller.contentX = 0
         thumbnailGeneration += 1
         thumbnailStore.setNoteGeneration(thumbnailGeneration)
         thumbnailMetrics = ({})
@@ -563,55 +566,6 @@ Pane {
                         Layout.alignment: Qt.AlignVCenter
                     }
 
-                    // Total attachments pill.
-                    Rectangle {
-                        visible: panel.attachments.length > 0
-                        Layout.alignment: Qt.AlignVCenter
-                        implicitWidth: totalCountLabel.implicitWidth + 10
-                        implicitHeight: 18
-                        radius: 9
-                        color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.10 : 0.07)
-
-                        Text {
-                            id: totalCountLabel
-                            anchors.centerIn: parent
-                            text: String(panel.attachments.length)
-                            textFormat: Text.PlainText
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            color: Qt.alpha(panel.palette.windowText, 0.72)
-                        }
-                    }
-
-                    // Clickable missing count badge.
-                    Rectangle {
-                        id: missingHeaderBadge
-                        visible: panel.missingCount > 0
-                        Layout.alignment: Qt.AlignVCenter
-                        implicitWidth: missingHeaderLabel.implicitWidth + 12
-                        implicitHeight: 18
-                        radius: 9
-                        color: Qt.alpha(panel.warningColor, panel.typeFilter === "missing" ? 0.28 : 0.16)
-                        border.width: panel.typeFilter === "missing" ? 1 : 0
-                        border.color: Qt.alpha(panel.warningColor, 0.55)
-
-                        Text {
-                            id: missingHeaderLabel
-                            anchors.centerIn: parent
-                            text: qsTr("%1 missing").arg(panel.missingCount)
-                            textFormat: Text.PlainText
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            color: panel.warningColor
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.typeFilter = (panel.typeFilter === "missing") ? "all" : "missing"
-                        }
-                    }
-
                     Item { Layout.fillWidth: true }
 
                     // Close button (shown only when floating; docked panels close via header context menu).
@@ -682,14 +636,14 @@ Pane {
             // Compact Search & Filter Bar.
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 10
-                Layout.rightMargin: 10
                 Layout.bottomMargin: 8
                 spacing: 7
 
                 // Search input.
                 Item {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 10
+                    Layout.rightMargin: 10
                     Layout.preferredHeight: 28
 
                     T.TextField {
@@ -815,92 +769,124 @@ Pane {
                     }
                 }
 
-                // Type filter chips (wraps cleanly on narrow panels).
-                Flow {
+                Flickable {
+                    id: filterScroller
                     Layout.fillWidth: true
-                    spacing: 4
+                    Layout.preferredHeight: filterRow.implicitHeight
+                    clip: true
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    contentWidth: Math.max(width, filterRow.implicitWidth)
+                    contentHeight: height
 
-                    Repeater {
-                        model: [
-                            { id: "all", label: qsTr("All"), count: panel.attachments.length, warn: false },
-                            { id: "images", label: qsTr("Images"), count: panel.imageCount, warn: false },
-                            { id: "documents", label: qsTr("Documents/Media"), count: panel.documentMediaCount, warn: false },
-                            { id: "missing", label: qsTr("Missing"), count: panel.missingCount, warn: panel.missingCount > 0 }
-                        ]
+                    WheelHandler {
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: function(event) {
+                            const maxScroll = filterScroller.contentWidth - filterScroller.width
+                            if (maxScroll <= 0)
+                                return
+                            const delta = event.pixelDelta.x !== 0
+                                ? event.pixelDelta.x
+                                : (event.pixelDelta.y !== 0
+                                    ? event.pixelDelta.y
+                                    : (event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y) * 0.4)
+                            filterScroller.contentX = Math.max(0, Math.min(maxScroll, filterScroller.contentX - delta))
+                            event.accepted = true
+                        }
+                    }
 
-                        delegate: Rectangle {
-                            id: filterChip
-                            required property var modelData
-                            readonly property bool active: panel.typeFilter === modelData.id
-                            readonly property bool isWarn: !!modelData.warn
+                    Row {
+                        id: filterRow
+                        spacing: 4
+                        leftPadding: 10
+                        rightPadding: 10
 
-                            width: chipRow.implicitWidth + 14
-                            height: 22
-                            radius: 11
-                            antialiasing: true
-                            color: active
-                                ? Qt.alpha(isWarn ? panel.warningColor : selectionColors.accent,
-                                           panel.darkMode ? 0.24 : 0.16)
-                                : Qt.alpha(panel.palette.windowText,
-                                           chipMouse.containsPress
-                                               ? AppearanceSettings.pressedBackgroundOpacity
-                                               : (chipMouse.containsMouse
-                                                   ? AppearanceSettings.hoverBackgroundOpacity
-                                                   : (panel.darkMode ? 0.06 : 0.045)))
-                            border.width: active ? 1 : 0
-                            border.color: isWarn
-                                ? Qt.alpha(panel.warningColor, 0.55)
-                                : selectionColors.border
+                        Repeater {
+                            model: [
+                                { id: "all", label: qsTr("All"), count: panel.attachments.length },
+                                { id: "image", label: qsTr("Images"), count: panel.attachmentCounts.image },
+                                { id: "video", label: qsTr("Videos"), count: panel.attachmentCounts.video },
+                                { id: "audio", label: qsTr("Audio"), count: panel.attachmentCounts.audio },
+                                { id: "document", label: qsTr("Documents"), count: panel.attachmentCounts.document },
+                                { id: "missing", label: qsTr("Missing"), count: panel.missingCount }
+                            ]
 
-                            Behavior on color {
-                                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
-                            }
+                            delegate: Rectangle {
+                                id: filterChip
+                                required property var modelData
+                                readonly property bool active: modelData.id === "all"
+                                    ? panel.selectedFilters.length === 0
+                                    : panel.selectedFilters.includes(modelData.id)
+                                readonly property bool isWarn: modelData.id === "missing" && modelData.count > 0
 
-                            Row {
-                                id: chipRow
-                                anchors.centerIn: parent
-                                spacing: 4
+                                width: chipRow.implicitWidth + 14
+                                height: 22
+                                radius: 11
+                                antialiasing: true
+                                color: active
+                                    ? Qt.alpha(isWarn ? panel.warningColor : selectionColors.accent,
+                                               panel.darkMode ? 0.24 : 0.16)
+                                    : Qt.alpha(panel.palette.windowText,
+                                               chipMouse.containsPress
+                                                   ? AppearanceSettings.pressedBackgroundOpacity
+                                                   : (chipMouse.containsMouse
+                                                       ? AppearanceSettings.hoverBackgroundOpacity
+                                                       : (panel.darkMode ? 0.06 : 0.045)))
+                                border.width: active ? 1 : 0
+                                border.color: isWarn
+                                    ? Qt.alpha(panel.warningColor, 0.55)
+                                    : selectionColors.border
 
-                                Rectangle {
-                                    visible: filterChip.isWarn && !filterChip.active
-                                    width: 5
-                                    height: 5
-                                    radius: 2.5
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: panel.warningColor
+                                Behavior on color {
+                                    ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
                                 }
 
-                                Text {
-                                    text: filterChip.modelData.label
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 11
-                                    font.weight: filterChip.active ? Font.DemiBold : Font.Medium
-                                    color: filterChip.active
-                                        ? (filterChip.isWarn ? panel.warningColor : panel.palette.windowText)
-                                        : (filterChip.isWarn
-                                            ? panel.warningColor
-                                            : Qt.alpha(panel.palette.windowText, 0.72))
-                                    anchors.verticalCenter: parent.verticalCenter
+                                Row {
+                                    id: chipRow
+                                    anchors.centerIn: parent
+                                    spacing: 4
+
+                                    Rectangle {
+                                        visible: filterChip.isWarn && !filterChip.active
+                                        width: 5
+                                        height: 5
+                                        radius: 2.5
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: panel.warningColor
+                                    }
+
+                                    Text {
+                                        text: filterChip.modelData.label
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 11
+                                        font.weight: filterChip.active ? Font.DemiBold : Font.Medium
+                                        color: filterChip.active
+                                            ? (filterChip.isWarn ? panel.warningColor : panel.palette.windowText)
+                                            : (filterChip.isWarn
+                                                ? panel.warningColor
+                                                : Qt.alpha(panel.palette.windowText, 0.72))
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    Text {
+                                        visible: filterChip.modelData.count > 0 || filterChip.modelData.id === "all"
+                                        text: String(filterChip.modelData.count)
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 10
+                                        color: filterChip.isWarn
+                                            ? Qt.alpha(panel.warningColor, 0.85)
+                                            : Qt.alpha(panel.palette.windowText, filterChip.active ? 0.68 : 0.45)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
                                 }
 
-                                Text {
-                                    visible: filterChip.modelData.count > 0 && filterChip.modelData.id !== "all"
-                                    text: String(filterChip.modelData.count)
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 10
-                                    color: filterChip.isWarn
-                                        ? Qt.alpha(panel.warningColor, 0.85)
-                                        : Qt.alpha(panel.palette.windowText, filterChip.active ? 0.68 : 0.45)
-                                    anchors.verticalCenter: parent.verticalCenter
+                                MouseArea {
+                                    id: chipMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: panel.toggleFilter(filterChip.modelData.id)
                                 }
-                            }
-
-                            MouseArea {
-                                id: chipMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: panel.typeFilter = filterChip.modelData.id
                             }
                         }
                     }
@@ -957,7 +943,8 @@ Pane {
                     Text {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        text: panel.typeFilter === "missing" && panel.searchQuery.trim().length === 0
+                        text: panel.selectedFilters.length === 1 && panel.selectedFilters[0] === "missing"
+                              && panel.searchQuery.trim().length === 0
                             ? qsTr("No missing attachments")
                             : qsTr("No matching attachments")
                         textFormat: Text.PlainText
@@ -991,7 +978,8 @@ Pane {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 panel.searchQuery = ""
-                                panel.typeFilter = "all"
+                                panel.selectedFilters = []
+                                filterScroller.contentX = 0
                             }
                         }
                     }

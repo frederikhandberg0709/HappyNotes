@@ -35,6 +35,13 @@ Rectangle {
             displayedText = text;
     }
 
+    Component.onDestruction: {
+        if (hoverHost && (hovered || shown)) {
+            hovered = false;
+            shown = false;
+        }
+    }
+
     parent: anchorItem.Window.window ? anchorItem.Window.window.contentItem : null
     z: 1001
     x: parent ? Math.round(Math.max(8, Math.min(anchorPosition.x + (anchorItem.width - width) / 2,
@@ -67,7 +74,7 @@ Rectangle {
 
     Shortcut {
         id: shortcutDisplay
-        sequence: tooltip.shortcut || ""
+        sequences: tooltip.shortcut ? [tooltip.shortcut] : []
         enabled: false
     }
 

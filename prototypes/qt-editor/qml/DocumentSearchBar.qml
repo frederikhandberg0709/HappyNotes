@@ -136,8 +136,10 @@ FocusScope {
             return
         const mods = event.modifiers & ~Qt.KeypadModifier
         if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
-            event.accepted = true
-            bar.closeRequested()
+            if (!bar.docked) {
+                event.accepted = true
+                bar.closeRequested()
+            }
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                 && mods === Qt.NoModifier) {
             event.accepted = true
@@ -165,8 +167,10 @@ FocusScope {
             return
         const mods = event.modifiers & ~Qt.KeypadModifier
         if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
-            event.accepted = true
-            bar.closeRequested()
+            if (!bar.docked) {
+                event.accepted = true
+                bar.closeRequested()
+            }
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                 && mods === Qt.NoModifier) {
             event.accepted = true
@@ -188,8 +192,10 @@ FocusScope {
 
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_Escape && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
-            event.accepted = true
-            closeRequested()
+            if (!bar.docked) {
+                event.accepted = true
+                closeRequested()
+            }
             return
         }
         const inField = floatingSearchField.activeFocus || floatingReplaceField.activeFocus
