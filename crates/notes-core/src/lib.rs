@@ -30,9 +30,10 @@ pub use editing::{
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 pub use headings::{
-    collapsed_arrow_target, collapsed_body_ranges, heading_sections, is_offset_hidden_by_collapse,
-    is_range_hidden_by_collapse, reconcile_collapsed_on_edit, repair_collapsed_caret,
-    CollapseArrowDirection, HeadingId, HeadingSection,
+    collapsed_arrow_target, collapsed_body_ranges, document_outline, document_outline_from_spans,
+    heading_sections, is_offset_hidden_by_collapse, is_range_hidden_by_collapse,
+    reconcile_collapsed_on_edit, repair_collapsed_caret, CollapseArrowDirection, HeadingId,
+    HeadingSection, OutlineHeading,
 };
 pub use lists::{
     list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab,

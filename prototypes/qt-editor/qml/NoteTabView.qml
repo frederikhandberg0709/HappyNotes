@@ -89,6 +89,9 @@ Item {
     property int noteGeneration: 1
     property var documentAttachments: []
     property int missingAttachmentCount: 0
+    property var documentOutline: []
+    property string activeOutlineKey: ""
+    property bool outlineJumpScrollActive: false
 
     readonly property bool inTable: editor.inTable
     readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
@@ -181,12 +184,151 @@ Item {
         onTriggered: root.refreshAttachments()
     }
 
+    Timer {
+        id: outlineRefreshTimer
+        interval: 90
+        repeat: false
+        onTriggered: root.refreshOutline()
+    }
+
+    Timer {
+        id: outlineActiveSyncTimer
+        interval: 45
+        repeat: false
+        onTriggered: root.updateActiveOutlineHeading(true)
+    }
+
     NumberAnimation {
         id: attachmentScrollAnim
         target: editorScrollView
         property: "contentY"
         duration: 220
         easing.type: Easing.OutCubic
+    }
+
+    NumberAnimation {
+        id: outlineScrollAnim
+        target: editorScrollView
+        property: "contentY"
+        duration: 220
+        easing.type: Easing.OutCubic
+        onFinished: root.outlineJumpScrollActive = false
+    }
+
+    function refreshOutline() {
+        if (root.snapshotMode || root.embeddedInCanvas)
+            return
+        outlineRefreshTimer.stop()
+        documentOutline = inspector.documentOutline(editor.text) || []
+        updateActiveOutlineHeading(false)
+    }
+
+    function scheduleOutlineRefresh() {
+        if (root.snapshotMode || root.embeddedInCanvas)
+            return
+        outlineRefreshTimer.restart()
+    }
+
+    function findActiveOutlineKeyForPos(pos) {
+        const list = documentOutline || []
+        if (list.length === 0)
+            return ""
+        let active = ""
+        for (let i = 0; i < list.length; ++i) {
+            const item = list[i]
+            if (!item)
+                continue
+            if (item.start <= pos)
+                active = item.key
+            else
+                break
+        }
+        return active
+    }
+
+    function updateActiveOutlineHeading(fromScroll) {
+        if (root.snapshotMode || root.embeddedInCanvas)
+            return
+        const list = documentOutline || []
+        if (list.length === 0) {
+            activeOutlineKey = ""
+            return
+        }
+        if (outlineJumpScrollActive)
+            return
+
+        let pos = -1
+        if (!fromScroll && !root.readingMode && editor.activeFocus) {
+            pos = editor.activeTableIndex >= 0 ? editor.activeCellDocumentPos() : editor.cursorPosition
+        } else {
+            const probeY = Math.max(0, Math.min(editor.height - 1,
+                editorScrollView.contentY - editor.y + root.topInset + 56))
+            const probeX = Math.max(0, Math.min(editor.width - 1, editor.textLeft + 4))
+            pos = editor.positionAt(probeX, probeY)
+        }
+        activeOutlineKey = findActiveOutlineKeyForPos(pos)
+    }
+
+    function scrollToOutlinePosition(pos) {
+        if (pos < 0 || pos > editor.length) {
+            outlineJumpScrollActive = false
+            return
+        }
+        const rect = editor.positionToRectangle(pos)
+        if (rect.height <= 0 && editor.contentHeight <= 0) {
+            outlineJumpScrollActive = false
+            return
+        }
+        const docY = editor.y + rect.y
+        const topSafe = root.topInset + Math.max(20, root.searchOverlayClearance) + 12
+        const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
+        const desiredY = Math.max(0, Math.min(maxY, docY - topSafe))
+        if (Math.abs(desiredY - editorScrollView.contentY) < 0.5) {
+            outlineJumpScrollActive = false
+            return
+        }
+        editorScrollView.cancelFlick()
+        attachmentScrollAnim.stop()
+        searchScrollAnim.stop()
+        outlineScrollAnim.stop()
+        outlineScrollAnim.to = desiredY
+        outlineScrollAnim.start()
+    }
+
+    function jumpToOutlineHeading(heading) {
+        if (!heading)
+            return
+        if (mediaViewer.opened)
+            mediaViewer.close()
+        editor.clearActiveTableCell()
+        const headingStart = Math.max(0, Math.min(heading.start !== undefined ? heading.start : 0, editor.length))
+        const headingEnd = Math.max(headingStart, Math.min(heading.end !== undefined ? heading.end : headingStart, editor.length))
+        const targetPos = Math.max(0, Math.min(heading.contentStart !== undefined ? heading.contentStart : headingStart, editor.length))
+
+        activeOutlineKey = heading.key || ""
+        outlineJumpScrollActive = true
+        const expanded = !root.sourceMode && inspector.expandHeadingsForRange(editor.text, headingStart, headingEnd)
+        if (!editor.readOnly) {
+            editor.suppressCaretReveal = true
+            editor.deselect()
+            editor.cursorPosition = targetPos
+            editor.previousCursorPosition = targetPos
+            editor.forceActiveFocus()
+            editor.suppressCaretReveal = false
+        }
+        if (expanded || !root.sourceMode)
+            editor.refreshMarkdown()
+        if (expanded)
+            refreshOutline()
+        Qt.callLater(function() {
+            root.scrollToOutlinePosition(headingStart)
+        })
+    }
+
+    function toggleOutlineHeadingCollapse(headingIndex) {
+        if (headingIndex < 0 || root.sourceMode)
+            return
+        editor.toggleHeadingCollapse(headingIndex)
     }
 
     function refreshAttachments() {
@@ -403,6 +545,7 @@ Item {
         requestSnapshot()
         Qt.callLater(editor.refreshMarkdown)
         Qt.callLater(root.refreshAttachments)
+        Qt.callLater(root.refreshOutline)
         return true
     }
 
@@ -471,6 +614,7 @@ Item {
         requestSnapshot()
         Qt.callLater(editor.refreshMarkdown)
         Qt.callLater(root.refreshAttachments)
+        Qt.callLater(root.refreshOutline)
         return true
     }
 
@@ -944,6 +1088,7 @@ Item {
             editor.tableHeights = ({})
             Qt.callLater(editor.refreshMarkdown)
             Qt.callLater(root.refreshAttachments)
+            Qt.callLater(root.refreshOutline)
         } else if (codeLanguagePopup.opened) {
             codeLanguagePopup.close()
         }
@@ -982,6 +1127,7 @@ Item {
         mediaStore.setNoteGeneration(noteGeneration)
         note.rememberSource(editor.textDocument)
         Qt.callLater(root.refreshAttachments)
+        Qt.callLater(root.refreshOutline)
     }
 
     Shortcut {
@@ -1029,10 +1175,15 @@ Item {
             editor.mediaScrollVersion += 1
             if (codeLanguagePopup.opened)
                 codeLanguagePopup.close()
+            if (!root.outlineJumpScrollActive)
+                outlineActiveSyncTimer.restart()
         }
         onContentXChanged: editor.mediaScrollVersion += 1
         onMovementStarted: {
             searchScrollAnim.stop()
+            attachmentScrollAnim.stop()
+            outlineScrollAnim.stop()
+            root.outlineJumpScrollActive = false
             slashCommandPopup.dismiss()
         }
 
@@ -2251,6 +2402,7 @@ Item {
                         cursorPosition = Math.max(0, Math.min(res.moveCursorTo, length))
                         previousCursorPosition = cursorPosition
                     }
+                    Qt.callLater(root.refreshOutline)
                 }
 
                 function adjustHeadingTap(previousStart, previousEnd) {
@@ -2861,6 +3013,7 @@ Item {
                     if (root.searchOpened && !root.replacingInSearch)
                         Qt.callLater(root.refreshSearchHighlightsOnly)
                     root.scheduleAttachmentsRefresh()
+                    root.scheduleOutlineRefresh()
                     Qt.callLater(root.sourceEdited)
                 }
                 onCursorPositionChanged: {
@@ -2891,6 +3044,7 @@ Item {
                     }
                     previousCursorPosition = cursorPosition
                     Qt.callLater(refreshMarkdown)
+                    Qt.callLater(root.updateActiveOutlineHeading, false)
                 }
                 onSelectionStartChanged: if (!root.readingMode && !root.finishingCanvasEdit) Qt.callLater(refreshMarkdown)
                 onSelectionEndChanged: if (!root.readingMode && !root.finishingCanvasEdit) Qt.callLater(refreshMarkdown)

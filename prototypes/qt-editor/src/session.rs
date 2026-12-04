@@ -99,6 +99,8 @@ pub struct SavedWindowPanels {
     pub attachments_docked: bool,
     pub search_open: bool,
     pub search_docked: bool,
+    pub outline_open: bool,
+    pub outline_docked: bool,
     pub right_sidebar_shown: bool,
     pub active_right_sidebar_panel: String,
     pub right_sidebar_panel_order: Vec<String>,
@@ -106,6 +108,7 @@ pub struct SavedWindowPanels {
     pub top_floating_panel: String,
     pub attachments_float: Option<SavedFloatingRect>,
     pub search_float: Option<SavedFloatingPos>,
+    pub outline_float: Option<SavedFloatingRect>,
 }
 
 impl Default for SavedWindowPanels {
@@ -115,6 +118,8 @@ impl Default for SavedWindowPanels {
             attachments_docked: false,
             search_open: false,
             search_docked: false,
+            outline_open: false,
+            outline_docked: false,
             right_sidebar_shown: true,
             active_right_sidebar_panel: "attachments".into(),
             right_sidebar_panel_order: Vec::new(),
@@ -122,6 +127,7 @@ impl Default for SavedWindowPanels {
             top_floating_panel: "search".into(),
             attachments_float: None,
             search_float: None,
+            outline_float: None,
         }
     }
 }
@@ -131,7 +137,8 @@ impl SavedWindowPanels {
         let mut order: Vec<String> = Vec::new();
         for name in self.right_sidebar_panel_order {
             let valid = (name == "attachments" && self.attachments_docked)
-                || (name == "search" && self.search_docked);
+                || (name == "search" && self.search_docked)
+                || (name == "outline" && self.outline_docked);
             if valid && !order.contains(&name) {
                 order.push(name);
             }
@@ -142,21 +149,27 @@ impl SavedWindowPanels {
         if self.search_docked && !order.iter().any(|s| s == "search") {
             order.push("search".into());
         }
+        if self.outline_docked && !order.iter().any(|s| s == "outline") {
+            order.push("outline".into());
+        }
 
-        let active_right_sidebar_panel = if self.attachments_docked && !self.search_docked {
-            "attachments".into()
-        } else if self.search_docked && !self.attachments_docked {
-            "search".into()
-        } else if self.active_right_sidebar_panel == "search" {
-            "search".into()
+        let active_right_sidebar_panel = if order.iter().any(|s| s == &self.active_right_sidebar_panel) {
+            self.active_right_sidebar_panel
+        } else if let Some(first) = order.first() {
+            first.clone()
+        } else if matches!(
+            self.active_right_sidebar_panel.as_str(),
+            "attachments" | "search" | "outline"
+        ) {
+            self.active_right_sidebar_panel
         } else {
             "attachments".into()
         };
 
-        let top_floating_panel = if self.top_floating_panel == "attachments" {
-            "attachments".into()
-        } else {
-            "search".into()
+        let top_floating_panel = match self.top_floating_panel.as_str() {
+            "attachments" => "attachments".into(),
+            "outline" => "outline".into(),
+            _ => "search".into(),
         };
 
         Self {
@@ -164,6 +177,8 @@ impl SavedWindowPanels {
             attachments_docked: self.attachments_docked,
             search_open: self.search_open,
             search_docked: self.search_docked,
+            outline_open: self.outline_open,
+            outline_docked: self.outline_docked,
             right_sidebar_shown: self.right_sidebar_shown,
             active_right_sidebar_panel,
             right_sidebar_panel_order: order,
@@ -171,6 +186,7 @@ impl SavedWindowPanels {
             top_floating_panel,
             attachments_float: self.attachments_float.filter(SavedFloatingRect::is_valid),
             search_float: self.search_float,
+            outline_float: self.outline_float.filter(SavedFloatingRect::is_valid),
         }
     }
 }
@@ -565,6 +581,10 @@ fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
     out.push_str(if p.search_open { "true" } else { "false" });
     out.push_str(",\"searchDocked\":");
     out.push_str(if p.search_docked { "true" } else { "false" });
+    out.push_str(",\"outlineOpen\":");
+    out.push_str(if p.outline_open { "true" } else { "false" });
+    out.push_str(",\"outlineDocked\":");
+    out.push_str(if p.outline_docked { "true" } else { "false" });
     out.push_str(",\"rightSidebarShown\":");
     out.push_str(if p.right_sidebar_shown { "true" } else { "false" });
     out.push_str(",\"activeRightSidebarPanel\":");
@@ -599,6 +619,16 @@ fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
         }
         None => out.push_str("null"),
     }
+    out.push_str(",\"outlineFloat\":");
+    match &p.outline_float {
+        Some(r) => {
+            out.push_str(&format!(
+                "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+                r.x, r.y, r.width, r.height
+            ));
+        }
+        None => out.push_str("null"),
+    }
     out.push('}');
 }
 
@@ -618,6 +648,14 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
     );
     let search_docked = matches!(
         find_field(entries, "searchDocked"),
+        Some(JsonValue::Bool(true))
+    );
+    let outline_open = matches!(
+        find_field(entries, "outlineOpen"),
+        Some(JsonValue::Bool(true))
+    );
+    let outline_docked = matches!(
+        find_field(entries, "outlineDocked"),
         Some(JsonValue::Bool(true))
     );
     let right_sidebar_shown = !matches!(
@@ -661,12 +699,24 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
                 y: find_field(p, "y")?.as_i32()?,
             })
         });
+    let outline_float = find_field(entries, "outlineFloat")
+        .and_then(JsonValue::as_object)
+        .and_then(|r| {
+            Some(SavedFloatingRect {
+                x: find_field(r, "x")?.as_i32()?,
+                y: find_field(r, "y")?.as_i32()?,
+                width: find_field(r, "width")?.as_i32()?,
+                height: find_field(r, "height")?.as_i32()?,
+            })
+        });
 
     SavedWindowPanels {
         attachments_open,
         attachments_docked,
         search_open,
         search_docked,
+        outline_open,
+        outline_docked,
         right_sidebar_shown,
         active_right_sidebar_panel,
         right_sidebar_panel_order,
@@ -674,6 +724,7 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
         top_floating_panel,
         attachments_float,
         search_float,
+        outline_float,
     }
     .normalized()
 }
@@ -1110,11 +1161,17 @@ mod tests {
                         attachments_docked: true,
                         search_open: true,
                         search_docked: true,
+                        outline_open: true,
+                        outline_docked: true,
                         right_sidebar_shown: true,
-                        active_right_sidebar_panel: "search".into(),
-                        right_sidebar_panel_order: vec!["search".into(), "attachments".into()],
+                        active_right_sidebar_panel: "outline".into(),
+                        right_sidebar_panel_order: vec![
+                            "outline".into(),
+                            "search".into(),
+                            "attachments".into(),
+                        ],
                         preferred_right_sidebar_width: 312,
-                        top_floating_panel: "attachments".into(),
+                        top_floating_panel: "outline".into(),
                         attachments_float: Some(SavedFloatingRect {
                             x: 120,
                             y: 64,
@@ -1122,6 +1179,12 @@ mod tests {
                             height: 440,
                         }),
                         search_float: Some(SavedFloatingPos { x: 240, y: 52 }),
+                        outline_float: Some(SavedFloatingRect {
+                            x: 80,
+                            y: 72,
+                            width: 280,
+                            height: 400,
+                        }),
                     },
                 },
                 SavedWindow {

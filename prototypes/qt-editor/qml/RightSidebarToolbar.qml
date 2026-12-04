@@ -55,6 +55,8 @@ Item {
             return qsTr("Document Search")
         if (panelId === "attachments")
             return qsTr("Attachments")
+        if (panelId === "outline")
+            return qsTr("Outline")
         return panelId
     }
 
@@ -63,6 +65,8 @@ Item {
             return StandardKey.Find
         if (panelId === "attachments")
             return "Ctrl+Shift+A"
+        if (panelId === "outline")
+            return "Ctrl+Alt+O"
         return null
     }
 
@@ -71,6 +75,8 @@ Item {
             return qsTr("Close Search")
         if (panelId === "attachments")
             return qsTr("Close Attachments")
+        if (panelId === "outline")
+            return qsTr("Close Outline")
         return qsTr("Close")
     }
 
@@ -265,6 +271,8 @@ Item {
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/file-search-corner.svg"
                             case "attachments":
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/paperclip.svg"
+                            case "outline":
+                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/table-of-contents.svg"
                             default:
                                 return ""
                             }

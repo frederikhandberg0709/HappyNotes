@@ -9,23 +9,23 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 use notes_core::{
     apply_slash_command, code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
-    context_menu_selection, cut_paragraph, delete_table, document_attachments, document_spans,
-    duplicate_paragraph, find_matches, find_reading_matches, format_table, heading_sections,
-    highlight_code, highlight_math, insert_code_block, insert_new_line, insert_table,
-    is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace, list_enter,
-    list_line_content_start, list_shift_enter, list_tab, move_paragraph, position_after_table,
-    position_before_table, reading_selected_text, reading_spans, reconcile_collapsed_on_edit,
-    render_cell_html_with_search, render_cell_plain_text, repair_collapsed_caret,
-    replace_all_matches, replace_match, set_code_block_language, table_add_column, table_add_row,
-    table_append_column, table_append_row, table_arrow_entry, table_delete_column,
-    table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
-    table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
-    unescape_cell_text, unescaped_cell_chars, ArrowDirection, AttachmentSyntax,
-    CollapseArrowDirection, ColumnSide, CodeBlockSpan, ContextMenuTarget, DocumentSpans,
-    HeadingId, HeadingSection, HeadingSpan, InlineFormat, InlineKind, InlineSpan,
+    context_menu_selection, cut_paragraph, delete_table, document_attachments, document_outline,
+    document_spans, duplicate_paragraph, find_matches, find_reading_matches, format_table,
+    heading_sections, highlight_code, highlight_math, insert_code_block, insert_new_line,
+    insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace,
+    list_enter, list_line_content_start, list_shift_enter, list_tab, move_paragraph,
+    position_after_table, position_before_table, reading_selected_text, reading_spans,
+    reconcile_collapsed_on_edit, render_cell_html_with_search, render_cell_plain_text,
+    repair_collapsed_caret, replace_all_matches, replace_match, set_code_block_language,
+    table_add_column, table_add_row, table_append_column, table_append_row, table_arrow_entry,
+    table_delete_column, table_delete_row, table_enter, table_insert_line_break,
+    table_move_column, table_set_cell, table_tab, toggle_checkbox_at_line, toggle_inline_format,
+    toggle_list, toggle_task_completion, unescape_cell_text, unescaped_cell_chars, ArrowDirection,
+    AttachmentSyntax, CollapseArrowDirection, ColumnSide, CodeBlockSpan, ContextMenuTarget,
+    DocumentSpans, HeadingId, HeadingSection, HeadingSpan, InlineFormat, InlineKind, InlineSpan,
     LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MathSpan, MediaSpan, MediaSyntax,
-    ParagraphDuplicateDirection, ParagraphMoveDirection, ReadingSpans, SearchMatch, SearchOptions,
-    SyntaxToken, TableLocation, TableNavigation, TableSearchHighlight, TextEdit,
+    OutlineHeading, ParagraphDuplicateDirection, ParagraphMoveDirection, ReadingSpans, SearchMatch,
+    SearchOptions, SyntaxToken, TableLocation, TableNavigation, TableSearchHighlight, TextEdit,
     SUPPORTED_LANGUAGES,
 };
 
@@ -821,6 +821,10 @@ mod ffi {
             note_dir: &QString,
             workspace_dir: &QString,
         ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "documentOutline"]
+        fn document_outline(self: &SpanInspector, source: &QString) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "updateParagraphFocus"]
@@ -2745,6 +2749,13 @@ impl ffi::SpanInspector {
         document_attachments_variant(&grouped)
     }
 
+    fn document_outline(&self, source: &QString) -> QVariant {
+        let source = String::from(source);
+        let entries =
+            collect_document_outline_utf16(&source, &self.heading_collapse.collapsed_ids);
+        document_outline_variant(&entries)
+    }
+
     fn update_paragraph_focus(
         mut self: Pin<&mut Self>,
         document: &QVariant,
@@ -4375,6 +4386,153 @@ fn rendered_headings_variant(items: &[RenderedHeading]) -> QVariant {
     QVariant::from(&list)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct OutlineEntryUtf16 {
+    key: String,
+    heading_index: i32,
+    level: i32,
+    depth: i32,
+    parent_index: i32,
+    has_children: bool,
+    title: String,
+    raw_markdown: String,
+    start: i32,
+    end: i32,
+    content_start: i32,
+    content_end: i32,
+    section_start: i32,
+    section_end: i32,
+    line_number: i32,
+    collapsible: bool,
+    section_collapsed: bool,
+}
+
+fn collect_document_outline_utf16(
+    source: &str,
+    collapsed_ids: &HashSet<HeadingId>,
+) -> Vec<OutlineEntryUtf16> {
+    let outline: Vec<OutlineHeading> = document_outline(source);
+    if outline.is_empty() {
+        return Vec::new();
+    }
+
+    let mut utf16_cursor_byte = 0usize;
+    let mut utf16_cursor_pos = 0i32;
+    let mut to_utf16 = |byte: usize| -> i32 {
+        let clamped = byte.min(source.len());
+        if clamped >= utf16_cursor_byte {
+            utf16_cursor_pos += source[utf16_cursor_byte..clamped].encode_utf16().count() as i32;
+            utf16_cursor_byte = clamped;
+            utf16_cursor_pos
+        } else {
+            source[..clamped].encode_utf16().count() as i32
+        }
+    };
+
+    outline
+        .into_iter()
+        .map(|entry| {
+            let start = to_utf16(entry.heading.start);
+            let content_start = to_utf16(entry.content.start);
+            let content_end = to_utf16(entry.content.end);
+            let end = to_utf16(entry.heading.end);
+            let section_start = start;
+            let section_end = source[..entry.section.end.min(source.len())]
+                .encode_utf16()
+                .count() as i32;
+            let section_collapsed = entry
+                .heading_id
+                .as_ref()
+                .is_some_and(|id| entry.collapsible && collapsed_ids.contains(id));
+
+            OutlineEntryUtf16 {
+                key: entry.key,
+                heading_index: entry.heading_index.map_or(-1, |idx| idx as i32),
+                level: i32::from(entry.level),
+                depth: entry.depth as i32,
+                parent_index: entry.parent_index.map_or(-1, |idx| idx as i32),
+                has_children: entry.has_children,
+                title: entry.title,
+                raw_markdown: entry.raw_markdown,
+                start,
+                end,
+                content_start,
+                content_end,
+                section_start,
+                section_end,
+                line_number: entry.line_number as i32,
+                collapsible: entry.collapsible,
+                section_collapsed,
+            }
+        })
+        .collect()
+}
+
+fn document_outline_variant(items: &[OutlineEntryUtf16]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for item in items {
+        let mut map = VariantMap::default();
+        map.insert(
+            QString::from("key"),
+            QVariant::from(&QString::from(item.key.as_str())),
+        );
+        map.insert(
+            QString::from("headingIndex"),
+            QVariant::from(&item.heading_index),
+        );
+        map.insert(QString::from("level"), QVariant::from(&item.level));
+        map.insert(QString::from("depth"), QVariant::from(&item.depth));
+        map.insert(
+            QString::from("parentIndex"),
+            QVariant::from(&item.parent_index),
+        );
+        map.insert(
+            QString::from("hasChildren"),
+            QVariant::from(&item.has_children),
+        );
+        map.insert(
+            QString::from("title"),
+            QVariant::from(&QString::from(item.title.as_str())),
+        );
+        map.insert(
+            QString::from("rawMarkdown"),
+            QVariant::from(&QString::from(item.raw_markdown.as_str())),
+        );
+        map.insert(QString::from("start"), QVariant::from(&item.start));
+        map.insert(QString::from("end"), QVariant::from(&item.end));
+        map.insert(
+            QString::from("contentStart"),
+            QVariant::from(&item.content_start),
+        );
+        map.insert(
+            QString::from("contentEnd"),
+            QVariant::from(&item.content_end),
+        );
+        map.insert(
+            QString::from("sectionStart"),
+            QVariant::from(&item.section_start),
+        );
+        map.insert(
+            QString::from("sectionEnd"),
+            QVariant::from(&item.section_end),
+        );
+        map.insert(
+            QString::from("lineNumber"),
+            QVariant::from(&item.line_number),
+        );
+        map.insert(
+            QString::from("collapsible"),
+            QVariant::from(&item.collapsible),
+        );
+        map.insert(
+            QString::from("sectionCollapsed"),
+            QVariant::from(&item.section_collapsed),
+        );
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
+}
+
 fn visible_table_index_for_raw(
     tables: &[notes_core::TableSpan],
     collapsed_ranges: &[Range<usize>],
@@ -5271,16 +5429,17 @@ fn byte_offset(text: &str, utf16_offset: i32) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use super::{
-        byte_offset, collect_utf16_ranges, context_menu_selection_utf16, cut_paragraph_utf16,
-        duplicate_paragraph_utf16, expand_collapsed_for_active_match, heading_tap_position,
-        insert_line_utf16, markdown_formatting, markdown_formatting_with_collapse,
-        markdown_formatting_with_overlays, markdown_formatting_with_tables, move_paragraph_utf16,
-        parse_keyed_heights, select_match_index, source_markdown_formatting, table_cell_offsets,
-        text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw, HeadingCollapseTracker,
-        MathRenderCache, OccurrenceTracker, SearchState, Utf16TextEdit,
+        byte_offset, collect_document_outline_utf16, collect_utf16_ranges,
+        context_menu_selection_utf16, cut_paragraph_utf16, duplicate_paragraph_utf16,
+        expand_collapsed_for_active_match, heading_tap_position, insert_line_utf16,
+        markdown_formatting, markdown_formatting_with_collapse, markdown_formatting_with_overlays,
+        markdown_formatting_with_tables, move_paragraph_utf16, parse_keyed_heights,
+        select_match_index, source_markdown_formatting, table_cell_offsets, text_edit_utf16,
+        toggle_format_utf16, visible_table_index_for_raw, HeadingCollapseTracker, MathRenderCache,
+        OccurrenceTracker, SearchState, Utf16TextEdit,
     };
     use notes_core::{
         collapsed_body_ranges, document_spans, find_matches, format_table, heading_sections,
@@ -6918,5 +7077,38 @@ Broken: ![Missing](assets/missing.jpg) and ![Missing2](./assets/missing.jpg)";
             "expected search highlight in table cell html, got: {}",
             alpha_cell.html
         );
+    }
+
+    #[test]
+    fn collects_document_outline_with_utf16_offsets_and_collapse_state() {
+        let source = "# 🚀 **Launch**\nbody line\n## Next\ntail\n";
+        let spans = document_spans(source);
+        let sections = heading_sections(source, &spans.headings);
+        let collapsed = HashSet::from([sections[0].id.clone()]);
+
+        let entries = collect_document_outline_utf16(source, &collapsed);
+        assert_eq!(entries.len(), 2);
+
+        assert_eq!(entries[0].title, "🚀 Launch");
+        assert_eq!(entries[0].level, 1);
+        assert_eq!(entries[0].depth, 0);
+        assert_eq!(entries[0].parent_index, -1);
+        assert!(entries[0].has_children);
+        assert_eq!(entries[0].start, 0);
+        assert_eq!(entries[0].content_start, 2);
+        // "# " (2) + "🚀" (2 UTF-16 code units) + " **Launch**" (11) = 15
+        assert_eq!(entries[0].end, 15);
+        assert!(entries[0].collapsible);
+        assert!(entries[0].section_collapsed);
+
+        assert_eq!(entries[1].title, "Next");
+        assert_eq!(entries[1].level, 2);
+        assert_eq!(entries[1].depth, 1);
+        assert_eq!(entries[1].parent_index, 0);
+        assert!(!entries[1].has_children);
+        assert!(!entries[1].section_collapsed);
+        // UTF-16 offset of "## Next" = "# 🚀 **Launch**\nbody line\n" = 15 + 1 + 9 + 1 = 26
+        assert_eq!(entries[1].start, 26);
+        assert_eq!(entries[1].content_start, 29);
     }
 }

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.impl as ControlsImpl
 
 Item {
     id: root
@@ -141,20 +142,15 @@ Item {
                     antialiasing: true
                 }
 
-                Canvas {
+                ControlsImpl.ColorImage {
                     id: chevronCanvas
                     anchors.centerIn: parent
-                    width: 10
-                    height: 10
+                    width: 12
+                    height: 12
                     opacity: chevronButton.animatedOpacity
                     transformOrigin: Item.Center
-                    antialiasing: true
-
-                    readonly property color strokeColor: root.editor.color
-                    onStrokeColorChanged: requestPaint()
-                    onAvailableChanged: if (available) requestPaint()
-                    onVisibleChanged: if (visible) requestPaint()
-                    Component.onCompleted: requestPaint()
+                    color: root.editor.color
+                    source: "qrc:/qt/qml/Notes/Editor/assets/lucide/chevron-right.svg"
 
                     Behavior on rotation {
                         id: rotationBehavior
@@ -163,20 +159,6 @@ Item {
                             duration: 300
                             easing.type: Easing.InOutQuad
                         }
-                    }
-
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.clearRect(0, 0, width, height)
-                        ctx.strokeStyle = strokeColor
-                        ctx.lineWidth = 1.65
-                        ctx.lineCap = "round"
-                        ctx.lineJoin = "round"
-                        ctx.beginPath()
-                        ctx.moveTo(3.4, 1.8)
-                        ctx.lineTo(6.9, 5.0)
-                        ctx.lineTo(3.4, 8.2)
-                        ctx.stroke()
                     }
                 }
 

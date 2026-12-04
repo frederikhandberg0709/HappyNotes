@@ -78,6 +78,7 @@ Item {
                 { label: qsTr("Find in Document"), keys: cmdKey + "F" },
                 { label: qsTr("Find & Replace"), keys: isMac ? altKey + cmdKey + "F" : cmdKey + "H" },
                 { label: qsTr("Toggle Attachments Panel"), keys: shiftKey + cmdKey + "A" },
+                { label: qsTr("Toggle Outline Panel"), keys: altKey + cmdKey + "O" },
                 { label: qsTr("Insert Table"), keys: altKey + cmdKey + "T" },
                 { label: qsTr("Insert Line Below"), keys: cmdKey + "Enter" },
                 { label: qsTr("Insert Line Above"), keys: shiftKey + cmdKey + "Enter" },

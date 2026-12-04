@@ -163,6 +163,7 @@ fn main() {
             .qml_file("qml/NavigationButton.qml")
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/NoteTabView.qml")
+            .qml_file("qml/OutlinePanel.qml")
             .qml_file("qml/OverlayScrollBar.qml")
             .qml_file("qml/PreviewOverlay.qml")
             .qml_file("qml/ProgressiveBlurOverlay.qml")
@@ -182,12 +183,17 @@ fn main() {
     .qrc(shaders_qrc)
     .qrc_resources([
         "assets/hidden-syntax.ttf",
+        "assets/lucide/chevron-right.svg",
+        "assets/lucide/chevrons-down-up.svg",
+        "assets/lucide/chevrons-up-down.svg",
         "assets/lucide/file-search-corner.svg",
         "assets/lucide/file-text.svg",
         "assets/lucide/file.svg",
         "assets/lucide/image.svg",
         "assets/lucide/layout-dashboard.svg",
         "assets/lucide/paperclip.svg",
+        "assets/lucide/settings.svg",
+        "assets/lucide/table-of-contents.svg",
         "assets/lucide/video.svg",
     ])
     .qt_module("Multimedia")

@@ -3,7 +3,7 @@ use std::{
     ops::Range,
 };
 
-use crate::HeadingSpan;
+use crate::{document_spans, reading_spans, DocumentSpans, HeadingSpan, ReadingSpans};
 
 /// Stable identity for a heading in a Markdown document, matching the AppKit
 /// heading-collapse persistence schema (`level`, trimmed `text`, `occurrence`).
@@ -456,6 +456,306 @@ fn trim_end_ws(source: &str, range: Range<usize>) -> Range<usize> {
     range.start..range.start + trimmed_len
 }
 
+/// An entry in a Markdown document's hierarchical outline / table of contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineHeading {
+    /// Stable unique identity key across all outline items in the document.
+    pub key: String,
+    /// Matching `HeadingId` for ATX headings (used to query editor collapse state),
+    /// or `None` for Setext headings.
+    pub heading_id: Option<HeadingId>,
+    /// Index in `DocumentSpans::headings` for ATX headings, or `None` for Setext headings.
+    pub heading_index: Option<usize>,
+    /// Markdown heading level (1..=6).
+    pub level: u8,
+    /// Logical nesting depth in the outline tree (0 for top-level headings in the document).
+    pub depth: usize,
+    /// Index of the nearest enclosing parent heading in the outline list, if any.
+    pub parent_index: Option<usize>,
+    /// Whether one or more subsequent headings are logically nested beneath this heading.
+    pub has_children: bool,
+    /// Clean plain-text display title with inline Markdown delimiters stripped.
+    pub title: String,
+    /// Original Markdown heading text (excluding trailing line break).
+    pub raw_markdown: String,
+    /// Heading span in UTF-8 bytes (excluding trailing line break).
+    pub heading: Range<usize>,
+    /// Editable heading content span in UTF-8 bytes (between `# ` and optional closing `#`).
+    pub content: Range<usize>,
+    /// Full section span in UTF-8 bytes, from heading start to the start of the next
+    /// heading of same or higher level, or `source.len()`.
+    pub section: Range<usize>,
+    /// 1-based line number where the heading starts.
+    pub line_number: usize,
+    /// Whether this heading has collapsible section content in the editor.
+    pub collapsible: bool,
+}
+
+/// Build the document outline (table of contents) for a Markdown source string,
+/// including both ATX (`#`) and Setext (`===` / `---`) headings in source order.
+pub fn document_outline(source: &str) -> Vec<OutlineHeading> {
+    let doc = document_spans(source);
+    let reading = reading_spans(source);
+    document_outline_from_spans(source, &doc, &reading)
+}
+
+pub fn document_outline_from_spans(
+    source: &str,
+    doc: &DocumentSpans,
+    reading: &ReadingSpans,
+) -> Vec<OutlineHeading> {
+    if doc.headings.is_empty() && reading.headings.is_empty() {
+        return Vec::new();
+    }
+
+    struct RawOutlineItem<'a> {
+        heading: &'a HeadingSpan,
+        heading_index: Option<usize>,
+        heading_id: Option<HeadingId>,
+        key: String,
+        body_start: usize,
+        raw_end: usize,
+    }
+
+    let atx_sections = heading_sections(source, &doc.headings);
+    let mut raw: Vec<RawOutlineItem<'_>> =
+        Vec::with_capacity(doc.headings.len() + reading.headings.len());
+
+    for (idx, heading) in doc.headings.iter().enumerate() {
+        let section = &atx_sections[idx];
+        raw.push(RawOutlineItem {
+            heading,
+            heading_index: Some(idx),
+            heading_id: Some(section.id.clone()),
+            key: section.id.key(),
+            body_start: section.body.start,
+            raw_end: heading.source.end,
+        });
+    }
+
+    let mut setext_occurrences: HashMap<(u8, String), usize> = HashMap::new();
+    for heading in &reading.headings {
+        let label = heading.label(source).to_string();
+        let entry = setext_occurrences
+            .entry((heading.level, label.clone()))
+            .or_insert(0);
+        let occ = *entry;
+        *entry += 1;
+
+        let after_text = line_end_with_break(source, heading.source.end);
+        let underline = reading
+            .hidden_blocks
+            .iter()
+            .find(|b| b.start >= after_text && b.start <= after_text + 4);
+        let raw_end = underline.map_or(heading.source.end, |u| u.end);
+        let body_start = line_end_with_break(source, raw_end);
+
+        raw.push(RawOutlineItem {
+            heading,
+            heading_index: None,
+            heading_id: None,
+            key: format!("setext:{}:{occ}:{label}", heading.level),
+            body_start,
+            raw_end,
+        });
+    }
+
+    raw.sort_by_key(|item| (item.heading.source.start, item.heading_index.is_none()));
+
+    let count = raw.len();
+    let mut section_ends = vec![source.len(); count];
+    let mut parent_indices: Vec<Option<usize>> = vec![None; count];
+    let mut depths = vec![0usize; count];
+    let mut has_children = vec![false; count];
+    let mut stack: Vec<usize> = Vec::new();
+
+    for (pos, item) in raw.iter().enumerate() {
+        let heading_line_start = line_start(source, item.heading.source.start);
+        while let Some(&prev) = stack.last() {
+            if raw[prev].heading.level >= item.heading.level {
+                section_ends[prev] = heading_line_start;
+                stack.pop();
+            } else {
+                break;
+            }
+        }
+        if let Some(&parent) = stack.last() {
+            parent_indices[pos] = Some(parent);
+            depths[pos] = depths[parent] + 1;
+            has_children[parent] = true;
+        }
+        stack.push(pos);
+    }
+
+    // Compute 1-based line numbers in a single linear pass.
+    let bytes = source.as_bytes();
+    let mut scan_pos = 0usize;
+    let mut current_line = 1usize;
+
+    let mut out = Vec::with_capacity(count);
+    for (pos, item) in raw.into_iter().enumerate() {
+        let target = item.heading.source.start.min(bytes.len());
+        while scan_pos < target {
+            if bytes[scan_pos] == b'\r' {
+                current_line += 1;
+                scan_pos += 1;
+                if scan_pos < target && bytes[scan_pos] == b'\n' {
+                    scan_pos += 1;
+                }
+            } else if bytes[scan_pos] == b'\n' {
+                current_line += 1;
+                scan_pos += 1;
+            } else {
+                scan_pos += 1;
+            }
+        }
+
+        let content = item.heading.content_range();
+        let title = clean_heading_title(source, content.clone(), doc, reading);
+        let raw_markdown = source[item.heading.source.start..item.raw_end].to_string();
+        let section_end = section_ends[pos].max(item.body_start);
+        let collapsible = item
+            .heading_index
+            .is_some_and(|idx| atx_sections[idx].is_collapsible());
+
+        out.push(OutlineHeading {
+            key: item.key,
+            heading_id: item.heading_id,
+            heading_index: item.heading_index,
+            level: item.heading.level,
+            depth: depths[pos],
+            parent_index: parent_indices[pos],
+            has_children: has_children[pos],
+            title,
+            raw_markdown,
+            heading: item.heading.source.clone(),
+            content,
+            section: item.heading.source.start..section_end,
+            line_number: current_line,
+            collapsible,
+        });
+    }
+
+    out
+}
+
+fn clean_heading_title(
+    source: &str,
+    content: Range<usize>,
+    doc: &DocumentSpans,
+    reading: &ReadingSpans,
+) -> String {
+    if content.start >= content.end || content.end > source.len() {
+        return String::new();
+    }
+
+    let base = content.start;
+    let len = content.end - content.start;
+    let mut hidden = vec![false; len];
+
+    let mark = |hidden: &mut [bool], range: Range<usize>| {
+        let s = range.start.saturating_sub(base).min(len);
+        let e = range.end.saturating_sub(base).min(len);
+        if s < e && range.end > base && range.start < content.end {
+            for slot in &mut hidden[s..e] {
+                *slot = true;
+            }
+        }
+    };
+
+    for span in &doc.inlines {
+        if span.source.end <= content.start || span.source.start >= content.end {
+            continue;
+        }
+        if let Some(markers) = span.emphasis_markers() {
+            for m in markers {
+                mark(&mut hidden, m);
+            }
+        }
+    }
+
+    for link in &doc.links {
+        if link.source.end <= content.start || link.source.start >= content.end {
+            continue;
+        }
+        for m in link.markers() {
+            mark(&mut hidden, m);
+        }
+    }
+
+    for code in &reading.inline_code {
+        if code.end <= content.start || code.start >= content.end {
+            continue;
+        }
+        let markup = &source[code.clone()];
+        let opening = markup.bytes().take_while(|&b| b == b'`').count();
+        let closing = markup.bytes().rev().take_while(|&b| b == b'`').count();
+        if opening + closing <= markup.len() {
+            mark(&mut hidden, code.start..code.start + opening);
+            mark(&mut hidden, code.end - closing..code.end);
+        }
+    }
+
+    for marker in &reading.hidden_markers {
+        if marker.end <= content.start || marker.start >= content.end {
+            continue;
+        }
+        mark(&mut hidden, marker.clone());
+    }
+
+    // Collect inline media inside the heading so we render their alt text instead of raw markup.
+    let mut media_replacements: Vec<(usize, usize, &str)> = reading
+        .inline_media
+        .iter()
+        .filter(|m| m.source.start >= content.start && m.source.end <= content.end)
+        .map(|m| (m.source.start - base, m.source.end - base, m.alt.as_str()))
+        .collect();
+    media_replacements.sort_by_key(|r| r.0);
+
+    let slice = &source[content];
+    let mut raw_text = String::with_capacity(len);
+    let mut media_idx = 0usize;
+    let mut pos = 0usize;
+    while pos < len {
+        while media_idx < media_replacements.len() && media_replacements[media_idx].1 <= pos {
+            media_idx += 1;
+        }
+        if let Some(&(ms, me, alt)) = media_replacements.get(media_idx) {
+            if pos == ms {
+                raw_text.push_str(alt);
+                pos = me;
+                media_idx += 1;
+                continue;
+            }
+        }
+        let ch = slice[pos..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        if !hidden[pos] {
+            raw_text.push(ch);
+        }
+        pos += ch_len;
+    }
+
+    // Collapse internal line breaks and redundant whitespace for display.
+    let mut cleaned = String::with_capacity(raw_text.len());
+    let mut prev_ws = true;
+    for ch in raw_text.chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                cleaned.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            cleaned.push(ch);
+            prev_ws = false;
+        }
+    }
+    if cleaned.ends_with(' ') {
+        cleaned.pop();
+    }
+    cleaned
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,5 +1077,88 @@ mod tests {
         let s_enter = "# Hello W\n\nbody\n# Next\ntail\n";
         reconcile_collapsed_on_edit(s2, s_enter, &sec2, &sections_for(s_enter), &mut collapsed);
         assert!(collapsed.is_empty());
+    }
+
+    #[test]
+    fn document_outline_builds_hierarchy_cleans_inline_syntax_and_handles_setext() {
+        let source = concat!(
+            "Intro paragraph\n\n",
+            "## **Overview** & [Docs](https://example.com)\n",
+            "Body text\n\n",
+            "#### Deep `code` ~~old~~ ==new==\n",
+            "Nested body\n\n",
+            "```md\n",
+            "# Ignored heading\n",
+            "```\n\n",
+            "Setext Title\n",
+            "============\n",
+            "Setext body\n\n",
+            "## Child Under Setext\n",
+            "### Leaf\n",
+        );
+
+        let outline = document_outline(source);
+        assert_eq!(outline.len(), 5);
+
+        // First heading is H2 at document root -> depth 0, no parent.
+        assert_eq!(outline[0].level, 2);
+        assert_eq!(outline[0].depth, 0);
+        assert_eq!(outline[0].parent_index, None);
+        assert!(outline[0].has_children);
+        assert_eq!(outline[0].title, "Overview & Docs");
+        assert_eq!(outline[0].line_number, 3);
+        assert_eq!(outline[0].heading_index, Some(0));
+        assert!(outline[0].collapsible);
+
+        // Skipped level H4 directly under H2 -> logical depth 1, parent 0.
+        assert_eq!(outline[1].level, 4);
+        assert_eq!(outline[1].depth, 1);
+        assert_eq!(outline[1].parent_index, Some(0));
+        assert!(!outline[1].has_children);
+        assert_eq!(outline[1].title, "Deep code old new");
+        assert_eq!(outline[1].line_number, 6);
+        assert_eq!(outline[1].heading_index, Some(1));
+
+        // Setext H1 resets root depth to 0 and becomes parent of following H2.
+        assert_eq!(outline[2].level, 1);
+        assert_eq!(outline[2].depth, 0);
+        assert_eq!(outline[2].parent_index, None);
+        assert!(outline[2].has_children);
+        assert_eq!(outline[2].title, "Setext Title");
+        assert_eq!(outline[2].heading_index, None);
+        assert!(!outline[2].collapsible);
+        assert_eq!(outline[2].line_number, 13);
+
+        // H2 under Setext H1.
+        assert_eq!(outline[3].level, 2);
+        assert_eq!(outline[3].depth, 1);
+        assert_eq!(outline[3].parent_index, Some(2));
+        assert!(outline[3].has_children);
+        assert_eq!(outline[3].title, "Child Under Setext");
+        assert_eq!(outline[3].heading_index, Some(2));
+
+        // H3 under H2.
+        assert_eq!(outline[4].level, 3);
+        assert_eq!(outline[4].depth, 2);
+        assert_eq!(outline[4].parent_index, Some(3));
+        assert!(!outline[4].has_children);
+        assert_eq!(outline[4].title, "Leaf");
+        assert!(!outline[4].collapsible);
+    }
+
+    #[test]
+    fn document_outline_handles_duplicates_empty_headings_crlf_and_multibyte() {
+        let source = "# Café 🚀\r\nbody\r\n# Café 🚀\r\n## \r\n";
+        let outline = document_outline(source);
+        assert_eq!(outline.len(), 3);
+        assert_eq!(outline[0].title, "Café 🚀");
+        assert_eq!(outline[0].line_number, 1);
+        assert_eq!(outline[1].title, "Café 🚀");
+        assert_eq!(outline[1].line_number, 3);
+        assert_ne!(outline[0].key, outline[1].key);
+        assert_eq!(outline[2].title, "");
+        assert_eq!(outline[2].line_number, 4);
+        assert_eq!(outline[2].parent_index, Some(1));
+        assert_eq!(outline[2].depth, 1);
     }
 }

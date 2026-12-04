@@ -1062,6 +1062,14 @@ impl ffi::WindowManager {
                     QVariant::from(&win.panels.search_docked),
                 );
                 panels_map.insert(
+                    QString::from("outlineOpen"),
+                    QVariant::from(&win.panels.outline_open),
+                );
+                panels_map.insert(
+                    QString::from("outlineDocked"),
+                    QVariant::from(&win.panels.outline_docked),
+                );
+                panels_map.insert(
                     QString::from("rightSidebarShown"),
                     QVariant::from(&win.panels.right_sidebar_shown),
                 );
@@ -1114,6 +1122,23 @@ impl ffi::WindowManager {
                 if let Some(ref p) = win.panels.search_float {
                     panels_map.insert(QString::from("searchFloatX"), QVariant::from(&p.x));
                     panels_map.insert(QString::from("searchFloatY"), QVariant::from(&p.y));
+                }
+                let has_outline_float = win.panels.outline_float.is_some();
+                panels_map.insert(
+                    QString::from("hasOutlineFloat"),
+                    QVariant::from(&has_outline_float),
+                );
+                if let Some(ref r) = win.panels.outline_float {
+                    panels_map.insert(QString::from("outlineFloatX"), QVariant::from(&r.x));
+                    panels_map.insert(QString::from("outlineFloatY"), QVariant::from(&r.y));
+                    panels_map.insert(
+                        QString::from("outlineFloatWidth"),
+                        QVariant::from(&r.width),
+                    );
+                    panels_map.insert(
+                        QString::from("outlineFloatHeight"),
+                        QVariant::from(&r.height),
+                    );
                 }
                 win_map.insert(QString::from("panels"), QVariant::from(&panels_map));
 

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
@@ -25,6 +26,9 @@ Pane {
 
     property string searchQuery: ""
     property bool gridMode: false
+    property bool showFileName: true
+    property bool showFileType: true
+    property bool showFileSize: true
     property var selectedFilters: []
     property string selectedAttachmentId: ""
     property var occurrenceCursorById: ({})
@@ -35,7 +39,7 @@ Pane {
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
     readonly property int gridThumbnailDecodeWidth: 320
-    readonly property bool contextMenuOpen: itemContextMenu.visible || headerContextMenu.visible
+    readonly property bool contextMenuOpen: itemContextMenu.visible || headerContextMenu.visible || settingsPopup.visible
     readonly property Item horizontalScrollExcludedItem:
         (visible && filterScroller.contentWidth > filterScroller.width + 1) ? filterScroller : null
     readonly property color warningColor: darkMode ? "#fbbf24" : "#d97706"
@@ -309,11 +313,12 @@ Pane {
         if (item.isMissing)
             return item.displayPath || item.reference || qsTr("File not found")
         const parts = []
-        if (item.format && item.format.length > 0)
+        if (showFileType && item.format && item.format.length > 0)
             parts.push(item.format)
         if (item.isRemote) {
-            parts.push(item.host && item.host.length > 0 ? item.host : qsTr("Remote"))
-        } else if (item.sizeText && item.sizeText.length > 0) {
+            if (showFileSize)
+                parts.push(item.host && item.host.length > 0 ? item.host : qsTr("Remote"))
+        } else if (showFileSize && item.sizeText && item.sizeText.length > 0) {
             parts.push(item.sizeText)
         }
         return parts.join(" · ")
@@ -589,6 +594,272 @@ Pane {
 
                     Item { Layout.fillWidth: true }
 
+                    // Settings button opening view mode and label visibility popup.
+                    ToolButton {
+                        id: settingsButton
+                        implicitWidth: 26
+                        implicitHeight: 26
+                        padding: 0
+                        hoverEnabled: true
+                        focusPolicy: Qt.TabFocus
+                        Accessible.name: qsTr("Attachment Display Settings")
+                        onClicked: {
+                            if (settingsPopup.opened)
+                                settingsPopup.close()
+                            else
+                                settingsPopup.open()
+                        }
+
+                        HoverHandler {
+                            cursorShape: Qt.PointingHandCursor
+                        }
+
+                        ButtonTooltip {
+                            anchorItem: settingsButton
+                            hoverHost: panel.editorHost
+                            hoverSource: "tab"
+                            hoverKey: "button:attachments-settings"
+                            hovered: settingsButton.visible && settingsButton.hovered && !settingsButton.down && !settingsPopup.visible
+                            text: settingsButton.Accessible.name
+                        }
+
+                        background: Rectangle {
+                            radius: height / 2
+                            color: settingsPopup.visible
+                                ? Qt.alpha(selectionColors.accent, AppearanceSettings.selectedBackgroundOpacity)
+                                : Qt.alpha(panel.palette.windowText,
+                                           settingsButton.down
+                                               ? AppearanceSettings.pressedBackgroundOpacity
+                                               : (settingsButton.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
+                            Behavior on color {
+                                ColorAnimation { duration: 130; easing.type: Easing.OutCubic }
+                            }
+                        }
+
+                        contentItem: Item {
+                            ControlsImpl.ColorImage {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                color: panel.palette.windowText
+                                opacity: settingsButton.hovered || settingsPopup.visible ? 0.9 : 0.62
+                                source: "qrc:/qt/qml/Notes/Editor/assets/lucide/settings.svg"
+                            }
+                        }
+
+                        Popup {
+                            id: settingsPopup
+                            x: Math.round(settingsButton.width - width)
+                            y: settingsButton.height + 6
+                            width: 196
+                            padding: 10
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                            background: Item {
+                                Rectangle {
+                                    id: settingsPopupCard
+                                    anchors.fill: parent
+                                    radius: 9
+                                    antialiasing: true
+                                    color: panel.darkMode
+                                        ? Qt.tint(panel.palette.window, Qt.alpha("#ffffff", 0.08))
+                                        : panel.palette.base
+                                    border.width: 1
+                                    border.color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.16 : 0.14)
+                                }
+
+                                MultiEffect {
+                                    anchors.fill: settingsPopupCard
+                                    source: settingsPopupCard
+                                    visible: settingsPopup.visible
+                                    autoPaddingEnabled: true
+                                    shadowEnabled: true
+                                    shadowColor: Qt.alpha("#000000", panel.darkMode ? 0.44 : 0.16)
+                                    shadowOpacity: 1.0
+                                    shadowBlur: 0.6
+                                    blurMax: 20
+                                    shadowHorizontalOffset: 0
+                                    shadowVerticalOffset: 4
+                                }
+                            }
+
+                            contentItem: ColumnLayout {
+                                spacing: 8
+
+                                Text {
+                                    text: qsTr("View")
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    color: Qt.alpha(panel.palette.windowText, 0.55)
+                                }
+
+                                ButtonGroup { id: viewModeGroup }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    Repeater {
+                                        model: [qsTr("List"), qsTr("Grid")]
+
+                                        T.Button {
+                                            id: viewModeButton
+                                            required property int index
+                                            required property string modelData
+
+                                            Layout.fillWidth: true
+                                            text: modelData
+                                            font.pixelSize: 11
+                                            implicitHeight: 26
+                                            hoverEnabled: true
+                                            checkable: true
+                                            checked: panel.gridMode === (index === 1)
+                                            ButtonGroup.group: viewModeGroup
+                                            Accessible.description: qsTr("Attachments view mode")
+                                            onClicked: panel.gridMode = index === 1
+
+                                            HoverHandler {
+                                                cursorShape: Qt.PointingHandCursor
+                                            }
+
+                                            contentItem: Text {
+                                                text: viewModeButton.text
+                                                font.pixelSize: viewModeButton.font.pixelSize
+                                                font.weight: viewModeButton.checked ? Font.DemiBold : Font.Medium
+                                                color: Qt.alpha(panel.palette.windowText, viewModeButton.checked ? 1 : 0.72)
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+
+                                            background: Rectangle {
+                                                radius: 6
+                                                color: viewModeButton.checked
+                                                    ? Qt.alpha(selectionColors.accent, panel.darkMode ? 0.24 : 0.16)
+                                                    : Qt.alpha(panel.palette.windowText,
+                                                               viewModeButton.down ? AppearanceSettings.pressedBackgroundOpacity
+                                                                   : (viewModeButton.hovered ? AppearanceSettings.hoverBackgroundOpacity : (panel.darkMode ? 0.06 : 0.045)))
+                                                border.width: viewModeButton.checked ? 1 : 0
+                                                border.color: selectionColors.border
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.09 : 0.08)
+                                }
+
+                                Text {
+                                    text: qsTr("Labels")
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    color: Qt.alpha(panel.palette.windowText, 0.55)
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    Repeater {
+                                        model: [
+                                            { id: "fileName", label: qsTr("Filename") },
+                                            { id: "fileType", label: qsTr("File type") },
+                                            { id: "fileSize", label: qsTr("File size") }
+                                        ]
+
+                                        delegate: Rectangle {
+                                            id: toggleRow
+                                            required property var modelData
+                                            readonly property bool isChecked: modelData.id === "fileName"
+                                                ? panel.showFileName
+                                                : (modelData.id === "fileType" ? panel.showFileType : panel.showFileSize)
+
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 26
+                                            radius: 6
+                                            color: toggleRowMouse.containsPress
+                                                ? Qt.alpha(panel.palette.windowText, AppearanceSettings.pressedBackgroundOpacity)
+                                                : (toggleRowMouse.containsMouse
+                                                    ? Qt.alpha(panel.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
+                                                    : "transparent")
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 6
+                                                anchors.rightMargin: 6
+                                                spacing: 8
+
+                                                Rectangle {
+                                                    width: 14
+                                                    height: 14
+                                                    radius: 4
+                                                    antialiasing: true
+                                                    color: toggleRow.isChecked
+                                                        ? selectionColors.accent
+                                                        : "transparent"
+                                                    border.width: 1
+                                                    border.color: toggleRow.isChecked
+                                                        ? selectionColors.accent
+                                                        : Qt.alpha(panel.palette.windowText, 0.32)
+
+                                                    Canvas {
+                                                        visible: toggleRow.isChecked
+                                                        anchors.centerIn: parent
+                                                        width: 9
+                                                        height: 9
+                                                        antialiasing: true
+                                                        onVisibleChanged: if (visible) requestPaint()
+                                                        Component.onCompleted: requestPaint()
+                                                        onPaint: {
+                                                            const ctx = getContext("2d")
+                                                            ctx.clearRect(0, 0, width, height)
+                                                            ctx.strokeStyle = "#ffffff"
+                                                            ctx.lineWidth = 1.6
+                                                            ctx.lineCap = "round"
+                                                            ctx.lineJoin = "round"
+                                                            ctx.beginPath()
+                                                            ctx.moveTo(1.6, 4.7)
+                                                            ctx.lineTo(3.7, 6.9)
+                                                            ctx.lineTo(7.5, 2.3)
+                                                            ctx.stroke()
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: toggleRow.modelData.label
+                                                    textFormat: Text.PlainText
+                                                    font.pixelSize: 12
+                                                    color: panel.palette.windowText
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: toggleRowMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    if (toggleRow.modelData.id === "fileName")
+                                                        panel.showFileName = !panel.showFileName
+                                                    else if (toggleRow.modelData.id === "fileType")
+                                                        panel.showFileType = !panel.showFileType
+                                                    else if (toggleRow.modelData.id === "fileSize")
+                                                        panel.showFileSize = !panel.showFileSize
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Close button (shown only when floating; docked panels close via header context menu).
                     ToolButton {
                         id: closePanelButton
@@ -625,29 +896,31 @@ Pane {
                             }
                         }
 
-                        contentItem: Canvas {
-                            anchors.centerIn: parent
-                            width: 9
-                            height: 9
-                            antialiasing: true
-                            readonly property color strokeColor: Qt.alpha(panel.palette.windowText,
-                                closePanelButton.hovered ? 0.9 : 0.58)
-                            onStrokeColorChanged: requestPaint()
-                            onAvailableChanged: if (available) requestPaint()
-                            onVisibleChanged: if (visible) requestPaint()
-                            Component.onCompleted: requestPaint()
-                            onPaint: {
-                                const ctx = getContext("2d")
-                                ctx.clearRect(0, 0, width, height)
-                                ctx.strokeStyle = strokeColor
-                                ctx.lineWidth = 1.4
-                                ctx.lineCap = "round"
-                                ctx.beginPath()
-                                ctx.moveTo(1.5, 1.5)
-                                ctx.lineTo(7.5, 7.5)
-                                ctx.moveTo(7.5, 1.5)
-                                ctx.lineTo(1.5, 7.5)
-                                ctx.stroke()
+                        contentItem: Item {
+                            Canvas {
+                                anchors.centerIn: parent
+                                width: 9
+                                height: 9
+                                antialiasing: true
+                                readonly property color strokeColor: Qt.alpha(panel.palette.windowText,
+                                    closePanelButton.hovered ? 0.9 : 0.58)
+                                onStrokeColorChanged: requestPaint()
+                                onAvailableChanged: if (available) requestPaint()
+                                onVisibleChanged: if (visible) requestPaint()
+                                Component.onCompleted: requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.strokeStyle = strokeColor
+                                    ctx.lineWidth = 1.4
+                                    ctx.lineCap = "round"
+                                    ctx.beginPath()
+                                    ctx.moveTo(1.5, 1.5)
+                                    ctx.lineTo(7.5, 7.5)
+                                    ctx.moveTo(7.5, 1.5)
+                                    ctx.lineTo(1.5, 7.5)
+                                    ctx.stroke()
+                                }
                             }
                         }
                     }
@@ -791,55 +1064,6 @@ Pane {
                                 searchField.focus = false
                         }
                     }
-
-                    ButtonGroup { id: viewModeGroup }
-
-                    Row {
-                        Layout.alignment: Qt.AlignVCenter
-                        spacing: 2
-
-                        Repeater {
-                            model: [qsTr("List"), qsTr("Grid")]
-
-                            T.Button {
-                                id: viewModeButton
-                                required property int index
-                                required property string modelData
-
-                                text: modelData
-                                font.pixelSize: 11
-                                leftPadding: 8
-                                rightPadding: 8
-                                implicitWidth: implicitContentWidth + leftPadding + rightPadding
-                                implicitHeight: 26
-                                hoverEnabled: true
-                                checkable: true
-                                checked: panel.gridMode === (index === 1)
-                                ButtonGroup.group: viewModeGroup
-                                Accessible.description: qsTr("Attachments view mode")
-                                onClicked: panel.gridMode = index === 1
-
-                                contentItem: Text {
-                                    text: viewModeButton.text
-                                    font: viewModeButton.font
-                                    color: Qt.alpha(panel.palette.windowText, viewModeButton.checked ? 1 : 0.72)
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-
-                                background: Rectangle {
-                                    radius: 6
-                                    color: viewModeButton.checked
-                                        ? Qt.alpha(selectionColors.accent, panel.darkMode ? 0.24 : 0.16)
-                                        : Qt.alpha(panel.palette.windowText,
-                                                   viewModeButton.down ? AppearanceSettings.pressedBackgroundOpacity
-                                                       : (viewModeButton.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
-                                    border.width: viewModeButton.visualFocus ? 1 : 0
-                                    border.color: panel.palette.highlight
-                                }
-                            }
-                        }
-                    }
                 }
 
                 Flickable {
@@ -884,7 +1108,7 @@ Pane {
                                 { id: "missing", label: qsTr("Missing"), count: panel.missingCount }
                             ]
 
-                            delegate: Rectangle {
+                            delegate: Item {
                                 id: filterChip
                                 required property var modelData
                                 readonly property bool active: modelData.id === "all"
@@ -894,86 +1118,95 @@ Pane {
 
                                 width: chipRow.implicitWidth + 14
                                 height: 22
-                                radius: 11
-                                antialiasing: true
-                                color: active
-                                    ? Qt.alpha(isWarn ? panel.warningColor : selectionColors.accent,
-                                               panel.darkMode ? 0.24 : 0.16)
-                                    : Qt.alpha(panel.palette.windowText,
-                                               chipMouse.containsPress
-                                                   ? AppearanceSettings.pressedBackgroundOpacity
-                                                   : (chipMouse.containsMouse
-                                                       ? AppearanceSettings.hoverBackgroundOpacity
-                                                       : (panel.darkMode ? 0.06 : 0.045)))
-                                border.width: active ? 1 : 0
-                                border.color: isWarn
-                                    ? Qt.alpha(panel.warningColor, 0.55)
-                                    : selectionColors.border
 
-                                Behavior on color {
-                                    ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
-                                }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    scale: chipMouse.containsPress ? 0.94 : 1.0
+                                    radius: 11
+                                    antialiasing: true
+                                    color: filterChip.active
+                                        ? Qt.alpha(filterChip.isWarn ? panel.warningColor : selectionColors.accent,
+                                                   panel.darkMode ? 0.24 : 0.16)
+                                        : Qt.alpha(panel.palette.windowText,
+                                                   chipMouse.containsPress
+                                                       ? AppearanceSettings.pressedBackgroundOpacity
+                                                       : (chipMouse.containsMouse
+                                                           ? AppearanceSettings.hoverBackgroundOpacity
+                                                           : (panel.darkMode ? 0.06 : 0.045)))
+                                    border.width: filterChip.active ? 1 : 0
+                                    border.color: filterChip.isWarn
+                                        ? Qt.alpha(panel.warningColor, 0.55)
+                                        : selectionColors.border
 
-                                Row {
-                                    id: chipRow
-                                    anchors.centerIn: parent
-                                    spacing: 4
+                                    Behavior on scale {
+                                        NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                                    }
 
-                                    Item {
-                                        visible: filterChip.isWarn
-                                        width: 5
-                                        height: 5
-                                        anchors.verticalCenter: parent.verticalCenter
+                                    Behavior on color {
+                                        ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                    }
 
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            visible: !filterChip.active
-                                            radius: 2.5
-                                            color: panel.warningColor
+                                    Row {
+                                        id: chipRow
+                                        anchors.centerIn: parent
+                                        spacing: 4
+
+                                        Item {
+                                            visible: filterChip.isWarn
+                                            width: 5
+                                            height: 5
+                                            anchors.verticalCenter: parent.verticalCenter
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                visible: !filterChip.active
+                                                radius: 2.5
+                                                color: panel.warningColor
+                                            }
                                         }
-                                    }
 
-                                    Text {
-                                        id: chipLabel
-                                        width: Math.ceil(Math.max(mediumLabelMetrics.advanceWidth,
-                                                                  boldLabelMetrics.advanceWidth))
-                                        text: filterChip.modelData.label
-                                        textFormat: Text.PlainText
-                                        font.pixelSize: 11
-                                        font.weight: filterChip.active ? Font.DemiBold : Font.Medium
-                                        color: filterChip.active
-                                            ? (filterChip.isWarn ? panel.warningColor : panel.palette.windowText)
-                                            : (filterChip.isWarn
-                                                ? panel.warningColor
-                                                : Qt.alpha(panel.palette.windowText, 0.72))
-                                        anchors.verticalCenter: parent.verticalCenter
-                                    }
+                                        Text {
+                                            id: chipLabel
+                                            width: Math.ceil(Math.max(mediumLabelMetrics.advanceWidth,
+                                                                      boldLabelMetrics.advanceWidth))
+                                            text: filterChip.modelData.label
+                                            textFormat: Text.PlainText
+                                            font.pixelSize: 11
+                                            font.weight: filterChip.active ? Font.DemiBold : Font.Medium
+                                            color: filterChip.active
+                                                ? (filterChip.isWarn ? panel.warningColor : panel.palette.windowText)
+                                                : (filterChip.isWarn
+                                                    ? panel.warningColor
+                                                    : Qt.alpha(panel.palette.windowText, 0.72))
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
 
-                                    TextMetrics {
-                                        id: mediumLabelMetrics
-                                        text: chipLabel.text
-                                        font.family: chipLabel.font.family
-                                        font.pixelSize: chipLabel.font.pixelSize
-                                        font.weight: Font.Medium
-                                    }
+                                        TextMetrics {
+                                            id: mediumLabelMetrics
+                                            text: chipLabel.text
+                                            font.family: chipLabel.font.family
+                                            font.pixelSize: chipLabel.font.pixelSize
+                                            font.weight: Font.Medium
+                                        }
 
-                                    TextMetrics {
-                                        id: boldLabelMetrics
-                                        text: chipLabel.text
-                                        font.family: chipLabel.font.family
-                                        font.pixelSize: chipLabel.font.pixelSize
-                                        font.weight: Font.DemiBold
-                                    }
+                                        TextMetrics {
+                                            id: boldLabelMetrics
+                                            text: chipLabel.text
+                                            font.family: chipLabel.font.family
+                                            font.pixelSize: chipLabel.font.pixelSize
+                                            font.weight: Font.DemiBold
+                                        }
 
-                                    Text {
-                                        visible: filterChip.modelData.count > 0 || filterChip.modelData.id === "all"
-                                        text: String(filterChip.modelData.count)
-                                        textFormat: Text.PlainText
-                                        font.pixelSize: 10
-                                        color: filterChip.isWarn
-                                            ? Qt.alpha(panel.warningColor, 0.85)
-                                            : Qt.alpha(panel.palette.windowText, filterChip.active ? 0.68 : 0.45)
-                                        anchors.verticalCenter: parent.verticalCenter
+                                        Text {
+                                            visible: filterChip.modelData.count > 0 || filterChip.modelData.id === "all"
+                                            text: String(filterChip.modelData.count)
+                                            textFormat: Text.PlainText
+                                            font.pixelSize: 10
+                                            color: filterChip.isWarn
+                                                ? Qt.alpha(panel.warningColor, 0.85)
+                                                : Qt.alpha(panel.palette.windowText, filterChip.active ? 0.68 : 0.45)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
                                     }
                                 }
 
@@ -1365,10 +1598,12 @@ Pane {
                                     spacing: 3
 
                                     RowLayout {
+                                        visible: panel.showFileName || (attachmentRow.item.occurrenceCount || 0) > 1
                                         Layout.fillWidth: true
                                         spacing: 5
 
                                         Text {
+                                            visible: panel.showFileName
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
                                             text: attachmentRow.item.fileName || attachmentRow.item.reference || qsTr("Untitled")
@@ -1427,6 +1662,8 @@ Pane {
                                     }
 
                                     RowLayout {
+                                        readonly property string sublineText: panel.metadataSubline(attachmentRow.item)
+                                        visible: attachmentRow.item.isMissing || sublineText.length > 0
                                         Layout.fillWidth: true
                                         spacing: 5
 
@@ -1451,9 +1688,10 @@ Pane {
                                         }
 
                                         Text {
+                                            visible: parent.sublineText.length > 0
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
-                                            text: panel.metadataSubline(attachmentRow.item)
+                                            text: parent.sublineText
                                             textFormat: Text.PlainText
                                             elide: Text.ElideMiddle
                                             font.pixelSize: 11
@@ -1481,7 +1719,7 @@ Pane {
                     topMargin: 8
                     bottomMargin: 2
                     cellWidth: Math.max(1, Math.floor(width / columns))
-                    cellHeight: thumbnailHeight + 62
+                    cellHeight: thumbnailHeight + (panel.showFileName || panel.showFileType || panel.showFileSize ? 62 : 24)
                     boundsBehavior: Flickable.StopAtBounds
                     model: panel.gridMode ? panel.filteredAttachments : null
                     delegate: attachmentsList.delegate
