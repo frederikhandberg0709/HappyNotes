@@ -1,6 +1,9 @@
 import QtQuick
 
 Item {
+    readonly property bool ready: playGlyphCanvas.paintedSize.width === width
+        && playGlyphCanvas.paintedSize.height === height
+
     // Subtle dark halo so the white circle stays legible on bright video frames.
     Rectangle {
         anchors.centerIn: parent
@@ -13,6 +16,7 @@ Item {
 
     Canvas {
         id: playGlyphCanvas
+        property size paintedSize: Qt.size(0, 0)
         anchors.fill: parent
         antialiasing: true
         onWidthChanged: if (width > 0 && height > 0) requestPaint()
@@ -47,6 +51,7 @@ Item {
             ctx.closePath()
             ctx.fill()
             ctx.restore()
+            paintedSize = Qt.size(width, height)
         }
     }
 }

@@ -739,22 +739,25 @@ pub(crate) fn resolve_local_media_path(
 
 /// Return a freshness key combining canonical path, file size, and modification time.
 pub(crate) fn file_freshness_key(path: &Path) -> Option<String> {
+    let (size, modified_ns) = file_size_and_modified_ns(path)?;
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Some(format!(
+        "{}|{size}|{modified_ns}",
+        canonical.to_string_lossy()
+    ))
+}
+
+pub(crate) fn file_size_and_modified_ns(path: &Path) -> Option<(u64, u128)> {
     let meta = fs::metadata(path).ok()?;
     if !meta.is_file() {
         return None;
     }
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let modified_ns = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos());
-    Some(format!(
-        "{}|{}|{}",
-        canonical.to_string_lossy(),
-        meta.len(),
-        modified_ns
-    ))
+    Some((meta.len(), modified_ns))
 }
 
 fn resolve_candidate(raw_path: &str, base_dir: Option<&Path>) -> Option<PathBuf> {

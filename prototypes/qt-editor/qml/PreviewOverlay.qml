@@ -10,9 +10,7 @@ Item {
     id: root
 
     property var imageStore: null
-    property url workspaceFolder
-    property string workspaceDirectory: ""
-    property real canvasTextBaseFontSize: 13
+    property var canvasSnapshot: null
     property string previewUrl: ""
     property string previewKind: ""
     property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed"
@@ -67,7 +65,7 @@ Item {
             markdownHtml = html
     }
 
-    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, fileUrl, nextMarkdownPreview) {
+    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, content) {
         const sameTargetAlreadyVisible = isOpen && previewUrl === url && url.length > 0
 
         hideAnim.stop()
@@ -75,7 +73,8 @@ Item {
         previewKind = kind || ""
         status = nextStatus || "loading"
         cacheKey = nextCacheKey || ""
-        markdownPreview = nextMarkdownPreview || null
+        markdownPreview = previewKind === "markdown" ? content : null
+        canvasSnapshot = previewKind === "canvas" ? content : null
         markdownTags = []
         markdownHtml = ""
         cacheRevision += 1
@@ -84,15 +83,6 @@ Item {
         cardX = nextX
         cardY = nextY
         isOpen = true
-        if (previewKind === "canvas") {
-            canvasContent.fileUrl = fileUrl
-            if (canvasContent.active)
-                canvasContent.loadPreview()
-            else
-                canvasContent.active = true
-        } else {
-            canvasContent.active = false
-        }
         if (markdownPreview && status === "ready") {
             markdownMediaStore.setNoteGeneration(++markdownGeneration)
             updateMarkdownAttachments("")
@@ -134,7 +124,7 @@ Item {
             status = "idle"
             cacheKey = ""
             markdownHtml = ""
-            canvasContent.active = false
+            canvasSnapshot = null
             return
         }
 
@@ -162,7 +152,7 @@ Item {
 
     ParallelAnimation {
         id: hideAnim
-        onFinished: canvasContent.active = false
+        onFinished: root.canvasSnapshot = null
         NumberAnimation {
             target: root
             property: "opacity"
@@ -232,32 +222,15 @@ Item {
         clip: true
     }
 
-    Loader {
+    Image {
         id: canvasContent
-        property url fileUrl
         anchors.fill: parent
         anchors.margins: root.contentInset
-        active: false
-        asynchronous: true
-        visible: active && root.status === "ready"
-        enabled: false
-
-        function loadPreview() {
-            if (root.isOpen && item) {
-                const loaded = item.loadFile(fileUrl, true)
-                root.status = loaded ? (item.cards.length > 0 ? "ready" : "empty") : "failed"
-            }
-        }
-
-        onLoaded: loadPreview()
-        onStatusChanged: if (status === Loader.Error && root.isOpen) root.status = "failed"
-
-        sourceComponent: CanvasTabView {
-            hoverPreview: true
-            workspaceFolder: root.workspaceFolder
-            workspaceDirectory: root.workspaceDirectory
-            textBaseFontSize: root.canvasTextBaseFontSize
-        }
+        source: root.canvasSnapshot?.url || ""
+        visible: root.previewKind === "canvas" && root.status === "ready"
+        fillMode: Image.PreserveAspectFit
+        cache: false
+        onStatusChanged: if (status === Image.Error && root.isOpen) root.status = "failed"
     }
 
     Label {

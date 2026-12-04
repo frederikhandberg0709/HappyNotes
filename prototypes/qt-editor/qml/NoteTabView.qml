@@ -147,6 +147,12 @@ Item {
         return canvasTextObject ? canvasTextModified : note.isModified(editor.textDocument)
     }
 
+    function snapshotMediaReady() {
+        return editor.renderedMedia.every((item, index) =>
+            (!item.freshnessKey || editor.mediaMetrics[item.occurrenceId]?.status !== "loading")
+            && mediaRepeater.itemAt(index)?.playGlyphReady)
+    }
+
     function restoreCanvasText() {
         const source = canvasTextSource.replace(/\r\n?/g, "\n")
         if (editor.text !== source)

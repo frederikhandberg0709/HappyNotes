@@ -12,7 +12,10 @@ FocusScope {
 
     readonly property bool isCanvasTab: true
     readonly property bool isEditableDocument: true
-    property bool hoverPreview: false
+    property bool snapshotMode: false
+    property string snapshotSourceRevision: ""
+    property rect snapshotBounds: Qt.rect(0, 0, 1, 1)
+    property real snapshotPixelScale: 1
     property int tabId: 0
     property real topInset: 0
     property bool isCurrentTab: false
@@ -34,14 +37,15 @@ FocusScope {
     signal fileSavedAs(string fileUrl)
     signal fileRequested(string fileUrl)
     signal markdownSaved(string fileUrl)
+    signal snapshotRequested(string fileUrl)
 
     property var cards: []
     property var selectedIds: new Set()
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
     property point cardDragDelta: Qt.point(0, 0)
-    property real offsetX: 0
-    property real offsetY: 0
+    property real offsetX: snapshotMode ? (viewport.width - snapshotBounds.width) / 2 - snapshotBounds.x : 0
+    property real offsetY: snapshotMode ? (viewport.height - snapshotBounds.height) / 2 - snapshotBounds.y : 0
     property real zoom: 1
     property real animatedZoom: 1
     readonly property real minimumZoom: 0.02
@@ -112,8 +116,8 @@ FocusScope {
 
     function refreshCards(reset = false) {
         const nextCards = JSON.parse(file.cards())
-        if (hoverPreview)
-            fitContent(nextCards)
+        if (snapshotMode)
+            snapshotBounds = contentBounds(nextCards)
         const nextIds = new Set(nextCards.map(card => card.id))
         const previous = new Map()
         if (reset) {
@@ -166,13 +170,40 @@ FocusScope {
                 fileError(qsTr("Could not open canvas"), error)
             return false
         }
-        if (!hoverPreview) {
+        if (snapshotMode) {
+            snapshotSourceRevision = file.snapshotRevision()
+        } else {
             fileName = file.fileName()
             fileUrl = file.fileUrl()
         }
         refreshCards(true)
-        initialFitPending = !hoverPreview
+        initialFitPending = !snapshotMode
+        if (!snapshotMode)
+            snapshotRequested(fileUrl)
         return true
+    }
+
+    function snapshotRevision() {
+        return file.snapshotRevision()
+    }
+
+    function saveSnapshot(image, revision, style, width, height) {
+        return file.saveSnapshot(image, revision, style, width, height)
+    }
+
+    function snapshotReady() {
+        for (let i = 0; i < cards.length; ++i) {
+            if (!cardItems.itemAt(i)?.snapshotReady())
+                return false
+        }
+        return true
+    }
+
+    function snapshotTextureSize(width, height) {
+        return snapshotMode
+            ? Qt.size(Math.max(1, Math.ceil(width * snapshotPixelScale)),
+                Math.max(1, Math.ceil(height * snapshotPixelScale)))
+            : Qt.size(0, 0)
     }
 
     function saveDestination(url) {
@@ -183,6 +214,7 @@ FocusScope {
         if (file.load(fileUrl, workspaceFolder))
             return false
         refreshCards()
+        snapshotRequested(fileUrl)
         return true
     }
 
@@ -218,6 +250,7 @@ FocusScope {
             notifyMetadata()
             fileSavedAs(fileUrl)
         }
+        snapshotRequested(fileUrl)
         return true
     }
 
@@ -350,40 +383,57 @@ FocusScope {
         zoomAnimation.start()
     }
 
-    function fitContent(content = cards) {
-        if (viewport.width < 1 || viewport.height < 1)
-            return
-        zoomAnimation.stop()
-        initialFitPending = false
-        if (!content.length) {
-            zoom = 1
-            offsetX = viewport.width / 2
-            offsetY = viewport.height / 2
-            return
-        }
+    function updateSnapshotBounds() {
+        snapshotBounds = contentBounds(cards, true)
+    }
+
+    function contentBounds(content, useRenderedSize = false) {
+        if (!content.length)
+            return Qt.rect(0, 0, 1, 1)
         let left = Infinity
         let top = Infinity
         let right = -Infinity
         let bottom = -Infinity
-        for (const card of content) {
+        for (let i = 0; i < content.length; ++i) {
+            const card = content[i]
             const angle = card.rotation * Math.PI / 180
             const cosine = Math.abs(Math.cos(angle))
             const sine = Math.abs(Math.sin(angle))
-            const centerX = card.position.x + card.size.width / 2
-            const centerY = card.position.y + card.size.height / 2
-            const halfWidth = (card.size.width * cosine + card.size.height * sine) / 2
-            const halfHeight = (card.size.width * sine + card.size.height * cosine) / 2
+            const width = snapshotMode ? Math.max(1, card.size.width) : card.size.width
+            const height = snapshotMode ? Math.max(1, card.size.height) : card.size.height
+            const centerX = card.position.x + width / 2
+            const centerY = card.position.y + height / 2
+            const size = useRenderedSize ? cardItems.itemAt(i)?.visibleSize : null
+            const renderedWidth = size?.width ?? width
+            const renderedHeight = size?.height ?? height
+            const halfWidth = (renderedWidth * cosine + renderedHeight * sine) / 2
+            const halfHeight = (renderedWidth * sine + renderedHeight * cosine) / 2
             left = Math.min(left, centerX - halfWidth)
             top = Math.min(top, centerY - halfHeight)
             right = Math.max(right, centerX + halfWidth)
             bottom = Math.max(bottom, centerY + halfHeight)
         }
-        const availableWidth = Math.max(1, viewport.width - (hoverPreview ? 0 : 112))
-        const availableHeight = Math.max(1, viewport.height - (hoverPreview ? 0 : 148))
-        zoom = Math.max(hoverPreview ? 0 : minimumZoom, Math.min(1, availableWidth / Math.max(1, right - left),
-            availableHeight / Math.max(1, bottom - top)))
-        offsetX = viewport.width / 2 - (left / 2 + right / 2) * zoom
-        offsetY = viewport.height / 2 - (top / 2 + bottom / 2) * zoom
+        return Qt.rect(left, top, right - left, bottom - top)
+    }
+
+    function fitContent() {
+        if (viewport.width < 1 || viewport.height < 1)
+            return
+        zoomAnimation.stop()
+        initialFitPending = false
+        if (!cards.length) {
+            zoom = 1
+            offsetX = viewport.width / 2
+            offsetY = viewport.height / 2
+            return
+        }
+        const bounds = contentBounds(cards)
+        const availableWidth = Math.max(1, viewport.width - 112)
+        const availableHeight = Math.max(1, viewport.height - 148)
+        zoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
+            availableHeight / Math.max(1, bounds.height)))
+        offsetX = viewport.width / 2 - (bounds.x + bounds.width / 2) * zoom
+        offsetY = viewport.height / 2 - (bounds.y + bounds.height / 2) * zoom
     }
 
     function insertCard(kind, value, loadThumbnail = false) {
@@ -629,7 +679,7 @@ FocusScope {
             anchors.fill: parent
             anchors.topMargin: -root.topInset
             color: colors.window
-            visible: !root.hoverPreview
+            visible: !root.snapshotMode
         }
 
         WheelHandler {
@@ -896,7 +946,8 @@ FocusScope {
                         return null
                     // Retry queued previews as the shared decoder completes each asset.
                     root.mediaPreviewRevision
-                    const previewWidth = videoCard ? 1200 : Math.ceil(width / 128) * 128
+                    const imageWidth = root.snapshotMode ? width * root.snapshotPixelScale : width
+                    const previewWidth = videoCard ? 1200 : Math.ceil(imageWidth / 128) * 128
                     return mediaStore.requestMedia(referenceUrl, referenceUrl, 0,
                         previewWidth, previewWidth, true, false, Screen.devicePixelRatio, videoCard)
                 }
@@ -918,6 +969,14 @@ FocusScope {
                 function loadMissingLinkDetails() {
                     if (needsLinkDetails)
                         linkThumbnails.requestThumbnail(modelData.webUrl)
+                }
+
+                function snapshotReady() {
+                    if (mediaPreview?.status === "loading" || linkImage.status === Image.Loading)
+                        return false
+                    if (playGlyph.active && !playGlyph.item?.ready)
+                        return false
+                    return !inlineMarkdown.active || inlineMarkdown.item?.snapshotMediaReady()
                 }
 
                 function editText(point) {
@@ -983,7 +1042,7 @@ FocusScope {
                     }
                 }
                 Accessible.role: Accessible.Button
-                Accessible.ignored: root.hoverPreview
+                Accessible.ignored: root.snapshotMode
                 Accessible.name: videoCard ? qsTr("Play video: %1").arg(heading)
                     : textCard ? (modelData.text || heading) : heading
                 Accessible.onPressAction: {
@@ -1009,6 +1068,7 @@ FocusScope {
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: root.mediaPreviewRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
+                    textureSize: root.snapshotTextureSize(width, height)
                 }
 
                 Rectangle {
@@ -1062,6 +1122,7 @@ FocusScope {
                     fillMode: Image.PreserveAspectCrop
                     clip: true
                     layer.enabled: visible && GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.textureSize: root.snapshotTextureSize(width, height)
                     layer.effect: MultiEffect {
                         autoPaddingEnabled: false
                         maskEnabled: true
@@ -1075,6 +1136,7 @@ FocusScope {
                     clip: true
                     visible: false
                     layer.enabled: linkImage.layer.enabled
+                    layer.textureSize: root.snapshotTextureSize(width, height)
 
                     Rectangle {
                         anchors.fill: parent
@@ -1367,8 +1429,8 @@ FocusScope {
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     clip: true
-                    active: (cardItem.markdownCard || cardItem.textCard) && (!root.hoverPreview || readableSize)
-                    asynchronous: root.hoverPreview
+                    active: cardItem.markdownCard || cardItem.textCard
+                    asynchronous: root.snapshotMode
                     enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
                     visible: active && (cardItem.textCard || enabled || readableSize)
 
@@ -1410,7 +1472,7 @@ FocusScope {
                         baseFontSize: !cardItem.textCard ? 9.75
                             : (textToolbar.card === cardItem ? textToolbar.draggedFontSize : null) ?? cardItem.fontSizePoints
                         canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
-                        allowRemoteMedia: !root.hoverPreview
+                        allowRemoteMedia: !root.snapshotMode
                         visible: cardItem.textCard || inlineMarkdown.noteLoaded
                         devicePixelRatio: Screen.devicePixelRatio
                         workspaceDirectory: root.workspaceDirectory
@@ -1701,7 +1763,7 @@ FocusScope {
         anchors.bottom: viewport.bottom
         anchors.bottomMargin: 16
         spacing: 6
-        visible: !root.hoverPreview
+        visible: !root.snapshotMode
         enabled: root.zoomEnabled
 
         ZoomButton {

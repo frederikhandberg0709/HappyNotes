@@ -4,6 +4,7 @@ import Notes.Editor
 
 Item {
     id: root
+    readonly property bool playGlyphReady: !playGlyph.visible || playGlyph.ready
 
     property string occurrenceId: ""
     property var imageStore: null
@@ -257,6 +258,7 @@ Item {
         }
 
         VideoPlayGlyph {
+            id: playGlyph
             visible: root.isVideo
             z: 2
             width: Math.min(72, Math.min(root.mediaWidth, root.mediaHeight) * 0.30)

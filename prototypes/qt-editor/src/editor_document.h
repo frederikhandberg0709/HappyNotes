@@ -20,6 +20,11 @@ QVariant renderCodePreview(const QString &language, const QString &code,
                            std::int32_t width, double devicePixelRatio,
                            const QColor &background, const QColor &foreground, bool truncate);
 QString writeNoteFile(const QString &path, const QByteArray &bytes);
+class QImage;
+QString canvasSnapshotKey(const QString &relativePath);
+QString readCanvasSnapshotMetadata(const QString &path);
+QByteArray encodeCanvasSnapshot(const QImage &image, const QString &metadata,
+                               std::int32_t width, std::int32_t height);
 bool replaceDocumentRange(const QVariant &document, std::int32_t start,
                           std::int32_t end, const QString &replacement);
 void setClipboardText(const QString &text);

@@ -6,12 +6,14 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QCryptographicHash>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QEasingCurve>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMetaObject>
@@ -1437,6 +1439,35 @@ QString writeNoteFile(const QString &path, const QByteArray &bytes)
         return file.errorString();
 
     return {};
+}
+
+QString canvasSnapshotKey(const QString &relativePath)
+{
+    return QString::fromLatin1(
+        QCryptographicHash::hash(relativePath.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QString readCanvasSnapshotMetadata(const QString &path)
+{
+    QImageReader reader(path, "png");
+    const QSize size = reader.size();
+    if (!size.isValid() || size.width() > 1024 || size.height() > 1024)
+        return {};
+    return reader.text(QStringLiteral("HappyNotes"));
+}
+
+QByteArray encodeCanvasSnapshot(const QImage &image, const QString &metadata,
+                               std::int32_t width, std::int32_t height)
+{
+    const QSize size(width, height);
+    QImage snapshot = image.size() == size
+        ? image : image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    snapshot.setText(QStringLiteral("HappyNotes"), metadata);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::WriteOnly) || !snapshot.save(&buffer, "PNG"))
+        return {};
+    return bytes;
 }
 
 bool replaceDocumentRange(const QVariant &document, std::int32_t start,

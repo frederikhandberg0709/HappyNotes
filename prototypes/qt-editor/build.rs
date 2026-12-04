@@ -130,6 +130,7 @@ fn main() {
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
+            .qml_file("qml/CanvasSnapshots.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")

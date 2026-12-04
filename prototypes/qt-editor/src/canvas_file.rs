@@ -8,17 +8,25 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::canvas::{CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE};
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::local_note::{
-    classify_file_kind, file_contents_match, local_path, parse_file_display_name, path_url,
-    read_file, result_field, same_path, write_file_atomically, EntryKind,
+    classify_file_kind, file_contents_match, file_size_and_modified_ns, local_path,
+    parse_file_display_name, path_url, read_file, result_field, same_path, write_file_atomically,
+    EntryKind,
 };
+
+// Bump when a rendering change requires existing snapshots to be regenerated.
+const CANVAS_SNAPSHOT_VERSION: u64 = 3;
 
 #[cxx_qt::bridge]
 mod ffi {
     unsafe extern "C++" {
+        include!("cxx-qt-lib/qbytearray.h");
+        type QByteArray = cxx_qt_lib::QByteArray;
+        include!("cxx-qt-lib/qimage.h");
+        type QImage = cxx_qt_lib::QImage;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qstringlist.h");
@@ -27,6 +35,19 @@ mod ffi {
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
+
+        include!("editor_document.h");
+        #[cxx_name = "canvasSnapshotKey"]
+        fn canvas_snapshot_key(relative_path: &QString) -> QString;
+        #[cxx_name = "readCanvasSnapshotMetadata"]
+        fn read_canvas_snapshot_metadata(path: &QString) -> QString;
+        #[cxx_name = "encodeCanvasSnapshot"]
+        fn encode_canvas_snapshot(
+            image: &QImage,
+            metadata: &QString,
+            width: i32,
+            height: i32,
+        ) -> QByteArray;
     }
 
     extern "RustQt" {
@@ -61,6 +82,30 @@ mod ffi {
 
         #[qinvokable]
         fn cards(self: &CanvasFile) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "cachedSnapshot"]
+        fn cached_snapshot(
+            self: &CanvasFile,
+            url: &QUrl,
+            workspace: &QUrl,
+            style: &QString,
+        ) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "snapshotRevision"]
+        fn snapshot_revision(self: &CanvasFile) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "saveSnapshot"]
+        fn save_snapshot(
+            self: &CanvasFile,
+            image: &QImage,
+            revision: &QString,
+            style: &QString,
+            pixel_width: i32,
+            pixel_height: i32,
+        ) -> QString;
 
         #[qinvokable]
         #[cxx_name = "referenceUrl"]
@@ -314,6 +359,116 @@ impl ffi::CanvasFile {
             .unwrap_or_default()
     }
 
+    fn cached_snapshot(&self, url: &QUrl, workspace: &QUrl, style: &QString) -> QString {
+        let lookup = || {
+            let path = local_path(url).ok()?;
+            let root = reference_root(&path, workspace).ok()?;
+            let snapshot = snapshot_path(&path, &root, false)?;
+            let metadata: Value = serde_json::from_str(&String::from(
+                &ffi::read_canvas_snapshot_metadata(&QString::from(snapshot.to_str()?)),
+            ))
+            .ok()?;
+            if metadata["version"].as_u64() != Some(CANVAS_SNAPSHOT_VERSION)
+                || metadata["style"].as_str()? != String::from(style)
+                || !snapshot_is_current(&path, &root, &metadata["revision"])
+            {
+                return None;
+            }
+            if metadata["empty"].as_bool()? {
+                return Some(QString::from("empty"));
+            }
+            let pixel_width = metadata["pixelWidth"].as_u64()?;
+            let pixel_height = metadata["pixelHeight"].as_u64()?;
+            if !(1..=1024).contains(&pixel_width) || !(1..=1024).contains(&pixel_height) {
+                return None;
+            }
+            let url = snapshot_url(&snapshot, metadata["id"].as_str()?)?;
+            Some(QString::from(
+                json!({
+                    "status": "ready",
+                    "url": String::from(&url),
+                    "pixelWidth": pixel_width,
+                    "pixelHeight": pixel_height,
+                })
+                .to_string(),
+            ))
+        };
+        lookup().unwrap_or_default()
+    }
+
+    fn snapshot_revision(&self) -> QString {
+        let revision = || {
+            let disk = self.disk.as_ref()?;
+            let board = snapshot_file_version(&disk.path)?;
+            let references: Map<String, Value> = self
+                .document
+                .cards()
+                .iter()
+                .filter(|card| {
+                    matches!(card.kind.as_str(), "image" | "video" | "note" | "markdown")
+                })
+                .filter_map(|card| card.field("relativePath"))
+                .map(|reference| {
+                    let version = reference_version(&disk.reference_root, reference);
+                    (reference.to_owned(), json!(version))
+                })
+                .collect();
+            Some(QString::from(
+                json!({ "board": board, "references": references }).to_string(),
+            ))
+        };
+        revision().unwrap_or_default()
+    }
+
+    fn save_snapshot(
+        &self,
+        image: &ffi::QImage,
+        revision: &QString,
+        style: &QString,
+        pixel_width: i32,
+        pixel_height: i32,
+    ) -> QString {
+        if !(1..=1024).contains(&pixel_width) || !(1..=1024).contains(&pixel_height) {
+            return QString::default();
+        }
+        let save = || {
+            let disk = self.disk.as_ref()?;
+            let revision: Value = serde_json::from_str(&String::from(revision)).ok()?;
+            if !snapshot_is_current(&disk.path, &disk.reference_root, &revision)
+                || !file_contents_match(&disk.path, &disk.bytes)
+            {
+                return None;
+            }
+            let id = Uuid::new_v4().to_string();
+            let empty = self.document.cards().is_empty();
+            let metadata = json!({
+                "version": CANVAS_SNAPSHOT_VERSION,
+                "id": id,
+                "style": String::from(style),
+                "empty": empty,
+                "pixelWidth": pixel_width,
+                "pixelHeight": pixel_height,
+                "revision": revision,
+            });
+            let bytes = ffi::encode_canvas_snapshot(
+                image,
+                &QString::from(metadata.to_string()),
+                pixel_width,
+                pixel_height,
+            );
+            let snapshot = snapshot_path(&disk.path, &disk.reference_root, true)?;
+            if bytes.is_empty() || write_file_atomically(&snapshot, bytes.as_slice()).is_err() {
+                return None;
+            }
+            if empty {
+                Some(QString::from("empty"))
+            } else {
+                snapshot_url(&snapshot, &id)
+            }
+        };
+        save().unwrap_or_default()
+    }
+
     fn reference_folder(&self) -> QString {
         self.disk
             .as_ref()
@@ -517,6 +672,75 @@ fn reference_root(path: &Path, workspace: &QUrl) -> Result<PathBuf, String> {
     Ok(root.unwrap_or_else(|| parent.to_path_buf()))
 }
 
+fn snapshot_path(path: &Path, root: &Path, create: bool) -> Option<PathBuf> {
+    let canonical_root = fs::canonicalize(root).ok()?;
+    let parent = fs::canonicalize(path.parent()?).ok()?;
+    let relative = parent
+        .strip_prefix(&canonical_root)
+        .ok()?
+        .join(path.file_name()?);
+    let relative = relative
+        .components()
+        .map(|component| component.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()?
+        .join("/");
+    let key = ffi::canvas_snapshot_key(&QString::from(relative));
+    let mut directory = root.to_path_buf();
+    for name in [".happynotes", "snapshots"] {
+        directory.push(name);
+        if create {
+            match fs::create_dir(&directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return None,
+            }
+        }
+        if !fs::symlink_metadata(&directory).ok()?.is_dir() {
+            return None;
+        }
+    }
+    let snapshot = directory.join(format!("{key}.png"));
+    match fs::symlink_metadata(&snapshot) {
+        Ok(metadata) if metadata.is_file() => Some(snapshot),
+        Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => Some(snapshot),
+        _ => None,
+    }
+}
+
+fn snapshot_url(path: &Path, id: &str) -> Option<QString> {
+    let mut url = QUrl::from_local_file(&QString::from(path.to_str()?));
+    url.set_query(&QString::from(id));
+    Some(QString::from(url.to_encoded().to_string()))
+}
+
+fn reference_version(root: &Path, reference: &str) -> Option<String> {
+    let path = resolve_reference(root, reference)?;
+    let version = snapshot_file_version(&path)?;
+    Some(format!(
+        "{}|{version}",
+        path.strip_prefix(root).ok()?.to_str()?
+    ))
+}
+
+fn snapshot_file_version(path: &Path) -> Option<String> {
+    let (size, modified_ns) = file_size_and_modified_ns(path)?;
+    Some(format!("{size}|{modified_ns}"))
+}
+
+fn snapshot_is_current(path: &Path, root: &Path, revision: &Value) -> bool {
+    let Some(board) = snapshot_file_version(path) else {
+        return false;
+    };
+    revision["board"].as_str() == Some(&board)
+        && revision["references"]
+            .as_object()
+            .is_some_and(|references| {
+                references.iter().all(|(reference, value)| {
+                    value.as_str() == reference_version(root, reference).as_deref()
+                })
+            })
+}
+
 fn resolve_reference(root: &Path, reference: &str) -> Option<PathBuf> {
     let relative = Path::new(reference);
     if relative
@@ -543,6 +767,33 @@ fn error_message(result: Result<(), String>) -> QString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_revision_tracks_changes_to_referenced_files() {
+        let root = std::env::temp_dir().join(format!("happynotes-snapshot-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let board = root.join("Board.canvas.json");
+        fs::write(&board, CanvasDocument::default().encode().unwrap()).unwrap();
+
+        let revision = json!({
+            "board": snapshot_file_version(&board),
+            "references": { "Note.md": null },
+        });
+        assert!(snapshot_is_current(&board, &root, &revision));
+
+        let note = root.join("Note.md");
+        fs::write(&note, "Original note").unwrap();
+        assert!(!snapshot_is_current(&board, &root, &revision));
+
+        let revision = json!({
+            "board": snapshot_file_version(&board),
+            "references": { "Note.md": reference_version(&root, "Note.md") },
+        });
+        assert!(snapshot_is_current(&board, &root, &revision));
+        fs::write(&note, "Updated content in the referenced note").unwrap();
+        assert!(!snapshot_is_current(&board, &root, &revision));
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn keeps_unchanged_bytes_and_rejects_an_external_edit() {

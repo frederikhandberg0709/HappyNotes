@@ -67,6 +67,7 @@ QtObject {
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onFileRequested: url => tabHost.openFileInTab(url, "", "")
             onMarkdownSaved: url => tabHost.refreshNoteFromCanvas(url)
+            onSnapshotRequested: url => tabHost.queueCanvasSnapshot(url)
         }
     }
     readonly property Component imageTabComponent: Component {

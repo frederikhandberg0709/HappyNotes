@@ -196,6 +196,15 @@ AppearanceWindow {
         repeat: false
         onTriggered: window.showHoverLoadingPlaceholder()
     }
+    Timer {
+        id: canvasPreviewWarmup
+        interval: 180
+        onTriggered: {
+            const target = window.pendingPreview;
+            if (target?.kind === "canvas" && window.isPreviewTargetStillEligible(target))
+                canvasSnapshots.queueCapture(target.url, true);
+        }
+    }
     WorkspaceWatcher {
         id: workspaceWatcher
         onChanged: {
@@ -383,6 +392,7 @@ AppearanceWindow {
         const decision = controller.hoverEnter(key || "", kind || "", Date.now());
         hoverPreviewTimer.stop();
         hoverPreviewLoadingTimer.stop();
+        canvasPreviewWarmup.stop();
 
         if (pendingPreview && pendingPreview.source === source && pendingPreview.kind === "video" && pendingPreview.url !== (url || "")) {
             previewThumbnailStore.cancelVideoThumbnails();
@@ -405,6 +415,8 @@ AppearanceWindow {
             };
             hoverPreviewTimer.interval = Math.max(1, decision.delayMs);
             hoverPreviewTimer.restart();
+            if (pendingPreview.kind === "canvas" && decision.delayMs > canvasPreviewWarmup.interval)
+                canvasPreviewWarmup.restart();
         } else if (pendingPreview && pendingPreview.source === source && pendingPreview.key !== (key || "")) {
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
@@ -465,7 +477,7 @@ AppearanceWindow {
         }
     }
 
-    function presentHoverPreview(target, status, cacheKey, width, height, markdownPreview) {
+    function presentHoverPreview(target, status, cacheKey, width, height, content) {
         if (!isPreviewTargetStillEligible(target))
             return;
         const controller = previewControllerFor(target.source);
@@ -489,7 +501,7 @@ AppearanceWindow {
             width: width,
             height: height
         };
-        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, target.url, markdownPreview);
+        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, content);
     }
 
     function triggerHoverPreview() {
@@ -528,7 +540,7 @@ AppearanceWindow {
 
         if (target.kind === "canvas") {
             pendingPreview = null;
-            presentHoverPreview(target, "loading", "", 200, 250);
+            presentCanvasHoverPreview(target, canvasSnapshots.preview(target.url));
             return;
         }
 
@@ -545,6 +557,13 @@ AppearanceWindow {
                 hoverPreviewLoadingTimer.restart();
             }
         }
+    }
+
+    function presentCanvasHoverPreview(target, snapshot) {
+        const inset = 2 * hoverPreviewOverlay.contentInset;
+        const width = snapshot.status === "ready" ? snapshot.pixelWidth / canvasSnapshots.pixelRatio + inset : 200;
+        const height = snapshot.status === "ready" ? snapshot.pixelHeight / canvasSnapshots.pixelRatio + inset : 200;
+        presentHoverPreview(target, snapshot.status, "", width, height, snapshot);
     }
 
     function showHoverLoadingPlaceholder() {
@@ -684,6 +703,10 @@ AppearanceWindow {
             refreshFolder(workspaceFolder, false, true);
             noteSidebar.revealFile(url, true);
         }
+    }
+
+    function queueCanvasSnapshot(url) {
+        canvasSnapshots.queueCapture(url);
     }
 
     function refreshNoteFromCanvas(url) {
@@ -2548,9 +2571,18 @@ AppearanceWindow {
         id: hoverPreviewOverlay
         z: 1000
         imageStore: previewThumbnailStore
+    }
+
+    CanvasSnapshots {
+        id: canvasSnapshots
         workspaceFolder: window.workspaceFolder
         workspaceDirectory: window.workspaceDirectory
-        canvasTextBaseFontSize: window.font.pointSize
+        textBaseFontSize: window.font.pointSize
+        onSnapshotReady: (url, snapshot) => {
+            const target = window.activePreview;
+            if (target?.kind === "canvas" && target.url === url)
+                window.presentCanvasHoverPreview(target, snapshot);
+        }
     }
 
     FolderTooltipOverlay {
