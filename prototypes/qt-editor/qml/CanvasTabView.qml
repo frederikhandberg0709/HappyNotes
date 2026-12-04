@@ -746,8 +746,6 @@ FocusScope {
                 }
                 const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
                 if (root.webInteractiveCard?.contains(root.webInteractiveCard.mapFromItem(viewport, point.position))) {
-                    if (zoomGesture)
-                        root.webCardItem?.zoomWithWheel(event)
                     event.accepted = true
                     return
                 }

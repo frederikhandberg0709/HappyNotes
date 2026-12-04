@@ -86,17 +86,6 @@ Item {
             webView.zoomFactor = clamped
     }
 
-    function zoomBy(factor) {
-        if (factor > 0)
-            applyZoomFactor(targetZoomFactor * factor)
-    }
-
-    function zoomWithWheel(event) {
-        const delta = event.pixelDelta.x || event.pixelDelta.y ? event.pixelDelta.y : event.angleDelta.y
-        if (delta)
-            zoomBy(Math.pow(1.0018, delta))
-    }
-
     function zoomIn() {
         for (const stop of zoomStops) {
             if (stop > targetZoomFactor + 0.01) {
@@ -262,7 +251,7 @@ Item {
                 return
             const scheme = request.url.toString().split(":")[0].toLowerCase()
             if (scheme !== "http" && scheme !== "https" && scheme !== "about") {
-                request.action = WebEngineView.IgnoreRequest
+                request.reject()
                 return
             }
             if (root.interactive && request.navigationType !== WebEngineView.OtherNavigation)
@@ -290,59 +279,6 @@ Item {
             anchors.fill: parent
             radius: root.canvasZoom > 0 ? root.cornerRadius / root.canvasZoom : 0
             antialiasing: true
-        }
-    }
-
-    Item {
-        id: gestureOverlay
-        anchors.fill: parent
-        z: 2
-        enabled: root.interactive && root.inputEnabled
-
-        WheelHandler {
-            target: null
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            acceptedModifiers: Qt.ControlModifier
-            enabled: gestureOverlay.enabled
-            onWheel: event => {
-                root.zoomWithWheel(event)
-                event.accepted = true
-            }
-        }
-
-        WheelHandler {
-            target: null
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            acceptedModifiers: Qt.MetaModifier
-            enabled: gestureOverlay.enabled
-            onWheel: event => {
-                root.zoomWithWheel(event)
-                event.accepted = true
-            }
-        }
-
-        PinchHandler {
-            target: null
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            enabled: gestureOverlay.enabled
-            onScaleChanged: factor => {
-                if (active && factor > 0)
-                    root.zoomBy(factor)
-            }
-        }
-
-        PinchHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen
-            enabled: gestureOverlay.enabled
-            property real previousScale: 1
-            onActiveChanged: if (active) previousScale = 1
-            onUpdated: {
-                if (!active || activeScale <= 0)
-                    return
-                root.zoomBy(activeScale / previousScale)
-                previousScale = activeScale
-            }
         }
     }
 
