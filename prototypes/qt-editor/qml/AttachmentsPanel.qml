@@ -20,8 +20,11 @@ Pane {
     property real devicePixelRatio: 1.0
     property bool allowRemoteMedia: true
     property real preferredFloatingWidth: 308
+    property MediaImageStore videoThumbnailStore: null
+    property int videoThumbnailGeneration: 0
 
     property string searchQuery: ""
+    property bool gridMode: false
     property var selectedFilters: []
     property string selectedAttachmentId: ""
     property var occurrenceCursorById: ({})
@@ -31,7 +34,10 @@ Pane {
     property var thumbnailMetrics: ({})
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
+    readonly property int gridThumbnailDecodeWidth: 320
     readonly property bool contextMenuOpen: itemContextMenu.visible || headerContextMenu.visible
+    readonly property Item horizontalScrollExcludedItem:
+        (visible && filterScroller.contentWidth > filterScroller.width + 1) ? filterScroller : null
     readonly property color warningColor: darkMode ? "#fbbf24" : "#d97706"
     readonly property color errorColor: darkMode ? "#f87171" : "#dc2626"
     readonly property string revealMenuLabel: Qt.platform.os === "osx"
@@ -126,6 +132,16 @@ Pane {
         }
     }
 
+    Connections {
+        target: panel.videoThumbnailStore
+        function onMediaUpdated(generation, freshnessKey) {
+            if (generation !== panel.videoThumbnailGeneration)
+                return
+            panel.thumbnailRevision += 1
+            panel.refreshThumbnails(freshnessKey)
+        }
+    }
+
     onNoteKeyChanged: {
         selectedAttachmentId = ""
         occurrenceCursorById = ({})
@@ -160,6 +176,9 @@ Pane {
     }
 
     onDevicePixelRatioChanged: Qt.callLater(refreshThumbnails)
+    onGridModeChanged: Qt.callLater(refreshThumbnails)
+    onVideoThumbnailStoreChanged: Qt.callLater(refreshThumbnails)
+    onVideoThumbnailGenerationChanged: Qt.callLater(refreshThumbnails)
 
     onSearchQueryChanged: {
         if (searchField.text !== searchQuery)
@@ -188,11 +207,13 @@ Pane {
                 continue
             if (onlyFreshnessKey && item.freshnessKey !== onlyFreshnessKey)
                 continue
-            const res = thumbnailStore.requestMedia(
+            const useEditorVideoStore = item.isVideo && videoThumbnailStore
+            const store = useEditorVideoStore ? videoThumbnailStore : thumbnailStore
+            const res = store.requestMedia(
                 item.fileUrl,
                 item.freshnessKey,
-                thumbnailGeneration,
-                84,
+                useEditorVideoStore ? videoThumbnailGeneration : thumbnailGeneration,
+                gridMode ? gridThumbnailDecodeWidth : 84,
                 0,
                 false,
                 false,
@@ -636,19 +657,22 @@ Pane {
             // Compact Search & Filter Bar.
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: false
                 Layout.bottomMargin: 8
                 spacing: 7
 
-                // Search input.
-                Item {
+                RowLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 10
                     Layout.rightMargin: 10
                     Layout.preferredHeight: 28
+                    spacing: 6
 
                     T.TextField {
                         id: searchField
-                        anchors.fill: parent
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumWidth: 0
                         onTextEdited: panel.searchQuery = text
                         placeholderText: qsTr("Filter attachments…")
                         font.pixelSize: 12
@@ -765,6 +789,55 @@ Pane {
                                 panel.searchQuery = ""
                             else
                                 searchField.focus = false
+                        }
+                    }
+
+                    ButtonGroup { id: viewModeGroup }
+
+                    Row {
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 2
+
+                        Repeater {
+                            model: [qsTr("List"), qsTr("Grid")]
+
+                            T.Button {
+                                id: viewModeButton
+                                required property int index
+                                required property string modelData
+
+                                text: modelData
+                                font.pixelSize: 11
+                                leftPadding: 8
+                                rightPadding: 8
+                                implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                                implicitHeight: 26
+                                hoverEnabled: true
+                                checkable: true
+                                checked: panel.gridMode === (index === 1)
+                                ButtonGroup.group: viewModeGroup
+                                Accessible.description: qsTr("Attachments view mode")
+                                onClicked: panel.gridMode = index === 1
+
+                                contentItem: Text {
+                                    text: viewModeButton.text
+                                    font: viewModeButton.font
+                                    color: Qt.alpha(panel.palette.windowText, viewModeButton.checked ? 1 : 0.72)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                background: Rectangle {
+                                    radius: 6
+                                    color: viewModeButton.checked
+                                        ? Qt.alpha(selectionColors.accent, panel.darkMode ? 0.24 : 0.16)
+                                        : Qt.alpha(panel.palette.windowText,
+                                                   viewModeButton.down ? AppearanceSettings.pressedBackgroundOpacity
+                                                       : (viewModeButton.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
+                                    border.width: viewModeButton.visualFocus ? 1 : 0
+                                    border.color: panel.palette.highlight
+                                }
+                            }
                         }
                     }
                 }
@@ -924,7 +997,7 @@ Pane {
                 color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.09 : 0.08)
             }
 
-            // Main content area: empty states or scrollable attachments list.
+            // Main content area: empty states or scrollable attachments.
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -1011,14 +1084,14 @@ Pane {
 
                 ListView {
                     id: attachmentsList
-                    visible: panel.filteredAttachments.length > 0
+                    visible: !panel.gridMode && count > 0
                     anchors.fill: parent
                     clip: true
                     topMargin: 6
                     bottomMargin: 10
                     spacing: 2
                     boundsBehavior: Flickable.StopAtBounds
-                    model: panel.filteredAttachments
+                    model: panel.gridMode ? null : panel.filteredAttachments
 
                     SpanInspector { id: listOverscrollInspector }
                     Component.onCompleted: listOverscrollInspector.installOverscrollFilter(attachmentsList)
@@ -1035,16 +1108,17 @@ Pane {
                         required property var modelData
 
                         readonly property var item: modelData
+                        readonly property bool gridTile: GridView.view === attachmentsGrid
+                        readonly property int sideInset: gridTile ? 4 : 6
                         readonly property bool isSelected: panel.selectedAttachmentId === item.id
                         readonly property bool isContextOpen: panel.contextMenuOpen
                             && panel.contextMenuAttachment
                             && panel.contextMenuAttachment.id === item.id
-                        readonly property bool hovered: rowHover.hovered || previewBtnHover.hovered || moreBtnHover.hovered
-                        readonly property bool showActionButtons: hovered || isContextOpen
                         readonly property var thumbMetric: item.freshnessKey
                             ? panel.thumbnailMetrics[item.freshnessKey]
                             : null
-                        readonly property string thumbCacheKey: (thumbMetric && thumbMetric.status === "ready" && thumbMetric.cacheKey)
+                        readonly property string thumbCacheKey: (thumbMetric && thumbMetric.status === "ready"
+                                                                 && !thumbMetric.isPlaceholder && thumbMetric.cacheKey)
                             ? thumbMetric.cacheKey
                             : ""
                         readonly property bool useDirectImage: !item.isMissing && item.isImage && item.fileUrl.length > 0
@@ -1056,8 +1130,8 @@ Pane {
                             return 0
                         }
 
-                        width: attachmentsList.width
-                        height: 58
+                        width: gridTile ? attachmentsGrid.cellWidth : attachmentsList.width
+                        height: gridTile ? attachmentsGrid.cellHeight - 8 : 58
 
                         Accessible.role: Accessible.ListItem
                         Accessible.name: item.isMissing
@@ -1077,13 +1151,14 @@ Pane {
                         MouseArea {
                             id: rowMouse
                             anchors.fill: parent
-                            anchors.leftMargin: 6
-                            anchors.rightMargin: 6
+                            anchors.leftMargin: attachmentRow.sideInset
+                            anchors.rightMargin: attachmentRow.sideInset
                             acceptedButtons: Qt.LeftButton
                             cursorShape: Qt.PointingHandCursor
                             onClicked: function(mouse) {
                                 if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.MetaModifier)) {
-                                    panel.openContextMenu(attachmentRow, attachmentRow.item, Qt.point(mouse.x + 6, mouse.y))
+                                    panel.openContextMenu(attachmentRow, attachmentRow.item,
+                                                          Qt.point(mouse.x + attachmentRow.sideInset, mouse.y))
                                     return
                                 }
                                 panel.jumpToAttachment(attachmentRow.item, true)
@@ -1095,8 +1170,8 @@ Pane {
 
                         Rectangle {
                             anchors.fill: parent
-                            anchors.leftMargin: 6
-                            anchors.rightMargin: 6
+                            anchors.leftMargin: attachmentRow.sideInset
+                            anchors.rightMargin: attachmentRow.sideInset
                             radius: 8
                             antialiasing: true
                             color: {
@@ -1107,13 +1182,15 @@ Pane {
                                 if (rowMouse.containsPress) {
                                     return Qt.alpha(panel.palette.windowText, AppearanceSettings.pressedBackgroundOpacity)
                                 }
-                                if (attachmentRow.hovered || attachmentRow.isContextOpen) {
+                                if (rowHover.hovered || attachmentRow.isContextOpen) {
                                     return Qt.alpha(panel.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
                                 }
                                 if (attachmentRow.item.isMissing) {
                                     return Qt.alpha(panel.warningColor, panel.darkMode ? 0.055 : 0.045)
                                 }
-                                return "transparent"
+                                return attachmentRow.gridTile
+                                    ? Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.045 : 0.035)
+                                    : "transparent"
                             }
                             border.width: attachmentRow.isContextOpen
                                 ? 1.5
@@ -1128,37 +1205,47 @@ Pane {
                                 ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
                             }
 
-                            RowLayout {
+                            GridLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 10
+                                anchors.leftMargin: attachmentRow.gridTile ? 6 : 8
+                                anchors.rightMargin: anchors.leftMargin
+                                anchors.topMargin: attachmentRow.gridTile ? 6 : 0
+                                anchors.bottomMargin: anchors.topMargin
+                                columns: attachmentRow.gridTile ? 1 : 2
+                                columnSpacing: 10
+                                rowSpacing: 6
 
-                                // 40x40 Thumbnail / Type Icon tile.
                                 Rectangle {
                                     id: thumbBox
+                                    readonly property bool hasThumbnail: cachedThumbImage.visible
+                                        || directThumbImage.visible
+                                    Layout.fillWidth: attachmentRow.gridTile
                                     Layout.preferredWidth: 40
-                                    Layout.preferredHeight: 40
+                                    Layout.preferredHeight: attachmentRow.gridTile ? attachmentsGrid.thumbnailHeight : 40
+                                    Layout.minimumHeight: Layout.preferredHeight
+                                    Layout.maximumHeight: Layout.preferredHeight
                                     Layout.alignment: Qt.AlignVCenter
                                     radius: 7
                                     clip: true
                                     antialiasing: true
-                                    color: attachmentRow.item.isMissing
+                                    color: hasThumbnail ? "transparent" : attachmentRow.item.isMissing
                                         ? Qt.alpha(panel.warningColor, panel.darkMode ? 0.16 : 0.13)
                                         : Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.09 : 0.06)
-                                    border.width: 1
+                                    border.width: hasThumbnail ? 0 : 1
                                     border.color: attachmentRow.item.isMissing
                                         ? Qt.alpha(panel.warningColor, 0.45)
                                         : Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.10 : 0.08)
 
                                     // 1. Local image or local video poster decoded off-thread via MediaImageStore.
                                     RoundedMediaImage {
+                                        id: cachedThumbImage
                                         anchors.fill: thumbBox
                                         anchors.margins: 1
                                         visible: !attachmentRow.item.isMissing
                                             && !attachmentRow.useDirectImage
                                             && attachmentRow.thumbCacheKey.length > 0
-                                        store: thumbnailStore
+                                        store: attachmentRow.item.isVideo && panel.videoThumbnailStore
+                                            ? panel.videoThumbnailStore : thumbnailStore
                                         cacheKey: attachmentRow.thumbCacheKey
                                         cornerRadius: 6
                                         revision: panel.thumbnailRevision
@@ -1168,6 +1255,9 @@ Pane {
                                     // 2. Remote image or local SVG rendered directly with QML Image.
                                     Image {
                                         id: directThumbImage
+                                        readonly property int decodeSize: Math.ceil(
+                                            (attachmentRow.gridTile ? panel.gridThumbnailDecodeWidth : 40)
+                                            * Math.max(1, panel.devicePixelRatio))
                                         anchors.fill: parent
                                         anchors.margins: 1
                                         visible: attachmentRow.useDirectImage && status === Image.Ready
@@ -1176,8 +1266,7 @@ Pane {
                                         asynchronous: true
                                         autoTransform: true
                                         cache: true
-                                        sourceSize.width: Math.ceil(40 * Math.max(1, panel.devicePixelRatio))
-                                        sourceSize.height: Math.ceil(40 * Math.max(1, panel.devicePixelRatio))
+                                        sourceSize: Qt.size(decodeSize, decodeSize)
                                     }
 
                                     // 3. Missing attachment warning triangle icon.
@@ -1220,13 +1309,11 @@ Pane {
                                     // 4. Fallback icon for documents, audio, files, or loading media.
                                     Item {
                                         anchors.fill: parent
-                                        visible: !attachmentRow.item.isMissing
-                                            && attachmentRow.thumbCacheKey.length === 0
-                                            && !(attachmentRow.useDirectImage && directThumbImage.status === Image.Ready)
+                                        visible: !attachmentRow.item.isMissing && !thumbBox.hasThumbnail
 
                                         FileKindIcon {
                                             anchors.centerIn: parent
-                                            scale: 1.25
+                                            scale: attachmentRow.gridTile ? 2 : 1.25
                                             kind: attachmentRow.item.isImage
                                                 ? "image"
                                                 : (attachmentRow.item.isVideo
@@ -1240,9 +1327,9 @@ Pane {
                                     Rectangle {
                                         visible: !attachmentRow.item.isMissing && attachmentRow.item.isVideo
                                         anchors.centerIn: parent
-                                        width: 18
-                                        height: 18
-                                        radius: 9
+                                        width: attachmentRow.gridTile ? 26 : 18
+                                        height: width
+                                        radius: width / 2
                                         color: Qt.alpha("#000000", 0.58)
                                         border.width: 1
                                         border.color: Qt.alpha("#ffffff", 0.32)
@@ -1376,141 +1463,35 @@ Pane {
                                         }
                                     }
                                 }
-
-                                // Compact hover action buttons (Quick Preview + More menu).
-                                Row {
-                                    Layout.alignment: Qt.AlignVCenter
-                                    spacing: 2
-                                    visible: attachmentRow.showActionButtons
-
-                                    // Quick Preview button for previewable images & videos.
-                                    Item {
-                                        id: previewButton
-                                        visible: !!attachmentRow.item.canPreview
-                                        width: 24
-                                        height: 24
-
-                                        HoverHandler {
-                                            id: previewBtnHover
-                                            cursorShape: Qt.PointingHandCursor
-                                        }
-
-                                        ButtonTooltip {
-                                            anchorItem: previewButton
-                                            hoverHost: panel.editorHost
-                                            hoverSource: "tab"
-                                            hoverKey: "button:attachment-preview-" + attachmentRow.index
-                                            hovered: previewButton.visible && previewBtnHover.hovered && !previewBtnMouse.pressed
-                                            text: qsTr("Quick Preview")
-                                        }
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: 6
-                                            color: Qt.alpha(panel.palette.windowText,
-                                                            previewBtnMouse.pressed
-                                                                ? AppearanceSettings.pressedBackgroundOpacity
-                                                                : (previewBtnHover.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
-                                        }
-
-                                        Canvas {
-                                            anchors.centerIn: parent
-                                            width: 14
-                                            height: 14
-                                            antialiasing: true
-                                            readonly property color iconColor: Qt.alpha(panel.palette.windowText,
-                                                previewBtnHover.hovered ? 0.92 : 0.65)
-                                            onIconColorChanged: requestPaint()
-                                            onAvailableChanged: if (available) requestPaint()
-                                            onVisibleChanged: if (visible) requestPaint()
-                                            Component.onCompleted: requestPaint()
-                                            onPaint: {
-                                                const ctx = getContext("2d")
-                                                ctx.clearRect(0, 0, width, height)
-                                                ctx.strokeStyle = iconColor
-                                                ctx.lineWidth = 1.3
-                                                ctx.lineCap = "round"
-                                                ctx.lineJoin = "round"
-                                                // Eye icon
-                                                ctx.beginPath()
-                                                ctx.moveTo(1.4, 7)
-                                                ctx.quadraticCurveTo(7, 2.2, 12.6, 7)
-                                                ctx.quadraticCurveTo(7, 11.8, 1.4, 7)
-                                                ctx.stroke()
-                                                ctx.beginPath()
-                                                ctx.arc(7, 7, 1.9, 0, Math.PI * 2)
-                                                ctx.stroke()
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: previewBtnMouse
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: function(mouse) {
-                                                mouse.accepted = true
-                                                panel.triggerPreview(attachmentRow.item)
-                                            }
-                                        }
-                                    }
-
-                                    // Context menu ("⋯") button.
-                                    Item {
-                                        id: moreButton
-                                        width: 24
-                                        height: 24
-
-                                        HoverHandler {
-                                            id: moreBtnHover
-                                            cursorShape: Qt.PointingHandCursor
-                                        }
-
-                                        ButtonTooltip {
-                                            anchorItem: moreButton
-                                            hoverHost: panel.editorHost
-                                            hoverSource: "tab"
-                                            hoverKey: "button:attachment-more-" + attachmentRow.index
-                                            hovered: moreButton.visible && moreBtnHover.hovered && !moreBtnMouse.pressed && !panel.contextMenuOpen
-                                            text: qsTr("More Actions")
-                                        }
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: 6
-                                            color: Qt.alpha(panel.palette.windowText,
-                                                            moreBtnMouse.pressed
-                                                                ? AppearanceSettings.pressedBackgroundOpacity
-                                                                : (moreBtnHover.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
-                                        }
-
-                                        Row {
-                                            anchors.centerIn: parent
-                                            spacing: 2.5
-                                            Repeater {
-                                                model: 3
-                                                Rectangle {
-                                                    width: 2.5
-                                                    height: 2.5
-                                                    radius: 1.25
-                                                    color: Qt.alpha(panel.palette.windowText,
-                                                                    moreBtnHover.hovered ? 0.92 : 0.65)
-                                                }
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: moreBtnMouse
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: function(mouse) {
-                                                mouse.accepted = true
-                                                panel.openContextMenu(moreButton, attachmentRow.item, null)
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
+                    }
+                }
+
+                GridView {
+                    id: attachmentsGrid
+                    readonly property int columns: parent.width >= 300 ? 2 : 1
+                    readonly property int thumbnailHeight: Math.round(Math.max(80, (cellWidth - 20) * 0.68))
+
+                    visible: panel.gridMode && count > 0
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 4
+                    clip: true
+                    topMargin: 8
+                    bottomMargin: 2
+                    cellWidth: Math.max(1, Math.floor(width / columns))
+                    cellHeight: thumbnailHeight + 62
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: panel.gridMode ? panel.filteredAttachments : null
+                    delegate: attachmentsList.delegate
+
+                    Component.onCompleted: listOverscrollInspector.installOverscrollFilter(attachmentsGrid)
+
+                    ScrollBar.vertical: OverlayScrollBar {
+                        policy: attachmentsGrid.contentHeight + attachmentsGrid.topMargin + attachmentsGrid.bottomMargin > attachmentsGrid.height + 0.5
+                            ? ScrollBar.AsNeeded
+                            : ScrollBar.AlwaysOff
                     }
                 }
             }

@@ -107,6 +107,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/media_viewer_scroll.h");
     println!("cargo:rerun-if-changed=src/media_viewer_scroll.cpp");
     println!("cargo:rerun-if-changed=src/media_viewer_scroll.mm");
+    println!("cargo:rerun-if-changed=src/trackpad_horizontal_swipe.h");
+    println!("cargo:rerun-if-changed=src/trackpad_horizontal_swipe.cpp");
+    println!("cargo:rerun-if-changed=src/trackpad_horizontal_swipe.mm");
     println!("cargo:rerun-if-changed=src/workspace_watcher.h");
     println!("cargo:rerun-if-changed=src/workspace_watcher.cpp");
     println!("cargo:rerun-if-changed=src/app_lifecycle.h");
@@ -198,6 +201,8 @@ fn main() {
         "src/media_image.cpp",
         "src/media_viewer_scroll.h",
         "src/media_viewer_scroll.cpp",
+        "src/trackpad_horizontal_swipe.h",
+        "src/trackpad_horizontal_swipe.cpp",
         "src/web_engine.h",
         "src/web_engine.cpp",
         "src/workspace_watcher.h",
@@ -229,6 +234,7 @@ fn main() {
             if target_os == "macos" {
                 cc.file("src/macos_window_menu.mm");
                 cc.file("src/media_viewer_scroll.mm");
+                cc.file("src/trackpad_horizontal_swipe.mm");
                 cc.file("src/window_backdrop.mm");
                 cc.file("src/trackpad_feedback.mm");
             } else {

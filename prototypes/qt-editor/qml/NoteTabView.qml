@@ -11,6 +11,7 @@ Item {
     readonly property bool isEditableDocument: true
     readonly property string fileName: noteName
     readonly property string fileUrl: noteUrl
+    readonly property alias attachmentVideoStore: mediaStore
     readonly property string diskWarning: diskMonitor.warning
     onDiskWarningChanged: if (!diskWarning.length) autoSave.documentEdited()
     property int tabId: 0

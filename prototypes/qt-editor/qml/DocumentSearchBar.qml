@@ -37,6 +37,7 @@ FocusScope {
     property bool syncingExternal: false
 
     readonly property bool showReplaceRow: !readOnly && replaceExpanded
+    readonly property bool contextMenuOpen: headerContextMenu.visible
     readonly property bool hasQuery: query.length > 0
     readonly property bool hasRegexError: regexError.length > 0
     readonly property bool hasMatches: matchCount > 0 && !hasRegexError

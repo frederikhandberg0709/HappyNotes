@@ -55,8 +55,14 @@ AppearanceWindow {
     onSearchDockedChanged: notifyPanelsSessionChanged(true)
     onSearchPanelActiveChanged: notifyPanelsSessionChanged(true)
     onRightSidebarShownChanged: notifyPanelsSessionChanged(true)
-    onActiveRightSidebarPanelChanged: notifyPanelsSessionChanged(true)
-    onRightSidebarPanelOrderChanged: notifyPanelsSessionChanged(true)
+    onActiveRightSidebarPanelChanged: {
+        rightSidebarContentHost.handleActivePanelChanged();
+        notifyPanelsSessionChanged(true);
+    }
+    onRightSidebarPanelOrderChanged: {
+        rightSidebarContentHost.snapToActivePanel();
+        notifyPanelsSessionChanged(true);
+    }
     onPreferredRightSidebarWidthChanged: notifyPanelsSessionChanged(true)
     onTopFloatingPanelChanged: notifyPanelsSessionChanged(true)
     readonly property bool attachmentsShownInUi: activeNoteView !== null && attachmentsOpen
@@ -287,6 +293,7 @@ AppearanceWindow {
                 activeNoteView.searchOpened = true;
         } finally {
             restoringPanels = false;
+            rightSidebarContentHost.snapToActivePanel();
         }
     }
 
@@ -1771,6 +1778,9 @@ AppearanceWindow {
     }
 
     function selectRightSidebarPanel(panelName) {
+        dismissHoverPreview("all", true, false);
+        if (panelName !== "search" && documentSearchPanel.activeFocus)
+            documentSearchPanel.focus = false;
         activeRightSidebarPanel = panelName;
         if (panelName === "attachments") {
             attachmentsOpen = true;
@@ -1810,6 +1820,7 @@ AppearanceWindow {
             else
                 documentSearchPanel.focusSearchInput();
         }
+        rightSidebarContentHost.snapToActivePanel();
     }
 
     function undockPanelFromRightSidebar(panelName, targetX, targetY) {
@@ -1853,6 +1864,7 @@ AppearanceWindow {
             if (activeNoteView && activeNoteView.searchOpened)
                 documentSearchPanel.focusSearchInput();
         }
+        rightSidebarContentHost.snapToActivePanel();
     }
 
     function handlePanelDragStarted(panelName, fromDocked, targetX, targetY) {
@@ -3242,6 +3254,227 @@ AppearanceWindow {
                 id: rightSidebarContentHost
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                clip: true
+
+                property real pagePosition: 0
+                property bool swipeActive: false
+                property real swipeStartPage: 0
+                property real swipeTotalX: 0
+                property bool swipeThresholdArmed: false
+                property int swipeThresholdDir: 0
+                property bool pendingTrackpadSettle: false
+                property real pendingTrackpadVelocity: 0
+
+                function currentActiveIndex() {
+                    const order = window.rightSidebarPanelOrder;
+                    const idx = order ? order.indexOf(window.activeRightSidebarPanel) : -1;
+                    return idx >= 0 ? idx : 0;
+                }
+
+                function panelSlotIndex(panelId) {
+                    const order = window.rightSidebarPanelOrder;
+                    const idx = order ? order.indexOf(panelId) : -1;
+                    return idx >= 0 ? idx : 0;
+                }
+
+                function panelSlideX(panelId) {
+                    if (window.rightSidebarPanelOrder.length <= 1)
+                        return 0;
+                    return (panelSlotIndex(panelId) - pagePosition) * width;
+                }
+
+                function isPanelVisibleInPager(panelId) {
+                    const order = window.rightSidebarPanelOrder;
+                    if (!order || order.length <= 1)
+                        return false;
+                    const slot = order.indexOf(panelId);
+                    if (slot < 0)
+                        return false;
+                    return Math.abs(slot - pagePosition) < 0.999;
+                }
+
+                function snapToActivePanel() {
+                    rightSidebarSlideAnimation.stop();
+                    swipeActive = false;
+                    swipeThresholdArmed = false;
+                    swipeThresholdDir = 0;
+                    pendingTrackpadSettle = false;
+                    pendingTrackpadVelocity = 0;
+                    pagePosition = currentActiveIndex();
+                }
+
+                function animateToIndex(targetIdx, fromTrackpad, velocityX) {
+                    const maxIdx = Math.max(0, window.rightSidebarPanelOrder.length - 1);
+                    const clampedTarget = Math.max(0, Math.min(maxIdx, targetIdx));
+                    rightSidebarSlideAnimation.stop();
+                    const remaining = Math.abs(clampedTarget - pagePosition);
+                    if (remaining < 0.0005) {
+                        pagePosition = clampedTarget;
+                        return;
+                    }
+                    let duration;
+                    if (fromTrackpad) {
+                        const speedFactor = Math.min(1.0, Math.abs(velocityX || 0) / 900.0);
+                        duration = Math.round((150 + 90 * Math.min(1.0, remaining)) * (1.0 - 0.30 * speedFactor));
+                    } else {
+                        duration = Math.round(180 + 75 * Math.min(2.0, remaining));
+                    }
+                    rightSidebarSlideAnimation.to = clampedTarget;
+                    rightSidebarSlideAnimation.duration = Math.max(110, duration);
+                    rightSidebarSlideAnimation.start();
+                }
+
+                function handleActivePanelChanged() {
+                    const fromTrackpad = pendingTrackpadSettle;
+                    const velocity = pendingTrackpadVelocity;
+                    pendingTrackpadSettle = false;
+                    pendingTrackpadVelocity = 0;
+
+                    if (window.restoringPanels || !window.rightSidebarOpen
+                            || rightSidebarViewport.openProgress <= 0.5
+                            || window.rightSidebarPanelOrder.length <= 1) {
+                        snapToActivePanel();
+                        return;
+                    }
+                    animateToIndex(currentActiveIndex(), fromTrackpad, velocity);
+                }
+
+                function swipeDistanceThreshold() {
+                    return Math.max(44, Math.min(88, width * 0.25));
+                }
+
+                function beginSwipe() {
+                    if (window.rightSidebarPanelOrder.length <= 1)
+                        return;
+                    rightSidebarSlideAnimation.stop();
+                    swipeActive = true;
+                    swipeStartPage = pagePosition;
+                    swipeTotalX = 0;
+                    swipeThresholdArmed = false;
+                    swipeThresholdDir = 0;
+                }
+
+                function updateSwipe(dx) {
+                    if (!swipeActive || window.rightSidebarPanelOrder.length <= 1)
+                        return;
+                    swipeTotalX += dx;
+                    const w = Math.max(1, width);
+                    const maxPage = Math.max(0, window.rightSidebarPanelOrder.length - 1);
+                    const rawPage = swipeStartPage - swipeTotalX / w;
+                    if (rawPage < 0) {
+                        const overflow = -rawPage;
+                        pagePosition = -(0.35 * overflow / (1.0 + 1.4 * overflow));
+                    } else if (rawPage > maxPage) {
+                        const overflow = rawPage - maxPage;
+                        pagePosition = maxPage + (0.35 * overflow / (1.0 + 1.4 * overflow));
+                    } else {
+                        pagePosition = rawPage;
+                    }
+
+                    // Gentle alignment haptic when crossing the switch threshold toward a valid neighbor.
+                    const step = swipeTotalX < 0 ? 1 : (swipeTotalX > 0 ? -1 : 0);
+                    const neighbor = currentActiveIndex() + step;
+                    const hasNeighbor = step !== 0 && neighbor >= 0 && neighbor <= maxPage;
+                    const threshold = swipeDistanceThreshold();
+                    const wasArmed = swipeThresholdArmed && swipeThresholdDir === step;
+                    const nowArmed = hasNeighbor && Math.abs(swipeTotalX) >= (wasArmed ? threshold * 0.85 : threshold);
+                    if (nowArmed && !wasArmed)
+                        rightSidebarSwipe.thresholdHaptic();
+                    swipeThresholdArmed = nowArmed;
+                    swipeThresholdDir = nowArmed ? step : 0;
+                }
+
+                function finishSwipe(canceled, velocityX) {
+                    if (!swipeActive)
+                        return;
+                    swipeActive = false;
+                    swipeThresholdArmed = false;
+                    swipeThresholdDir = 0;
+
+                    const order = window.rightSidebarPanelOrder;
+                    const maxIdx = Math.max(0, order.length - 1);
+                    const currentIdx = currentActiveIndex();
+                    if (canceled || order.length <= 1) {
+                        animateToIndex(currentIdx, true, 0);
+                        return;
+                    }
+
+                    const distThreshold = swipeDistanceThreshold();
+                    const flickVelThreshold = 260;
+                    const opposingFlick = Math.abs(velocityX) >= flickVelThreshold
+                        && swipeTotalX !== 0
+                        && Math.sign(velocityX) !== Math.sign(swipeTotalX);
+                    const forwardFlick = Math.abs(swipeTotalX) >= 12
+                        && Math.abs(velocityX) >= flickVelThreshold
+                        && Math.sign(velocityX) === Math.sign(swipeTotalX);
+
+                    let targetIdx = Math.max(0, Math.min(maxIdx, Math.round(pagePosition)));
+                    if (targetIdx !== currentIdx && opposingFlick) {
+                        targetIdx = currentIdx;
+                    } else if (targetIdx === currentIdx) {
+                        const draggedEnough = Math.abs(swipeTotalX) >= distThreshold && !opposingFlick;
+                        if (draggedEnough || forwardFlick) {
+                            const step = swipeTotalX < 0 ? 1 : -1;
+                            targetIdx = Math.max(0, Math.min(maxIdx, currentIdx + step));
+                        }
+                    }
+
+                    if (targetIdx !== currentIdx && targetIdx >= 0 && targetIdx < order.length) {
+                        pendingTrackpadSettle = true;
+                        pendingTrackpadVelocity = velocityX;
+                        window.selectRightSidebarPanel(order[targetIdx]);
+                        pendingTrackpadSettle = false;
+                        pendingTrackpadVelocity = 0;
+                        const settledIdx = currentActiveIndex();
+                        if (!rightSidebarSlideAnimation.running && Math.abs(pagePosition - settledIdx) > 0.0005)
+                            animateToIndex(settledIdx, true, velocityX);
+                    } else {
+                        animateToIndex(currentIdx, true, velocityX);
+                    }
+                }
+
+                function stepByDirection(direction) {
+                    const order = window.rightSidebarPanelOrder;
+                    if (!order || order.length <= 1 || direction === 0)
+                        return;
+                    const nextIdx = currentActiveIndex() + (direction > 0 ? 1 : -1);
+                    if (nextIdx >= 0 && nextIdx < order.length)
+                        window.selectRightSidebarPanel(order[nextIdx]);
+                }
+
+                NumberAnimation {
+                    id: rightSidebarSlideAnimation
+                    target: rightSidebarContentHost
+                    property: "pagePosition"
+                    easing.type: Easing.OutCubic
+                }
+
+                TrackpadHorizontalSwipe {
+                    id: rightSidebarSwipe
+                    window: rightSidebarContainer.Window.window
+                    area: rightSidebarContainer
+                    excludedAreas: attachmentsPanel.horizontalScrollExcludedItem
+                        ? [attachmentsPanel.horizontalScrollExcludedItem]
+                        : []
+                    enabled: window.rightSidebarReady
+                        && window.rightSidebarPanelOrder.length > 1
+                        && window.active
+                        && !window.modalBlocked
+                        && !attachmentsPanel.contextMenuOpen
+                        && !documentSearchPanel.contextMenuOpen
+                        && !rightSidebarToolbar.dragActive
+                        && !rightSidebarToolbar.contextMenuOpen
+                        && window.draggingPanel === ""
+                    onSwipeStarted: {
+                        window.dismissHoverPreview("all", true, false);
+                        if (window.attachmentsDocked && window.activeNoteView)
+                            window.activeNoteView.refreshAttachments();
+                        rightSidebarContentHost.beginSwipe();
+                    }
+                    onSwipeMoved: dx => rightSidebarContentHost.updateSwipe(dx)
+                    onSwipeFinished: (canceled, velocityX) => rightSidebarContentHost.finishSwipe(canceled, velocityX)
+                    onDiscreteSwipe: direction => rightSidebarContentHost.stepByDirection(direction)
+                }
             }
 
             RightSidebarToolbar {
@@ -3252,8 +3485,9 @@ AppearanceWindow {
                 editorHost: window
                 panelOrder: window.rightSidebarPanelOrder
                 activePanel: window.activeRightSidebarPanel
+                activePosition: rightSidebarContentHost.pagePosition
                 missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
-                tooltipsEnabled: window.active && !window.modalBlocked && window.rightSidebarReady
+                tooltipsEnabled: window.active && !window.modalBlocked && window.rightSidebarReady && !rightSidebarContentHost.swipeActive
                 onPanelSelected: panelId => window.selectRightSidebarPanel(panelId)
                 onPanelReorderRequested: nextOrder => window.rightSidebarPanelOrder = nextOrder
                 onPanelFloatRequested: panelId => window.undockPanelFromRightSidebar(panelId)
@@ -3330,9 +3564,11 @@ AppearanceWindow {
         parent: docked ? rightSidebarContentHost : floatingPanelsLayer
         visible: docked
             ? (rightSidebarViewport.visible && window.attachmentsDocked
-               && (window.activeRightSidebarPanel === "attachments" || !window.searchDocked))
+               && (window.activeRightSidebarPanel === "attachments"
+                   || !window.searchDocked
+                   || rightSidebarContentHost.isPanelVisibleInPager("attachments")))
             : window.attachmentsFloatingVisible
-        x: docked ? 0 : window.attachmentsFloatX
+        x: docked ? rightSidebarContentHost.panelSlideX("attachments") : window.attachmentsFloatX
         y: docked ? 0 : window.attachmentsFloatY
         width: docked
             ? rightSidebarContentHost.width
@@ -3346,6 +3582,8 @@ AppearanceWindow {
         devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
         noteKey: window.activeNoteView ? (window.activeNoteView.tabId + "|" + window.activeNoteView.noteUrl) : ""
         attachments: window.activeNoteView ? window.activeNoteView.documentAttachments : []
+        videoThumbnailStore: window.activeNoteView ? window.activeNoteView.attachmentVideoStore : null
+        videoThumbnailGeneration: window.activeNoteView ? window.activeNoteView.noteGeneration : 0
         missingCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
         allowRemoteMedia: window.activeNoteView ? window.activeNoteView.allowRemoteMedia : true
         onJumpRequested: (start, end) => {
@@ -3383,10 +3621,12 @@ AppearanceWindow {
         parent: docked ? rightSidebarContentHost : floatingPanelsLayer
         visible: docked
             ? (rightSidebarViewport.visible && window.searchDocked
-               && (window.activeRightSidebarPanel === "search" || !window.attachmentsDocked))
+               && (window.activeRightSidebarPanel === "search"
+                   || !window.attachmentsDocked
+                   || rightSidebarContentHost.isPanelVisibleInPager("search")))
             : window.searchFloatingVisible
         opened: window.searchPanelActive
-        x: docked ? 0 : window.searchFloatX
+        x: docked ? rightSidebarContentHost.panelSlideX("search") : window.searchFloatX
         y: docked ? 0 : window.searchFloatY
         width: docked
             ? rightSidebarContentHost.width

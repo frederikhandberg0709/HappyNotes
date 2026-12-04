@@ -98,6 +98,7 @@ private:
         bool valid = false;
         int naturalWidth = 0;
         int naturalHeight = 0;
+        bool isPlaceholder = false;
     };
 
     struct ImageEntry {
@@ -146,7 +147,8 @@ private:
                                qreal devicePixelRatio);
     void startNextVideoJob();
     void releaseVideoSource();
-    void finishActiveVideoJob(const QImage &posterImage, int naturalWidth, int naturalHeight);
+    void finishActiveVideoJob(const QImage &posterImage, int naturalWidth, int naturalHeight,
+                              bool isPlaceholder = false);
     void failActiveVideoJob();
     void onVideoFrameChanged(const QVideoFrame &frame);
     void onVideoMetaDataChanged();

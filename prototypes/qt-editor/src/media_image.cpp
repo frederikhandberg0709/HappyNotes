@@ -1,6 +1,7 @@
 #include "media_image.h"
 #include "link_thumbnail.h"
 #include "media_viewer_scroll.h"
+#include "trackpad_horizontal_swipe.h"
 
 #include <QBuffer>
 #include <QColor>
@@ -27,6 +28,7 @@ void registerMediaQmlTypes()
     qmlRegisterType<MediaImageStore>("Notes.Editor", 1, 0, "MediaImageStore");
     qmlRegisterType<RoundedMediaImage>("Notes.Editor", 1, 0, "RoundedMediaImage");
     qmlRegisterType<MediaViewerScroll>("Notes.Editor", 1, 0, "MediaViewerScroll");
+    qmlRegisterType<TrackpadHorizontalSwipe>("Notes.Editor", 1, 0, "TrackpadHorizontalSwipe");
 }
 
 namespace {
@@ -536,8 +538,8 @@ void MediaImageStore::setNoteGeneration(int generation)
     if (activeVideoJob_.has_value()
         && !activeVideoJob_->isThumbnail
         && activeVideoJob_->noteGeneration != generation) {
-        releaseVideoSource();
         activeVideoJob_.reset();
+        releaseVideoSource();
         if (!videoQueue_.empty()) {
             QMetaObject::invokeMethod(
                 this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
@@ -572,7 +574,9 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
                 metaIt->naturalWidth, metaIt->naturalHeight,
                 availableWidth, requestedWidth, isWiki, hasCaption);
             touchImage(posterKey);
-            return makeLayoutResponse(QStringLiteral("ready"), posterKey, layout);
+            auto response = makeLayoutResponse(QStringLiteral("ready"), posterKey, layout);
+            response.insert(QStringLiteral("isPlaceholder"), metaIt->isPlaceholder);
+            return response;
         }
 
         enqueueVideoPoster(localPath, freshnessKey, noteGeneration);
@@ -926,6 +930,9 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
 
 void MediaImageStore::startNextVideoJob()
 {
+    if (activeVideoJob_.has_value())
+        return;
+
     while (!videoQueue_.empty()) {
         VideoPosterJob next = std::move(videoQueue_.front());
         videoQueue_.pop_front();
@@ -966,7 +973,8 @@ void MediaImageStore::releaseVideoSource()
 
 void MediaImageStore::finishActiveVideoJob(const QImage &posterImage,
                                            int naturalWidth,
-                                           int naturalHeight)
+                                           int naturalHeight,
+                                           bool isPlaceholder)
 {
     if (!activeVideoJob_.has_value())
         return;
@@ -987,7 +995,7 @@ void MediaImageStore::finishActiveVideoJob(const QImage &posterImage,
     } else if (job.noteGeneration == currentNoteGeneration_ && !posterImage.isNull()
                && naturalWidth > 0 && naturalHeight > 0) {
         const QString posterKey = buildVideoPosterKey(job.freshnessKey);
-        storeMetadata(job.freshnessKey, MetaEntry{true, naturalWidth, naturalHeight});
+        storeMetadata(job.freshnessKey, MetaEntry{true, naturalWidth, naturalHeight, isPlaceholder});
         storeImage(job.freshnessKey, posterKey, posterImage);
         emit mediaUpdated(job.noteGeneration, job.freshnessKey);
     }
@@ -1013,7 +1021,7 @@ void MediaImageStore::failActiveVideoJob()
     const int h = (observedVideoMetaSize_.isValid() && observedVideoMetaSize_.height() > 0)
                       ? observedVideoMetaSize_.height()
                       : kFallbackVideoHeight;
-    finishActiveVideoJob(buildVideoPlaceholder(w, h), w, h);
+    finishActiveVideoJob(buildVideoPlaceholder(w, h), w, h, true);
 }
 
 void MediaImageStore::onVideoMetaDataChanged()

@@ -9,16 +9,27 @@ Item {
     property var editorHost: null
     property var panelOrder: []
     property string activePanel: ""
+    property real activePosition: NaN
     property int missingAttachmentCount: 0
     property bool tooltipsEnabled: true
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
+    readonly property bool contextMenuOpen: iconContextMenu.visible
     readonly property int buttonWidth: 34
     readonly property int buttonHeight: 28
     readonly property int buttonSpacing: 6
     readonly property int slotStep: buttonWidth + buttonSpacing
+    readonly property int activeIndex: panelOrder.indexOf(activePanel)
+    readonly property real clampedActivePosition: {
+        if (panelOrder.length === 0 || activeIndex < 0)
+            return 0
+        const maxIdx = Math.max(0, panelOrder.length - 1)
+        const raw = Number.isFinite(activePosition) ? activePosition : activeIndex
+        return Math.max(-0.08, Math.min(maxIdx + 0.08, raw))
+    }
 
     property string draggingPanelId: ""
+    property string pressedPanelId: ""
     property int dragStartIndex: -1
     property int dragTargetIndex: -1
     property real dragVisualX: 0
@@ -115,7 +126,7 @@ Item {
         color: Qt.alpha(toolbar.palette.windowText, toolbar.darkMode ? 0.09 : 0.08)
     }
 
-    // Centered button strip with smooth horizontal drag-to-reorder.
+    // Centered button strip with smooth sliding active indicator and horizontal drag-to-reorder.
     Item {
         id: buttonStrip
         anchors.centerIn: parent
@@ -123,6 +134,48 @@ Item {
             ? toolbar.panelOrder.length * toolbar.buttonWidth + (toolbar.panelOrder.length - 1) * toolbar.buttonSpacing
             : 0
         height: toolbar.buttonHeight
+
+        // Shared active highlight pill that slides smoothly across icon slots on click and trackpad swipe.
+        Rectangle {
+            id: activePill
+            readonly property bool draggingActive: toolbar.dragActive && toolbar.draggingPanelId === toolbar.activePanel
+            property real reorderShiftX: toolbar.reorderOffsetFor(toolbar.activeIndex)
+
+            visible: toolbar.panelOrder.length > 0 && toolbar.activeIndex >= 0
+            x: draggingActive
+                ? toolbar.dragVisualX
+                : (toolbar.dragActive
+                    ? (toolbar.activeIndex * toolbar.slotStep + reorderShiftX)
+                    : (toolbar.clampedActivePosition * toolbar.slotStep))
+            y: 0
+            width: toolbar.buttonWidth
+            height: toolbar.buttonHeight
+            z: draggingActive ? 9 : 0
+            radius: 7
+            antialiasing: true
+            scale: toolbar.pressedPanelId === toolbar.activePanel && !toolbar.dragActive ? 0.94 : 1.0
+            color: draggingActive
+                ? Qt.alpha(selectionColors.accent, toolbar.darkMode ? 0.24 : 0.16)
+                : Qt.alpha(selectionColors.accent, AppearanceSettings.selectedBackgroundOpacity)
+            border.width: 1
+            border.color: draggingActive
+                ? Qt.alpha(toolbar.palette.windowText, 0.24)
+                : selectionColors.border
+
+            Behavior on reorderShiftX {
+                enabled: toolbar.dragActive && !activePill.draggingActive
+                NumberAnimation {
+                    duration: 150
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on color {
+                ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
+            }
+            Behavior on scale {
+                NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+            }
+        }
 
         Repeater {
             model: toolbar.panelOrder
@@ -137,6 +190,14 @@ Item {
                 readonly property bool isDragged: toolbar.dragActive && toolbar.draggingPanelId === panelId
                 readonly property real baseSlotX: index * toolbar.slotStep
                 property real animatedShiftX: toolbar.reorderOffsetFor(index)
+                property real hoverAmount: btnMouse.containsMouse ? 1.0 : 0.0
+                readonly property real activeProximity: toolbar.dragActive
+                    ? (isActive ? 1.0 : 0.0)
+                    : Math.max(0.0, 1.0 - Math.abs(index - toolbar.clampedActivePosition))
+                readonly property real iconOpacity: {
+                    const base = 0.64 + 0.26 * hoverAmount
+                    return base + (1.0 - base) * activeProximity
+                }
 
                 x: isDragged ? toolbar.dragVisualX : (baseSlotX + animatedShiftX)
                 y: 0
@@ -148,6 +209,12 @@ Item {
                     enabled: toolbar.dragActive && !panelBtn.isDragged
                     NumberAnimation {
                         duration: 150
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on hoverAmount {
+                    NumberAnimation {
+                        duration: 120
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -164,20 +231,19 @@ Item {
                     scale: btnMouse.pressed && !panelBtn.isDragged ? 0.94 : 1.0
                     color: {
                         if (panelBtn.isDragged)
-                            return Qt.alpha(panelBtn.isActive ? selectionColors.accent : toolbar.palette.windowText,
-                                            toolbar.darkMode ? 0.24 : 0.16)
-                        if (panelBtn.isActive)
-                            return Qt.alpha(selectionColors.accent, AppearanceSettings.selectedBackgroundOpacity)
+                            return panelBtn.isActive
+                                ? "transparent"
+                                : Qt.alpha(toolbar.palette.windowText, toolbar.darkMode ? 0.24 : 0.16)
+                        if (panelBtn.activeProximity > 0.5)
+                            return "transparent"
                         if (btnMouse.pressed)
                             return Qt.alpha(toolbar.palette.windowText, AppearanceSettings.pressedBackgroundOpacity)
                         if (btnMouse.containsMouse)
                             return Qt.alpha(toolbar.palette.windowText, AppearanceSettings.hoverBackgroundOpacity)
                         return "transparent"
                     }
-                    border.width: panelBtn.isActive || panelBtn.isDragged ? 1 : 0
-                    border.color: panelBtn.isDragged
-                        ? Qt.alpha(toolbar.palette.windowText, 0.24)
-                        : selectionColors.border
+                    border.width: panelBtn.isDragged && !panelBtn.isActive ? 1 : 0
+                    border.color: Qt.alpha(toolbar.palette.windowText, 0.24)
 
                     Behavior on color {
                         ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
@@ -193,9 +259,8 @@ Item {
                         width: 15
                         height: 15
                         antialiasing: true
-                        readonly property color strokeColor: panelBtn.isActive
-                            ? toolbar.palette.windowText
-                            : Qt.alpha(toolbar.palette.windowText, btnMouse.containsMouse ? 0.9 : 0.64)
+                        opacity: panelBtn.iconOpacity
+                        readonly property color strokeColor: toolbar.palette.windowText
                         onStrokeColorChanged: requestPaint()
                         onAvailableChanged: if (available) requestPaint()
                         onVisibleChanged: if (visible) requestPaint()
@@ -221,9 +286,8 @@ Item {
                         width: 15
                         height: 15
                         antialiasing: true
-                        readonly property color strokeColor: panelBtn.isActive
-                            ? toolbar.palette.windowText
-                            : Qt.alpha(toolbar.palette.windowText, btnMouse.containsMouse ? 0.9 : 0.64)
+                        opacity: panelBtn.iconOpacity
+                        readonly property color strokeColor: toolbar.palette.windowText
                         onStrokeColorChanged: requestPaint()
                         onAvailableChanged: if (available) requestPaint()
                         onVisibleChanged: if (visible) requestPaint()
@@ -288,6 +352,7 @@ Item {
                         pressStripX = pt.x
                         grabOffsetX = pt.x - panelBtn.baseSlotX
                         movedBeyondThreshold = false
+                        toolbar.pressedPanelId = panelBtn.panelId
                         mouse.accepted = true
                     }
 
@@ -299,6 +364,7 @@ Item {
                             if (Math.abs(pt.x - pressStripX) < 5)
                                 return
                             movedBeyondThreshold = true
+                            toolbar.pressedPanelId = ""
                             toolbar.draggingPanelId = panelBtn.panelId
                             toolbar.dragStartIndex = panelBtn.index
                             toolbar.dragTargetIndex = panelBtn.index
@@ -317,6 +383,8 @@ Item {
                     onReleased: function(mouse) {
                         if (mouse.button !== Qt.LeftButton)
                             return
+                        if (toolbar.pressedPanelId === panelBtn.panelId)
+                            toolbar.pressedPanelId = ""
                         if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.MetaModifier))
                             return
                         if (movedBeyondThreshold) {
@@ -328,6 +396,8 @@ Item {
                     }
 
                     onCanceled: {
+                        if (toolbar.pressedPanelId === panelBtn.panelId)
+                            toolbar.pressedPanelId = ""
                         if (movedBeyondThreshold) {
                             movedBeyondThreshold = false
                             toolbar.finishDrag(true)
