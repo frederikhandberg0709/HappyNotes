@@ -52,6 +52,22 @@ Pane {
         return foundBranch
     }
 
+    function isHeadingHiddenByCollapse(outlineIndex, collapsedMap) {
+        if (searchQuery.trim().length > 0)
+            return false
+        const list = headings || []
+        const collapsed = collapsedMap || ({})
+        if (outlineIndex === undefined || outlineIndex < 0 || outlineIndex >= list.length)
+            return false
+        let p = list[outlineIndex].parentIndex
+        while (p !== undefined && p >= 0 && p < list.length) {
+            if (list[p] && collapsed[list[p].key])
+                return true
+            p = list[p] ? list[p].parentIndex : -1
+        }
+        return false
+    }
+
     readonly property var visibleHeadings: {
         const list = headings || []
         if (list.length === 0)
@@ -83,30 +99,20 @@ Pane {
                 if (include[i]) {
                     out.push(Object.assign({}, list[i], {
                         outlineIndex: i,
-                        isContextMatch: !directMatch[i],
-                        isBranchCollapsed: false,
-                        isHiddenByCollapse: false
+                        isContextMatch: !directMatch[i]
                     }))
                 }
             }
             return out
         }
 
-        const collapsed = collapsedKeys || ({})
-        const hiddenByParent = new Array(list.length)
         for (let i = 0; i < list.length; ++i) {
             const item = list[i]
             if (!item)
                 continue
-            const p = item.parentIndex
-            const parentHidden = p !== undefined && p >= 0 && p < i
-                && (hiddenByParent[p] || !!collapsed[list[p].key])
-            hiddenByParent[i] = parentHidden
             out.push(Object.assign({}, item, {
                 outlineIndex: i,
-                isContextMatch: false,
-                isBranchCollapsed: !!item.hasChildren && !!collapsed[item.key],
-                isHiddenByCollapse: parentHidden
+                isContextMatch: false
             }))
         }
         return out
@@ -115,9 +121,11 @@ Pane {
     readonly property string effectiveActiveKey: {
         if (!activeHeadingKey || visibleHeadings.length === 0)
             return ""
+        const collapsed = collapsedKeys || ({})
         // Direct hit in visible (non-collapsed) rows.
         for (let i = 0; i < visibleHeadings.length; ++i) {
-            if (!visibleHeadings[i].isHiddenByCollapse && visibleHeadings[i].key === activeHeadingKey)
+            const row = visibleHeadings[i]
+            if (!isHeadingHiddenByCollapse(row.outlineIndex, collapsed) && row.key === activeHeadingKey)
                 return activeHeadingKey
         }
         // If active heading is inside a collapsed outline branch, highlight its nearest visible ancestor.
@@ -135,7 +143,8 @@ Pane {
         while (p !== undefined && p >= 0 && p < list.length) {
             const pKey = list[p].key
             for (let i = 0; i < visibleHeadings.length; ++i) {
-                if (!visibleHeadings[i].isHiddenByCollapse && visibleHeadings[i].key === pKey)
+                const row = visibleHeadings[i]
+                if (!isHeadingHiddenByCollapse(row.outlineIndex, collapsed) && row.key === pKey)
                     return pKey
             }
             p = list[p].parentIndex
@@ -259,7 +268,7 @@ Pane {
             idx += step
             if (idx < 0 || idx >= count)
                 break
-            if (!visibleHeadings[idx].isHiddenByCollapse) {
+            if (!isHeadingHiddenByCollapse(visibleHeadings[idx].outlineIndex, collapsedKeys)) {
                 keyboardIndex = idx
                 outlineList.positionViewAtIndex(idx, ListView.Contain)
                 return
@@ -318,7 +327,7 @@ Pane {
         }
 
         MenuItem {
-            text: (itemContextMenu.targetItem && itemContextMenu.targetItem.isBranchCollapsed)
+            text: (itemContextMenu.targetItem && !!panel.collapsedKeys[itemContextMenu.targetItem.key])
                 ? qsTr("Expand Subheadings")
                 : qsTr("Collapse Subheadings")
             visible: itemContextMenu.canToggleOutlineBranch
@@ -913,7 +922,10 @@ Pane {
                         required property var modelData
 
                         readonly property var item: modelData
-                        readonly property bool isHiddenByCollapse: !!item.isHiddenByCollapse
+                        readonly property bool isBranchCollapsed: panel.searchQuery.trim().length === 0
+                            && !!item.hasChildren
+                            && !!panel.collapsedKeys[item.key]
+                        readonly property bool isHiddenByCollapse: panel.isHeadingHiddenByCollapse(item.outlineIndex, panel.collapsedKeys)
                         readonly property int naturalHeight: (item.level === 1 ? 30 : 28) + 1
                         readonly property bool isActive: !isHiddenByCollapse && panel.effectiveActiveKey === item.key
                         readonly property bool isKeyboardFocused: !isHiddenByCollapse && panel.keyboardIndex === index
@@ -973,13 +985,16 @@ Pane {
                             }
                         }
 
-                        // Row highlight backdrop.
+                        // Row highlight backdrop (bottom-anchored at natural height so rows slide smoothly up/down without squashing).
                         Rectangle {
                             id: rowCard
-                            anchors.fill: parent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
                             anchors.leftMargin: 6
                             anchors.rightMargin: 6
                             anchors.bottomMargin: 1
+                            height: headingRow.naturalHeight - 1
                             radius: 7
                             antialiasing: true
                             color: {
@@ -1058,9 +1073,9 @@ Pane {
                                         width: 12
                                         height: 12
                                         transformOrigin: Item.Center
-                                        rotation: headingRow.item.isBranchCollapsed ? 0 : 90
+                                        rotation: headingRow.isBranchCollapsed ? 0 : 90
                                         Behavior on rotation {
-                                            NumberAnimation { duration: 150; easing.type: Easing.InOutQuad }
+                                            NumberAnimation { duration: 200; easing.type: Easing.InOutCubic }
                                         }
                                         color: panel.palette.windowText
                                         opacity: chevronMouse.containsMouse || headingRow.isActive ? 0.88 : 0.48
