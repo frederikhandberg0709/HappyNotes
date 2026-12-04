@@ -100,6 +100,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=QMAKE");
     println!("cargo:rerun-if-changed=src/editor_document.h");
     println!("cargo:rerun-if-changed=src/editor_document.cpp");
+    println!("cargo:rerun-if-changed=src/link_thumbnail.h");
+    println!("cargo:rerun-if-changed=src/link_thumbnail.cpp");
     println!("cargo:rerun-if-changed=src/media_image.h");
     println!("cargo:rerun-if-changed=src/media_image.cpp");
     println!("cargo:rerun-if-changed=src/media_viewer_scroll.h");
@@ -180,6 +182,8 @@ fn main() {
         "src/appearance_settings.cpp",
         "src/general_settings.h",
         "src/general_settings.cpp",
+        "src/link_thumbnail.h",
+        "src/link_thumbnail.cpp",
         "src/markdown_editor_settings.h",
         "src/markdown_editor_settings.cpp",
         "src/media_image.h",

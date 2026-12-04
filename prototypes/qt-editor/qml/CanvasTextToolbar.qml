@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as NativeDialogs
+import QtQuick.Layouts
 
 FocusScope {
     id: toolbar
@@ -11,20 +12,27 @@ FocusScope {
     required property string tooltipKey
     readonly property bool showFormatting: card?.editingText ?? false
     readonly property bool colorDialogOpen: colorDialog.visible
-    readonly property bool busy: alignmentMenu.visible || colorMenu.visible || colorDialogOpen
+    readonly property bool busy: fontSizePopup.visible || alignmentMenu.visible || colorMenu.visible || colorDialogOpen
+    property var draggedFontSize: null
+    onCardChanged: {
+        draggedFontSize = null
+        fontSizePopup.close()
+    }
+    onVisibleChanged: if (!visible) fontSizePopup.close()
 
     signal formatRequested(string action)
     signal appearanceRequested(string key, var value)
     signal returnFocusRequested()
 
-    width: Math.min(availableWidth, colorsRow.width + 10
+    width: Math.min(availableWidth, fontSizeButton.width + colorsRow.width + controls.spacing + 10
         + (showFormatting ? stylesRow.width + alignmentButton.width + 2 * controls.spacing : 0))
     height: controls.implicitHeight + 10
 
     function requestAppearance(key, value) {
         if (card && card.appearance[key] !== value)
             appearanceRequested(key, value)
-        Qt.callLater(returnFocusRequested)
+        if (!fontSizePopup.visible)
+            Qt.callLater(returnFocusRequested)
     }
 
     SystemPalette { id: colors }
@@ -86,6 +94,15 @@ FocusScope {
             onClicked: alignmentMenu.popup(alignmentButton, 0, height + 5)
         }
 
+        FormatButton {
+            id: fontSizeButton
+            text: qsTr("Font size")
+            Accessible.name: text
+            tooltipId: "fontSize"
+            highlighted: fontSizePopup.visible
+            onClicked: fontSizePopup.open()
+        }
+
         Row {
             id: colorsRow
             spacing: 1
@@ -136,6 +153,69 @@ FocusScope {
         anchors.fill: parent
         z: -1
         acceptedButtons: Qt.AllButtons
+    }
+
+    Popup {
+        id: fontSizePopup
+        parent: fontSizeButton
+        x: (fontSizeButton.width - width) / 2
+        y: fontSizeButton.height + 5
+        width: Math.min(232, toolbar.availableWidth)
+        padding: 10
+        margins: 8
+        modal: true
+        dim: false
+        focus: true
+
+        onOpened: fontSizeSlider.forceActiveFocus()
+        onClosed: {
+            toolbar.draggedFontSize = null
+            Qt.callLater(toolbar.returnFocusRequested)
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 6
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("%1 pt").arg(toolbar.draggedFontSize ?? toolbar.card?.fontSizePoints ?? fontSizeSlider.value)
+                }
+
+                Button {
+                    text: qsTr("Reset")
+                    Accessible.name: qsTr("Reset font size")
+                    enabled: toolbar.card?.appearance.fontSizePoints != null
+                    focusPolicy: Qt.TabFocus
+                    onClicked: toolbar.requestAppearance("fontSizePoints", null)
+                }
+            }
+
+            Slider {
+                id: fontSizeSlider
+                Layout.fillWidth: true
+                from: 8
+                to: 72
+                stepSize: 1
+                snapMode: Slider.SnapAlways
+                value: toolbar.card?.fontSizePoints ?? from
+                Accessible.name: qsTr("Font size")
+                onMoved: {
+                    if (pressed && !toolbar.showFormatting)
+                        toolbar.draggedFontSize = value
+                    else
+                        toolbar.requestAppearance("fontSizePoints", value)
+                }
+                onPressedChanged: {
+                    if (!pressed && toolbar.draggedFontSize !== null) {
+                        toolbar.requestAppearance("fontSizePoints", toolbar.draggedFontSize)
+                        toolbar.draggedFontSize = null
+                    }
+                }
+            }
+        }
     }
 
     Menu {

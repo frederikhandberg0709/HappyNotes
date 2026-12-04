@@ -1,4 +1,5 @@
 #include "media_image.h"
+#include "link_thumbnail.h"
 #include "media_viewer_scroll.h"
 
 #include <QBuffer>
@@ -22,6 +23,7 @@
 
 void registerMediaQmlTypes()
 {
+    qmlRegisterType<LinkThumbnailStore>("Notes.Editor", 1, 0, "LinkThumbnailStore");
     qmlRegisterType<MediaImageStore>("Notes.Editor", 1, 0, "MediaImageStore");
     qmlRegisterType<RoundedMediaImage>("Notes.Editor", 1, 0, "RoundedMediaImage");
     qmlRegisterType<MediaViewerScroll>("Notes.Editor", 1, 0, "MediaViewerScroll");

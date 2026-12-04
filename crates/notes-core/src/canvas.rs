@@ -113,6 +113,14 @@ impl Card {
     pub fn color(&self, key: &str) -> Option<&str> {
         self.field(key).filter(|color| valid_color(color))
     }
+
+    pub fn font_size_points(&self) -> Option<f64> {
+        self.fields.get("fontSizePoints").and_then(text_font_size)
+    }
+}
+
+fn text_font_size(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|size| (8.0..=72.0).contains(size))
 }
 
 fn append_markdown_run(source: &mut String, text: &str, (emphasis, strike): (&str, &str)) {
@@ -335,6 +343,7 @@ impl CanvasDocument {
         if !changes.iter().all(|(key, value)| match key.as_str() {
             "markdown" => value.is_string(),
             "alignment" => matches!(value.as_str(), Some("left" | "center" | "right")),
+            "fontSizePoints" => value.is_null() || text_font_size(value).is_some(),
             "backgroundColor" | "borderColor" => {
                 value.is_null() || value.as_str().is_some_and(valid_color)
             }
@@ -706,6 +715,7 @@ mod tests {
         let changes = json!({
             "markdown": source,
             "alignment": "center",
+            "fontSizePoints": 24,
             "backgroundColor": "#504080",
             "borderColor": "#00000000"
         });
@@ -716,15 +726,20 @@ mod tests {
         let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
         let card = &reopened.cards()[0];
         assert_eq!(card.markdown_source().as_deref(), Some(source));
+        assert_eq!(card.font_size_points(), Some(24.0));
         assert_eq!(card.fields["content"], original.fields["content"]);
         for (key, value) in changes.as_object().unwrap() {
             assert_eq!(card.fields[key], *value);
         }
         assert!(reopened.update_text_card(
             original.id,
-            Map::from_iter([("borderColor".into(), Value::Null)]),
+            Map::from_iter([
+                ("borderColor".into(), Value::Null),
+                ("fontSizePoints".into(), Value::Null),
+            ]),
         ));
         assert!(!reopened.cards()[0].fields.contains_key("borderColor"));
+        assert_eq!(reopened.cards()[0].font_size_points(), None);
     }
 
     #[test]

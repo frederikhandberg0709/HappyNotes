@@ -292,6 +292,7 @@ impl ffi::CanvasFile {
                 "minimumSize": (card.kind == "markdown").then_some(MIN_MARKDOWN_CARD_SIZE),
                 "text": card.markdown_source(),
                 "alignment": card.field("alignment"),
+                "fontSizePoints": card.font_size_points(),
                 "backgroundColor": card.color("backgroundColor"),
                 "borderColor": card.color("borderColor"),
                 "title": card.field("title"),

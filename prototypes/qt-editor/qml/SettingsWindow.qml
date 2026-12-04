@@ -970,7 +970,7 @@ AppearanceWindow {
                             SettingRow {
                                 id: textSizeRow
                                 title: qsTr("Font size")
-                                description: qsTr("Scale Markdown text in notes and on the canvas.")
+                                description: qsTr("Scale text in the Markdown editor.")
                                 searchKeywords: qsTr("text size zoom typography")
 
                                 ValueSlider {

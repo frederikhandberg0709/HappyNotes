@@ -59,7 +59,7 @@ FocusScope {
     onTextModifiedChanged: updateModified()
     property string markdownEditingId: ""
     property Item markdownEditor: null
-    readonly property bool hasOpenDialog: referenceDialog.visible || inlineSaveDialog.visible
+    readonly property bool hasOpenDialog: referenceDialog.visible || linkDialog.visible || inlineSaveDialog.visible
         || textToolbar.colorDialogOpen
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
@@ -93,6 +93,7 @@ FocusScope {
         id: mediaStore
         onMediaUpdated: root.mediaPreviewRevision += 1
     }
+    LinkThumbnailStore { id: linkThumbnails }
 
     function notifyMetadata() {
         if (tabId > 0)
@@ -380,7 +381,7 @@ FocusScope {
         offsetY = viewport.height / 2 - (top / 2 + bottom / 2) * zoom
     }
 
-    function insertCard(kind, value) {
+    function insertCard(kind, value, loadThumbnail = false) {
         const point = canvasMenu.insertionPoint
         const result = file.insert(kind, value, point.x, point.y)
         if (result.error) {
@@ -393,6 +394,8 @@ FocusScope {
             activateCard(selectedCard)
             textEditor?.selectAllCanvasText()
         } else {
+            if (loadThumbnail && selectedCard?.webUrl)
+                linkThumbnails.requestThumbnail(selectedCard.webUrl)
             focusEditor()
         }
     }
@@ -835,11 +838,13 @@ FocusScope {
                 readonly property Item textEditor: textCard ? inlineMarkdown.item : null
                 readonly property var storedAppearance: ({
                     alignment: modelData.alignment || "left",
+                    fontSizePoints: modelData.fontSizePoints ?? null,
                     backgroundColor: modelData.backgroundColor ?? null,
                     borderColor: modelData.borderColor ?? null
                 })
                 readonly property var appearance: editingText
                     ? Object.assign({}, storedAppearance, root.textAppearanceDraft) : storedAppearance
+                readonly property real fontSizePoints: appearance.fontSizePoints ?? root.textBaseFontSize
                 readonly property real textInset: Math.min(12, 8 * root.zoom)
                 readonly property int textAlignment: appearance.alignment === "center" ? Text.AlignHCenter
                     : appearance.alignment === "right" ? Text.AlignRight : Text.AlignLeft
@@ -857,13 +862,29 @@ FocusScope {
                 readonly property bool editingMarkdown: root.markdownEditingId === modelData.id
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
+                readonly property bool linkCard: modelData.kind === "link"
+                property int linkThumbnailRevision: 0
+                readonly property var linkThumbnail: {
+                    if (!linkCard || !modelData.webUrl)
+                        return null
+                    linkThumbnailRevision
+                    return linkThumbnails.thumbnail(modelData.webUrl)
+                }
+                // A cached image means the preview for this URL was already requested.
+                readonly property bool needsLinkDetails: root.isCurrentTab
+                    && !!linkThumbnail?.source.toString() && !linkThumbnail.hasDetails
+                onNeedsLinkDetailsChanged: {
+                    if (needsLinkDetails)
+                        Qt.callLater(loadMissingLinkDetails)
+                }
                 readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
                     && !panArea.pressed && !editingMarkdown && !editingText
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
                 readonly property string referenceName: reference.split("/").pop() || ""
-                readonly property string heading: modelData.title || referenceName
-                    || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
+                readonly property string heading: linkCard
+                    ? (linkThumbnail?.title || (modelData.title !== modelData.url ? modelData.title : "") || qsTr("Link"))
+                    : modelData.title || referenceName || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
                 readonly property var mediaPreview: {
                     if (!mediaCard || !referenceUrl)
                         return null
@@ -879,6 +900,19 @@ FocusScope {
                 readonly property size visibleSize: mediaAspect > 0
                     ? Qt.size(Math.min(width, height * mediaAspect), Math.min(height, width / mediaAspect))
                     : Qt.size(width, height)
+
+                Connections {
+                    target: cardItem.linkCard ? linkThumbnails : null
+                    function onThumbnailChanged(pageUrl) {
+                        if (pageUrl === cardItem.modelData.webUrl)
+                            cardItem.linkThumbnailRevision += 1
+                    }
+                }
+
+                function loadMissingLinkDetails() {
+                    if (needsLinkDetails)
+                        linkThumbnails.requestThumbnail(modelData.webUrl)
+                }
 
                 function editText(point) {
                     if (editingText || !root.finishMarkdownEditing())
@@ -1016,7 +1050,19 @@ FocusScope {
                         visible: cardItem.width >= 42 && cardItem.height >= 22
                             && (!cardItem.mediaCard || !cardItem.referenceUrl
                                 || cardItem.mediaPreview?.status === "failed")
-                        spacing: 5 * root.zoom
+                        spacing: (cardItem.linkCard ? 3 : 5) * root.zoom
+
+                        Image {
+                            id: linkImage
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredHeight: 0
+                            source: cardItem.linkThumbnail?.source ?? ""
+                            visible: status === Image.Ready && cardItem.height >= Math.max(55, 96 * root.zoom)
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectCrop
+                            clip: true
+                        }
 
                         Label {
                             Layout.fillWidth: true
@@ -1029,10 +1075,33 @@ FocusScope {
 
                         Label {
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            text: cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
-                                : cardItem.mediaCard ? qsTr("Media unavailable")
-                                : cardItem.modelData.title ? cardItem.modelData.url : ""
+                            visible: cardItem.linkCard && text.length > 0
+                            text: cardItem.linkThumbnail?.website ?? ""
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            font.pixelSize: Math.max(1, 12 * root.zoom)
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            visible: cardItem.linkCard && text.length > 0
+                            text: cardItem.linkCard ? cardItem.modelData.url : ""
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            font.pixelSize: Math.max(1, 9 * root.zoom)
+                            opacity: 0.58
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: !linkImage.visible
+                            visible: !linkImage.visible
+                            text: cardItem.linkCard
+                                ? (cardItem.linkThumbnail?.loading ? qsTr("Loading link preview…")
+                                    : cardItem.linkThumbnail?.failed ? qsTr("Thumbnail unavailable") : "")
+                                : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
+                                    : cardItem.mediaCard ? qsTr("Media unavailable")
+                                    : cardItem.modelData.title ? cardItem.modelData.url : ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             elide: Text.ElideRight
@@ -1291,7 +1360,8 @@ FocusScope {
                         canvasTextAlignment: cardItem.textAlignment
                         canvasTextColor: cardItem.textColor
                         canvasTextBaseColor: cardItem.textBaseColor
-                        baseFontSize: cardItem.textCard ? root.textBaseFontSize : 9.75
+                        baseFontSize: !cardItem.textCard ? 9.75
+                            : (textToolbar.card === cardItem ? textToolbar.draggedFontSize : null) ?? cardItem.fontSizePoints
                         canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
                         visible: cardItem.textCard || inlineMarkdown.noteLoaded
                         devicePixelRatio: Screen.devicePixelRatio
@@ -1393,9 +1463,8 @@ FocusScope {
         CanvasTextToolbar {
             id: textToolbar
             z: 2
-            readonly property int cardIndex: root.selectedCard?.kind === "text"
-                ? root.cards.indexOf(root.selectedCard) : -1
-            card: cardIndex < 0 ? null : cardItems.itemAt(cardIndex)
+            card: root.selectedCard?.kind === "text"
+                ? cardItems.itemAt(root.cards.indexOf(root.selectedCard)) : null
             readonly property real cardTop: card ? card.y - card.height * (card.presentationScaleY - 1) / 2 : 0
             readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScaleY) / 2 : 0
 
@@ -1649,6 +1718,10 @@ FocusScope {
                 onTriggered: root.insertCard("text", "")
             }
             MenuItem {
+                text: qsTr("Link")
+                onTriggered: linkDialog.open()
+            }
+            MenuItem {
                 text: qsTr("Markdown File")
                 onTriggered: root.chooseReference(qsTr("Choose a Markdown file"),
                     qsTr("Markdown files (*.md *.markdown)"))
@@ -1681,6 +1754,8 @@ FocusScope {
     Menu {
         id: cardMenu
         popupType: Popup.Native
+        readonly property var linkThumbnail: root.selectedCard?.kind === "link"
+            ? cardItems.itemAt(root.cards.indexOf(root.selectedCard))?.linkThumbnail : null
 
         MenuItem {
             text: root.selectedCard?.kind === "text" ? qsTr("Edit text")
@@ -1696,6 +1771,14 @@ FocusScope {
                 else
                     root.activateCard(card)
             }
+        }
+        MenuItem {
+            visible: cardMenu.linkThumbnail?.supported === true
+                && !(cardMenu.linkThumbnail?.title && cardMenu.linkThumbnail?.source.toString())
+            enabled: !cardMenu.linkThumbnail?.loading
+            text: cardMenu.linkThumbnail?.failed ? qsTr("Retry Link Preview")
+                : cardMenu.linkThumbnail?.source.toString() ? qsTr("Load Link Details") : qsTr("Load Link Preview")
+            onTriggered: linkThumbnails.requestThumbnail(root.selectedCard.webUrl)
         }
         MenuItem {
             text: qsTr("Duplicate")
@@ -1758,6 +1841,40 @@ FocusScope {
             close()
             root.focusEditor()
         }
+        onRejected: root.focusEditor()
+    }
+
+    Dialog {
+        id: linkDialog
+
+        anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(420, Math.max(300, root.width - 64))
+        title: qsTr("Add Link")
+        modal: true
+        focus: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        contentItem: ColumnLayout {
+            TextField {
+                id: linkUrlField
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Link URL")
+                placeholderText: "https://"
+                inputMethodHints: Qt.ImhUrlCharactersOnly
+                onAccepted: linkDialog.accept()
+            }
+            CheckBox {
+                id: loadLinkThumbnail
+                text: qsTr("Load link preview")
+            }
+        }
+
+        onAboutToShow: {
+            linkUrlField.clear()
+            loadLinkThumbnail.checked = false
+        }
+        onOpened: linkUrlField.forceActiveFocus()
+        onAccepted: root.insertCard("link", linkUrlField.text, loadLinkThumbnail.checked)
         onRejected: root.focusEditor()
     }
 

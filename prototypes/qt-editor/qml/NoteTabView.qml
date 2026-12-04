@@ -597,7 +597,7 @@ Item {
             readonly property color documentBaseColor: root.canvasTextObject ? root.canvasTextBaseColor
                 : root.embeddedInCanvas ? palette.active.base : palette.base
             color: root.canvasTextObject ? root.canvasTextColor : root.embeddedInCanvas ? palette.active.text : palette.text
-            font.pointSize: Math.max(1, root.baseFontSize * MarkdownEditorSettings.textScale)
+            font.pointSize: Math.max(1, root.baseFontSize * (root.canvasTextObject ? 1 : MarkdownEditorSettings.textScale))
             selectionColor: root.embeddedInCanvas ? palette.active.highlight : palette.highlight
             selectedTextColor: root.embeddedInCanvas ? palette.active.highlightedText : palette.highlightedText
             placeholderTextColor: root.embeddedInCanvas ? palette.active.placeholderText : palette.placeholderText
