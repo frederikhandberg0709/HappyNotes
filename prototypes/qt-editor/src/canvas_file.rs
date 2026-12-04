@@ -17,14 +17,14 @@ use crate::local_note::{
     EntryKind,
 };
 
+use crate::file_snapshot::{read_snapshot, snapshot_root, write_snapshot};
+
 // Bump when a rendering change requires existing snapshots to be regenerated.
 const CANVAS_SNAPSHOT_VERSION: u64 = 3;
 
 #[cxx_qt::bridge]
 mod ffi {
     unsafe extern "C++" {
-        include!("cxx-qt-lib/qbytearray.h");
-        type QByteArray = cxx_qt_lib::QByteArray;
         include!("cxx-qt-lib/qimage.h");
         type QImage = cxx_qt_lib::QImage;
         include!("cxx-qt-lib/qstring.h");
@@ -36,18 +36,6 @@ mod ffi {
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
 
-        include!("editor_document.h");
-        #[cxx_name = "canvasSnapshotKey"]
-        fn canvas_snapshot_key(relative_path: &QString) -> QString;
-        #[cxx_name = "readCanvasSnapshotMetadata"]
-        fn read_canvas_snapshot_metadata(path: &QString) -> QString;
-        #[cxx_name = "encodeCanvasSnapshot"]
-        fn encode_canvas_snapshot(
-            image: &QImage,
-            metadata: &QString,
-            width: i32,
-            height: i32,
-        ) -> QByteArray;
     }
 
     extern "RustQt" {
@@ -231,7 +219,7 @@ impl ffi::CanvasFile {
             let path = local_path(url)?;
             let bytes = read_file(&path)?;
             let document = CanvasDocument::read(&bytes)?;
-            let reference_root = reference_root(&path, workspace)?;
+            let reference_root = snapshot_root(&path, workspace)?;
             let mut state = self.as_mut().rust_mut();
             state.disk = Some(DiskCanvas {
                 path,
@@ -261,7 +249,7 @@ impl ffi::CanvasFile {
                     "That canvas already exists. Choose the full file name to replace it.".into(),
                 );
             }
-            let root = reference_root(&path, workspace)?;
+            let root = snapshot_root(&path, workspace)?;
             self.as_mut().rust_mut().save_to(path, root)
         })();
         error_message(result)
@@ -278,7 +266,7 @@ impl ffi::CanvasFile {
         let Ok(path) = local_path(url) else {
             return false;
         };
-        let Ok(reference_root) = reference_root(&path, workspace) else {
+        let Ok(reference_root) = snapshot_root(&path, workspace) else {
             return false;
         };
         let mut state = self.as_mut().rust_mut();
@@ -362,36 +350,10 @@ impl ffi::CanvasFile {
     fn cached_snapshot(&self, url: &QUrl, workspace: &QUrl, style: &QString) -> QString {
         let lookup = || {
             let path = local_path(url).ok()?;
-            let root = reference_root(&path, workspace).ok()?;
-            let snapshot = snapshot_path(&path, &root, false)?;
-            let metadata: Value = serde_json::from_str(&String::from(
-                &ffi::read_canvas_snapshot_metadata(&QString::from(snapshot.to_str()?)),
-            ))
-            .ok()?;
-            if metadata["version"].as_u64() != Some(CANVAS_SNAPSHOT_VERSION)
-                || metadata["style"].as_str()? != String::from(style)
-                || !snapshot_is_current(&path, &root, &metadata["revision"])
-            {
-                return None;
-            }
-            if metadata["empty"].as_bool()? {
-                return Some(QString::from("empty"));
-            }
-            let pixel_width = metadata["pixelWidth"].as_u64()?;
-            let pixel_height = metadata["pixelHeight"].as_u64()?;
-            if !(1..=1024).contains(&pixel_width) || !(1..=1024).contains(&pixel_height) {
-                return None;
-            }
-            let url = snapshot_url(&snapshot, metadata["id"].as_str()?)?;
-            Some(QString::from(
-                json!({
-                    "status": "ready",
-                    "url": String::from(&url),
-                    "pixelWidth": pixel_width,
-                    "pixelHeight": pixel_height,
-                })
-                .to_string(),
-            ))
+            let root = snapshot_root(&path, workspace).ok()?;
+            read_snapshot(&path, &root, CANVAS_SNAPSHOT_VERSION, style, |revision| {
+                snapshot_is_current(&path, &root, revision)
+            })
         };
         lookup().unwrap_or_default()
     }
@@ -428,9 +390,6 @@ impl ffi::CanvasFile {
         pixel_width: i32,
         pixel_height: i32,
     ) -> QString {
-        if !(1..=1024).contains(&pixel_width) || !(1..=1024).contains(&pixel_height) {
-            return QString::default();
-        }
         let save = || {
             let disk = self.disk.as_ref()?;
             let revision: Value = serde_json::from_str(&String::from(revision)).ok()?;
@@ -439,32 +398,19 @@ impl ffi::CanvasFile {
             {
                 return None;
             }
-            let id = Uuid::new_v4().to_string();
-            let empty = self.document.cards().is_empty();
-            let metadata = json!({
-                "version": CANVAS_SNAPSHOT_VERSION,
-                "id": id,
-                "style": String::from(style),
-                "empty": empty,
-                "pixelWidth": pixel_width,
-                "pixelHeight": pixel_height,
-                "revision": revision,
-            });
-            let bytes = ffi::encode_canvas_snapshot(
+            write_snapshot(
+                &disk.path,
+                &disk.reference_root,
                 image,
-                &QString::from(metadata.to_string()),
-                pixel_width,
-                pixel_height,
-            );
-            let snapshot = snapshot_path(&disk.path, &disk.reference_root, true)?;
-            if bytes.is_empty() || write_file_atomically(&snapshot, bytes.as_slice()).is_err() {
-                return None;
-            }
-            if empty {
-                Some(QString::from("empty"))
-            } else {
-                snapshot_url(&snapshot, &id)
-            }
+                (pixel_width, pixel_height),
+                0.0,
+                json!({
+                    "version": CANVAS_SNAPSHOT_VERSION,
+                    "style": String::from(style),
+                    "empty": self.document.cards().is_empty(),
+                    "revision": revision,
+                }),
+            )
         };
         save().unwrap_or_default()
     }
@@ -659,58 +605,6 @@ fn http_url(value: &str) -> Option<String> {
         && url.is_valid()
         && !url.host_or_default().is_empty())
     .then(|| url.to_encoded().to_string())
-}
-
-fn reference_root(path: &Path, workspace: &QUrl) -> Result<PathBuf, String> {
-    let parent = path
-        .parent()
-        .ok_or("The canvas folder could not be found.")?;
-    let canonical_parent = fs::canonicalize(parent).map_err(|error| error.to_string())?;
-    let root = local_path(workspace)
-        .ok()
-        .filter(|root| fs::canonicalize(root).is_ok_and(|root| canonical_parent.starts_with(root)));
-    Ok(root.unwrap_or_else(|| parent.to_path_buf()))
-}
-
-fn snapshot_path(path: &Path, root: &Path, create: bool) -> Option<PathBuf> {
-    let canonical_root = fs::canonicalize(root).ok()?;
-    let parent = fs::canonicalize(path.parent()?).ok()?;
-    let relative = parent
-        .strip_prefix(&canonical_root)
-        .ok()?
-        .join(path.file_name()?);
-    let relative = relative
-        .components()
-        .map(|component| component.as_os_str().to_str())
-        .collect::<Option<Vec<_>>>()?
-        .join("/");
-    let key = ffi::canvas_snapshot_key(&QString::from(relative));
-    let mut directory = root.to_path_buf();
-    for name in [".happynotes", "snapshots"] {
-        directory.push(name);
-        if create {
-            match fs::create_dir(&directory) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(_) => return None,
-            }
-        }
-        if !fs::symlink_metadata(&directory).ok()?.is_dir() {
-            return None;
-        }
-    }
-    let snapshot = directory.join(format!("{key}.png"));
-    match fs::symlink_metadata(&snapshot) {
-        Ok(metadata) if metadata.is_file() => Some(snapshot),
-        Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => Some(snapshot),
-        _ => None,
-    }
-}
-
-fn snapshot_url(path: &Path, id: &str) -> Option<QString> {
-    let mut url = QUrl::from_local_file(&QString::from(path.to_str()?));
-    url.set_query(&QString::from(id));
-    Some(QString::from(url.to_encoded().to_string()))
 }
 
 fn reference_version(root: &Path, reference: &str) -> Option<String> {

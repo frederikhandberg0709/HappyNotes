@@ -3,23 +3,18 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
-import "markdownPreview.js" as MarkdownPreview
 
 // Floating hover preview card for workspace files.
 Item {
     id: root
 
     property var imageStore: null
-    property var canvasSnapshot: null
+    property var fileSnapshot: null
     property string previewUrl: ""
     property string previewKind: ""
     property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed"
     property string cacheKey: ""
     property int cacheRevision: 0
-    property string markdownHtml: ""
-    property var markdownPreview: null
-    property var markdownTags: []
-    property int markdownGeneration: 0
     property string errorMessage: ""
     readonly property string resolvedErrorMessage: errorMessage.length > 0
         ? errorMessage
@@ -36,6 +31,7 @@ Item {
     readonly property real cornerRadius: 12
     readonly property real borderWidth: 1
     readonly property real contentInset: 14
+    readonly property bool showsMarkdownPage: previewKind === "markdown" && status === "ready"
 
     x: Math.round(cardX)
     y: Math.round(cardY)
@@ -46,25 +42,6 @@ Item {
     scale: 0.95
     visible: opacity > 0.005
 
-    MediaImageStore {
-        id: markdownMediaStore
-        onMediaUpdated: (generation, key) => {
-            if (generation === root.markdownGeneration && root.isOpen)
-                root.updateMarkdownAttachments(key)
-        }
-    }
-
-    function updateMarkdownAttachments(key) {
-        if (!markdownPreview)
-            return
-
-        const dpr = root.Window.window?.screen?.devicePixelRatio || 1
-        const html = MarkdownPreview.render(markdownPreview, markdownTags, markdownMediaStore,
-            markdownGeneration, cardWidth - 2 * contentInset, dpr, key)
-        if (html !== null)
-            markdownHtml = html
-    }
-
     function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, content) {
         const sameTargetAlreadyVisible = isOpen && previewUrl === url && url.length > 0
 
@@ -73,21 +50,13 @@ Item {
         previewKind = kind || ""
         status = nextStatus || "loading"
         cacheKey = nextCacheKey || ""
-        markdownPreview = previewKind === "markdown" ? content : null
-        canvasSnapshot = previewKind === "canvas" ? content : null
-        markdownTags = []
-        markdownHtml = ""
+        fileSnapshot = previewKind === "markdown" || previewKind === "canvas" ? content : null
         cacheRevision += 1
         cardWidth = nextWidth > 0 ? nextWidth : 200
         cardHeight = nextHeight > 0 ? nextHeight : 250
         cardX = nextX
         cardY = nextY
         isOpen = true
-        if (markdownPreview && status === "ready") {
-            markdownMediaStore.setNoteGeneration(++markdownGeneration)
-            updateMarkdownAttachments("")
-        }
-
         if (!sameTargetAlreadyVisible) {
             showAnim.stop()
             opacity = 0.0
@@ -110,12 +79,6 @@ Item {
         showAnim.stop()
         hideAnim.stop()
         isOpen = false
-        if (markdownPreview) {
-            markdownMediaStore.setNoteGeneration(++markdownGeneration)
-            markdownPreview = null
-            markdownTags = []
-        }
-
         if (immediate || opacity <= 0.005) {
             opacity = 0.0
             scale = 0.95
@@ -123,8 +86,7 @@ Item {
             previewKind = ""
             status = "idle"
             cacheKey = ""
-            markdownHtml = ""
-            canvasSnapshot = null
+            fileSnapshot = null
             return
         }
 
@@ -152,7 +114,7 @@ Item {
 
     ParallelAnimation {
         id: hideAnim
-        onFinished: root.canvasSnapshot = null
+        onFinished: root.fileSnapshot = null
         NumberAnimation {
             target: root
             property: "opacity"
@@ -177,13 +139,13 @@ Item {
         radius: root.cornerRadius
         color: root.palette.window
         antialiasing: true
-        visible: root.previewKind === "markdown" || root.previewKind === "canvas"
+        visible: root.previewKind === "canvas" || (root.previewKind === "markdown" && !root.showsMarkdownPage)
     }
 
     MultiEffect {
         anchors.fill: cardBackground
         source: cardBackground
-        visible: root.visible
+        visible: root.visible && !root.showsMarkdownPage
         autoPaddingEnabled: true
         shadowEnabled: true
         shadowColor: Qt.rgba(0, 0, 0, 0.30)
@@ -208,26 +170,11 @@ Item {
         preserveAspectFit: true
     }
 
-    Text {
-        anchors.fill: parent
-        anchors.topMargin: root.contentInset
-        anchors.leftMargin: root.contentInset
-        anchors.rightMargin: root.contentInset
-        enabled: false
-        visible: root.previewKind === "markdown" && root.status === "ready"
-        text: root.markdownHtml
-        textFormat: Text.RichText
-        wrapMode: Text.Wrap
-        color: root.palette.windowText
-        clip: true
-    }
-
     Image {
-        id: canvasContent
         anchors.fill: parent
-        anchors.margins: root.contentInset
-        source: root.canvasSnapshot?.url || ""
-        visible: root.previewKind === "canvas" && root.status === "ready"
+        anchors.margins: root.previewKind === "canvas" ? root.contentInset : 0
+        source: root.fileSnapshot?.url || ""
+        visible: !!root.fileSnapshot && root.status === "ready"
         fillMode: Image.PreserveAspectFit
         cache: false
         onStatusChanged: if (status === Image.Error && root.isOpen) root.status = "failed"
@@ -378,6 +325,7 @@ Item {
     // Subtle 1px border drawn on top of content (mirrors AppKit PreviewOverlay .overlay stroke).
     Rectangle {
         anchors.fill: parent
+        visible: !root.showsMarkdownPage
         radius: root.cornerRadius
         color: "transparent"
         border.width: root.borderWidth

@@ -197,12 +197,12 @@ AppearanceWindow {
         onTriggered: window.showHoverLoadingPlaceholder()
     }
     Timer {
-        id: canvasPreviewWarmup
+        id: snapshotWarmup
         interval: 180
         onTriggered: {
             const target = window.pendingPreview;
-            if (target?.kind === "canvas" && window.isPreviewTargetStillEligible(target))
-                canvasSnapshots.queueCapture(target.url, true);
+            if (target && window.isPreviewTargetStillEligible(target))
+                fileSnapshots.queueCapture(target.url, target.kind, true);
         }
     }
     WorkspaceWatcher {
@@ -392,7 +392,7 @@ AppearanceWindow {
         const decision = controller.hoverEnter(key || "", kind || "", Date.now());
         hoverPreviewTimer.stop();
         hoverPreviewLoadingTimer.stop();
-        canvasPreviewWarmup.stop();
+        snapshotWarmup.stop();
 
         if (pendingPreview && pendingPreview.source === source && pendingPreview.kind === "video" && pendingPreview.url !== (url || "")) {
             previewThumbnailStore.cancelVideoThumbnails();
@@ -415,8 +415,8 @@ AppearanceWindow {
             };
             hoverPreviewTimer.interval = Math.max(1, decision.delayMs);
             hoverPreviewTimer.restart();
-            if (pendingPreview.kind === "canvas" && decision.delayMs > canvasPreviewWarmup.interval)
-                canvasPreviewWarmup.restart();
+            if ((kind === "canvas" || kind === "markdown") && decision.delayMs > snapshotWarmup.interval)
+                snapshotWarmup.restart();
         } else if (pendingPreview && pendingPreview.source === source && pendingPreview.key !== (key || "")) {
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
@@ -526,21 +526,9 @@ AppearanceWindow {
             return;
         }
 
-        if (target.kind === "markdown") {
+        if (target.kind === "markdown" || target.kind === "canvas") {
             pendingPreview = null;
-            const width = 200;
-            const preview = workspaceNote.markdownPreview(
-                target.url, width - 2 * hoverPreviewOverlay.contentInset,
-                window.screen?.devicePixelRatio || 1, window.palette.base, window.palette.text
-            );
-            const status = preview.error ? "failed" : (preview.html ? "ready" : "empty");
-            presentHoverPreview(target, status, "", width, 250, preview);
-            return;
-        }
-
-        if (target.kind === "canvas") {
-            pendingPreview = null;
-            presentCanvasHoverPreview(target, canvasSnapshots.preview(target.url));
+            presentFileSnapshot(target, fileSnapshots.preview(target.url, target.kind));
             return;
         }
 
@@ -559,10 +547,13 @@ AppearanceWindow {
         }
     }
 
-    function presentCanvasHoverPreview(target, snapshot) {
-        const inset = 2 * hoverPreviewOverlay.contentInset;
-        const width = snapshot.status === "ready" ? snapshot.pixelWidth / canvasSnapshots.pixelRatio + inset : 200;
-        const height = snapshot.status === "ready" ? snapshot.pixelHeight / canvasSnapshots.pixelRatio + inset : 200;
+    function presentFileSnapshot(target, snapshot) {
+        const markdown = target.kind === "markdown";
+        const inset = markdown ? 0 : 2 * hoverPreviewOverlay.contentInset;
+        const width = snapshot.status === "ready" ? snapshot.pixelWidth / fileSnapshots.pixelRatio + inset
+            : markdown ? fileSnapshots.markdownPreviewWidth : 200;
+        const height = snapshot.status === "ready" ? snapshot.pixelHeight / fileSnapshots.pixelRatio + inset
+            : markdown ? fileSnapshots.markdownPreviewHeight : 200;
         presentHoverPreview(target, snapshot.status, "", width, height, snapshot);
     }
 
@@ -706,10 +697,16 @@ AppearanceWindow {
     }
 
     function queueCanvasSnapshot(url) {
-        canvasSnapshots.queueCapture(url);
+        fileSnapshots.queueCapture(url, "canvas");
+    }
+
+    function queueMarkdownSnapshot(url) {
+        if (url && workspaceNote.fileKind(url) === "markdown")
+            fileSnapshots.queueCapture(url, "markdown");
     }
 
     function refreshNoteFromCanvas(url) {
+        queueMarkdownSnapshot(url);
         const view = tabViews[tabManager.findTabIdByUrl(url)];
         if (view?.isNoteTab)
             view.checkDiskForChanges();
@@ -2573,15 +2570,16 @@ AppearanceWindow {
         imageStore: previewThumbnailStore
     }
 
-    CanvasSnapshots {
-        id: canvasSnapshots
+    FileSnapshots {
+        id: fileSnapshots
         workspaceFolder: window.workspaceFolder
         workspaceDirectory: window.workspaceDirectory
         textBaseFontSize: window.font.pointSize
-        onSnapshotReady: (url, snapshot) => {
+        editorLayoutMode: window.editorLayoutMode
+        onSnapshotReady: (url, kind, snapshot) => {
             const target = window.activePreview;
-            if (target?.kind === "canvas" && target.url === url)
-                window.presentCanvasHoverPreview(target, snapshot);
+            if (target?.kind === kind && target.url === url)
+                window.presentFileSnapshot(target, snapshot);
         }
     }
 

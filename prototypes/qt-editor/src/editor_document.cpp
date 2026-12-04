@@ -2,7 +2,6 @@
 #include "notes-qt-editor/src/editor.cxxqt.h"
 
 #include <QAbstractAnimation>
-#include <QAbstractTextDocumentLayout>
 #include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
@@ -1249,189 +1248,6 @@ QString noteText(const QVariant &document)
     return rawDocumentText(editorDocument(document));
 }
 
-QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCount)
-{
-    QTextDocument document;
-    document.setLayoutEnabled(false);
-    auto font = document.defaultFont();
-    font.setPixelSize(11);
-    document.setDefaultFont(font);
-    auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub);
-    features |= QTextDocument::MarkdownNoHTML;
-    document.setMarkdown(source, features);
-
-    // Keep only attachment placeholders resolved by the preview backend. All
-    // other embeds become plain alt text before Qt Quick sees the HTML.
-    const auto prefix = QStringLiteral("happynotes-preview:");
-    std::vector<std::pair<int, QString>> images;
-    for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const auto fragment = it.fragment();
-            const auto format = fragment.charFormat();
-            if (!format.isImageFormat())
-                continue;
-            const auto name = format.toImageFormat().name();
-            if (name.startsWith(prefix)) {
-                bool ok = false;
-                const int index = name.mid(prefix.size()).toInt(&ok);
-                if (ok && index >= 0 && index < attachmentCount)
-                    continue;
-            }
-            const auto alt = format.stringProperty(QTextFormat::ImageAltText);
-            for (int offset = 0; offset < fragment.length(); ++offset)
-                images.emplace_back(fragment.position() + offset, alt);
-        }
-    }
-
-    QTextCursor cursor(&document);
-    for (auto it = images.rbegin(); it != images.rend(); ++it) {
-        cursor.setPosition(it->first);
-        cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
-        cursor.insertText(it->second, QTextCharFormat{});
-    }
-
-    struct HeadingRun {
-        int start;
-        int end;
-        QTextCharFormat style;
-    };
-    constexpr int headingSizes[] = {16, 14, 13, 12, 11, 11};
-    std::vector<HeadingRun> headings;
-    bool previousAttachment = false;
-    for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        cursor.setPosition(block.position());
-        auto style = block.blockFormat();
-        const int level = style.headingLevel();
-        const bool isHeading = level >= 1 && level <= 6;
-        // Qt Quick applies its own size adjustment to HTML heading tags.
-        // Export these blocks as paragraphs with explicitly sized text runs.
-        if (isHeading)
-            style.setHeadingLevel(0);
-        const auto text = block.text().trimmed();
-        const bool attachment = !text.isEmpty() && std::all_of(text.begin(), text.end(), [](QChar ch) {
-            return ch == QChar::ObjectReplacementCharacter;
-        });
-        if (block.previous().isValid() && !cursor.currentTable()) {
-            if (attachment || previousAttachment)
-                style.setTopMargin(12);
-            else if (!block.textList() && !style.hasProperty(QTextFormat::BlockCodeLanguage))
-                style.setTopMargin(6);
-        }
-        if (style != block.blockFormat())
-            cursor.setBlockFormat(style);
-        previousAttachment = attachment;
-
-        if (!isHeading)
-            continue;
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const auto fragment = it.fragment();
-            auto format = fragment.charFormat();
-            if (format.isImageFormat())
-                continue;
-            format.clearProperty(QTextFormat::FontSizeAdjustment);
-            format.setProperty(QTextFormat::FontPixelSize, headingSizes[level - 1]);
-            headings.push_back({fragment.position(), fragment.position() + fragment.length(), format});
-        }
-    }
-
-    for (const auto &heading : headings) {
-        cursor.setPosition(heading.start);
-        cursor.setPosition(heading.end, QTextCursor::KeepAnchor);
-        cursor.setCharFormat(heading.style);
-    }
-
-    return document.toPlainText().trimmed().isEmpty() ? QString{} : document.toHtml();
-}
-
-QVariant renderCodePreview(const QString &language, const QString &code,
-                           rust::Slice<const SyntaxHighlightSpan> tokens,
-                           std::int32_t width, double devicePixelRatio,
-                           const QColor &background, const QColor &foreground, bool truncate)
-{
-    constexpr int padding = 8;
-    constexpr int toolbarHeight = 22;
-    const int cardWidth = std::clamp<int>(width, 2 * padding + 1, 400);
-    const qreal dpr = std::clamp(devicePixelRatio, 1.0, 3.0);
-    const bool darkMode = background.lightnessF() < 0.5;
-    auto ink = [&foreground](qreal opacity) {
-        auto color = foreground;
-        color.setAlphaF(opacity);
-        return color;
-    };
-
-    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    mono.setPixelSize(9);
-    QTextDocument document;
-    document.setDefaultFont(mono);
-    document.setDocumentMargin(0);
-    QTextOption option = document.defaultTextOption();
-    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    option.setTabStopDistance(QFontMetricsF(mono).horizontalAdvance(QStringLiteral("    ")));
-    document.setDefaultTextOption(option);
-    document.setPlainText(code);
-    document.setTextWidth(cardWidth - 2 * padding);
-    QTextCursor cursor(&document);
-    for (const auto &token : tokens) {
-        cursor.setPosition(token.start);
-        cursor.setPosition(token.end, QTextCursor::KeepAnchor);
-        cursor.mergeCharFormat(syntaxStyle(token.kind, darkMode, ink(0.6)));
-    }
-
-    constexpr int maxHeight = 250;
-    const qreal contentHeight = document.size().height();
-    // Resizable cards fall back to the full Markdown code block if the image would clip it.
-    if (!truncate && contentHeight > maxHeight - toolbarHeight - 2 * padding)
-        return {};
-    const int height = std::min(maxHeight, toolbarHeight + 2 * padding + qCeil(std::min(contentHeight, qreal(maxHeight))));
-    const QRectF bounds(0, 0, cardWidth, height);
-    QImage image(qCeil(cardWidth * dpr), qCeil(height * dpr), QImage::Format_ARGB32_Premultiplied);
-    image.setDevicePixelRatio(dpr);
-    image.fill(Qt::transparent);
-    {
-        QPainter painter(&image);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QPainterPath outline;
-        outline.addRoundedRect(bounds, 8, 8);
-        painter.setClipPath(outline);
-        painter.fillRect(bounds, background);
-        painter.fillRect(bounds, ink(darkMode ? 0.045 : 0.035));
-        painter.fillRect(QRectF(0, 0, cardWidth, toolbarHeight), ink(darkMode ? 0.03 : 0.025));
-        painter.fillRect(QRectF(0, toolbarHeight, cardWidth, 1), ink(0.09));
-
-        auto labelFont = QGuiApplication::font();
-        labelFont.setPixelSize(10);
-        labelFont.setWeight(QFont::Medium);
-        painter.setFont(labelFont);
-        painter.setPen(ink(0.68));
-        const auto label = QFontMetricsF(labelFont).elidedText(language, Qt::ElideRight, cardWidth - 2 * padding);
-        painter.drawText(QRectF(padding, 0, cardWidth - 2 * padding, toolbarHeight),
-                         Qt::AlignLeft | Qt::AlignVCenter, label);
-
-        painter.save();
-        painter.translate(padding, toolbarHeight + padding);
-        QAbstractTextDocumentLayout::PaintContext context;
-        context.palette.setColor(QPalette::Text, foreground);
-        context.clip = QRectF(0, 0, cardWidth - 2 * padding, height - toolbarHeight - 2 * padding);
-        painter.setClipRect(context.clip, Qt::IntersectClip);
-        document.documentLayout()->draw(&painter, context);
-        painter.restore();
-        painter.setPen(QPen(ink(darkMode ? 0.12 : 0.10), 1));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), 7.5, 7.5);
-    }
-
-    QByteArray bytes;
-    QBuffer buffer(&bytes);
-    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
-        return {};
-    return QVariantMap{
-        {QStringLiteral("imageUrl"), QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64())},
-        {QStringLiteral("width"), cardWidth},
-        {QStringLiteral("height"), height},
-        {QStringLiteral("alt"), language},
-    };
-}
-
 QString writeNoteFile(const QString &path, const QByteArray &bytes)
 {
     QSaveFile file(path);
@@ -1441,13 +1257,13 @@ QString writeNoteFile(const QString &path, const QByteArray &bytes)
     return {};
 }
 
-QString canvasSnapshotKey(const QString &relativePath)
+QString snapshotContentHash(const QByteArray &bytes)
 {
     return QString::fromLatin1(
-        QCryptographicHash::hash(relativePath.toUtf8(), QCryptographicHash::Sha256).toHex());
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 
-QString readCanvasSnapshotMetadata(const QString &path)
+QString readSnapshotMetadata(const QString &path)
 {
     QImageReader reader(path, "png");
     const QSize size = reader.size();
@@ -1456,12 +1272,27 @@ QString readCanvasSnapshotMetadata(const QString &path)
     return reader.text(QStringLiteral("HappyNotes"));
 }
 
-QByteArray encodeCanvasSnapshot(const QImage &image, const QString &metadata,
-                               std::int32_t width, std::int32_t height)
+QByteArray encodeSnapshot(const QImage &image, const QString &metadata,
+                          std::int32_t width, std::int32_t height, double cornerRadius)
 {
     const QSize size(width, height);
     QImage snapshot = image.size() == size
         ? image : image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (cornerRadius > 0 && !snapshot.isNull()) {
+        QImage page(size, QImage::Format_ARGB32_Premultiplied);
+        page.fill(Qt::transparent);
+        const qreal radius = std::min({cornerRadius, width / 2.0, height / 2.0});
+        QPainterPath outline;
+        outline.addRoundedRect(QRectF(0, 0, width, height), radius, radius);
+        QPainter painter(&page);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillPath(outline, Qt::white);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        // Draw the full raster once, regardless of the capture's device pixel ratio.
+        painter.drawImage(page.rect(), snapshot, snapshot.rect());
+        painter.end();
+        snapshot = std::move(page);
+    }
     snapshot.setText(QStringLiteral("HappyNotes"), metadata);
     QByteArray bytes;
     QBuffer buffer(&bytes);

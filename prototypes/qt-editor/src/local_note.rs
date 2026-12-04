@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     pin::Pin,
     time::UNIX_EPOCH,
@@ -9,9 +9,15 @@ use std::{
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{
-    QByteArray, QColor, QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant,
+    QByteArray, QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant,
 };
-use notes_core::{code_preview_blocks, document_spans, reading_spans, MediaSyntax};
+use notes_core::{document_spans, reading_spans, MediaSyntax};
+use serde_json::{json, Map, Value};
+
+use crate::file_snapshot::{content_hash, read_snapshot, snapshot_root, write_snapshot};
+
+// Bump when a rendering change requires existing Markdown snapshots to be regenerated.
+const MARKDOWN_SNAPSHOT_VERSION: u64 = 4;
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
 
@@ -20,8 +26,8 @@ mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qbytearray.h");
         type QByteArray = cxx_qt_lib::QByteArray;
-        include!("cxx-qt-lib/qcolor.h");
-        type QColor = cxx_qt_lib::QColor;
+        include!("cxx-qt-lib/qimage.h");
+        type QImage = cxx_qt_lib::QImage;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qstringlist.h");
@@ -34,8 +40,6 @@ mod ffi {
         include!("editor_document.h");
         #[cxx_name = "noteText"]
         fn note_text(document: &QVariant) -> QString;
-        #[cxx_name = "renderMarkdownPreview"]
-        fn render_markdown_preview(source: &QString, attachment_count: i32) -> QString;
         #[cxx_name = "writeNoteFile"]
         fn write_note_file(path: &QString, bytes: &QByteArray) -> QString;
         #[cxx_name = "setClipboardText"]
@@ -113,15 +117,34 @@ mod ffi {
         fn media_embed(self: &LocalNote, url: &QUrl) -> QString;
 
         #[qinvokable]
-        #[cxx_name = "markdownPreview"]
-        fn markdown_preview(
+        #[cxx_name = "cachedSnapshot"]
+        fn cached_snapshot(
             self: &LocalNote,
             url: &QUrl,
+            workspace: &QUrl,
+            style: &QString,
+        ) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "snapshotRevision"]
+        fn snapshot_revision(self: &LocalNote, workspace: &QUrl) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "snapshotMatches"]
+        fn snapshot_matches(self: &LocalNote, workspace: &QUrl, revision: &QString) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "saveSnapshot"]
+        fn save_snapshot(
+            self: &LocalNote,
+            workspace: &QUrl,
+            image: &QImage,
+            revision: &QString,
+            style: &QString,
             width: i32,
-            device_pixel_ratio: f64,
-            background: &QColor,
-            foreground: &QColor,
-        ) -> QVariant;
+            height: i32,
+            corner_radius: f64,
+        ) -> QString;
 
         #[qinvokable]
         #[cxx_name = "openFile"]
@@ -325,28 +348,88 @@ impl ffi::LocalNote {
             .map_or_else(QString::default, |embed| QString::from(&embed))
     }
 
-    fn markdown_preview(
+    fn cached_snapshot(&self, url: &QUrl, workspace: &QUrl, style: &QString) -> QString {
+        let lookup = || {
+            let path = local_path(url).ok()?;
+            if classify_file_kind(&path) != EntryKind::Markdown {
+                return None;
+            }
+            let root = snapshot_root(&path, workspace).ok()?;
+            let workspace_dir = local_path(workspace).ok();
+            read_snapshot(&path, &root, MARKDOWN_SNAPSHOT_VERSION, style, |revision| {
+                read_file(&path).is_ok_and(|bytes| {
+                    markdown_snapshot_is_current(&path, &bytes, workspace_dir.as_deref(), revision)
+                })
+            })
+        };
+        lookup().unwrap_or_default()
+    }
+
+    fn snapshot_revision(&self, workspace: &QUrl) -> QString {
+        let revision = || {
+            let file = self.file.as_ref()?;
+            let workspace_dir = local_path(workspace).ok();
+            let revision = markdown_snapshot_revision(file, workspace_dir.as_deref())?;
+            Some(QString::from(revision.to_string()))
+        };
+        revision().unwrap_or_default()
+    }
+
+    fn snapshot_matches(&self, workspace: &QUrl, revision: &QString) -> bool {
+        let Ok(revision) = serde_json::from_str(&String::from(revision)) else {
+            return false;
+        };
+        self.file.as_ref().is_some_and(|file| {
+            file_contents_match(&file.path, &file.bytes)
+                && markdown_snapshot_is_current(
+                    &file.path,
+                    &file.bytes,
+                    local_path(workspace).ok().as_deref(),
+                    &revision,
+                )
+        })
+    }
+
+    fn save_snapshot(
         &self,
-        url: &QUrl,
+        workspace: &QUrl,
+        image: &ffi::QImage,
+        revision: &QString,
+        style: &QString,
         width: i32,
-        device_pixel_ratio: f64,
-        background: &QColor,
-        foreground: &QColor,
-    ) -> QVariant {
-        let result = local_path(url).and_then(|path| {
-            load_markdown_preview(
-                &path,
-                self.workspace_folder.as_deref(),
-                width,
-                device_pixel_ratio,
-                background,
-                foreground,
+        height: i32,
+        corner_radius: f64,
+    ) -> QString {
+        let save = || {
+            let file = self.file.as_ref()?;
+            let revision: Value = serde_json::from_str(&String::from(revision)).ok()?;
+            let workspace_dir = local_path(workspace).ok();
+            if !file_contents_match(&file.path, &file.bytes)
+                || !markdown_snapshot_is_current(
+                    &file.path,
+                    &file.bytes,
+                    workspace_dir.as_deref(),
+                    &revision,
+                )
+            {
+                return None;
+            }
+            let root = snapshot_root(&file.path, workspace).ok()?;
+            write_snapshot(
+                &file.path,
+                &root,
+                image,
+                (width, height),
+                corner_radius,
+                json!({
+                    "version": MARKDOWN_SNAPSHOT_VERSION,
+                    "style": String::from(style),
+                    "empty": decode_source(&file.bytes).ok()?.trim().is_empty(),
+                    "revision": revision,
+                }),
             )
-        });
-        match result {
-            Ok(preview) => preview,
-            Err(error) => result_field("error", &QString::from(&error)),
-        }
+        };
+        save().unwrap_or_default()
     }
 
     fn open_file(mut self: Pin<&mut Self>, url: &QUrl) -> QVariant {
@@ -1238,155 +1321,64 @@ fn decode_source(bytes: &[u8]) -> Result<&str, String> {
         .map_err(|_| "This file is not UTF-8 text.".into())
 }
 
-fn load_markdown_preview(
-    path: &Path,
-    workspace_dir: Option<&Path>,
-    width: i32,
-    device_pixel_ratio: f64,
-    background: &QColor,
-    foreground: &QColor,
-) -> Result<QVariant, String> {
-    if classify_file_kind(path) != EntryKind::Markdown {
-        return Err("The selection is not a Markdown file.".into());
-    }
-    let source = read_markdown_preview_source(path)?;
-    Ok(markdown_preview_document(
-        decode_source(&source)?,
-        path.parent(),
-        workspace_dir,
-        width,
-        device_pixel_ratio,
-        background,
-        foreground,
-    ))
-}
-
-fn read_markdown_preview_source(path: &Path) -> Result<Vec<u8>, String> {
-    // Sidebar previews only need the beginning of the file.
-    const LIMIT: usize = 8 * 1024;
-    if !fs::metadata(path).map_err(|error| error.to_string())?.is_file() {
-        return Err("The selection is not a Markdown file.".into());
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take((LIMIT + 1) as u64).read_to_end(&mut bytes))
-        .map_err(|error| error.to_string())?;
-    if bytes.len() > LIMIT {
-        bytes.truncate(LIMIT);
-        // The byte limit can fall in the middle of a UTF-8 character.
-        if let Err(error) = std::str::from_utf8(&bytes) {
-            if error.error_len().is_none() {
-                bytes.truncate(error.valid_up_to());
-            }
-        }
-    }
-    Ok(bytes)
-}
-
-fn markdown_preview_document(
-    source: &str,
-    note_dir: Option<&Path>,
-    workspace_dir: Option<&Path>,
-    width: i32,
-    device_pixel_ratio: f64,
-    background: &QColor,
-    foreground: &QColor,
-) -> QVariant {
-    let mut spans: Vec<_> = document_spans(source)
+fn markdown_snapshot_revision(file: &DiskNote, workspace_dir: Option<&Path>) -> Option<Value> {
+    let source = decode_source(&file.bytes)
+        .ok()?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut markdown = Map::new();
+    let mut wiki = Map::new();
+    for span in document_spans(&source)
         .media
         .into_iter()
-        .map(|span| (span, true))
-        .chain(
-            reading_spans(source)
-                .inline_media
-                .into_iter()
-                .map(|span| (span, false)),
-        )
-        .collect();
-    spans.sort_by_key(|(span, _)| span.source.start);
-
-    let mut attachments = QList::<QVariant>::default();
-    let mut replacements = Vec::new();
-    let mut offset = 0;
-    for (span, standalone) in spans {
-        if span.source.start < offset {
-            continue;
-        }
+        .chain(reading_spans(&source).inline_media)
+    {
         let is_wiki = span.syntax == MediaSyntax::Wiki;
-        let Some(path) = resolve_local_media_path(&span.reference, is_wiki, note_dir, workspace_dir)
-        else {
-            continue;
-        };
-        let (Some(url), Some(key)) = (path_url(&path), file_freshness_key(&path)) else {
-            continue;
-        };
-        let label = if span.alt.is_empty() {
-            path.file_name().unwrap_or_default().to_string_lossy()
-        } else {
-            span.alt.into()
-        };
-        let mut attachment = VariantMap::default();
-        attachment.insert(QString::from("url"), QVariant::from(&url));
-        attachment.insert(QString::from("key"), QVariant::from(&QString::from(&key)));
-        attachment.insert(
-            QString::from("alt"),
-            QVariant::from(&QString::from(label.as_ref())),
-        );
-        attachment.insert(
-            QString::from("isVideo"),
-            QVariant::from(&is_video_path(&path)),
-        );
-        attachment.insert(QString::from("isWiki"), QVariant::from(&is_wiki));
-        attachment.insert(
-            QString::from("requestedWidth"),
-            QVariant::from(&span.requested_width.unwrap_or_default()),
-        );
-
-        let end = span.source.end;
-        replacements.push((span.source, attachments.len(), standalone));
-        attachments.append(QVariant::from(&attachment));
-        offset = end;
+        let references = if is_wiki { &mut wiki } else { &mut markdown };
+        references
+            .entry(span.reference.to_string())
+            .or_insert_with(|| {
+                json!(attachment_version(
+                    &span.reference,
+                    is_wiki,
+                    &file.path,
+                    workspace_dir
+                ))
+            });
     }
+    Some(json!({
+        "source": String::from(&content_hash(&file.bytes)),
+        "markdown": markdown,
+        "wiki": wiki,
+    }))
+}
 
-    for block in code_preview_blocks(source) {
-        let image = crate::editor::code_preview_image(
-            &block.language,
-            &block.code,
-            width,
-            device_pixel_ratio,
-            background,
-            foreground,
-            true,
-        );
-        if image.is_valid() {
-            replacements.push((block.source, attachments.len(), true));
-            attachments.append(image);
-        }
-    }
-    replacements.sort_by_key(|(range, _, _)| range.start);
+fn markdown_snapshot_is_current(
+    path: &Path,
+    bytes: &[u8],
+    workspace_dir: Option<&Path>,
+    revision: &Value,
+) -> bool {
+    revision["source"].as_str() == Some(String::from(&content_hash(bytes)).as_str())
+        && [("markdown", false), ("wiki", true)]
+            .into_iter()
+            .all(|(syntax, is_wiki)| {
+                revision[syntax].as_object().is_some_and(|references| {
+                    references.iter().all(|(reference, value)| {
+                        *value == json!(attachment_version(reference, is_wiki, path, workspace_dir))
+                    })
+                })
+            })
+}
 
-    let mut markup = String::new();
-    let mut offset = 0;
-    for (range, index, standalone) in replacements {
-        markup.push_str(&source[offset..range.start]);
-        // The editor treats an attachment on its own line as a block, even
-        // when Markdown would join that line to the surrounding paragraph.
-        if standalone {
-            markup.push_str("\n\n");
-        }
-        markup.push_str(&format!("![attachment](happynotes-preview:{index})"));
-        if standalone {
-            markup.push_str("\n\n");
-        }
-        offset = range.end;
-    }
-    markup.push_str(&source[offset..]);
-
-    let html = ffi::render_markdown_preview(&QString::from(&markup), attachments.len() as i32);
-    let mut preview = VariantMap::default();
-    preview.insert(QString::from("html"), QVariant::from(&html));
-    preview.insert(QString::from("attachments"), QVariant::from(&attachments));
-    QVariant::from(&preview)
+fn attachment_version(
+    reference: &str,
+    is_wiki: bool,
+    path: &Path,
+    workspace_dir: Option<&Path>,
+) -> Option<String> {
+    let attachment = resolve_local_media_path(reference, is_wiki, path.parent(), workspace_dir)?;
+    file_freshness_key(&attachment)
 }
 
 fn encode_source(source: &str, original: Option<&[u8]>) -> Vec<u8> {
@@ -1907,6 +1899,40 @@ mod tests {
         path::Path,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn markdown_snapshot_expires_when_saved_bytes_or_local_attachments_change() {
+        let root =
+            std::env::temp_dir().join(format!("happynotes-markdown-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("notes");
+        fs::create_dir_all(&folder).unwrap();
+        let file = super::DiskNote {
+            path: folder.join("Plan.md"),
+            bytes: b"\xef\xbb\xbf# Plan\r\n\r\nSee ![image](local.png).\r\n\r\n![[workspace.png]]"
+                .to_vec(),
+        };
+        let local_image = folder.join("local.png");
+        let wiki_image = root.join("workspace.png");
+        fs::write(&local_image, b"local image").unwrap();
+        let revision = super::markdown_snapshot_revision(&file, Some(&root)).unwrap();
+        let is_current =
+            |bytes| super::markdown_snapshot_is_current(&file.path, bytes, Some(&root), &revision);
+
+        assert!(is_current(&file.bytes));
+        let mut edited = file.bytes.clone();
+        edited[5] = b'F';
+        assert!(!is_current(&edited));
+        assert!(!is_current(&file.bytes[3..]));
+
+        fs::write(&wiki_image, b"new workspace image").unwrap();
+        assert!(!is_current(&file.bytes));
+        fs::remove_file(wiki_image).unwrap();
+        assert!(is_current(&file.bytes));
+
+        fs::write(local_image, b"updated local image").unwrap();
+        assert!(!is_current(&file.bytes));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn workspace_note_url_round_trips_a_filename_with_reserved_characters() {

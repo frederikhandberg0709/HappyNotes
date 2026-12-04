@@ -130,7 +130,6 @@ fn main() {
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
-            .qml_file("qml/CanvasSnapshots.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")
@@ -140,6 +139,7 @@ fn main() {
             .qml_file("qml/EditorWindow.qml")
             .qml_file("qml/EmptyTabView.qml")
             .qml_file("qml/FileDisplayNameLabel.qml")
+            .qml_file("qml/FileSnapshots.qml")
             .qml_file("qml/FileKindIcon.qml")
             .qml_file("qml/FolderTooltipOverlay.qml")
             .qml_file("qml/HeadingCollapseOverlay.qml")
@@ -167,8 +167,7 @@ fn main() {
             .qml_file("qml/TabBarView.qml")
             .qml_file("qml/VideoPlayGlyph.qml")
             .qml_file("qml/VideoTabView.qml")
-            .qml_file("qml/WindowMenu.qml")
-            .qml_file("qml/markdownPreview.js"),
+            .qml_file("qml/WindowMenu.qml"),
     )
     .qrc(shaders_qrc)
     .qrc_resources(["assets/hidden-syntax.ttf"])
@@ -197,6 +196,7 @@ fn main() {
     .files([
         "src/canvas_file.rs",
         "src/editor.rs",
+        "src/file_snapshot.rs",
         "src/local_note.rs",
         "src/preview_overlay.rs",
         "src/tab_manager.rs",

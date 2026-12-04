@@ -47,6 +47,7 @@ QtObject {
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
+            onSnapshotRequested: url => tabHost.queueMarkdownSnapshot(url)
             onNoteLinkRequested: url => tabHost.openFileInTab(url, "", "note")
         }
     }

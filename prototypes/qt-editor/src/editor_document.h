@@ -13,18 +13,12 @@ bool isOnLastVisualLine(const QVariant &document, std::int32_t position);
 double mediaSourceHeight(const QVariant &document, std::int32_t position);
 double mathLineAscent(const QVariant &document, std::int32_t position);
 QString noteText(const QVariant &document);
-QString renderMarkdownPreview(const QString &source, std::int32_t attachmentCount);
-struct SyntaxHighlightSpan;
-QVariant renderCodePreview(const QString &language, const QString &code,
-                           rust::Slice<const SyntaxHighlightSpan> tokens,
-                           std::int32_t width, double devicePixelRatio,
-                           const QColor &background, const QColor &foreground, bool truncate);
 QString writeNoteFile(const QString &path, const QByteArray &bytes);
 class QImage;
-QString canvasSnapshotKey(const QString &relativePath);
-QString readCanvasSnapshotMetadata(const QString &path);
-QByteArray encodeCanvasSnapshot(const QImage &image, const QString &metadata,
-                               std::int32_t width, std::int32_t height);
+QString snapshotContentHash(const QByteArray &bytes);
+QString readSnapshotMetadata(const QString &path);
+QByteArray encodeSnapshot(const QImage &image, const QString &metadata,
+                          std::int32_t width, std::int32_t height, double cornerRadius);
 bool replaceDocumentRange(const QVariant &document, std::int32_t start,
                           std::int32_t end, const QString &replacement);
 void setClipboardText(const QString &text);

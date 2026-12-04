@@ -18,6 +18,11 @@ Item {
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
     property bool embeddedInCanvas: false
+    property bool snapshotMode: false
+    property url snapshotWorkspace
+    readonly property bool snapshotEmpty: editor.text.trim().length === 0
+    readonly property int snapshotVideoCount: editor.renderedMedia.filter(item => item.isVideo && item.freshnessKey).length
+    Accessible.ignored: snapshotMode
     property bool canvasTextObject: false
     property string canvasTextSource: ""
     property int canvasTextAlignment: TextEdit.AlignLeft
@@ -94,6 +99,7 @@ Item {
     signal fileError(string heading, string message)
     signal fileSavedAs(string fileUrl)
     signal inlineNoteSaved(string fileUrl)
+    signal snapshotRequested(string fileUrl)
     signal noteLinkRequested(string fileUrl)
     signal editingFinished(bool discard)
 
@@ -101,7 +107,7 @@ Item {
     LocalNote { id: note }
     DocumentDiskMonitor {
         id: diskMonitor
-        fileUrl: root.canvasPreview ? "" : root.fileUrl
+        fileUrl: root.canvasPreview || root.snapshotMode ? "" : root.fileUrl
         fileName: root.fileName
         modified: root.modified
         reloadBlocked: root.modalBlocked || !root.canSwitchDisplayMode || root.switchingDisplayMode
@@ -111,7 +117,7 @@ Item {
     }
     DocumentAutoSave {
         id: autoSave
-        pending: root.modified && root.fileUrl.length > 0 && !root.canvasPreview
+        pending: root.modified && root.fileUrl.length > 0 && !root.canvasPreview && !root.snapshotMode
         paused: root.modalBlocked || root.diskWarning.length > 0
             || editor.inputMethodComposing || editor.activeTableIsComposing()
         writeDocument: showError => root.saveDocument(undefined, showError)
@@ -147,6 +153,29 @@ Item {
         return canvasTextObject ? canvasTextModified : note.isModified(editor.textDocument)
     }
 
+    function snapshotRevision() {
+        return note.snapshotRevision(snapshotWorkspace)
+    }
+
+    function snapshotMatches(revision) {
+        return note.snapshotMatches(snapshotWorkspace, revision)
+    }
+
+    function saveSnapshot(image, revision, style, width, height, pixelScale) {
+        return note.saveSnapshot(snapshotWorkspace, image, revision, style, width, height,
+            pageCornerRadius * pixelScale)
+    }
+
+    function requestSnapshot() {
+        if (!snapshotMode && !embeddedInCanvas)
+            snapshotRequested(noteUrl)
+    }
+
+    function snapshotReady() {
+        return snapshotMediaReady() && editor.renderedMath.every((_, index) =>
+            mathRepeater.itemAt(index)?.status === Image.Ready)
+    }
+
     function snapshotMediaReady() {
         return editor.renderedMedia.every((item, index) =>
             (!item.freshnessKey || editor.mediaMetrics[item.occurrenceId]?.status !== "loading")
@@ -175,6 +204,8 @@ Item {
     }
 
     function initialDisplayMode() {
+        if (snapshotMode)
+            return "reading"
         return !embeddedInCanvas && MarkdownEditorSettings.defaultSourceMode ? "source" : "live"
     }
 
@@ -190,6 +221,7 @@ Item {
         if (reuseLayout && noteUrl === note.fileUrl() && editor.text === result.source.replace(/\r\n?/g, "\n")) {
             inspector.resetDocumentUndo(editor.textDocument)
             editor.syncUndoState()
+            requestSnapshot()
             return true
         }
 
@@ -223,18 +255,20 @@ Item {
         note.rememberSource(editor.textDocument)
         noteName = note.fileName()
         noteUrl = note.fileUrl()
-        inspector.setNoteFileUrl(noteUrl)
+        if (!snapshotMode)
+            inspector.setNoteFileUrl(noteUrl)
         editor.cursorPosition = 0
         editor.previousCursorPosition = 0
         editor.deselect()
         modified = note.isModified(editor.textDocument)
         notifyMetadata()
+        requestSnapshot()
         Qt.callLater(editor.refreshMarkdown)
         return true
     }
 
     function saveDocument(url, showError = true) {
-        const notifyCanvas = embeddedInCanvas && isDocumentModified()
+        const hadChanges = isDocumentModified()
         const error = url === undefined ? note.saveFile(editor.textDocument)
                                         : note.saveFileAs(url, editor.textDocument)
         if (error) {
@@ -253,8 +287,10 @@ Item {
             fileSavedAs(noteUrl)
             Qt.callLater(editor.refreshMarkdown)
         }
-        if (notifyCanvas)
+        if (embeddedInCanvas && hadChanges)
             inlineNoteSaved(noteUrl)
+        if (hadChanges || url !== undefined)
+            requestSnapshot()
         return true
     }
 
@@ -292,6 +328,7 @@ Item {
         noteUrl = note.fileUrl()
         inspector.relocateNoteFileUrl(oldUrl, noteUrl)
         notifyMetadata()
+        requestSnapshot()
         Qt.callLater(editor.refreshMarkdown)
         return true
     }
@@ -483,12 +520,13 @@ Item {
         })
     }
 
-    readonly property real pageHorizontalMargin: 15
+    readonly property real pageHorizontalMargin: root.snapshotMode ? 0 : 15
     readonly property real pageMaxWidth: 850
-    readonly property real pageTopMargin: root.topInset + 30
-    readonly property real pageBottomMargin: 30
+    readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + 30
+    readonly property real pageBottomMargin: root.snapshotMode ? 0 : 30
     readonly property real pageHeight: 1100
     readonly property real pageGap: 16
+    readonly property real pageCornerRadius: 20
     readonly property real pageWidth:
         Math.min(Math.max(1, editorScrollView.width - pageHorizontalMargin * 2), pageMaxWidth)
     readonly property real pageX:
@@ -520,7 +558,8 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        visible: !root.embeddedInCanvas && (!root.showsPage || !AppearanceSettings.translucent)
+        visible: !root.embeddedInCanvas && (!root.showsPage
+            || (!root.snapshotMode && !AppearanceSettings.translucent))
         color: root.showsPage ? root.palette.window
             : Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
     }
@@ -559,7 +598,7 @@ Item {
                 y: root.pageTopMargin + index * root.pageHeight
                 width: root.pageWidth
                 height: root.isPaginated ? root.pageHeight - root.pageGap : editor.height
-                radius: 20
+                radius: root.snapshotMode ? 0 : root.pageCornerRadius
                 color: Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
                 border.color: Qt.alpha(editor.color, 0.08)
             }
@@ -618,7 +657,7 @@ Item {
             rightPadding: leftPadding
             topPadding: root.canvasTextObject ? 8 : root.embeddedInCanvas ? 20
                 : root.showsPage ? 0 : (root.topInset + 28)
-            bottomPadding: root.showsPage ? 0 : 20
+            bottomPadding: root.showsPage || root.snapshotMode ? 0 : 20
             textMargin: root.showsPage ? 40 : 0
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
 
@@ -2428,7 +2467,7 @@ Item {
         id: scrollBarHost
         parent: root.scrollBarOverlay ? root.scrollBarOverlay : root
         anchors.fill: parent
-        visible: root.visible && !root.canvasPreview && !mediaViewer.opened
+        visible: root.visible && !root.canvasPreview && !root.snapshotMode && !mediaViewer.opened
 
         OverlayScrollBar {
             id: editorScrollBar
