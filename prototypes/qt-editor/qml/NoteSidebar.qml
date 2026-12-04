@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Layouts
 import Notes.Editor
 
@@ -2028,6 +2029,12 @@ Pane {
 
                         RowLayout {
                             id: rowLayout
+                            readonly property color iconColor: delegateItem.isDropTarget
+                                ? delegateItem.palette.highlight
+                                : Qt.alpha(delegateItem.palette.windowText,
+                                    delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.effectiveHovered
+                                        ? 0.85 : 0.65)
+
                             anchors.fill: parent
                             anchors.leftMargin: 8 + delegateItem.depth * 14
                             anchors.rightMargin: 8
@@ -2092,12 +2099,6 @@ Pane {
                                 Layout.preferredWidth: 14
                                 Layout.preferredHeight: 12
                                 Layout.alignment: Qt.AlignVCenter
-                                readonly property color iconColor: delegateItem.isDropTarget
-                                    ? delegateItem.palette.highlight
-                                    : (delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.effectiveHovered
-                                       ? Qt.alpha(delegateItem.palette.windowText, 0.85)
-                                       : Qt.alpha(delegateItem.palette.windowText, 0.65))
-
                                 Rectangle {
                                     x: 1
                                     y: 1
@@ -2105,7 +2106,7 @@ Pane {
                                     height: 3
                                     radius: 1
                                     color: "transparent"
-                                    border.color: parent.iconColor
+                                    border.color: rowLayout.iconColor
                                     border.width: 1
                                 }
 
@@ -2120,8 +2121,33 @@ Pane {
                                         : (delegateItem.highlighted || delegateItem.isMultiSelected
                                            ? Qt.alpha(delegateItem.palette.windowText, 0.14)
                                            : Qt.alpha(delegateItem.palette.windowText, 0.08))
-                                    border.color: parent.iconColor
+                                    border.color: rowLayout.iconColor
                                     border.width: 1
+                                }
+                            }
+
+                            ControlsImpl.ColorImage {
+                                visible: !delegateItem.isDir
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                                Layout.alignment: Qt.AlignVCenter
+                                color: rowLayout.iconColor
+                                source: {
+                                    const iconPath = "qrc:/qt/qml/Notes/Editor/assets/lucide/"
+                                    switch (delegateItem.kind) {
+                                    case "folder":
+                                        return ""
+                                    case "markdown":
+                                        return iconPath + "file-text.svg"
+                                    case "canvas":
+                                        return iconPath + "layout-dashboard.svg"
+                                    case "image":
+                                        return iconPath + "image.svg"
+                                    case "video":
+                                        return iconPath + "video.svg"
+                                    default:
+                                        return iconPath + "file.svg"
+                                    }
                                 }
                             }
 

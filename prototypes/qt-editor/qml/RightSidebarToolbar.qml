@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import Notes.Editor
 
 Item {
@@ -252,63 +253,21 @@ Item {
                         NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
                     }
 
-                    // Search magnifying-glass icon.
-                    Canvas {
-                        visible: panelBtn.panelId === "search"
+                    ControlsImpl.ColorImage {
                         anchors.centerIn: parent
                         width: 15
                         height: 15
-                        antialiasing: true
                         opacity: panelBtn.iconOpacity
-                        readonly property color strokeColor: toolbar.palette.windowText
-                        onStrokeColorChanged: requestPaint()
-                        onAvailableChanged: if (available) requestPaint()
-                        onVisibleChanged: if (visible) requestPaint()
-                        Component.onCompleted: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.strokeStyle = strokeColor
-                            ctx.lineWidth = 1.4
-                            ctx.lineCap = "round"
-                            ctx.beginPath()
-                            ctx.arc(6.4, 6.4, 4.1, 0, Math.PI * 2)
-                            ctx.moveTo(9.5, 9.5)
-                            ctx.lineTo(13.1, 13.1)
-                            ctx.stroke()
-                        }
-                    }
-
-                    // Attachments paperclip icon.
-                    Canvas {
-                        visible: panelBtn.panelId === "attachments"
-                        anchors.centerIn: parent
-                        width: 15
-                        height: 15
-                        antialiasing: true
-                        opacity: panelBtn.iconOpacity
-                        readonly property color strokeColor: toolbar.palette.windowText
-                        onStrokeColorChanged: requestPaint()
-                        onAvailableChanged: if (available) requestPaint()
-                        onVisibleChanged: if (visible) requestPaint()
-                        Component.onCompleted: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.strokeStyle = strokeColor
-                            ctx.lineWidth = 1.35
-                            ctx.lineCap = "round"
-                            ctx.lineJoin = "round"
-                            ctx.beginPath()
-                            ctx.moveTo(9.6, 6.7)
-                            ctx.lineTo(5.79, 10.51)
-                            ctx.arc(4.8, 9.52, 1.4, Math.PI * 0.25, Math.PI * 1.25, false)
-                            ctx.lineTo(9.11, 3.23)
-                            ctx.arc(10.67, 4.79, 2.2, Math.PI * 1.25, Math.PI * 0.25, false)
-                            ctx.lineTo(7.0, 11.58)
-                            ctx.arc(5.0, 9.58, 2.83, Math.PI * 0.25, Math.PI * 1.25, false)
-                            ctx.lineTo(6.5, 4.08)
-                            ctx.stroke()
+                        color: toolbar.palette.windowText
+                        source: {
+                            switch (panelBtn.panelId) {
+                            case "search":
+                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/file-search-corner.svg"
+                            case "attachments":
+                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/paperclip.svg"
+                            default:
+                                return ""
+                            }
                         }
                     }
 

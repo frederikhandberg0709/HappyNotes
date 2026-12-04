@@ -180,7 +180,16 @@ fn main() {
             .qml_file("qml/WindowMenu.qml"),
     )
     .qrc(shaders_qrc)
-    .qrc_resources(["assets/hidden-syntax.ttf"])
+    .qrc_resources([
+        "assets/hidden-syntax.ttf",
+        "assets/lucide/file-search-corner.svg",
+        "assets/lucide/file-text.svg",
+        "assets/lucide/file.svg",
+        "assets/lucide/image.svg",
+        "assets/lucide/layout-dashboard.svg",
+        "assets/lucide/paperclip.svg",
+        "assets/lucide/video.svg",
+    ])
     .qt_module("Multimedia")
     .qt_module("Network")
     .qt_module("Quick")
