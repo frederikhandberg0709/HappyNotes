@@ -41,6 +41,8 @@ mod ffi {
         include!("web_engine.h");
         #[cxx_name = "initializeWebEngine"]
         fn initialize_web_engine();
+        #[cxx_name = "registerWebEngineQmlTypes"]
+        fn register_web_engine_qml_types();
     }
 
     extern "RustQt" {
@@ -185,6 +187,10 @@ mod ffi {
 
 pub fn initialize_web_engine() {
     ffi::initialize_web_engine();
+}
+
+pub fn register_web_engine_qml_types() {
+    ffi::register_web_engine_qml_types();
 }
 
 #[derive(Default)]

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtWebEngine
+import Notes.Editor
 
 Item {
     id: root
@@ -211,6 +212,7 @@ Item {
     WebEngineView {
         id: webView
         anchors.fill: parent
+        profile: CanvasWebProfile
         url: root.storedUrl
         zoomFactor: root.targetZoomFactor
         backgroundColor: root.cardBackgroundColor

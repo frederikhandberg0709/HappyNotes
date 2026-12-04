@@ -5,8 +5,71 @@
 #include <QInputEvent>
 #include <QtQml/qqml.h>
 
+#ifndef Q_OS_WIN
+#include <QSocketNotifier>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace {
+
+int signalFds[2] = {-1, -1};
+
+void handleTerminationSignal(int sig)
+{
+    std::signal(sig, SIG_DFL);
+    if (signalFds[0] >= 0) {
+        const char byte = static_cast<char>(sig);
+        const auto ignored = ::write(signalFds[0], &byte, 1);
+        (void)ignored;
+    }
+}
+
+void installTerminationSignalHandlers()
+{
+    auto *app = QCoreApplication::instance();
+    if (!app || signalFds[0] >= 0)
+        return;
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signalFds) != 0)
+        return;
+    for (int fd : signalFds) {
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        ::fcntl(fd, F_SETFL, O_NONBLOCK);
+    }
+
+    auto *notifier = new QSocketNotifier(signalFds[1], QSocketNotifier::Read, app);
+    QObject::connect(notifier, &QSocketNotifier::activated, app, [notifier] {
+        notifier->setEnabled(false);
+        char byte = 0;
+        while (::read(signalFds[1], &byte, 1) > 0) {
+        }
+        QCoreApplication::quit();
+    });
+    QObject::connect(app, &QCoreApplication::aboutToQuit, app, [notifier] {
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+        notifier->setEnabled(false);
+        for (int &fd : signalFds) {
+            if (fd >= 0) {
+                ::close(fd);
+                fd = -1;
+            }
+        }
+    });
+
+    std::signal(SIGINT, handleTerminationSignal);
+    std::signal(SIGTERM, handleTerminationSignal);
+}
+
+} // namespace
+#endif
+
 void registerAppLifecycleQmlTypes()
 {
+#ifndef Q_OS_WIN
+    installTerminationSignalHandlers();
+#endif
     qmlRegisterType<AppLifecycle>("Notes.Editor", 1, 0, "AppLifecycle");
 }
 

@@ -30,6 +30,7 @@ fn main() -> ExitCode {
     window_manager::register_markdown_editor_settings_qml_type();
     editor::register_media_qml_types();
     local_note::register_workspace_qml_types();
+    canvas_file::register_web_engine_qml_types();
     let mut engine = QQmlApplicationEngine::new();
     let failed = Arc::new(AtomicBool::new(false));
     let _connection = engine.pin_mut().on_object_creation_failed({
