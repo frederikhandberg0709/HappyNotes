@@ -32,6 +32,7 @@ AppearanceWindow {
     readonly property bool sidebarReady: sidebarOpen && sidebarViewport.openProgress === 1 && noteSidebar.visible
 
     // Floating & right-dockable panels (Attachments + Document Search).
+    property bool restoringPanels: false
     property bool attachmentsOpen: false
     property bool attachmentsDocked: false
     property bool searchDocked: false
@@ -49,6 +50,15 @@ AppearanceWindow {
     readonly property bool searchFloatingVisible: searchPanelActive && !searchDocked
     onAttachmentsFloatingVisibleChanged: if (attachmentsFloatingVisible) ensureAttachmentsFloatingPosition()
     onSearchFloatingVisibleChanged: if (searchFloatingVisible) ensureSearchFloatingPosition()
+    onAttachmentsOpenChanged: notifyPanelsSessionChanged(true)
+    onAttachmentsDockedChanged: notifyPanelsSessionChanged(true)
+    onSearchDockedChanged: notifyPanelsSessionChanged(true)
+    onSearchPanelActiveChanged: notifyPanelsSessionChanged(true)
+    onRightSidebarShownChanged: notifyPanelsSessionChanged(true)
+    onActiveRightSidebarPanelChanged: notifyPanelsSessionChanged(true)
+    onRightSidebarPanelOrderChanged: notifyPanelsSessionChanged(true)
+    onPreferredRightSidebarWidthChanged: notifyPanelsSessionChanged(true)
+    onTopFloatingPanelChanged: notifyPanelsSessionChanged(true)
     readonly property bool attachmentsShownInUi: activeNoteView !== null && attachmentsOpen
         && (!attachmentsDocked || (rightSidebarOpen && (activeRightSidebarPanel === "attachments" || !searchDocked)))
     readonly property bool searchShownInUi: searchPanelActive
@@ -189,6 +199,97 @@ AppearanceWindow {
         return tabManager.serializeSessionTabs();
     }
 
+    function currentPanelsSessionJson() {
+        return JSON.stringify({
+            attachmentsOpen: !!attachmentsOpen,
+            attachmentsDocked: !!attachmentsDocked,
+            searchOpen: !!searchPanelActive,
+            searchDocked: !!searchDocked,
+            rightSidebarShown: !!rightSidebarShown,
+            activeRightSidebarPanel: activeRightSidebarPanel || "attachments",
+            rightSidebarPanelOrder: Array.isArray(rightSidebarPanelOrder) ? rightSidebarPanelOrder.slice() : [],
+            preferredRightSidebarWidth: Math.max(0, Math.round(preferredRightSidebarWidth || 0)),
+            topFloatingPanel: topFloatingPanel || "search",
+            attachmentsFloat: attachmentsPosInitialized ? {
+                x: Math.round(attachmentsFloatX),
+                y: Math.round(attachmentsFloatY),
+                width: Math.round(attachmentsFloatWidth),
+                height: Math.round(attachmentsFloatHeight)
+            } : null,
+            searchFloat: searchPosInitialized ? {
+                x: Math.round(searchFloatX),
+                y: Math.round(searchFloatY)
+            } : null
+        });
+    }
+
+    function notifyPanelsSessionChanged(persistNow) {
+        if (restoringPanels || windowId <= 0)
+            return;
+        panelsSessionChanged(windowId, currentPanelsSessionJson(), !!persistNow);
+    }
+
+    function restoreSessionPanels(panels) {
+        if (!panels)
+            return;
+        restoringPanels = true;
+        try {
+            preferredRightSidebarWidth = Math.max(0, Math.round(panels.preferredRightSidebarWidth || 0));
+            attachmentsDocked = !!panels.attachmentsDocked;
+            searchDocked = !!panels.searchDocked;
+            const rawOrder = Array.isArray(panels.rightSidebarPanelOrder) ? panels.rightSidebarPanelOrder : [];
+            const nextOrder = [];
+            for (let i = 0; i < rawOrder.length; ++i) {
+                const name = rawOrder[i];
+                if (((name === "attachments" && attachmentsDocked) || (name === "search" && searchDocked))
+                        && nextOrder.indexOf(name) < 0) {
+                    nextOrder.push(name);
+                }
+            }
+            if (attachmentsDocked && nextOrder.indexOf("attachments") < 0)
+                nextOrder.push("attachments");
+            if (searchDocked && nextOrder.indexOf("search") < 0)
+                nextOrder.push("search");
+            rightSidebarPanelOrder = nextOrder;
+
+            if (attachmentsDocked && !searchDocked)
+                activeRightSidebarPanel = "attachments";
+            else if (searchDocked && !attachmentsDocked)
+                activeRightSidebarPanel = "search";
+            else
+                activeRightSidebarPanel = panels.activeRightSidebarPanel === "search" ? "search" : "attachments";
+
+            rightSidebarShown = panels.rightSidebarShown !== false;
+            topFloatingPanel = panels.topFloatingPanel === "attachments" ? "attachments" : "search";
+
+            if (panels.hasAttachmentsFloat) {
+                attachmentsFloatWidth = Math.max(250, Math.min(480, Math.round(panels.attachmentsFloatWidth || 308)));
+                attachmentsFloatHeight = Math.max(220, Math.min(window.height - tabBar.height - 24, Math.round(panels.attachmentsFloatHeight || 430)));
+                const attPt = clampFloatingPosition("attachments", panels.attachmentsFloatX || 0, panels.attachmentsFloatY || 0);
+                attachmentsFloatX = attPt.x;
+                attachmentsFloatY = attPt.y;
+                attachmentsPosInitialized = true;
+            }
+            if (panels.hasSearchFloat) {
+                const searchPt = clampFloatingPosition("search", panels.searchFloatX || 0, panels.searchFloatY || 0);
+                searchFloatX = searchPt.x;
+                searchFloatY = searchPt.y;
+                searchPosInitialized = true;
+            }
+
+            attachmentsOpen = !!panels.attachmentsOpen;
+            if (attachmentsOpen && activeNoteView)
+                activeNoteView.refreshAttachments();
+
+            const shouldOpenSearch = !!panels.searchOpen
+                || (searchDocked && rightSidebarShown && activeRightSidebarPanel === "search");
+            if (shouldOpenSearch && activeNoteView && activeNoteView.canSearch)
+                activeNoteView.searchOpened = true;
+        } finally {
+            restoringPanels = false;
+        }
+    }
+
     function hasModifiedTabs() {
         syncAllModifiedStates(true);
         const modifiedIds = tabManager.modifiedTabIds() || [];
@@ -205,6 +306,7 @@ AppearanceWindow {
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
     signal tabsSessionChanged(int windowId, string tabsJson)
+    signal panelsSessionChanged(int windowId, string panelsJson, bool persistNow)
     signal geometrySessionChanged(int windowId, bool hasGeometry, int x, int y, int width, int height)
     signal quitRequested
     signal editorLayoutModeRequested(string mode)
@@ -1786,6 +1888,8 @@ AppearanceWindow {
         rightDockDropArmed = false;
         if (shouldDock)
             dockPanelToRightSidebar(panelName);
+        else
+            notifyPanelsSessionChanged(true);
     }
 
     function openAttachmentItem(attachment) {
@@ -3268,6 +3372,7 @@ AppearanceWindow {
             const pt = window.clampFloatingPosition("attachments", window.attachmentsFloatX, window.attachmentsFloatY);
             window.attachmentsFloatX = pt.x;
             window.attachmentsFloatY = pt.y;
+            window.notifyPanelsSessionChanged(false);
         }
     }
 

@@ -74,12 +74,115 @@ pub struct SavedWindowTabs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFloatingRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl SavedFloatingRect {
+    pub fn is_valid(&self) -> bool {
+        self.width >= 200 && self.height >= 160
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFloatingPos {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedWindowPanels {
+    pub attachments_open: bool,
+    pub attachments_docked: bool,
+    pub search_open: bool,
+    pub search_docked: bool,
+    pub right_sidebar_shown: bool,
+    pub active_right_sidebar_panel: String,
+    pub right_sidebar_panel_order: Vec<String>,
+    pub preferred_right_sidebar_width: i32,
+    pub top_floating_panel: String,
+    pub attachments_float: Option<SavedFloatingRect>,
+    pub search_float: Option<SavedFloatingPos>,
+}
+
+impl Default for SavedWindowPanels {
+    fn default() -> Self {
+        Self {
+            attachments_open: false,
+            attachments_docked: false,
+            search_open: false,
+            search_docked: false,
+            right_sidebar_shown: true,
+            active_right_sidebar_panel: "attachments".into(),
+            right_sidebar_panel_order: Vec::new(),
+            preferred_right_sidebar_width: 0,
+            top_floating_panel: "search".into(),
+            attachments_float: None,
+            search_float: None,
+        }
+    }
+}
+
+impl SavedWindowPanels {
+    pub fn normalized(self) -> Self {
+        let mut order: Vec<String> = Vec::new();
+        for name in self.right_sidebar_panel_order {
+            let valid = (name == "attachments" && self.attachments_docked)
+                || (name == "search" && self.search_docked);
+            if valid && !order.contains(&name) {
+                order.push(name);
+            }
+        }
+        if self.attachments_docked && !order.iter().any(|s| s == "attachments") {
+            order.push("attachments".into());
+        }
+        if self.search_docked && !order.iter().any(|s| s == "search") {
+            order.push("search".into());
+        }
+
+        let active_right_sidebar_panel = if self.attachments_docked && !self.search_docked {
+            "attachments".into()
+        } else if self.search_docked && !self.attachments_docked {
+            "search".into()
+        } else if self.active_right_sidebar_panel == "search" {
+            "search".into()
+        } else {
+            "attachments".into()
+        };
+
+        let top_floating_panel = if self.top_floating_panel == "attachments" {
+            "attachments".into()
+        } else {
+            "search".into()
+        };
+
+        Self {
+            attachments_open: self.attachments_open,
+            attachments_docked: self.attachments_docked,
+            search_open: self.search_open,
+            search_docked: self.search_docked,
+            right_sidebar_shown: self.right_sidebar_shown,
+            active_right_sidebar_panel,
+            right_sidebar_panel_order: order,
+            preferred_right_sidebar_width: self.preferred_right_sidebar_width.max(0),
+            top_floating_panel,
+            attachments_float: self.attachments_float.filter(SavedFloatingRect::is_valid),
+            search_float: self.search_float,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedWindow {
     pub folder_path: Option<String>,
     pub tabs: Vec<SavedTab>,
     pub selected_tab_index: Option<usize>,
     pub geometry: Option<SavedWindowGeometry>,
     pub sidebar_shown: bool,
+    pub panels: SavedWindowPanels,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +341,7 @@ pub fn resolve_restorable_session(session: SavedSession) -> SavedSession {
             selected_tab_index: remapped_tab_index,
             geometry: valid_geometry,
             sidebar_shown: win.sidebar_shown,
+            panels: win.panels.normalized(),
         });
     }
 
@@ -311,6 +415,14 @@ pub fn parse_window_tabs(input: &str) -> Option<SavedWindowTabs> {
     parse_window_tabs_fields(&entries)
 }
 
+pub fn parse_window_panels(input: &str) -> Option<SavedWindowPanels> {
+    let value = JsonParser::new(input).parse_complete()?;
+    let JsonValue::Object(entries) = value else {
+        return None;
+    };
+    Some(parse_window_panels_fields(&entries))
+}
+
 pub fn serialize_session(session: &SavedSession) -> String {
     let mut out = String::new();
     out.push_str("{\n");
@@ -350,6 +462,8 @@ pub fn serialize_session(session: &SavedSession) -> String {
         }
         out.push_str(",\"sidebarShown\":");
         out.push_str(if win.sidebar_shown { "true" } else { "false" });
+        out.push_str(",\"panels\":");
+        write_window_panels_json(&mut out, &win.panels);
         out.push_str(",\"tabs\":[");
         for (j, tab) in win.tabs.iter().enumerate() {
             if j > 0 {
@@ -412,6 +526,11 @@ pub fn parse_session(input: &str) -> Option<SavedSession> {
             })
             .filter(SavedWindowGeometry::is_valid);
 
+        let panels = find_field(win_entries, "panels")
+            .and_then(JsonValue::as_object)
+            .map(parse_window_panels_fields)
+            .unwrap_or_default();
+
         windows.push(SavedWindow {
             folder_path,
             tabs: tabs_state.tabs,
@@ -421,6 +540,7 @@ pub fn parse_session(input: &str) -> Option<SavedSession> {
                 find_field(win_entries, "sidebarShown"),
                 Some(JsonValue::Bool(false))
             ),
+            panels,
         });
     }
 
@@ -432,6 +552,130 @@ pub fn parse_session(input: &str) -> Option<SavedSession> {
         active_window_index,
         windows,
     })
+}
+
+fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
+    let p = panels.clone().normalized();
+    out.push('{');
+    out.push_str("\"attachmentsOpen\":");
+    out.push_str(if p.attachments_open { "true" } else { "false" });
+    out.push_str(",\"attachmentsDocked\":");
+    out.push_str(if p.attachments_docked { "true" } else { "false" });
+    out.push_str(",\"searchOpen\":");
+    out.push_str(if p.search_open { "true" } else { "false" });
+    out.push_str(",\"searchDocked\":");
+    out.push_str(if p.search_docked { "true" } else { "false" });
+    out.push_str(",\"rightSidebarShown\":");
+    out.push_str(if p.right_sidebar_shown { "true" } else { "false" });
+    out.push_str(",\"activeRightSidebarPanel\":");
+    write_json_string(out, &p.active_right_sidebar_panel);
+    out.push_str(",\"rightSidebarPanelOrder\":[");
+    for (i, name) in p.right_sidebar_panel_order.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_json_string(out, name);
+    }
+    out.push_str(&format!(
+        "],\"preferredRightSidebarWidth\":{}",
+        p.preferred_right_sidebar_width
+    ));
+    out.push_str(",\"topFloatingPanel\":");
+    write_json_string(out, &p.top_floating_panel);
+    out.push_str(",\"attachmentsFloat\":");
+    match &p.attachments_float {
+        Some(r) => {
+            out.push_str(&format!(
+                "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+                r.x, r.y, r.width, r.height
+            ));
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"searchFloat\":");
+    match &p.search_float {
+        Some(pos) => {
+            out.push_str(&format!("{{\"x\":{},\"y\":{}}}", pos.x, pos.y));
+        }
+        None => out.push_str("null"),
+    }
+    out.push('}');
+}
+
+fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPanels {
+    let default = SavedWindowPanels::default();
+    let attachments_open = matches!(
+        find_field(entries, "attachmentsOpen"),
+        Some(JsonValue::Bool(true))
+    );
+    let attachments_docked = matches!(
+        find_field(entries, "attachmentsDocked"),
+        Some(JsonValue::Bool(true))
+    );
+    let search_open = matches!(
+        find_field(entries, "searchOpen"),
+        Some(JsonValue::Bool(true))
+    );
+    let search_docked = matches!(
+        find_field(entries, "searchDocked"),
+        Some(JsonValue::Bool(true))
+    );
+    let right_sidebar_shown = !matches!(
+        find_field(entries, "rightSidebarShown"),
+        Some(JsonValue::Bool(false))
+    );
+    let active_right_sidebar_panel = find_field(entries, "activeRightSidebarPanel")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.active_right_sidebar_panel);
+    let right_sidebar_panel_order = find_field(entries, "rightSidebarPanelOrder")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or(default.right_sidebar_panel_order);
+    let preferred_right_sidebar_width = find_field(entries, "preferredRightSidebarWidth")
+        .and_then(JsonValue::as_i32)
+        .unwrap_or(default.preferred_right_sidebar_width);
+    let top_floating_panel = find_field(entries, "topFloatingPanel")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.top_floating_panel);
+    let attachments_float = find_field(entries, "attachmentsFloat")
+        .and_then(JsonValue::as_object)
+        .and_then(|r| {
+            Some(SavedFloatingRect {
+                x: find_field(r, "x")?.as_i32()?,
+                y: find_field(r, "y")?.as_i32()?,
+                width: find_field(r, "width")?.as_i32()?,
+                height: find_field(r, "height")?.as_i32()?,
+            })
+        });
+    let search_float = find_field(entries, "searchFloat")
+        .and_then(JsonValue::as_object)
+        .and_then(|p| {
+            Some(SavedFloatingPos {
+                x: find_field(p, "x")?.as_i32()?,
+                y: find_field(p, "y")?.as_i32()?,
+            })
+        });
+
+    SavedWindowPanels {
+        attachments_open,
+        attachments_docked,
+        search_open,
+        search_docked,
+        right_sidebar_shown,
+        active_right_sidebar_panel,
+        right_sidebar_panel_order,
+        preferred_right_sidebar_width,
+        top_floating_panel,
+        attachments_float,
+        search_float,
+    }
+    .normalized()
 }
 
 fn write_tab_json(out: &mut String, tab: &SavedTab) {
@@ -861,6 +1105,24 @@ mod tests {
                         width: 1024,
                         height: 768,
                     }),
+                    panels: SavedWindowPanels {
+                        attachments_open: true,
+                        attachments_docked: true,
+                        search_open: true,
+                        search_docked: true,
+                        right_sidebar_shown: true,
+                        active_right_sidebar_panel: "search".into(),
+                        right_sidebar_panel_order: vec!["search".into(), "attachments".into()],
+                        preferred_right_sidebar_width: 312,
+                        top_floating_panel: "attachments".into(),
+                        attachments_float: Some(SavedFloatingRect {
+                            x: 120,
+                            y: 64,
+                            width: 320,
+                            height: 440,
+                        }),
+                        search_float: Some(SavedFloatingPos { x: 240, y: 52 }),
+                    },
                 },
                 SavedWindow {
                     folder_path: None,
@@ -868,6 +1130,7 @@ mod tests {
                     selected_tab_index: None,
                     geometry: None,
                     sidebar_shown: true,
+                    panels: SavedWindowPanels::default(),
                 },
             ],
         };
@@ -945,6 +1208,7 @@ mod tests {
                     height: 600,
                 }),
                 sidebar_shown: true,
+                panels: SavedWindowPanels::default(),
             }],
         };
 
@@ -987,6 +1251,7 @@ mod tests {
                     selected_tab_index: Some(0),
                     geometry: None,
                     sidebar_shown: true,
+                    panels: SavedWindowPanels::default(),
                 },
                 // Window 1: valid folder, 0 tabs (Home selected) -> should survive.
                 SavedWindow {
@@ -1000,6 +1265,7 @@ mod tests {
                         width: 860,
                         height: 480,
                     }),
+                    panels: SavedWindowPanels::default(),
                 },
                 // Window 2: valid folder, [missing, keep.md, photo.png], selected=2 -> remaps to 1.
                 SavedWindow {
@@ -1024,6 +1290,7 @@ mod tests {
                     selected_tab_index: Some(2),
                     geometry: None,
                     sidebar_shown: true,
+                    panels: SavedWindowPanels::default(),
                 },
                 // Window 3: folderless window with 1 missing + 1 empty tab, selected=0 -> remaps to 0 (empty).
                 SavedWindow {
@@ -1043,6 +1310,7 @@ mod tests {
                     selected_tab_index: Some(0),
                     geometry: None,
                     sidebar_shown: true,
+                    panels: SavedWindowPanels::default(),
                 },
             ],
         };

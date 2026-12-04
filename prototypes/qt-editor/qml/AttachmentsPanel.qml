@@ -846,16 +846,24 @@ Pane {
                                     anchors.centerIn: parent
                                     spacing: 4
 
-                                    Rectangle {
-                                        visible: filterChip.isWarn && !filterChip.active
+                                    Item {
+                                        visible: filterChip.isWarn
                                         width: 5
                                         height: 5
-                                        radius: 2.5
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: panel.warningColor
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            visible: !filterChip.active
+                                            radius: 2.5
+                                            color: panel.warningColor
+                                        }
                                     }
 
                                     Text {
+                                        id: chipLabel
+                                        width: Math.ceil(Math.max(mediumLabelMetrics.advanceWidth,
+                                                                  boldLabelMetrics.advanceWidth))
                                         text: filterChip.modelData.label
                                         textFormat: Text.PlainText
                                         font.pixelSize: 11
@@ -866,6 +874,22 @@ Pane {
                                                 ? panel.warningColor
                                                 : Qt.alpha(panel.palette.windowText, 0.72))
                                         anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    TextMetrics {
+                                        id: mediumLabelMetrics
+                                        text: chipLabel.text
+                                        font.family: chipLabel.font.family
+                                        font.pixelSize: chipLabel.font.pixelSize
+                                        font.weight: Font.Medium
+                                    }
+
+                                    TextMetrics {
+                                        id: boldLabelMetrics
+                                        text: chipLabel.text
+                                        font.family: chipLabel.font.family
+                                        font.pixelSize: chipLabel.font.pixelSize
+                                        font.weight: Font.DemiBold
                                     }
 
                                     Text {

@@ -355,6 +355,7 @@ QtObject {
             if (!win)
                 continue
             windowManager.setWindowTabs(win.windowId, win.currentTabsSessionJson())
+            windowManager.setWindowPanels(win.windowId, win.currentPanelsSessionJson(), false)
             const geom = win.currentNormalGeometry()
             if (geom) {
                 windowManager.setWindowGeometry(
@@ -632,6 +633,11 @@ QtObject {
         win.tabsSessionChanged.connect(function(id, tabsJson) {
             windowManager.setWindowTabs(id, tabsJson)
         })
+        win.panelsSessionChanged.connect(function(id, panelsJson, persistNow) {
+            const changed = windowManager.setWindowPanels(id, panelsJson, persistNow)
+            if (changed && !persistNow)
+                geometryPersistTimer.restart()
+        })
         win.sidebarShownChanged.connect(function() {
             windowManager.setWindowSidebarShown(windowId, win.sidebarShown)
         })
@@ -692,6 +698,9 @@ QtObject {
         } else if (opts.initialFile && opts.initialFile.url) {
             win.requestOpenFile(opts.initialFile)
         }
+
+        if (opts.panels)
+            win.restoreSessionPanels(opts.panels)
 
         win.show()
         if (opts.activate !== false) {
@@ -818,6 +827,7 @@ QtObject {
                 savedTabs: entry.tabs || [],
                 selectedTabIndex: entry.selectedTabIndex !== undefined ? entry.selectedTabIndex : -1,
                 geometry: entry.hasGeometry ? entry : null,
+                panels: entry.panels || null,
                 activate: false
             })
             if (win)

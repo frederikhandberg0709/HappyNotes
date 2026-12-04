@@ -10,9 +10,9 @@ use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant
 
 use crate::local_note::{local_path, path_url};
 use crate::session::{
-    default_session_file_path, load_session_from_path, normalize_layout_mode, parse_window_tabs,
-    resolve_restorable_session, save_session_to_path, SavedSession, SavedTab, SavedWindow,
-    SavedWindowGeometry, SavedWindowTabs, SESSION_VERSION,
+    default_session_file_path, load_session_from_path, normalize_layout_mode, parse_window_panels,
+    parse_window_tabs, resolve_restorable_session, save_session_to_path, SavedSession, SavedTab,
+    SavedWindow, SavedWindowGeometry, SavedWindowPanels, SavedWindowTabs, SESSION_VERSION,
 };
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
@@ -165,6 +165,15 @@ mod ffi {
         fn set_window_sidebar_shown(self: Pin<&mut WindowManager>, window_id: i32, shown: bool);
 
         #[qinvokable]
+        #[cxx_name = "setWindowPanels"]
+        fn set_window_panels(
+            self: Pin<&mut WindowManager>,
+            window_id: i32,
+            panels_json: &QString,
+            persist_now: bool,
+        ) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "setWindowGeometry"]
         fn set_window_geometry(
             self: Pin<&mut WindowManager>,
@@ -249,6 +258,7 @@ struct WindowRecord {
     selected_tab_index: Option<usize>,
     geometry: Option<SavedWindowGeometry>,
     sidebar_shown: bool,
+    panels: SavedWindowPanels,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,6 +362,7 @@ impl WindowRegistry {
                 selected_tab_index: record.selected_tab_index,
                 geometry: record.geometry.clone(),
                 sidebar_shown: record.sidebar_shown,
+                panels: record.panels.clone(),
             });
         }
 
@@ -411,6 +422,24 @@ impl WindowRegistry {
         self.persist_if_live();
     }
 
+    fn set_window_panels(
+        &mut self,
+        window_id: u64,
+        panels: SavedWindowPanels,
+        persist_now: bool,
+    ) -> Option<bool> {
+        let normalized = panels.normalized();
+        let record = self.windows.get_mut(&window_id)?;
+        if record.panels == normalized {
+            return Some(false);
+        }
+        record.panels = normalized;
+        if persist_now {
+            self.persist_if_live();
+        }
+        Some(true)
+    }
+
     fn set_editor_layout_mode(&mut self, mode: &str) -> bool {
         let normalized = normalize_layout_mode(mode);
         if self.editor_layout_mode == normalized {
@@ -465,6 +494,7 @@ impl WindowRegistry {
                 selected_tab_index: None,
                 geometry: None,
                 sidebar_shown: true,
+                panels: SavedWindowPanels::default(),
             },
         );
         self.active_window_id = Some(id);
@@ -1013,6 +1043,80 @@ impl ffi::WindowManager {
                     win_map.insert(QString::from("width"), QVariant::from(&g.width));
                     win_map.insert(QString::from("height"), QVariant::from(&g.height));
                 }
+
+                let mut panels_map = VariantMap::default();
+                panels_map.insert(
+                    QString::from("attachmentsOpen"),
+                    QVariant::from(&win.panels.attachments_open),
+                );
+                panels_map.insert(
+                    QString::from("attachmentsDocked"),
+                    QVariant::from(&win.panels.attachments_docked),
+                );
+                panels_map.insert(
+                    QString::from("searchOpen"),
+                    QVariant::from(&win.panels.search_open),
+                );
+                panels_map.insert(
+                    QString::from("searchDocked"),
+                    QVariant::from(&win.panels.search_docked),
+                );
+                panels_map.insert(
+                    QString::from("rightSidebarShown"),
+                    QVariant::from(&win.panels.right_sidebar_shown),
+                );
+                panels_map.insert(
+                    QString::from("activeRightSidebarPanel"),
+                    QVariant::from(&QString::from(
+                        win.panels.active_right_sidebar_panel.as_str(),
+                    )),
+                );
+                let order_list: QList<QVariant> = win
+                    .panels
+                    .right_sidebar_panel_order
+                    .iter()
+                    .map(|name| QVariant::from(&QString::from(name.as_str())))
+                    .collect();
+                panels_map.insert(
+                    QString::from("rightSidebarPanelOrder"),
+                    QVariant::from(&order_list),
+                );
+                panels_map.insert(
+                    QString::from("preferredRightSidebarWidth"),
+                    QVariant::from(&win.panels.preferred_right_sidebar_width),
+                );
+                panels_map.insert(
+                    QString::from("topFloatingPanel"),
+                    QVariant::from(&QString::from(win.panels.top_floating_panel.as_str())),
+                );
+                let has_attachments_float = win.panels.attachments_float.is_some();
+                panels_map.insert(
+                    QString::from("hasAttachmentsFloat"),
+                    QVariant::from(&has_attachments_float),
+                );
+                if let Some(ref r) = win.panels.attachments_float {
+                    panels_map.insert(QString::from("attachmentsFloatX"), QVariant::from(&r.x));
+                    panels_map.insert(QString::from("attachmentsFloatY"), QVariant::from(&r.y));
+                    panels_map.insert(
+                        QString::from("attachmentsFloatWidth"),
+                        QVariant::from(&r.width),
+                    );
+                    panels_map.insert(
+                        QString::from("attachmentsFloatHeight"),
+                        QVariant::from(&r.height),
+                    );
+                }
+                let has_search_float = win.panels.search_float.is_some();
+                panels_map.insert(
+                    QString::from("hasSearchFloat"),
+                    QVariant::from(&has_search_float),
+                );
+                if let Some(ref p) = win.panels.search_float {
+                    panels_map.insert(QString::from("searchFloatX"), QVariant::from(&p.x));
+                    panels_map.insert(QString::from("searchFloatY"), QVariant::from(&p.y));
+                }
+                win_map.insert(QString::from("panels"), QVariant::from(&panels_map));
+
                 QVariant::from(&win_map)
             })
             .collect();
@@ -1080,6 +1184,26 @@ impl ffi::WindowManager {
                 .registry
                 .set_window_sidebar_shown(id, shown);
         }
+    }
+
+    fn set_window_panels(
+        mut self: Pin<&mut Self>,
+        window_id: i32,
+        panels_json: &QString,
+        persist_now: bool,
+    ) -> bool {
+        let Ok(id) = u64::try_from(window_id) else {
+            return false;
+        };
+        let raw = String::from(panels_json);
+        let Some(parsed) = parse_window_panels(&raw) else {
+            return false;
+        };
+        self.as_mut()
+            .rust_mut()
+            .registry
+            .set_window_panels(id, parsed, persist_now)
+            .unwrap_or(false)
     }
 
     fn set_editor_layout_mode(mut self: Pin<&mut Self>, mode: &QString) {
