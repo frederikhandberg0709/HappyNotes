@@ -46,3 +46,11 @@ The prototype uses Qt's native text layout and undo history. Hidden syntax retai
 The target architecture puts application rules and authoritative state in a toolkit-independent Rust backend, including document editing, undo/redo, Markdown presentation rules, and workspace persistence. The frontend handles rendering, input, and platform integration through the backend API so the UI toolkit can be replaced.
 
 See the [architecture](docs/architecture.md), [component boundaries](docs/responsibilities.md), and [milestones](docs/milestones.md) for the implementation and release criteria.
+
+## License
+
+The HappyNotes source code is licensed under the [Apache License 2.0](LICENSE). You can fork, modify, build, and redistribute it under those terms. The software is provided as is, subject to the warranty disclaimer and limitation of liability in the license.
+
+### Branding and affiliation
+
+**HappyNotes** is a project of **[HAPPYDIAMOND](https://happydiamond.world/)**, a brand owned by **[ForwardFuture](https://forwardfuture.world/)**. You may describe your fork as an unofficial fork of HappyNotes. Please use a distinct name and icon for distributed forks. The code license does not grant permission to use the HappyNotes, HAPPYDIAMOND, or ForwardFuture names or logos to imply that a fork is official, affiliated with, or endorsed by HAPPYDIAMOND or ForwardFuture.
