@@ -163,6 +163,7 @@ Item {
         editor.renderedListMarkers = []
         editor.renderedHeadings = []
         editor.renderedCodeBlocks = []
+        slashCommandPopup.dismiss()
         if (codeLanguagePopup.opened)
             codeLanguagePopup.close()
         editor.mediaHeights = ({})
@@ -349,6 +350,7 @@ Item {
 
         if (codeLanguagePopup.opened)
             codeLanguagePopup.close()
+        slashCommandPopup.dismiss()
         editor.clearActiveTableCell()
         displayMode = mode
         const previewCell = mode === "live" ? inspector.prepareLivePreview(editor.text, start, end) : null
@@ -490,6 +492,7 @@ Item {
                 codeLanguagePopup.close()
         }
         onContentXChanged: editor.mediaScrollVersion += 1
+        onMovementStarted: slashCommandPopup.dismiss()
 
         ScrollBar.vertical: editorScrollBar
 
@@ -557,6 +560,26 @@ Item {
             bottomPadding: root.showsPage ? 0 : 20
             textMargin: root.showsPage ? 40 : 0
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
+
+            readonly property bool canUseSlashCommands: activeFocus && root.isCurrentTab && root.windowActive
+                && !root.modalBlocked && !root.finishingCanvasEdit && !root.switchingDisplayMode
+                && !readOnly && !inputMethodComposing && !root.mediaViewer.opened && !inTable
+            readonly property bool atEmptyLine: (cursorPosition === 0 || text.charAt(cursorPosition - 1) === "\n")
+                && (cursorPosition === length || text.charAt(cursorPosition) === "\n")
+
+            Text {
+                visible: editor.canUseSlashCommands && editor.atEmptyLine
+                    && editor.selectionStart === editor.selectionEnd
+                x: editor.cursorRectangle.x + 2
+                y: editor.cursorRectangle.y
+                width: Math.max(0, editor.textLeft + editor.textWidth - x)
+                height: editor.cursorRectangle.height
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: qsTr("Type / to insert content")
+                font: editor.font
+                color: Qt.alpha(editor.color, 0.42)
+            }
 
                 // TODO: Use the user's Markdown delimiter color when editor settings are available.
                 // Fall back to the theme's muted text color when no preference is set.
@@ -1559,6 +1582,21 @@ Item {
                     }
                 }
 
+                SlashCommandPopup {
+                    id: slashCommandPopup
+                    textEditor: editor
+                    viewport: editorScrollView
+                    available: editor.canUseSlashCommands
+                    palette: editor.palette
+                    onCommandSelected: function(command, start, end) {
+                        const result = inspector.applySlashCommand(editor.textDocument, start, end, command)
+                        if (command === "table")
+                            editor.applyInsertedTable(result)
+                        else
+                            editor.applyEditResult(result, false)
+                    }
+                }
+
                 function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
                     if (inputMethodComposing)
                         return
@@ -1777,7 +1815,10 @@ Item {
                         return
                     const pos = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
                     const endPos = activeTableIndex >= 0 ? pos : selectionEnd
-                    const result = inspector.insertTable(textDocument, pos, endPos, 3, 2)
+                    applyInsertedTable(inspector.insertTable(textDocument, pos, endPos, 3, 2))
+                }
+
+                function applyInsertedTable(result) {
                     if (!result || result.start === undefined)
                         return
                     if (root.sourceMode) {
@@ -1788,6 +1829,8 @@ Item {
                     const cell = inspector.cellAtPosition(text, result.start)
                     if (cell && cell.tableIndex !== undefined)
                         enterTableCell(cell.tableIndex, cell.row, cell.col, "all", 0, 0)
+                    else
+                        applyEditResult(result, false)
                 }
 
                 function applyTableMenuEdit(run) {
@@ -1845,6 +1888,18 @@ Item {
 
                     // Qt maps the macOS Command key to ControlModifier.
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
+
+                    if (slashCommandPopup.handleKey(event, modifiers)) {
+                        event.accepted = true
+                        return
+                    }
+
+                    if (canUseSlashCommands && slashCommandPopup.triggerPosition < 0 && !event.isAutoRepeat
+                            && event.text === "/" && selectionStart === selectionEnd
+                            && (atEmptyLine || (cursorPosition > 0 && text.charAt(cursorPosition - 1) === " "))) {
+                        // Let the text area insert the slash with its normal typing behavior.
+                        Qt.callLater(slashCommandPopup.startAfterTyping, cursorPosition)
+                    }
 
                     if (event.key === Qt.Key_Escape && modifiers === Qt.NoModifier) {
                         if (root.embeddedInCanvas) {

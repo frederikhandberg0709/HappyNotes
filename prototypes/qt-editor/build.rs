@@ -128,6 +128,7 @@ fn main() {
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
+            .qml_file("qml/CanvasTextToolbar.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")
             .qml_file("qml/DocumentDiskMonitor.qml")
@@ -158,6 +159,7 @@ fn main() {
             .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/SidebarBackground.qml")
             .qml_file("qml/SidebarToggleButton.qml")
+            .qml_file("qml/SlashCommandPopup.qml")
             .qml_file("qml/TabBarView.qml")
             .qml_file("qml/VideoPlayGlyph.qml")
             .qml_file("qml/VideoTabView.qml")
@@ -173,6 +175,8 @@ fn main() {
     .cpp_files([
         "src/app_lifecycle.h",
         "src/app_lifecycle.cpp",
+        "src/canvas_text_document.h",
+        "src/canvas_text_document.cpp",
         "src/appearance_settings.h",
         "src/appearance_settings.cpp",
         "src/general_settings.h",

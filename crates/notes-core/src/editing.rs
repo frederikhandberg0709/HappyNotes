@@ -612,7 +612,7 @@ fn line_break_len_before(source: &str, pos: usize) -> usize {
     }
 }
 
-fn detect_line_ending(source: &str) -> &'static str {
+pub(crate) fn detect_line_ending(source: &str) -> &'static str {
     let bytes = source.as_bytes();
     for (index, &byte) in bytes.iter().enumerate() {
         if byte == b'\r' {

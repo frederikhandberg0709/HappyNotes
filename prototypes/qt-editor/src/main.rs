@@ -26,6 +26,7 @@ fn main() -> ExitCode {
     window_manager::register_general_settings_qml_type();
     window_manager::register_appearance_settings_qml_type();
     window_manager::register_markdown_editor_settings_qml_type();
+    canvas_file::register_canvas_text_document_qml_type();
     editor::register_media_qml_types();
     local_note::register_workspace_qml_types();
     let mut engine = QQmlApplicationEngine::new();

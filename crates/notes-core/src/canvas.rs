@@ -77,29 +77,41 @@ impl Card {
     }
 
     pub fn can_edit_text(&self) -> bool {
-        self.kind == "text"
-            && self
-                .fields
-                .get("content")
-                .and_then(Value::as_array)
-                .is_some_and(|runs| {
-                    runs.iter().all(|run| {
-                        run.as_object().is_some_and(|fields| {
-                            fields.iter().all(|(key, value)| match key.as_str() {
-                                "text" => value.is_string(),
-                                "styles" => value.as_array().is_some_and(Vec::is_empty),
-                                _ => value.is_null(),
-                            })
-                        })
-                    })
-                })
-            && self.plain_text().is_some()
+        self.kind == "text" && self.fields.get("content").is_some_and(valid_text_runs)
     }
 
-    fn set_text(&mut self, text: &str) {
-        self.fields
-            .insert("content".into(), json!([{ "text": text, "styles": [] }]));
+    pub fn color(&self, key: &str) -> Option<&str> {
+        self.field(key).filter(|color| valid_color(color))
     }
+}
+
+fn valid_text_runs(content: &Value) -> bool {
+    content.as_array().is_some_and(|runs| {
+        runs.iter().all(|run| {
+            run.get("text").is_some_and(Value::is_string)
+                && run.as_object().is_some_and(|fields| {
+                    fields.iter().all(|(key, value)| match key.as_str() {
+                        "text" => true,
+                        "styles" => value.as_array().is_some_and(|styles| {
+                            styles.iter().all(|style| {
+                                matches!(
+                                    style.as_str(),
+                                    Some("bold" | "italic" | "underline" | "strikethrough")
+                                )
+                            })
+                        }),
+                        "color" => value.is_null() || value.as_str().is_some_and(valid_color),
+                        _ => value.is_null(),
+                    })
+                })
+        })
+    })
+}
+
+fn valid_color(color: &str) -> bool {
+    color.strip_prefix('#').is_some_and(|hex| {
+        matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -285,10 +297,30 @@ impl CanvasDocument {
             })
     }
 
-    pub fn set_text(&mut self, id: Uuid, text: &str) -> bool {
+    pub fn update_text_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
+        if !changes.iter().all(|(key, value)| match key.as_str() {
+            "content" => valid_text_runs(value),
+            "fontSize" => value
+                .as_f64()
+                .is_some_and(|size| (8.0..=144.0).contains(&size)),
+            "alignment" => matches!(value.as_str(), Some("left" | "center" | "right")),
+            "backgroundColor" | "borderColor" => {
+                value.is_null() || value.as_str().is_some_and(valid_color)
+            }
+            _ => false,
+        }) {
+            return false;
+        }
         self.edit_card(id, |card| {
-            if card.can_edit_text() && card.plain_text().as_deref() != Some(text) {
-                card.set_text(text);
+            if card.kind != "text" || (changes.contains_key("content") && !card.can_edit_text()) {
+                return;
+            }
+            for (key, value) in changes {
+                if value.is_null() {
+                    card.fields.remove(&key);
+                } else {
+                    card.fields.insert(key, value);
+                }
             }
         })
     }
@@ -544,7 +576,6 @@ mod tests {
         let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
         let original = document.cards().to_vec();
         assert_eq!(original[0].plain_text().as_deref(), Some("Draft"));
-        assert!(!document.set_text(original[0].id, "Replaced"));
         assert!(document.set_geometry(
             original[0].id,
             Position {
@@ -617,7 +648,10 @@ mod tests {
         let id = document
             .add(Position { x: -10.0, y: -20.0 }, NewCard::Text)
             .unwrap();
-        document.set_text(id, "A new idea");
+        document.update_text_card(
+            id,
+            Map::from_iter([("content".into(), json!([{ "text": "A new idea" }]))]),
+        );
         document.mark_saved();
         assert!(document.undo());
         assert!(document.is_modified());
@@ -631,6 +665,60 @@ mod tests {
         assert_eq!(document.cards().len(), 2);
         assert!(document.undo());
         assert!(!document.is_modified());
+    }
+
+    #[test]
+    fn updates_existing_styled_runs_and_card_appearance_in_one_undo_step() {
+        let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
+        let original = document.cards()[0].clone();
+        assert!(original.can_edit_text());
+        let changes = json!({
+            "content": [
+                { "text": "Draft", "styles": ["bold", "italic"], "color": "#fff" },
+                { "text": "\nSecond line" }
+            ],
+            "fontSize": 24,
+            "alignment": "center",
+            "backgroundColor": "#504080",
+            "borderColor": "#00000000"
+        });
+        assert!(document.update_text_card(original.id, changes.as_object().unwrap().clone()));
+        assert!(document.undo());
+        assert_eq!(document.cards()[0], original);
+        assert!(document.redo());
+        let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        assert_eq!(
+            reopened.cards()[0].plain_text().as_deref(),
+            Some("Draft\nSecond line")
+        );
+        for (key, value) in changes.as_object().unwrap() {
+            assert_eq!(reopened.cards()[0].fields[key], *value);
+        }
+        assert!(reopened.update_text_card(
+            original.id,
+            Map::from_iter([("borderColor".into(), Value::Null)]),
+        ));
+        assert!(!reopened.cards()[0].fields.contains_key("borderColor"));
+    }
+
+    #[test]
+    fn appearance_changes_preserve_unsupported_text_runs() {
+        let mut board: Value = serde_json::from_slice(APPKIT_BOARD).unwrap();
+        board["objects"][0]["content"][0]["styles"] = json!(["futureStyle"]);
+        let mut document = CanvasDocument::read(board.to_string().as_bytes()).unwrap();
+        let original = document.cards()[0].clone();
+        assert!(!original.can_edit_text());
+        let changes = json!({ "content": [{ "text": "Replacement" }], "fontSize": 24 });
+        assert!(!document.update_text_card(original.id, changes.as_object().unwrap().clone()));
+        assert_eq!(document.cards()[0], original);
+        assert!(document.update_text_card(
+            original.id,
+            Map::from_iter([("backgroundColor".into(), json!("#ffffff"))]),
+        ));
+        assert_eq!(
+            document.cards()[0].fields["content"],
+            original.fields["content"]
+        );
     }
 
     #[test]

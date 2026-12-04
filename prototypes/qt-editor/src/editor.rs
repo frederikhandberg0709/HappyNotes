@@ -8,7 +8,7 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 use notes_core::{
-    code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
+    apply_slash_command, code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
     context_menu_selection, cut_paragraph, delete_table, document_spans, duplicate_paragraph,
     format_table, heading_sections, highlight_code, highlight_math, insert_code_block, insert_new_line,
     insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace,
@@ -744,6 +744,16 @@ mod ffi {
             document: &QVariant,
             start: i32,
             end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "applySlashCommand"]
+        fn apply_slash_command(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            command: &QString,
         ) -> QVariant;
 
         #[qinvokable]
@@ -2142,6 +2152,19 @@ impl ffi::SpanInspector {
 
     fn code_block_enter(&self, document: &QVariant, start: i32, end: i32) -> QVariant {
         apply_text_edit(document, start, end, code_block_enter)
+    }
+
+    fn apply_slash_command(
+        &self,
+        document: &QVariant,
+        start: i32,
+        end: i32,
+        command: &QString,
+    ) -> QVariant {
+        let command = String::from(command);
+        apply_text_edit(document, start, end, |source, range| {
+            apply_slash_command(source, range, &command)
+        })
     }
 
     fn code_block_tab(

@@ -11,6 +11,7 @@ mod headings;
 mod lists;
 mod media;
 mod reading;
+mod slash_commands;
 mod syntax;
 mod tables;
 
@@ -36,6 +37,7 @@ pub use lists::{
 };
 pub use media::{MediaSpan, MediaSyntax};
 pub use reading::{reading_spans, ReadingSpans};
+pub use slash_commands::apply_slash_command;
 pub use syntax::{
     canonical_language_id, highlight_code, highlight_math, language_display_name, resolve_language,
     LanguageInfo, SyntaxToken, SyntaxTokenKind, SUPPORTED_LANGUAGES,
