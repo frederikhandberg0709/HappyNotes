@@ -9,6 +9,7 @@ FocusScope {
     required property real availableWidth
     required property var tooltipHost
     required property string tooltipKey
+    readonly property bool showFormatting: card?.editingText ?? false
     readonly property bool colorDialogOpen: colorDialog.visible
     readonly property bool busy: alignmentMenu.visible || colorMenu.visible || colorDialogOpen
 
@@ -16,7 +17,8 @@ FocusScope {
     signal appearanceRequested(string key, var value)
     signal returnFocusRequested()
 
-    width: Math.min(availableWidth, stylesRow.width + alignmentButton.width + colorsRow.width + 22)
+    width: Math.min(availableWidth, colorsRow.width + 10
+        + (showFormatting ? stylesRow.width + alignmentButton.width + 2 * controls.spacing : 0))
     height: controls.implicitHeight + 10
 
     function requestAppearance(key, value) {
@@ -43,6 +45,7 @@ FocusScope {
 
         Row {
             id: stylesRow
+            visible: toolbar.showFormatting
             spacing: 1
 
             Repeater {
@@ -69,6 +72,7 @@ FocusScope {
 
         FormatButton {
             id: alignmentButton
+            visible: toolbar.showFormatting
             text: {
                 switch (toolbar.card?.appearance.alignment) {
                 case "center": return qsTr("Center")

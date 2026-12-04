@@ -219,10 +219,9 @@ mod ffi {
             link_color: &QColor,
             dark_mode: bool,
             reading_mode: bool,
-            focus_start: i32,
-            focus_end: i32,
-            text_color: &QColor,
         );
+        #[cxx_name = "setParagraphFocus"]
+        fn set_paragraph_focus(document: &QVariant, start: i32, end: i32, text_color: &QColor);
     }
 
     extern "RustQt" {
@@ -801,6 +800,17 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "updateParagraphFocus"]
+        fn update_paragraph_focus(
+            self: Pin<&mut SpanInspector>,
+            document: &QVariant,
+            source: &QString,
+            start: i32,
+            end: i32,
+            text_color: &QColor,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateMarkdown"]
         fn update_markdown(
             self: Pin<&mut SpanInspector>,
@@ -821,7 +831,6 @@ mod ffi {
             math_ink: &QColor,
             text_width: f64,
             device_pixel_ratio: f64,
-            focus_caret: i32,
         ) -> QVariant;
 
         #[qinvokable]
@@ -2264,6 +2273,30 @@ impl ffi::SpanInspector {
         )
     }
 
+    fn update_paragraph_focus(
+        mut self: Pin<&mut Self>,
+        document: &QVariant,
+        source: &QString,
+        start: i32,
+        end: i32,
+        text_color: &QColor,
+    ) -> QVariant {
+        if start >= 0 && start <= end {
+            let text = String::from(source);
+            if let Some((start, end)) = byte_offset(&text, start).zip(byte_offset(&text, end)) {
+                let mut rust = self.as_mut().rust_mut();
+                let spans = &parsed_reading_spans(&mut rust.reading_spans, source).spans;
+                let range = spans.focus_range(&text, start..end);
+                let start = text[..range.start].encode_utf16().count() as i32;
+                let end = start + text[range].encode_utf16().count() as i32;
+                ffi::set_paragraph_focus(document, start, end, text_color);
+                return selection_variant(start, end);
+            }
+        }
+        ffi::set_paragraph_focus(document, -1, -1, text_color);
+        QVariant::default()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         mut self: Pin<&mut Self>,
@@ -2284,20 +2317,7 @@ impl ffi::SpanInspector {
         math_ink: &QColor,
         text_width: f64,
         device_pixel_ratio: f64,
-        focus_caret: i32,
     ) -> QVariant {
-        let focused = if focus_caret >= 0 && !reading_mode {
-            let mut rust = self.as_mut().rust_mut();
-            let spans = &parsed_reading_spans(&mut rust.reading_spans, source).spans;
-            let text = String::from(source);
-            byte_offset(&text, focus_caret).map_or(-1..-1, |caret| {
-                let block = spans.focus_range(&text, caret);
-                let start = text[..block.start].encode_utf16().count() as i32;
-                start..start + text[block].encode_utf16().count() as i32
-            })
-        } else {
-            -1..-1
-        };
         if source_mode {
             let mut rust = self.as_mut().rust_mut();
             // Cache syntax styles independently of focus and viewport geometry.
@@ -2314,9 +2334,6 @@ impl ffi::SpanInspector {
                 link_color,
                 dark_mode,
                 false,
-                focused.start,
-                focused.end,
-                math_ink,
             );
             return QVariant::default();
         }
@@ -2373,17 +2390,8 @@ impl ffi::SpanInspector {
             link_color,
             dark_mode,
             reading_mode,
-            focused.start,
-            focused.end,
-            math_ink,
         );
         let mut response = VariantMap::default();
-        if focused.start >= 0 {
-            response.insert(
-                QString::from("focusedParagraph"),
-                selection_variant(focused.start, focused.end),
-            );
-        }
         response.insert(QString::from("math"), QVariant::from(&rendered_math));
         response.insert(QString::from("readingDecorations"), QVariant::from(&ranges.reading_decorations));
         response.insert(

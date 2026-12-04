@@ -17,9 +17,18 @@ pub struct ReadingSpans {
 }
 
 impl ReadingSpans {
-    /// Full source lines of the Markdown block at the caret, or the current line
-    /// when the caret is between blocks or the source is incomplete.
-    pub fn focus_range(&self, source: &str, caret: usize) -> Range<usize> {
+    /// Full source lines of every Markdown block touched by the selection or caret.
+    pub fn focus_range(&self, source: &str, selection: Range<usize>) -> Range<usize> {
+        let first = self.focus_block_at(source, selection.start);
+        if selection.is_empty() {
+            return first;
+        }
+        // The end is exclusive, including when it sits at the start of the next block.
+        let (last, _) = source[selection.clone()].char_indices().next_back().unwrap();
+        first.start..self.focus_block_at(source, selection.start + last).end
+    }
+
+    fn focus_block_at(&self, source: &str, caret: usize) -> Range<usize> {
         let index = self.focus_blocks.partition_point(|block| block.end < caret);
         if let Some(block) = self
             .focus_blocks
@@ -186,14 +195,31 @@ mod tests {
         let source = "# Heading\r\n\r\nFirst line 🌿\r\nsecond line\r\n\r\n```\r\ncode\r\n```";
         let spans = reading_spans(source);
         for line in ["First", "second", "🌿"] {
-            let range = spans.focus_range(source, source.find(line).unwrap());
+            let pos = source.find(line).unwrap();
+            let range = spans.focus_range(source, pos..pos);
             assert_eq!(&source[range], "First line 🌿\r\nsecond line");
         }
-        assert_eq!(&source[spans.focus_range(source, 0)], "# Heading");
-        assert_eq!(spans.focus_range(source, 11), 11..11);
+        assert_eq!(&source[spans.focus_range(source, 0..0)], "# Heading");
+        assert_eq!(spans.focus_range(source, 11..11), 11..11);
         assert_eq!(
-            &source[spans.focus_range(source, source.len())],
+            &source[spans.focus_range(source, source.len()..source.len())],
             "```\r\ncode\r\n```"
+        );
+    }
+
+    #[test]
+    fn focus_range_expands_a_selection_without_including_its_exclusive_end() {
+        let source = "First line\nstill first\n\nSecond 🌿 paragraph\n\nThird paragraph";
+        let spans = reading_spans(source);
+        let second = source.find("Second").unwrap();
+        let emoji_end = source.find('🌿').unwrap() + '🌿'.len_utf8();
+        assert_eq!(
+            &source[spans.focus_range(source, 2..emoji_end)],
+            "First line\nstill first\n\nSecond 🌿 paragraph"
+        );
+        assert_eq!(
+            &source[spans.focus_range(source, 2..second)],
+            "First line\nstill first\n"
         );
     }
 }

@@ -8,6 +8,7 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QElapsedTimer>
+#include <QEasingCurve>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QGuiApplication>
@@ -26,6 +27,7 @@
 #include <QTextCursor>
 #include <QTextFrame>
 #include <QTextLayout>
+#include <QVariantAnimation>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -305,6 +307,22 @@ public:
     explicit MarkdownHighlighter(QTextDocument *doc)
         : QSyntaxHighlighter(doc)
     {
+        focusFade_.setDuration(150);
+        focusFade_.setStartValue(0.0);
+        focusFade_.setEndValue(1.0);
+        focusFade_.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&focusFade_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            focusProgress_ = value.toReal();
+            for (auto block : fadingBlocks_) {
+                if (!block.isValid())
+                    continue;
+                if (focusProgress_ >= 1.0)
+                    block.setUserData(nullptr);
+                rehighlightBlock(block);
+            }
+            if (focusProgress_ >= 1.0)
+                fadingBlocks_.clear();
+        });
     }
 
     void invalidateCache()
@@ -313,8 +331,7 @@ public:
     }
 
     void update(const FormattingRanges &ranges, const QColor &markerColor,
-                const QColor &linkColor, bool darkMode, bool readingMode,
-                int focusStart, int focusEnd, const QColor &textColor)
+                const QColor &linkColor, bool darkMode, bool readingMode)
     {
         const auto baseFont = document()->defaultFont();
         const qreal documentMargin = document()->documentMargin();
@@ -346,17 +363,8 @@ public:
                               && readingMode == readingMode_
                               && baseFont == baseFont_
                               && documentMargin == documentMargin_;
-        const QColor focusTextColor = focusStart >= 0 ? textColor : QColor();
-        const bool focusChanged = focusStart != focusStart_ || focusEnd != focusEnd_
-                               || focusTextColor != focusTextColor_;
-        focusStart_ = focusStart;
-        focusEnd_ = focusEnd;
-        focusTextColor_ = focusTextColor;
-        if (sameData) {
-            if (focusChanged)
-                rehighlight();
+        if (sameData)
             return;
-        }
 
         if (baseFont != baseFont_ || readingMode != readingMode_)
             spacerFontCache_.clear();
@@ -393,6 +401,40 @@ public:
         rehighlight();
     }
 
+    void setParagraphFocus(int start, int end, const QColor &textColor)
+    {
+        const auto first = start >= 0 ? document()->findBlock(start) : QTextBlock();
+        const auto last = end >= 0 ? document()->findBlock(end) : QTextBlock();
+        const bool colorChanged = focusTextColor_ != textColor;
+        focusTextColor_ = textColor;
+        if (first == focusFirst_ && last == focusLast_) {
+            if (colorChanged && (first.isValid() || !fadingBlocks_.empty()))
+                rehighlight();
+            return;
+        }
+
+        // Retarget each changed block from the opacity it currently displays.
+        focusFade_.stop();
+        fadingBlocks_.clear();
+        for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+            const auto from = focusOpacity(block);
+            const auto to = targetOpacity(block, first, last);
+            if (from != to) {
+                block.setUserData(new FocusFade(from, to));
+                fadingBlocks_.push_back(block);
+            } else if (block.userData()) {
+                block.setUserData(nullptr);
+            }
+        }
+        focusFirst_ = first;
+        focusLast_ = last;
+        focusProgress_ = 0.0;
+        if (colorChanged)
+            rehighlight();
+        if (!fadingBlocks_.empty())
+            focusFade_.start();
+    }
+
 protected:
     void highlightBlock(const QString &text) override
     {
@@ -402,15 +444,35 @@ protected:
         const int blockStart = currentBlock().position();
         const int length = text.size();
         highlightMarkdown(blockStart, length);
-        if (focusStart_ >= 0 && (blockStart > focusEnd_ || blockStart + length < focusStart_))
-            dimBlock(length);
+        const auto opacity = focusOpacity(currentBlock());
+        if (opacity < 1.0)
+            dimBlock(length, opacity);
     }
 
 private:
-    void dimBlock(int length)
+    struct FocusFade : QTextBlockUserData {
+        FocusFade(qreal from, qreal to) : from(from), to(to) {}
+        qreal from;
+        qreal to;
+    };
+
+    static qreal targetOpacity(const QTextBlock &block, const QTextBlock &first, const QTextBlock &last)
     {
-        const auto dimmed = [](QColor color) {
-            color.setAlphaF(color.alphaF() * 0.3);
+        return first.isValid() && (block.position() < first.position() || block.position() > last.position())
+            ? 0.3 : 1.0;
+    }
+
+    qreal focusOpacity(const QTextBlock &block) const
+    {
+        if (const auto *fade = static_cast<FocusFade *>(block.userData()))
+            return fade->from + (fade->to - fade->from) * focusProgress_;
+        return targetOpacity(block, focusFirst_, focusLast_);
+    }
+
+    void dimBlock(int length, qreal opacity)
+    {
+        const auto dimmed = [opacity](QColor color) {
+            color.setAlphaF(color.alphaF() * opacity);
             return color;
         };
         for (int position = 0; position < length; ++position) {
@@ -1158,14 +1220,26 @@ private:
     QColor markerColor_;
     QColor linkColor_;
     QColor focusTextColor_;
-    int focusStart_ = -1;
-    int focusEnd_ = -1;
+    QTextBlock focusFirst_;
+    QTextBlock focusLast_;
+    QVariantAnimation focusFade_;
+    std::vector<QTextBlock> fadingBlocks_;
+    qreal focusProgress_ = 0.0;
     bool darkMode_ = false;
     bool readingMode_ = false;
     QFont baseFont_;
     qreal documentMargin_ = 0;
     int lastBlockCount_ = -1;
 };
+
+MarkdownHighlighter *markdownHighlighter(QTextDocument *document)
+{
+    for (auto *child : document->children()) {
+        if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child))
+            return highlighter;
+    }
+    return new MarkdownHighlighter(document);
+}
 } // namespace
 
 QString noteText(const QVariant &document)
@@ -2284,8 +2358,7 @@ double layoutDocument(const QVariant &document, double pageHeight)
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
                              const QColor &markerColor, const QColor &linkColor,
-                             bool darkMode, bool readingMode, std::int32_t focusStart,
-                             std::int32_t focusEnd, const QColor &textColor)
+                             bool darkMode, bool readingMode)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
@@ -2293,16 +2366,14 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
 
     ensureUndoController(textDocument);
 
-    for (auto *child : textDocument->children()) {
-        if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {
-            highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode,
-                                focusStart, focusEnd, textColor);
-            return;
-        }
-    }
-    auto *highlighter = new MarkdownHighlighter(textDocument);
-    highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode,
-                        focusStart, focusEnd, textColor);
+    markdownHighlighter(textDocument)->update(ranges, markerColor, linkColor, darkMode, readingMode);
+}
+
+void setParagraphFocus(const QVariant &document, std::int32_t start, std::int32_t end,
+                       const QColor &textColor)
+{
+    if (auto *textDocument = editorDocument(document))
+        markdownHighlighter(textDocument)->setParagraphFocus(start, end, textColor);
 }
 
 void setClosedHandOverrideCursor(bool active)

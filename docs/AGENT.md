@@ -1,5 +1,9 @@
 # HappyNotes agent guidance
 
+## Backward compatibility
+
+Backward compatibility is not necessary until HappyNotes is released.
+
 ## Qt Quick tooltips
 
 - Use the shared `ButtonTooltip` component for editor button tooltips. Pass the editor window as `hoverHost` so tooltips share the app's hover timing and dismissal behavior. [ButtonTooltip.qml](../prototypes/qt-editor/qml/ButtonTooltip.qml)

@@ -44,5 +44,6 @@ double layoutDocument(const QVariant &document, double pageHeight);
 struct FormattingRanges;
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
                              const QColor &markerColor, const QColor &linkColor,
-                             bool darkMode, bool readingMode, std::int32_t focusStart,
-                             std::int32_t focusEnd, const QColor &textColor);
+                             bool darkMode, bool readingMode);
+void setParagraphFocus(const QVariant &document, std::int32_t start, std::int32_t end,
+                       const QColor &textColor);

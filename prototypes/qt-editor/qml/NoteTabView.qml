@@ -53,7 +53,10 @@ Item {
     }
     property string editorLayoutMode: "page"
     property bool paragraphFocusEnabled: false
-    onParagraphFocusEnabledChanged: Qt.callLater(root.refreshMarkdown)
+    component ParagraphFade: NumberAnimation {
+        duration: 150
+        easing.type: Easing.OutCubic
+    }
     readonly property bool showsPage: !embeddedInCanvas && editorLayoutMode !== "continuous"
     readonly property bool isPaginated: showsPage && editorLayoutMode === "page"
     property real baseFontSize: 13
@@ -641,6 +644,12 @@ Item {
                 property int formattedSelectionStart: -1
                 property int formattedSelectionEnd: -1
                 property var focusedParagraph: null
+                readonly property int focusSelectionStart: root.paragraphFocusEnabled && !readOnly
+                    ? (inTable ? activeCellDocumentPos() : selectionStart) : -1
+                readonly property int focusSelectionEnd: root.paragraphFocusEnabled && !readOnly
+                    ? (inTable ? focusSelectionStart : selectionEnd) : -1
+                onFocusSelectionStartChanged: Qt.callLater(refreshParagraphFocus)
+                onFocusSelectionEndChanged: Qt.callLater(refreshParagraphFocus)
                 property var renderedTables: []
                 property var tableHeights: ({})
                 property int tableLayoutVersion: 0
@@ -670,7 +679,6 @@ Item {
                 property bool customCanUndo: false
                 property bool customCanRedo: false
                 property int activeTableIndex: -1
-                onActiveTableIndexChanged: if (root.paragraphFocusEnabled) Qt.callLater(refreshMarkdown)
                 property int activeTableRow: -1
                 property int activeTableCol: -1
                 property int tableSyncToken: 0
@@ -687,6 +695,13 @@ Item {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: ""
+
+                function refreshParagraphFocus() {
+                    if (inputMethodComposing || (focusSelectionStart < 0 && !focusedParagraph))
+                        return
+                    focusedParagraph = inspector.updateParagraphFocus(textDocument, text,
+                        focusSelectionStart, focusSelectionEnd, color) ?? null
+                }
 
                 function paragraphOpacity(position) {
                     const range = focusedParagraph
@@ -897,6 +912,7 @@ Item {
 
                             visible: cb !== null && firstRect.height > 0
                             opacity: cb ? editor.paragraphOpacity(cb.openingStart) : 1
+                            Behavior on opacity { ParagraphFade {} }
                             x: editor.textLeft
                             y: cardTop
                             width: Math.max(120, editor.textWidth)
@@ -963,6 +979,7 @@ Item {
 
                             visible: cb !== null && firstRect.height > 0
                             opacity: cb ? editor.paragraphOpacity(cb.openingStart) : 1
+                            Behavior on opacity { ParagraphFade {} }
                             x: editor.textLeft
                             y: firstRect.y - 34
                             width: Math.max(120, editor.textWidth)
@@ -1157,6 +1174,7 @@ Item {
 
                             visible: currentMarker !== null && contentRect.height > 0
                             opacity: currentMarker ? editor.paragraphOpacity(currentMarker.contentStart) : 1
+                            Behavior on opacity { ParagraphFade {} }
                             x: Math.max(0, contentRect.x - gutterWidth)
                             y: contentRect.y
                             width: gutterWidth
@@ -1271,6 +1289,7 @@ Item {
 
                             visible: currentTable !== null
                             opacity: currentTable ? editor.paragraphOpacity(currentTable.start) : 1
+                            Behavior on opacity { ParagraphFade {} }
                             tableData: currentTable
                             spanInspector: inspector
                             readingMode: root.readingMode
@@ -1408,6 +1427,7 @@ Item {
 
                             occurrenceId: currentMedia ? currentMedia.occurrenceId : ""
                             opacity: currentMedia ? editor.paragraphOpacity(currentMedia.paragraphStart) : 1
+                            Behavior on opacity { ParagraphFade {} }
                             imageStore: mediaStore
                             cacheKey: currentMetrics ? (currentMetrics.cacheKey || "") : ""
                             cacheRevision: editor.mediaCacheRevision
@@ -1540,6 +1560,7 @@ Item {
                         height: formula.height
                         source: formula.url
                         opacity: editor.paragraphOpacity(formula.start)
+                        Behavior on opacity { ParagraphFade {} }
                         Accessible.name: qsTr("Math formula")
                     }
                 }
@@ -1572,8 +1593,9 @@ Item {
                     id: headingCollapseOverlay
                     anchors.fill: parent
                     z: 3
+                    visible: !root.canvasTextObject
                     editor: editor
-                    renderedHeadings: editor.renderedHeadings
+                    renderedHeadings: root.canvasTextObject ? [] : editor.renderedHeadings
                     layoutVersion: editor.headingLayoutVersion
                     tooltipHost: root.tooltipHost
                     tooltipKeyPrefix: "button:heading:" + root.tabId + ":"
@@ -1700,7 +1722,7 @@ Item {
                 }
 
                 function toggleHeadingCollapse(headingIndex) {
-                    if (inputMethodComposing)
+                    if (root.canvasTextObject || inputMethodComposing)
                         return
                     const selStart = activeTableIndex >= 0 ? activeCellDocumentPos() : selectionStart
                     const selEnd = activeTableIndex >= 0 ? selStart : selectionEnd
@@ -2202,16 +2224,13 @@ Item {
                     formattedSelectionStart = activeFocus && !readOnly ? selectionStart : -1
                     formattedSelectionEnd = activeFocus && !readOnly ? selectionEnd : -1
                     const pixelSize = font.pixelSize > 0 ? font.pixelSize : font.pointSize * 96 / 72
-                    const focusCaret = root.paragraphFocusEnabled && !readOnly
-                        ? (inTable ? activeCellDocumentPos() : cursorPosition) : -1
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
                         root.sourceMode, root.readingMode, markdownMarkerColor, markdownLinkColor, isDarkMode,
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
-                        root.workspaceDirectory, pixelSize, color, editor.textWidth, root.devicePixelRatio, focusCaret)
-                    focusedParagraph = overlayResult?.focusedParagraph ?? null
+                        root.workspaceDirectory, pixelSize, color, editor.textWidth, root.devicePixelRatio)
                     updateDocumentLayout()
                     readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
                     renderedMath = (overlayResult && overlayResult.math) || []
@@ -2318,6 +2337,8 @@ Item {
                     if (text === lastSyncedText)
                         return
                     lastSyncedText = text
+                    if (root.paragraphFocusEnabled)
+                        Qt.callLater(refreshParagraphFocus)
                     suppressCaretReveal = false
                     syncUndoState()
                     const collapseChanged = !root.sourceMode && inspector.reconcileCollapsedState(text)
@@ -2363,13 +2384,19 @@ Item {
                 onSelectionEndChanged: if (!root.readingMode && !root.finishingCanvasEdit) Qt.callLater(refreshMarkdown)
                 onMarkdownMarkerColorChanged: Qt.callLater(refreshMarkdown)
                 onMarkdownLinkColorChanged: Qt.callLater(refreshMarkdown)
-                onColorChanged: Qt.callLater(refreshMarkdown)
+                onColorChanged: {
+                    Qt.callLater(refreshMarkdown)
+                    Qt.callLater(refreshParagraphFocus)
+                }
                 onIsDarkModeChanged: Qt.callLater(refreshMarkdown)
                 onFontChanged: {
                     tableHeights = ({})
                     Qt.callLater(refreshMarkdown)
                 }
-                onInputMethodComposingChanged: Qt.callLater(refreshMarkdown)
+                onInputMethodComposingChanged: {
+                    Qt.callLater(refreshMarkdown)
+                    Qt.callLater(refreshParagraphFocus)
+                }
         }
     }
 

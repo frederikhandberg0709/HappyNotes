@@ -273,9 +273,7 @@ FocusScope {
     }
 
     function formatTextCard(card, action) {
-        if (!card.editingText)
-            card.editText()
-        if (card.editingText)
+        if (card?.editingText)
             card.textEditor[action]()
     }
 
