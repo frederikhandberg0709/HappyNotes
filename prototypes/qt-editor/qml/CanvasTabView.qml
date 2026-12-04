@@ -684,6 +684,7 @@ FocusScope {
         anchors.fill: parent
         // Keep the camera inset while allowing cards to extend under the tab bar.
         anchors.topMargin: root.topInset
+        property MouseArea cardMoveArea: null
         onWidthChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
         onHeightChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
         onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
@@ -809,6 +810,34 @@ FocusScope {
             }
         }
 
+        Timer {
+            readonly property point pointerPosition: viewport.cardMoveArea?.dragPoint ?? panArea.previousPoint
+            readonly property real stepX: edgePanStep(pointerPosition.x, viewport.width)
+            readonly property real stepY: edgePanStep(pointerPosition.y, viewport.height)
+            interval: 16
+            repeat: true
+            running: (viewport.cardMoveArea ? viewport.cardMoveArea.enabled : panArea.enabled && panArea.marqueeActive)
+                && (stepX !== 0 || stepY !== 0)
+
+            function edgePanStep(position, extent) {
+                const margin = Math.min(32, extent / 2)
+                if (margin <= 0)
+                    return 0
+                const distance = Math.max(0, margin - position)
+                    - Math.max(0, position - (extent - margin))
+                return 16 * Math.max(-1, Math.min(1, distance / margin))
+            }
+
+            onTriggered: {
+                root.offsetX += stepX
+                root.offsetY += stepY
+                if (viewport.cardMoveArea)
+                    viewport.cardMoveArea.updateDrag(pointerPosition)
+                else
+                    panArea.updateMarquee(pointerPosition.x, pointerPosition.y)
+            }
+        }
+
         MouseArea {
             id: panArea
             anchors.fill: parent
@@ -859,29 +888,6 @@ FocusScope {
                         hits.add(card.modelData.id)
                 }
                 root.selectedIds = hits
-            }
-
-            function edgePanStep(position, extent) {
-                const margin = Math.min(32, extent / 2)
-                if (margin <= 0)
-                    return 0
-                const distance = Math.max(0, margin - position)
-                    - Math.max(0, position - (extent - margin))
-                return 16 * Math.max(-1, Math.min(1, distance / margin))
-            }
-
-            Timer {
-                readonly property real stepX: panArea.edgePanStep(panArea.previousPoint.x, viewport.width)
-                readonly property real stepY: panArea.edgePanStep(panArea.previousPoint.y, viewport.height)
-                interval: 16
-                repeat: true
-                running: panArea.enabled && panArea.marqueeActive && (stepX !== 0 || stepY !== 0)
-
-                onTriggered: {
-                    root.offsetX += stepX
-                    root.offsetY += stepY
-                    panArea.updateMarquee(panArea.previousPoint.x, panArea.previousPoint.y)
-                }
             }
 
             function endGesture() {
@@ -1118,12 +1124,8 @@ FocusScope {
                 Component.onDestruction: {
                     if (root.webInteractiveCard === cardItem)
                         root.webInteractiveCard = null
-                    if (moveArea.pressed || root.resizeTarget === moveArea) {
-                        if (root.resizeTarget === moveArea)
-                            root.resizeTarget = null
-                        root.cardDragDelta = Qt.point(0, 0)
-                        root.editingPointer = false
-                    }
+                    if (moveArea.pressed || moveArea.dragging || moveArea.resizing)
+                        moveArea.cancelGesture()
                 }
                 Accessible.role: Accessible.Button
                 Accessible.ignored: root.snapshotMode
@@ -1340,7 +1342,9 @@ FocusScope {
                         : cursorForEdge(resizing ? resizeEdge
                             : (pressedButtons & Qt.LeftButton) ? Qt.point(0, 0) : edgeAt(mouseX, mouseY))
                     property point pressPoint
-                    property bool dragging: false
+                    property point pressOffset
+                    property point dragPoint
+                    readonly property bool dragging: viewport.cardMoveArea === moveArea
                     property bool pressedPlay: false
                     readonly property bool resizing: root.resizeTarget === moveArea
                     property point resizeEdge
@@ -1416,12 +1420,29 @@ FocusScope {
                             [(direction % 4 + 4) % 4]
                     }
 
+                    function updateDrag(point) {
+                        dragPoint = point
+                        // Compensate for camera motion so the grabbed point stays under the cursor.
+                        root.cardDragDelta = Qt.point(
+                            point.x - pressPoint.x + (pressOffset.x - root.offsetX),
+                            point.y - pressPoint.y + (pressOffset.y - root.offsetY))
+                    }
+
+                    function cancelGesture() {
+                        if (resizing)
+                            root.resizeTarget = null
+                        if (dragging)
+                            viewport.cardMoveArea = null
+                        root.cardDragDelta = Qt.point(0, 0)
+                        root.editingPointer = false
+                    }
+
                     onPressed: mouse => {
                         root.finishTextEditing()
                         root.finishWebEditing()
                         if (!root.finishMarkdownEditing())
                             return
-                        if (resizing)
+                        if (resizing || dragging)
                             return
                         const wasSelected = cardItem.selected
                         root.focusEditor()
@@ -1432,6 +1453,7 @@ FocusScope {
                         if (!wasSelected)
                             root.selectedIds = new Set([cardItem.modelData.id])
                         pressPoint = mapToItem(viewport, mouse.x, mouse.y)
+                        pressOffset = Qt.point(root.offsetX, root.offsetY)
                         pressedPlay = mouse.button === Qt.LeftButton && isPlayButtonAt(mouse.x, mouse.y)
                         if (mouse.button !== Qt.LeftButton || pressedPlay || !wasSelected)
                             return
@@ -1447,7 +1469,7 @@ FocusScope {
                         }
                     }
                     onPositionChanged: mouse => {
-                        if (root.markdownEditor || !(pressedButtons & Qt.LeftButton))
+                        if (root.markdownEditor || !root.editingPointer || !(pressedButtons & Qt.LeftButton))
                             return
                         const point = mapToItem(viewport, mouse.x, mouse.y)
                         if (resizing) {
@@ -1459,8 +1481,8 @@ FocusScope {
                         const dy = point.y - pressPoint.y
                         if (!dragging && Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
                             return
-                        dragging = true
-                        root.cardDragDelta = Qt.point(dx, dy)
+                        updateDrag(point)
+                        viewport.cardMoveArea = moveArea
                     }
                     onReleased: mouse => {
                         if (root.markdownEditor)
@@ -1470,6 +1492,8 @@ FocusScope {
                                 cardMenu.popup()
                             return
                         }
+                        if (!root.editingPointer)
+                            return
                         if (resizing) {
                             resizePoint = mapToItem(viewport, mouse.x, mouse.y)
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
@@ -1477,7 +1501,8 @@ FocusScope {
                             return
                         }
                         if (dragging) {
-                            dragging = false
+                            updateDrag(mapToItem(viewport, mouse.x, mouse.y))
+                            viewport.cardMoveArea = null
                             root.finishCardMove()
                             return
                         }
@@ -1488,13 +1513,8 @@ FocusScope {
                             root.selectedIds = new Set([cardItem.modelData.id])
                         }
                     }
-                    onCanceled: {
-                        if (resizing)
-                            root.resizeTarget = null
-                        dragging = false
-                        root.cardDragDelta = Qt.point(0, 0)
-                        root.editingPointer = false
-                    }
+                    onEnabledChanged: if (!enabled && dragging) cancelGesture()
+                    onCanceled: cancelGesture()
                     onDoubleClicked: mouse => {
                         const edge = edgeAt(mouse.x, mouse.y)
                         if (mouse.button !== Qt.LeftButton || edge.x || edge.y) {
