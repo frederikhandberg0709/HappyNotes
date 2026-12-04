@@ -44,6 +44,7 @@ FocusScope {
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
     property point cardDragDelta: Qt.point(0, 0)
+    readonly property bool cardMoveActive: viewport.cardMoveArea !== null
     property real offsetX: snapshotMode ? (viewport.width - snapshotBounds.width) / 2 - snapshotBounds.x : 0
     property real offsetY: snapshotMode ? (viewport.height - snapshotBounds.height) / 2 - snapshotBounds.y : 0
     property real zoom: 1

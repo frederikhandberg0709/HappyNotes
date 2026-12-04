@@ -55,6 +55,7 @@ FocusScope {
     signal replaceRequested()
     signal replaceAllRequested()
     signal closeRequested()
+    signal editorFocusRequested()
     signal undoRequested()
     signal redoRequested()
     signal raised()
@@ -137,10 +138,8 @@ FocusScope {
             return
         const mods = event.modifiers & ~Qt.KeypadModifier
         if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
-            if (!bar.docked) {
-                event.accepted = true
-                bar.closeRequested()
-            }
+            event.accepted = true
+            bar.editorFocusRequested()
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                 && mods === Qt.NoModifier) {
             event.accepted = true
@@ -168,10 +167,8 @@ FocusScope {
             return
         const mods = event.modifiers & ~Qt.KeypadModifier
         if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
-            if (!bar.docked) {
-                event.accepted = true
-                bar.closeRequested()
-            }
+            event.accepted = true
+            bar.editorFocusRequested()
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                 && mods === Qt.NoModifier) {
             event.accepted = true
@@ -319,7 +316,6 @@ FocusScope {
                     Layout.preferredWidth: 22
                     Layout.preferredHeight: 22
                     tooltipId: "close"
-                    tooltipShortcut: "Escape"
                     Accessible.name: qsTr("Close Search")
                     onClicked: bar.closeRequested()
 

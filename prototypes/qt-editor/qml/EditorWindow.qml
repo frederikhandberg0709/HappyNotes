@@ -121,6 +121,10 @@ AppearanceWindow {
     }
     property var activeTabInfo: null
     property var activeTabView: null
+    readonly property bool dragCursorActive: (active && activeTabView?.cardMoveActive === true)
+        || tabBar.dragActive
+        || (!noteSidebar.isMobilePlatform && noteSidebar.dragActive && !noteSidebar.dropTargetForbidden)
+    onDragCursorActiveChanged: tabManager.setDragCursorActive(dragCursorActive)
     readonly property var activeDocumentView: activeTabView?.isEditableDocument ? activeTabView : null
     readonly property var diskWarningView: {
         if (activeDocumentView?.diskWarning)
@@ -465,11 +469,6 @@ AppearanceWindow {
             noteSidebar.cancelDrag();
             dismissHoverPreview("all", true, false);
         }
-    }
-
-    function syncDragCursor() {
-        const sidebarClosedHand = !noteSidebar.isMobilePlatform && noteSidebar.dragActive && !noteSidebar.dropTargetForbidden;
-        tabManager.setDragCursorActive(tabBar.dragActive || sidebarClosedHand);
     }
 
     function sidebarFileDropTarget(source, x, y, entries) {
@@ -3026,8 +3025,6 @@ AppearanceWindow {
         localNote: workspaceNote
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
-        onDragActiveChanged: window.syncDragCursor()
-        onDropTargetForbiddenChanged: window.syncDragCursor()
         onFileRequested: entry => window.requestOpenFile(entry)
         onFolderError: (heading, message) => window.showFileError(heading, message)
         onWatchedFoldersChanged: urls => workspaceWatcher.setWatchedUrls(urls)
@@ -3292,7 +3289,6 @@ AppearanceWindow {
             onTabSelected: tabId => window.selectTabById(tabId)
             onTabCloseRequested: tabId => window.requestCloseTab(tabId)
             onTabMoveRequested: (fromIndex, toIndex) => tabManager.moveTab(fromIndex, toIndex)
-            onDragActiveChanged: window.syncDragCursor()
             onNewTabRequested: window.openEmptyTab()
             onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
             onCloseAllTabsRequested: window.requestCloseAllTabs()
@@ -3872,6 +3868,7 @@ AppearanceWindow {
         onReplaceRequested: if (window.activeNoteView) window.activeNoteView.replaceActiveSearchMatch()
         onReplaceAllRequested: if (window.activeNoteView) window.activeNoteView.replaceAllSearchMatches()
         onCloseRequested: window.closeDocumentSearch(true)
+        onEditorFocusRequested: if (window.activeNoteView) window.activeNoteView.focusEditor()
         onUndoRequested: if (window.activeNoteView) window.activeNoteView.performUndo()
         onRedoRequested: if (window.activeNoteView) window.activeNoteView.performRedo()
         onRaised: window.raiseFloatingPanel("search")

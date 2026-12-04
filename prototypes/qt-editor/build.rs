@@ -170,6 +170,7 @@ fn main() {
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
             .qml_file("qml/RightSidebarToolbar.qml")
+            .qml_file("qml/SearchField.qml")
             .qml_file("qml/SelectionColors.qml")
             .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/SidebarBackground.qml")
@@ -192,6 +193,7 @@ fn main() {
         "assets/lucide/image.svg",
         "assets/lucide/layout-dashboard.svg",
         "assets/lucide/paperclip.svg",
+        "assets/lucide/search.svg",
         "assets/lucide/settings.svg",
         "assets/lucide/table-of-contents.svg",
         "assets/lucide/video.svg",

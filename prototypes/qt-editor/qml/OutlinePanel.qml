@@ -4,7 +4,6 @@ import QtQuick.Controls
 import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Effects
 import QtQuick.Layouts
-import QtQuick.Templates as T
 import Notes.Editor
 
 Pane {
@@ -662,7 +661,7 @@ Pane {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
 
-                T.TextField {
+                SearchField {
                     id: searchField
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -670,115 +669,10 @@ Pane {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     height: 28
-                    onTextEdited: panel.searchQuery = text
                     placeholderText: qsTr("Filter headings…")
-                    font.pixelSize: 12
-                    selectByMouse: true
-                    leftPadding: 26
-                    rightPadding: clearSearchButton.visible ? 24 : 8
-                    topPadding: 3
-                    bottomPadding: 3
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: panel.palette.text
-                    selectionColor: panel.palette.highlight
-                    selectedTextColor: panel.palette.highlightedText
-                    placeholderTextColor: Qt.alpha(panel.palette.text, 0.45)
-
-                    Text {
-                        visible: searchField.text.length === 0 && !searchField.preeditText
-                        anchors.fill: parent
-                        anchors.leftMargin: searchField.leftPadding
-                        anchors.rightMargin: searchField.rightPadding
-                        text: searchField.placeholderText
-                        font: searchField.font
-                        color: searchField.placeholderTextColor
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                    }
-
-                    background: Rectangle {
-                        radius: 7
-                        color: Qt.alpha(panel.palette.text, panel.darkMode ? 0.08 : 0.055)
-                        border.width: 1
-                        border.color: searchField.activeFocus
-                            ? Qt.alpha(panel.palette.highlight, 0.65)
-                            : Qt.alpha(panel.palette.text, panel.darkMode ? 0.08 : 0.07)
-                    }
-
-                    // Magnifying glass glyph.
-                    Canvas {
-                        x: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 12
-                        height: 12
-                        antialiasing: true
-                        readonly property color iconColor: Qt.alpha(panel.palette.text, 0.45)
-                        onIconColorChanged: requestPaint()
-                        onAvailableChanged: if (available) requestPaint()
-                        Component.onCompleted: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.strokeStyle = iconColor
-                            ctx.lineWidth = 1.3
-                            ctx.lineCap = "round"
-                            ctx.beginPath()
-                            ctx.arc(5.1, 5.1, 3.4, 0, Math.PI * 2)
-                            ctx.moveTo(7.7, 7.7)
-                            ctx.lineTo(10.6, 10.6)
-                            ctx.stroke()
-                        }
-                    }
-
-                    // Clear search button.
-                    Rectangle {
-                        id: clearSearchButton
-                        visible: searchField.text.length > 0
-                        anchors.right: parent.right
-                        anchors.rightMargin: 5
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
-                        radius: 8
-                        color: clearSearchMouse.containsMouse
-                            ? Qt.alpha(panel.palette.text, 0.16)
-                            : Qt.alpha(panel.palette.text, 0.08)
-
-                        Canvas {
-                            anchors.centerIn: parent
-                            width: 7
-                            height: 7
-                            antialiasing: true
-                            readonly property color xColor: Qt.alpha(panel.palette.text, 0.72)
-                            onXColorChanged: requestPaint()
-                            onAvailableChanged: if (available) requestPaint()
-                            Component.onCompleted: requestPaint()
-                            onPaint: {
-                                const ctx = getContext("2d")
-                                ctx.clearRect(0, 0, width, height)
-                                ctx.strokeStyle = xColor
-                                ctx.lineWidth = 1.25
-                                ctx.lineCap = "round"
-                                ctx.beginPath()
-                                ctx.moveTo(1.3, 1.3)
-                                ctx.lineTo(5.7, 5.7)
-                                ctx.moveTo(5.7, 1.3)
-                                ctx.lineTo(1.3, 5.7)
-                                ctx.stroke()
-                            }
-                        }
-
-                        MouseArea {
-                            id: clearSearchMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                panel.searchQuery = ""
-                                searchField.forceActiveFocus()
-                            }
-                        }
-                    }
+                    palette: panel.palette
+                    darkMode: panel.darkMode
+                    onTextChanged: panel.searchQuery = text
 
                     Keys.onUpPressed: function(event) {
                         event.accepted = true
