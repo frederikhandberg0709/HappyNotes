@@ -296,8 +296,6 @@ FocusScope {
                 anchors.rightMargin: 0
                 spacing: 6
 
-                GripDots {}
-
                 Text {
                     text: bar.showReplaceRow ? qsTr("Find & Replace") : qsTr("Find")
                     textFormat: Text.PlainText
@@ -654,10 +652,8 @@ FocusScope {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
-                anchors.rightMargin: 8
+                anchors.rightMargin: 12
                 spacing: 6
-
-                GripDots {}
 
                 Text {
                     text: qsTr("Document Search")
@@ -669,31 +665,6 @@ FocusScope {
                 }
 
                 Item { Layout.fillWidth: true }
-
-                SearchIconButton {
-                    id: dockedCloseButton
-                    Layout.preferredWidth: 26
-                    Layout.preferredHeight: 26
-                    tooltipId: "close-docked"
-                    tooltipShortcut: "Escape"
-                    Accessible.name: qsTr("Close Search")
-                    onClicked: bar.closeRequested()
-
-                    Shape {
-                        anchors.centerIn: parent
-                        width: 9
-                        height: 9
-                        ShapePath {
-                            fillColor: "transparent"
-                            strokeColor: dockedCloseButton.hovered
-                                ? bar.inkColor
-                                : Qt.alpha(bar.inkColor, 0.58)
-                            strokeWidth: 1.45
-                            capStyle: ShapePath.RoundCap
-                            PathSvg { path: "M 1.5 1.5 L 7.5 7.5 M 7.5 1.5 L 1.5 7.5" }
-                        }
-                    }
-                }
             }
         }
 
@@ -1016,22 +987,6 @@ FocusScope {
         }
     }
 
-    component GripDots: Grid {
-        columns: 2
-        spacing: 2
-        Layout.alignment: Qt.AlignVCenter
-        opacity: 0.42
-        Repeater {
-            model: 6
-            Rectangle {
-                width: 2
-                height: 2
-                radius: 1
-                color: bar.inkColor
-            }
-        }
-    }
-
     component DragHeaderArea: MouseArea {
         id: dragArea
         property point pressScene: Qt.point(0, 0)
@@ -1052,7 +1007,8 @@ FocusScope {
         }
 
         onPressed: function(mouse) {
-            if (mouse.button === Qt.RightButton) {
+            if (mouse.button === Qt.RightButton
+                    || (Qt.platform.os === "osx" && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
                 headerContextMenu.popup(dragArea, mouse.x, mouse.y)
                 mouse.accepted = true
                 return

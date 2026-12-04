@@ -165,6 +165,7 @@ fn main() {
             .qml_file("qml/ProgressiveBlurOverlay.qml")
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
+            .qml_file("qml/RightSidebarToolbar.qml")
             .qml_file("qml/SelectionColors.qml")
             .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/SidebarBackground.qml")

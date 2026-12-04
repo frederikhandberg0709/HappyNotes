@@ -492,7 +492,8 @@ Pane {
                     }
 
                     onPressed: function(mouse) {
-                        if (mouse.button === Qt.RightButton) {
+                        if (mouse.button === Qt.RightButton
+                                || (Qt.platform.os === "osx" && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
                             headerContextMenu.popup(headerDragArea, mouse.x, mouse.y)
                             mouse.accepted = true
                             return
@@ -549,25 +550,9 @@ Pane {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: 12
                     anchors.rightMargin: 8
                     spacing: 6
-
-                    Grid {
-                        columns: 2
-                        spacing: 2
-                        Layout.alignment: Qt.AlignVCenter
-                        opacity: 0.42
-                        Repeater {
-                            model: 6
-                            Rectangle {
-                                width: 2
-                                height: 2
-                                radius: 1
-                                color: panel.palette.windowText
-                            }
-                        }
-                    }
 
                     Label {
                         text: qsTr("Attachments")
@@ -629,9 +614,10 @@ Pane {
 
                     Item { Layout.fillWidth: true }
 
-                    // Close button.
+                    // Close button (shown only when floating; docked panels close via header context menu).
                     ToolButton {
                         id: closePanelButton
+                        visible: !panel.docked
                         implicitWidth: 26
                         implicitHeight: 26
                         padding: 0

@@ -37,6 +37,7 @@ AppearanceWindow {
     property bool searchDocked: false
     property bool rightSidebarShown: true
     property string activeRightSidebarPanel: "attachments" // "attachments" | "search"
+    property var rightSidebarPanelOrder: []
     property int preferredRightSidebarWidth: 0
     readonly property bool hasDockedRightPanels: attachmentsDocked || searchDocked
     readonly property bool rightSidebarAvailable: hasDockedRightPanels && activeNoteView !== null
@@ -1650,8 +1651,47 @@ AppearanceWindow {
         }
     }
 
+    function addPanelToRightSidebarOrder(panelName) {
+        if (rightSidebarPanelOrder.indexOf(panelName) >= 0)
+            return;
+        const next = rightSidebarPanelOrder.slice();
+        next.push(panelName);
+        rightSidebarPanelOrder = next;
+    }
+
+    function removePanelFromRightSidebarOrder(panelName) {
+        const idx = rightSidebarPanelOrder.indexOf(panelName);
+        if (idx < 0)
+            return;
+        const next = rightSidebarPanelOrder.slice();
+        next.splice(idx, 1);
+        rightSidebarPanelOrder = next;
+    }
+
+    function selectRightSidebarPanel(panelName) {
+        activeRightSidebarPanel = panelName;
+        if (panelName === "attachments") {
+            attachmentsOpen = true;
+            if (activeNoteView)
+                activeNoteView.refreshAttachments();
+        } else if (panelName === "search" && activeNoteView && activeNoteView.canSearch) {
+            if (!activeNoteView.searchOpened)
+                activeNoteView.openFind();
+            else
+                documentSearchPanel.focusSearchInput();
+        }
+    }
+
+    function closeRightSidebarPanel(panelName) {
+        if (panelName === "attachments")
+            setAttachmentsPanelShown(false);
+        else if (panelName === "search")
+            closeDocumentSearch(true);
+    }
+
     function dockPanelToRightSidebar(panelName) {
         dismissHoverPreview("all", true, false);
+        addPanelToRightSidebarOrder(panelName);
         if (panelName === "attachments") {
             attachmentsDocked = true;
             attachmentsOpen = true;
@@ -1672,6 +1712,7 @@ AppearanceWindow {
 
     function undockPanelFromRightSidebar(panelName, targetX, targetY) {
         dismissHoverPreview("all", true, false);
+        removePanelFromRightSidebarOrder(panelName);
         if (panelName === "attachments") {
             attachmentsDocked = false;
             attachmentsOpen = true;
@@ -3093,90 +3134,26 @@ AppearanceWindow {
             spacing: 0
             opacity: rightSidebarViewport.openProgress
 
-            // Segmented switcher shown only when both Document Search and Attachments are docked.
-            Item {
-                visible: window.attachmentsDocked && window.searchDocked
-                Layout.fillWidth: true
-                Layout.preferredHeight: 38
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    anchors.topMargin: 6
-                    anchors.bottomMargin: 4
-                    spacing: 4
-
-                    Repeater {
-                        model: [
-                            { id: "search", label: qsTr("Search") },
-                            { id: "attachments", label: qsTr("Attachments") }
-                        ]
-
-                        delegate: Rectangle {
-                            id: sidebarTabPill
-                            required property var modelData
-                            readonly property bool active: window.activeRightSidebarPanel === modelData.id
-
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 7
-                            antialiasing: true
-                            color: active
-                                ? Qt.alpha(window.palette.highlight, AppearanceSettings.selectedBackgroundOpacity)
-                                : Qt.alpha(window.palette.windowText,
-                                           sidebarTabMouse.containsPress
-                                               ? AppearanceSettings.pressedBackgroundOpacity
-                                               : (sidebarTabMouse.containsMouse ? AppearanceSettings.hoverBackgroundOpacity : 0))
-                            border.width: active ? 1 : 0
-                            border.color: Qt.alpha(window.palette.highlight, 0.35)
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: sidebarTabPill.modelData.label
-                                textFormat: Text.PlainText
-                                font.pixelSize: 12
-                                font.weight: sidebarTabPill.active ? Font.DemiBold : Font.Medium
-                                color: sidebarTabPill.active
-                                    ? window.palette.windowText
-                                    : Qt.alpha(window.palette.windowText, 0.65)
-                            }
-
-                            MouseArea {
-                                id: sidebarTabMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    window.activeRightSidebarPanel = sidebarTabPill.modelData.id;
-                                    if (sidebarTabPill.modelData.id === "attachments") {
-                                        window.attachmentsOpen = true;
-                                        if (window.activeNoteView)
-                                            window.activeNoteView.refreshAttachments();
-                                    } else if (window.activeNoteView && window.activeNoteView.canSearch) {
-                                        if (!window.activeNoteView.searchOpened)
-                                            window.activeNoteView.openFind();
-                                        else
-                                            documentSearchPanel.focusSearchInput();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                visible: window.attachmentsDocked && window.searchDocked
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Qt.alpha(window.palette.windowText, AppearanceSettings.darkTheme ? 0.09 : 0.08)
-            }
-
             Item {
                 id: rightSidebarContentHost
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+            }
+
+            RightSidebarToolbar {
+                id: rightSidebarToolbar
+                visible: window.rightSidebarPanelOrder.length > 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                editorHost: window
+                panelOrder: window.rightSidebarPanelOrder
+                activePanel: window.activeRightSidebarPanel
+                missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
+                tooltipsEnabled: window.active && !window.modalBlocked && window.rightSidebarReady
+                onPanelSelected: panelId => window.selectRightSidebarPanel(panelId)
+                onPanelReorderRequested: nextOrder => window.rightSidebarPanelOrder = nextOrder
+                onPanelFloatRequested: panelId => window.undockPanelFromRightSidebar(panelId)
+                onPanelCloseRequested: panelId => window.closeRightSidebarPanel(panelId)
             }
         }
     }
