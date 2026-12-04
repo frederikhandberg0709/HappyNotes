@@ -21,6 +21,7 @@ AppearanceWindow {
 
     property int windowId: 0
     property string editorLayoutMode: "page"
+    property bool paragraphFocusEnabled: false
     readonly property bool showsPageOutline: editorLayoutMode !== "continuous"
     property var windowMenuEntries: []
     property url workspaceFolder
@@ -1662,6 +1663,13 @@ AppearanceWindow {
                     checked: window.activeNoteView !== null && window.activeNoteView.readingMode
                     onTriggered: window.activeNoteView.setDisplayMode("reading")
                 }
+            }
+            Action {
+                text: qsTr("&Paragraph Focus")
+                checkable: true
+                checked: window.paragraphFocusEnabled
+                enabled: window.active && !window.modalBlocked && !!window.activeNoteView?.canFormat
+                onTriggered: window.paragraphFocusEnabled = checked
             }
             MenuSeparator {}
 

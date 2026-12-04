@@ -41,6 +41,7 @@ QtObject {
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
             workspaceDirectory: tabHost.workspaceDirectory
             editorLayoutMode: tabHost.editorLayoutMode
+            paragraphFocusEnabled: tabHost.paragraphFocusEnabled
             baseFontSize: tabHost.font.pointSize
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
@@ -56,6 +57,7 @@ QtObject {
             topInset: tabHost.tabBarHeight
             workspaceFolder: tabHost.workspaceFolder
             workspaceDirectory: tabHost.workspaceDirectory
+            textBaseFontSize: tabHost.font.pointSize
             linkModifierHeld: app.appLifecycle.linkModifierHeld
             modalBlocked: tabHost.modalBlocked
             tooltipHost: tabHost

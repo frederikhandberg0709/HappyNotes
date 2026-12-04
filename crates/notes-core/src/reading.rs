@@ -13,6 +13,33 @@ pub struct ReadingSpans {
     pub headings: Vec<crate::HeadingSpan>,
     pub quotes: Vec<Range<usize>>,
     pub rules: Vec<Range<usize>>,
+    focus_blocks: Vec<Range<usize>>,
+}
+
+impl ReadingSpans {
+    /// Full source lines of the Markdown block at the caret, or the current line
+    /// when the caret is between blocks or the source is incomplete.
+    pub fn focus_range(&self, source: &str, caret: usize) -> Range<usize> {
+        let index = self.focus_blocks.partition_point(|block| block.end < caret);
+        if let Some(block) = self
+            .focus_blocks
+            .get(index)
+            .filter(|block| block.start <= caret)
+        {
+            return block.clone();
+        }
+        source_line_range(source, caret..caret)
+    }
+}
+
+fn source_line_range(source: &str, range: Range<usize>) -> Range<usize> {
+    let start = source[..range.start]
+        .rfind(['\r', '\n'])
+        .map_or(0, |pos| pos + 1);
+    let end = source[range.end..]
+        .find(['\r', '\n'])
+        .map_or(source.len(), |pos| range.end + pos);
+    start..end
 }
 
 pub fn reading_spans(source: &str) -> ReadingSpans {
@@ -33,12 +60,20 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
         headings: Vec::new(),
         quotes: Vec::new(),
         rules: Vec::new(),
+        focus_blocks: Vec::new(),
     };
     let mut image: Option<MediaSpan> = None;
     let mut quote_end = 0;
     for (event, range) in parser.into_offset_iter() {
         if range.is_empty() {
             continue;
+        }
+        if matches!(
+            event,
+            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::Table(_))
+        ) {
+            let block = crate::media::trim_line_breaks(source, range.clone());
+            result.focus_blocks.push(source_line_range(source, block));
         }
         match event {
             Event::Start(Tag::Link {
@@ -140,4 +175,25 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reading_spans;
+
+    #[test]
+    fn focus_range_keeps_multiline_markdown_blocks_together() {
+        let source = "# Heading\r\n\r\nFirst line 🌿\r\nsecond line\r\n\r\n```\r\ncode\r\n```";
+        let spans = reading_spans(source);
+        for line in ["First", "second", "🌿"] {
+            let range = spans.focus_range(source, source.find(line).unwrap());
+            assert_eq!(&source[range], "First line 🌿\r\nsecond line");
+        }
+        assert_eq!(&source[spans.focus_range(source, 0)], "# Heading");
+        assert_eq!(spans.focus_range(source, 11), 11..11);
+        assert_eq!(
+            &source[spans.focus_range(source, source.len())],
+            "```\r\ncode\r\n```"
+        );
+    }
 }

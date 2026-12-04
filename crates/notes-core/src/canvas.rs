@@ -67,17 +67,47 @@ impl Card {
         self.fields.get(key).and_then(Value::as_str)
     }
 
-    pub fn plain_text(&self) -> Option<String> {
-        let runs = self.fields.get("content")?.as_array()?;
-        let mut text = String::new();
-        for run in runs {
-            text.push_str(run.get("text")?.as_str()?);
+    pub fn markdown_source(&self) -> Option<String> {
+        if self.kind != "text" {
+            return None;
         }
-        Some(text)
-    }
+        if let Some(source) = self.field("markdown") {
+            return Some(source.into());
+        }
 
-    pub fn can_edit_text(&self) -> bool {
-        self.kind == "text" && self.fields.get("content").is_some_and(valid_text_runs)
+        // Older cards stored styled runs. Keep those runs in the file and derive
+        // Markdown until the user edits the source.
+        let Some(runs) = self.fields.get("content").and_then(Value::as_array) else {
+            return Some(String::new());
+        };
+        let mut source = String::new();
+        let mut pending = String::new();
+        let mut markers = ("", "");
+        for run in runs {
+            let Some(text) = run.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let has_style = |style| {
+                run.get("styles")
+                    .and_then(Value::as_array)
+                    .is_some_and(|styles| styles.iter().any(|value| value.as_str() == Some(style)))
+            };
+            let emphasis = match (has_style("bold"), has_style("italic")) {
+                (true, true) => "***",
+                (true, false) => "**",
+                (false, true) => "*",
+                _ => "",
+            };
+            let strike = if has_style("strikethrough") { "~~" } else { "" };
+            if markers != (emphasis, strike) {
+                append_markdown_run(&mut source, &pending, markers);
+                pending.clear();
+                markers = (emphasis, strike);
+            }
+            pending.push_str(text);
+        }
+        append_markdown_run(&mut source, &pending, markers);
+        Some(source)
     }
 
     pub fn color(&self, key: &str) -> Option<&str> {
@@ -85,27 +115,32 @@ impl Card {
     }
 }
 
-fn valid_text_runs(content: &Value) -> bool {
-    content.as_array().is_some_and(|runs| {
-        runs.iter().all(|run| {
-            run.get("text").is_some_and(Value::is_string)
-                && run.as_object().is_some_and(|fields| {
-                    fields.iter().all(|(key, value)| match key.as_str() {
-                        "text" => true,
-                        "styles" => value.as_array().is_some_and(|styles| {
-                            styles.iter().all(|style| {
-                                matches!(
-                                    style.as_str(),
-                                    Some("bold" | "italic" | "underline" | "strikethrough")
-                                )
-                            })
-                        }),
-                        "color" => value.is_null() || value.as_str().is_some_and(valid_color),
-                        _ => value.is_null(),
-                    })
-                })
-        })
-    })
+fn append_markdown_run(source: &mut String, text: &str, (emphasis, strike): (&str, &str)) {
+    if emphasis.is_empty() && strike.is_empty() {
+        source.push_str(text);
+        return;
+    }
+    for line in text.split_inclusive('\n') {
+        let start = line.trim_start();
+        let content = start.trim_end();
+        if content.is_empty() {
+            source.push_str(line);
+            continue;
+        }
+        source.push_str(&line[..line.len() - start.len()]);
+        source.push_str(strike);
+        source.push_str(emphasis);
+        for ch in content.chars() {
+            if ch == '\\' || (ch == '*' && !emphasis.is_empty()) || (ch == '~' && !strike.is_empty())
+            {
+                source.push('\\');
+            }
+            source.push(ch);
+        }
+        source.push_str(emphasis);
+        source.push_str(strike);
+        source.push_str(&start[content.len()..]);
+    }
 }
 
 fn valid_color(color: &str) -> bool {
@@ -232,8 +267,7 @@ impl CanvasDocument {
             NewCard::Text => (
                 "text",
                 json!({
-                    "content": [{ "text": "Text", "styles": [] }],
-                    "fontSize": 16, "isFixedWidth": true, "alignment": "left"
+                    "markdown": "Text", "isFixedWidth": true, "alignment": "left"
                 }),
             ),
             NewCard::Link(url) => ("link", json!({ "url": url, "style": "compact" })),
@@ -299,10 +333,7 @@ impl CanvasDocument {
 
     pub fn update_text_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
         if !changes.iter().all(|(key, value)| match key.as_str() {
-            "content" => valid_text_runs(value),
-            "fontSize" => value
-                .as_f64()
-                .is_some_and(|size| (8.0..=144.0).contains(&size)),
+            "markdown" => value.is_string(),
             "alignment" => matches!(value.as_str(), Some("left" | "center" | "right")),
             "backgroundColor" | "borderColor" => {
                 value.is_null() || value.as_str().is_some_and(valid_color)
@@ -312,7 +343,7 @@ impl CanvasDocument {
             return false;
         }
         self.edit_card(id, |card| {
-            if card.kind != "text" || (changes.contains_key("content") && !card.can_edit_text()) {
+            if card.kind != "text" {
                 return;
             }
             for (key, value) in changes {
@@ -575,7 +606,7 @@ mod tests {
     fn geometry_edits_preserve_appkit_payloads() {
         let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
         let original = document.cards().to_vec();
-        assert_eq!(original[0].plain_text().as_deref(), Some("Draft"));
+        assert_eq!(original[0].markdown_source().as_deref(), Some("**Draft**"));
         assert!(document.set_geometry(
             original[0].id,
             Position {
@@ -650,7 +681,7 @@ mod tests {
             .unwrap();
         document.update_text_card(
             id,
-            Map::from_iter([("content".into(), json!([{ "text": "A new idea" }]))]),
+            Map::from_iter([("markdown".into(), json!("A new idea"))]),
         );
         document.mark_saved();
         assert!(document.undo());
@@ -668,16 +699,12 @@ mod tests {
     }
 
     #[test]
-    fn updates_existing_styled_runs_and_card_appearance_in_one_undo_step() {
+    fn markdown_and_appearance_round_trip_with_undo_and_legacy_runs() {
         let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
         let original = document.cards()[0].clone();
-        assert!(original.can_edit_text());
+        let source = "# Draft\n\n- **A bold item**\n- An *italic* item";
         let changes = json!({
-            "content": [
-                { "text": "Draft", "styles": ["bold", "italic"], "color": "#fff" },
-                { "text": "\nSecond line" }
-            ],
-            "fontSize": 24,
+            "markdown": source,
             "alignment": "center",
             "backgroundColor": "#504080",
             "borderColor": "#00000000"
@@ -687,12 +714,11 @@ mod tests {
         assert_eq!(document.cards()[0], original);
         assert!(document.redo());
         let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
-        assert_eq!(
-            reopened.cards()[0].plain_text().as_deref(),
-            Some("Draft\nSecond line")
-        );
+        let card = &reopened.cards()[0];
+        assert_eq!(card.markdown_source().as_deref(), Some(source));
+        assert_eq!(card.fields["content"], original.fields["content"]);
         for (key, value) in changes.as_object().unwrap() {
-            assert_eq!(reopened.cards()[0].fields[key], *value);
+            assert_eq!(card.fields[key], *value);
         }
         assert!(reopened.update_text_card(
             original.id,
@@ -702,22 +728,30 @@ mod tests {
     }
 
     #[test]
-    fn appearance_changes_preserve_unsupported_text_runs() {
+    fn converts_legacy_runs_without_changing_the_board() {
         let mut board: Value = serde_json::from_slice(APPKIT_BOARD).unwrap();
-        board["objects"][0]["content"][0]["styles"] = json!(["futureStyle"]);
-        let mut document = CanvasDocument::read(board.to_string().as_bytes()).unwrap();
-        let original = document.cards()[0].clone();
-        assert!(!original.can_edit_text());
-        let changes = json!({ "content": [{ "text": "Replacement" }], "fontSize": 24 });
-        assert!(!document.update_text_card(original.id, changes.as_object().unwrap().clone()));
-        assert_eq!(document.cards()[0], original);
-        assert!(document.update_text_card(
-            original.id,
-            Map::from_iter([("backgroundColor".into(), json!("#ffffff"))]),
-        ));
+        board["objects"][0]["content"] = json!([
+            { "text": "start " },
+            { "text": "bold", "styles": ["bold"] },
+            { "text": " and italic\r\nnext ", "styles": ["bold", "italic"] },
+            { "text": "gone", "styles": ["strikethrough"] },
+            { "text": " end", "styles": ["underline", "futureStyle"], "color": "#fff" }
+        ]);
+        let document = CanvasDocument::read(board.to_string().as_bytes()).unwrap();
+        let source = document.cards()[0].markdown_source().unwrap();
+        assert_eq!(source, "start **bold** ***and italic***\r\n***next*** ~~gone~~ end");
+        let preview = crate::document_spans(&source);
+        for style in [
+            crate::InlineKind::Bold,
+            crate::InlineKind::Italic,
+            crate::InlineKind::Strikethrough,
+        ] {
+            assert!(preview.inlines.iter().any(|span| span.kind == style));
+        }
+        assert!(!document.is_modified());
         assert_eq!(
             document.cards()[0].fields["content"],
-            original.fields["content"]
+            board["objects"][0]["content"]
         );
     }
 

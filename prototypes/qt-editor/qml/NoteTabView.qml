@@ -18,6 +18,27 @@ Item {
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
     property bool embeddedInCanvas: false
+    property bool canvasTextObject: false
+    property string canvasTextSource: ""
+    property int canvasTextAlignment: TextEdit.AlignLeft
+    property color canvasTextColor: palette.active.text
+    property color canvasTextBaseColor: palette.active.base
+    property string loadedCanvasText: ""
+    readonly property alias canvasText: editor.text
+    readonly property bool canvasTextModified: canvasTextObject && canvasText !== loadedCanvasText
+    readonly property bool canvasTextHasFocus: {
+        if (!canvasTextObject)
+            return false
+        if (editorContextMenu.visible || codeLanguagePopup.visible || slashCommandPopup.visible || mediaViewer.opened)
+            return true
+        for (let item = root.Window.window?.activeFocusItem; item; item = item.parent) {
+            if (item === root)
+                return true
+        }
+        return false
+    }
+    onCanvasTextSourceChanged: if (canvasTextObject) restoreCanvasText()
+    Component.onDestruction: if (embeddedInCanvas) finishingCanvasEdit = true
     property bool canvasPreview: false
     property bool finishingCanvasEdit: false
     onCanvasPreviewChanged: {
@@ -31,12 +52,14 @@ Item {
         Qt.callLater(editor.refreshMarkdown)
     }
     property string editorLayoutMode: "page"
+    property bool paragraphFocusEnabled: false
+    onParagraphFocusEnabledChanged: Qt.callLater(root.refreshMarkdown)
     readonly property bool showsPage: !embeddedInCanvas && editorLayoutMode !== "continuous"
     readonly property bool isPaginated: showsPage && editorLayoutMode === "page"
     property real baseFontSize: 13
     property string displayMode: "live"
     readonly property bool sourceMode: displayMode === "source"
-    readonly property bool readingMode: displayMode === "reading"
+    readonly property bool readingMode: displayMode === "reading" || (canvasTextObject && canvasPreview)
     property real modeSwitchScrollY: -1
     property int modeSwitchPosition: -1
     property real modeSwitchLineOffset: 0
@@ -68,7 +91,7 @@ Item {
     signal fileSavedAs(string fileUrl)
     signal inlineNoteSaved(string fileUrl)
     signal noteLinkRequested(string fileUrl)
-    signal editingFinished()
+    signal editingFinished(bool discard)
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
@@ -117,10 +140,21 @@ Item {
     }
 
     function isDocumentModified() {
-        return note.isModified(editor.textDocument)
+        return canvasTextObject ? canvasTextModified : note.isModified(editor.textDocument)
+    }
+
+    function restoreCanvasText() {
+        const source = canvasTextSource.replace(/\r\n?/g, "\n")
+        if (editor.text !== source)
+            editor.text = source
+        loadedCanvasText = editor.text
+        inspector.resetDocumentUndo(editor.textDocument)
+        editor.syncUndoState()
     }
 
     function sourceEdited() {
+        if (finishingCanvasEdit)
+            return
         updateModified()
         autoSave.documentEdited()
     }
@@ -281,6 +315,16 @@ Item {
         editor.cursorPosition = editor.positionAt(local.x, local.y)
         editor.previousCursorPosition = editor.cursorPosition
         focusEditor()
+    }
+
+    function focusCanvasText() {
+        editor.cursorPosition = editor.length
+        editor.previousCursorPosition = editor.cursorPosition
+        focusEditor()
+    }
+
+    function selectAllCanvasText() {
+        editor.selectAll()
     }
 
     function refreshMarkdown() {
@@ -547,16 +591,23 @@ Item {
             property real documentHeight: 0
 
             // Read each canvas color from the active group so bindings track palette changes.
-            readonly property color documentBaseColor: root.embeddedInCanvas ? palette.active.base : palette.base
-            color: root.embeddedInCanvas ? palette.active.text : palette.text
+            readonly property color documentBaseColor: root.canvasTextObject ? root.canvasTextBaseColor
+                : root.embeddedInCanvas ? palette.active.base : palette.base
+            color: root.canvasTextObject ? root.canvasTextColor : root.embeddedInCanvas ? palette.active.text : palette.text
             font.pointSize: Math.max(1, root.baseFontSize * MarkdownEditorSettings.textScale)
             selectionColor: root.embeddedInCanvas ? palette.active.highlight : palette.highlight
             selectedTextColor: root.embeddedInCanvas ? palette.active.highlightedText : palette.highlightedText
             placeholderTextColor: root.embeddedInCanvas ? palette.active.placeholderText : palette.placeholderText
             verticalAlignment: TextEdit.AlignTop
-            leftPadding: root.embeddedInCanvas ? Math.min(20, width / 4) : root.showsPage ? 0 : 28
+            Binding on horizontalAlignment {
+                when: root.canvasTextObject
+                value: root.canvasTextAlignment
+            }
+            leftPadding: root.canvasTextObject ? Math.min(8, width / 4)
+                : root.embeddedInCanvas ? Math.min(20, width / 4) : root.showsPage ? 0 : 28
             rightPadding: leftPadding
-            topPadding: root.embeddedInCanvas ? 20 : root.showsPage ? 0 : (root.topInset + 28)
+            topPadding: root.canvasTextObject ? 8 : root.embeddedInCanvas ? 20
+                : root.showsPage ? 0 : (root.topInset + 28)
             bottomPadding: root.showsPage ? 0 : 20
             textMargin: root.showsPage ? 40 : 0
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
@@ -589,6 +640,7 @@ Item {
                 readonly property color markdownLinkColor: isDarkMode ? "#8ac5ff" : "#0054a8"
                 property int formattedSelectionStart: -1
                 property int formattedSelectionEnd: -1
+                property var focusedParagraph: null
                 property var renderedTables: []
                 property var tableHeights: ({})
                 property int tableLayoutVersion: 0
@@ -618,6 +670,7 @@ Item {
                 property bool customCanUndo: false
                 property bool customCanRedo: false
                 property int activeTableIndex: -1
+                onActiveTableIndexChanged: if (root.paragraphFocusEnabled) Qt.callLater(refreshMarkdown)
                 property int activeTableRow: -1
                 property int activeTableCol: -1
                 property int tableSyncToken: 0
@@ -634,6 +687,11 @@ Item {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 text: ""
+
+                function paragraphOpacity(position) {
+                    const range = focusedParagraph
+                    return !range || (position >= range.start && position <= range.end) ? 1 : 0.3
+                }
 
                 function copyReadingSelection() {
                     inspector.copyReadingSelection(textDocument, selectionStart, selectionEnd)
@@ -838,6 +896,7 @@ Item {
                                 Math.max(44, (lastRect.y + lastRect.height + bottomPad) - cardTop)
 
                             visible: cb !== null && firstRect.height > 0
+                            opacity: cb ? editor.paragraphOpacity(cb.openingStart) : 1
                             x: editor.textLeft
                             y: cardTop
                             width: Math.max(120, editor.textWidth)
@@ -903,6 +962,7 @@ Item {
                             property bool recentlyCopied: false
 
                             visible: cb !== null && firstRect.height > 0
+                            opacity: cb ? editor.paragraphOpacity(cb.openingStart) : 1
                             x: editor.textLeft
                             y: firstRect.y - 34
                             width: Math.max(120, editor.textWidth)
@@ -1001,8 +1061,7 @@ Item {
                                             codeLanguagePopup.openFor(
                                                 languageButton,
                                                 codeHeaderItem.cb.start,
-                                                codeHeaderItem.cb.canonicalLanguage,
-                                                codeHeaderItem.cb.language
+                                                codeHeaderItem.cb.canonicalLanguage
                                             )
                                         }
                                     }
@@ -1097,6 +1156,7 @@ Item {
                             readonly property bool isChecked: currentMarker ? !!currentMarker.isChecked : false
 
                             visible: currentMarker !== null && contentRect.height > 0
+                            opacity: currentMarker ? editor.paragraphOpacity(currentMarker.contentStart) : 1
                             x: Math.max(0, contentRect.x - gutterWidth)
                             y: contentRect.y
                             width: gutterWidth
@@ -1210,6 +1270,7 @@ Item {
                             readonly property real availableWidth: Math.max(120, editor.textWidth)
 
                             visible: currentTable !== null
+                            opacity: currentTable ? editor.paragraphOpacity(currentTable.start) : 1
                             tableData: currentTable
                             spanInspector: inspector
                             readingMode: root.readingMode
@@ -1346,6 +1407,7 @@ Item {
                                 currentMedia ? (editor.mediaMetrics[currentMedia.occurrenceId] || null) : null
 
                             occurrenceId: currentMedia ? currentMedia.occurrenceId : ""
+                            opacity: currentMedia ? editor.paragraphOpacity(currentMedia.paragraphStart) : 1
                             imageStore: mediaStore
                             cacheKey: currentMetrics ? (currentMetrics.cacheKey || "") : ""
                             cacheRevision: editor.mediaCacheRevision
@@ -1477,6 +1539,7 @@ Item {
                         width: formula.width
                         height: formula.height
                         source: formula.url
+                        opacity: editor.paragraphOpacity(formula.start)
                         Accessible.name: qsTr("Math formula")
                     }
                 }
@@ -1588,6 +1651,7 @@ Item {
                     viewport: editorScrollView
                     available: editor.canUseSlashCommands
                     palette: editor.palette
+                    darkMode: editor.isDarkMode
                     onCommandSelected: function(command, start, end) {
                         const result = inspector.applySlashCommand(editor.textDocument, start, end, command)
                         if (command === "table")
@@ -1904,7 +1968,7 @@ Item {
                     if (event.key === Qt.Key_Escape && modifiers === Qt.NoModifier) {
                         if (root.embeddedInCanvas) {
                             event.accepted = true
-                            root.editingFinished()
+                            root.editingFinished(root.canvasTextObject)
                         } else if (activeFocus) {
                             event.accepted = true
                             focus = false
@@ -1919,6 +1983,24 @@ Item {
                             copyReadingSelection()
                         }
                         return
+                    }
+
+                    if (root.canvasTextObject && modifiers === Qt.ControlModifier) {
+                        switch (event.key) {
+                        case Qt.Key_B:
+                            event.accepted = true
+                            toggleBold()
+                            return
+                        case Qt.Key_I:
+                            event.accepted = true
+                            toggleItalic()
+                            return
+                        case Qt.Key_Return:
+                        case Qt.Key_Enter:
+                            event.accepted = true
+                            root.editingFinished(false)
+                            return
+                        }
                     }
 
                     if (event.matches(StandardKey.Cut) && selectionStart === selectionEnd) {
@@ -2120,13 +2202,16 @@ Item {
                     formattedSelectionStart = activeFocus && !readOnly ? selectionStart : -1
                     formattedSelectionEnd = activeFocus && !readOnly ? selectionEnd : -1
                     const pixelSize = font.pixelSize > 0 ? font.pixelSize : font.pointSize * 96 / 72
+                    const focusCaret = root.paragraphFocusEnabled && !readOnly
+                        ? (inTable ? activeCellDocumentPos() : cursorPosition) : -1
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
                         root.sourceMode, root.readingMode, markdownMarkerColor, markdownLinkColor, isDarkMode,
                         serializedKeyedHeights(tableHeights),
                         serializedKeyedHeights(mediaHeights),
                         note.noteDirectory(),
-                        root.workspaceDirectory, pixelSize, color, editor.textWidth, root.devicePixelRatio)
+                        root.workspaceDirectory, pixelSize, color, editor.textWidth, root.devicePixelRatio, focusCaret)
+                    focusedParagraph = overlayResult?.focusedParagraph ?? null
                     updateDocumentLayout()
                     readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
                     renderedMath = (overlayResult && overlayResult.math) || []

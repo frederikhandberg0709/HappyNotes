@@ -132,6 +132,7 @@ fn main() {
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")
             .qml_file("qml/DocumentDiskMonitor.qml")
+            .qml_file("qml/DropdownMenu.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")
             .qml_file("qml/EmptyTabView.qml")
@@ -175,8 +176,6 @@ fn main() {
     .cpp_files([
         "src/app_lifecycle.h",
         "src/app_lifecycle.cpp",
-        "src/canvas_text_document.h",
-        "src/canvas_text_document.cpp",
         "src/appearance_settings.h",
         "src/appearance_settings.cpp",
         "src/general_settings.h",

@@ -313,7 +313,8 @@ public:
     }
 
     void update(const FormattingRanges &ranges, const QColor &markerColor,
-                const QColor &linkColor, bool darkMode, bool readingMode)
+                const QColor &linkColor, bool darkMode, bool readingMode,
+                int focusStart, int focusEnd, const QColor &textColor)
     {
         const auto baseFont = document()->defaultFont();
         const qreal documentMargin = document()->documentMargin();
@@ -345,8 +346,17 @@ public:
                               && readingMode == readingMode_
                               && baseFont == baseFont_
                               && documentMargin == documentMargin_;
-        if (sameData)
+        const QColor focusTextColor = focusStart >= 0 ? textColor : QColor();
+        const bool focusChanged = focusStart != focusStart_ || focusEnd != focusEnd_
+                               || focusTextColor != focusTextColor_;
+        focusStart_ = focusStart;
+        focusEnd_ = focusEnd;
+        focusTextColor_ = focusTextColor;
+        if (sameData) {
+            if (focusChanged)
+                rehighlight();
             return;
+        }
 
         if (baseFont != baseFont_ || readingMode != readingMode_)
             spacerFontCache_.clear();
@@ -389,9 +399,33 @@ protected:
         if (!currentBlock().isVisible())
             return;
 
-        const int length = text.size();
         const int blockStart = currentBlock().position();
+        const int length = text.size();
+        highlightMarkdown(blockStart, length);
+        if (focusStart_ >= 0 && (blockStart > focusEnd_ || blockStart + length < focusStart_))
+            dimBlock(length);
+    }
 
+private:
+    void dimBlock(int length)
+    {
+        const auto dimmed = [](QColor color) {
+            color.setAlphaF(color.alphaF() * 0.3);
+            return color;
+        };
+        for (int position = 0; position < length; ++position) {
+            auto styled = format(position);
+            const auto ink = styled.hasProperty(QTextFormat::ForegroundBrush)
+                ? styled.foreground().color() : focusTextColor_;
+            styled.setForeground(dimmed(ink));
+            if (styled.hasProperty(QTextFormat::BackgroundBrush))
+                styled.setBackground(dimmed(styled.background().color()));
+            setFormat(position, 1, styled);
+        }
+    }
+
+    void highlightMarkdown(int blockStart, int length)
+    {
         // Inactive tables are covered by the rendered table overlay; keep their
         // underlying blocks transparent and sized to the overlay's exact height.
         if (formatInactiveTableBlock(blockStart, length))
@@ -466,7 +500,6 @@ protected:
         formatInlineMath(blockStart, length);
     }
 
-private:
     template <typename T>
     static bool matches(rust::Slice<const T> incoming, const std::vector<T> &stored)
     {
@@ -1124,6 +1157,9 @@ private:
     std::unordered_map<int, QFont> spacerFontCache_;
     QColor markerColor_;
     QColor linkColor_;
+    QColor focusTextColor_;
+    int focusStart_ = -1;
+    int focusEnd_ = -1;
     bool darkMode_ = false;
     bool readingMode_ = false;
     QFont baseFont_;
@@ -2248,7 +2284,8 @@ double layoutDocument(const QVariant &document, double pageHeight)
 
 void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &ranges,
                              const QColor &markerColor, const QColor &linkColor,
-                             bool darkMode, bool readingMode)
+                             bool darkMode, bool readingMode, std::int32_t focusStart,
+                             std::int32_t focusEnd, const QColor &textColor)
 {
     auto *textDocument = editorDocument(document);
     if (!textDocument)
@@ -2258,12 +2295,14 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
 
     for (auto *child : textDocument->children()) {
         if (auto *highlighter = dynamic_cast<MarkdownHighlighter *>(child)) {
-            highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode);
+            highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode,
+                                focusStart, focusEnd, textColor);
             return;
         }
     }
     auto *highlighter = new MarkdownHighlighter(textDocument);
-    highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode);
+    highlighter->update(ranges, markerColor, linkColor, darkMode, readingMode,
+                        focusStart, focusEnd, textColor);
 }
 
 void setClosedHandOverrideCursor(bool active)

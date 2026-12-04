@@ -27,10 +27,6 @@ mod ffi {
         type QUrl = cxx_qt_lib::QUrl;
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
-
-        include!("canvas_text_document.h");
-        #[cxx_name = "registerCanvasTextDocumentQmlType"]
-        fn register_canvas_text_document_qml_type();
     }
 
     extern "RustQt" {
@@ -139,10 +135,6 @@ mod ffi {
             one_step: bool,
         ) -> bool;
     }
-}
-
-pub fn register_canvas_text_document_qml_type() {
-    ffi::register_canvas_text_document_qml_type();
 }
 
 #[derive(Default)]
@@ -298,11 +290,7 @@ impl ffi::CanvasFile {
                 "position": card.position,
                 "size": card.size,
                 "minimumSize": (card.kind == "markdown").then_some(MIN_MARKDOWN_CARD_SIZE),
-                "text": if card.kind == "text" { card.plain_text() } else { None },
-                "textRuns": (card.kind == "text").then(|| card.fields.get("content").map_or_else(
-                    || "[]".into(), serde_json::Value::to_string)),
-                "editable": card.can_edit_text(),
-                "fontSize": card.fields.get("fontSize").and_then(|size| size.as_f64()).unwrap_or(16.0).clamp(8.0, 144.0),
+                "text": card.markdown_source(),
                 "alignment": card.field("alignment"),
                 "backgroundColor": card.color("backgroundColor"),
                 "borderColor": card.color("borderColor"),

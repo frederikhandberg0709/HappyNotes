@@ -9,15 +9,14 @@ FocusScope {
     required property real availableWidth
     required property var tooltipHost
     required property string tooltipKey
-    readonly property Item editor: card?.textEditor ?? null
     readonly property bool colorDialogOpen: colorDialog.visible
-    readonly property bool busy: sizeMenu.visible || alignmentMenu.visible || colorMenu.visible || colorDialogOpen
+    readonly property bool busy: alignmentMenu.visible || colorMenu.visible || colorDialogOpen
 
-    signal styleRequested(string style)
+    signal formatRequested(string action)
     signal appearanceRequested(string key, var value)
     signal returnFocusRequested()
 
-    width: Math.min(availableWidth, stylesRow.width + typeRow.width + colorsRow.width + 22)
+    width: Math.min(availableWidth, stylesRow.width + alignmentButton.width + colorsRow.width + 22)
     height: controls.implicitHeight + 10
 
     function requestAppearance(key, value) {
@@ -48,57 +47,39 @@ FocusScope {
 
             Repeater {
                 model: [
-                    { style: "bold", glyph: "B", label: qsTr("Bold") },
-                    { style: "italic", glyph: "I", label: qsTr("Italic") },
-                    { style: "underline", glyph: "U", label: qsTr("Underline") },
-                    { style: "strikethrough", glyph: "S", label: qsTr("Strikethrough") }
+                    { action: "toggleBold", glyph: "B", label: qsTr("Bold"), shortcut: "Ctrl+B" },
+                    { action: "toggleItalic", glyph: "I", label: qsTr("Italic"), shortcut: "Ctrl+I" },
+                    { action: "toggleBulletList", glyph: "•", label: qsTr("Bullet list") },
+                    { action: "toggleNumberedList", glyph: "1.", label: qsTr("Numbered list") },
+                    { action: "toggleChecklist", glyph: "☐", label: qsTr("Checklist") }
                 ]
                 delegate: FormatButton {
                     required property var modelData
                     text: modelData.glyph
                     Accessible.name: modelData.label
-                    tooltipId: modelData.style
+                    tooltipId: modelData.action
+                    tooltipShortcut: modelData.shortcut || ""
                     implicitWidth: 29
-                    font.bold: modelData.style === "bold"
-                    font.italic: modelData.style === "italic"
-                    font.underline: modelData.style === "underline"
-                    font.strikeout: modelData.style === "strikethrough"
-                    enabled: !!toolbar.card?.modelData.editable && toolbar.editor?.length > 0
-                    highlighted: toolbar.editor?.activeStyles.includes(modelData.style) ?? false
-                    Accessible.checkable: true
-                    Accessible.checked: highlighted
-                    onClicked: toolbar.styleRequested(modelData.style)
+                    font.bold: modelData.action === "toggleBold"
+                    font.italic: modelData.action === "toggleItalic"
+                    onClicked: toolbar.formatRequested(modelData.action)
                 }
             }
         }
 
-        Row {
-            id: typeRow
-            spacing: 1
-
-            FormatButton {
-                id: sizeButton
-                text: qsTr("%1 px").arg(toolbar.card?.appearance.fontSize ?? 16)
-                Accessible.name: qsTr("Text size")
-                tooltipId: "size"
-                implicitWidth: 55
-                onClicked: sizeMenu.popup(sizeButton, 0, height + 5)
-            }
-
-            FormatButton {
-                id: alignmentButton
-                text: {
-                    switch (toolbar.card?.appearance.alignment) {
-                    case "center": return qsTr("Center")
-                    case "right": return qsTr("Right")
-                    default: return qsTr("Left")
-                    }
+        FormatButton {
+            id: alignmentButton
+            text: {
+                switch (toolbar.card?.appearance.alignment) {
+                case "center": return qsTr("Center")
+                case "right": return qsTr("Right")
+                default: return qsTr("Left")
                 }
-                Accessible.name: qsTr("Text alignment")
-                tooltipId: "alignment"
-                implicitWidth: 60
-                onClicked: alignmentMenu.popup(alignmentButton, 0, height + 5)
             }
+            Accessible.name: qsTr("Text alignment")
+            tooltipId: "alignment"
+            implicitWidth: 60
+            onClicked: alignmentMenu.popup(alignmentButton, 0, height + 5)
         }
 
         Row {
@@ -151,21 +132,6 @@ FocusScope {
         anchors.fill: parent
         z: -1
         acceptedButtons: Qt.AllButtons
-    }
-
-    Menu {
-        id: sizeMenu
-        onClosed: Qt.callLater(toolbar.returnFocusRequested)
-        Repeater {
-            model: [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 96, 144]
-            delegate: MenuItem {
-                required property int modelData
-                text: qsTr("%1 px").arg(modelData)
-                checkable: true
-                checked: toolbar.card?.appearance.fontSize === modelData
-                onTriggered: toolbar.requestAppearance("fontSize", modelData)
-            }
-        }
     }
 
     Menu {
@@ -232,6 +198,7 @@ FocusScope {
     component FormatButton: ToolButton {
         id: button
         required property string tooltipId
+        property string tooltipShortcut
         implicitHeight: 28
         padding: 5
         focusPolicy: Qt.TabFocus
@@ -252,6 +219,7 @@ FocusScope {
             hoverKey: toolbar.tooltipKey + ":" + button.tooltipId
             hovered: !!hoverHost?.active && button.visible && button.enabled && button.hovered && !toolbar.busy
             text: button.Accessible.name
+            shortcut: button.tooltipShortcut
             aboveAnchor: true
         }
     }
