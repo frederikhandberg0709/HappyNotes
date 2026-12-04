@@ -1039,30 +1039,68 @@ FocusScope {
                     elide: Text.ElideRight
                 }
 
+                Image {
+                    id: linkImage
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    readonly property real layoutHeight: Math.max(0, cardDetailsArea.layoutHeight
+                        - cardDetailsArea.inset - cardDetails.spacing
+                        - cardDetails.implicitHeight)
+                    height: layoutHeight * cardDetailsArea.scale
+                    source: cardItem.linkThumbnail?.source ?? ""
+                    visible: status === Image.Ready && cardDetailsArea.layoutWidth >= 42
+                        && cardDetailsArea.layoutHeight >= 96
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectCrop
+                    clip: true
+                    layer.enabled: visible && GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.effect: MultiEffect {
+                        autoPaddingEnabled: false
+                        maskEnabled: true
+                        maskSource: linkImageMask
+                    }
+                }
+
                 Item {
-                    anchors.fill: parent
-                    anchors.margins: cardItem.textInset
+                    id: linkImageMask
+                    anchors.fill: linkImage
+                    clip: true
+                    visible: false
+                    layer.enabled: linkImage.layer.enabled
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.bottomMargin: -radius
+                        radius: cardBackground.radius
+                        antialiasing: true
+                    }
+                }
+
+                Item {
+                    id: cardDetailsArea
+                    // Lay out link text in canvas units and scale it with the card.
+                    readonly property real layoutWidth: cardItem.linkCard ? moveArea.geometryPreview.width : cardItem.width
+                    readonly property real layoutHeight: cardItem.linkCard ? moveArea.geometryPreview.height : cardItem.height
+                    readonly property real inset: cardItem.linkCard ? 8 : cardItem.textInset
+                    readonly property real fontZoom: cardItem.linkCard ? 1 : root.zoom
+                    readonly property real textTop: linkImage.visible ? linkImage.layoutHeight + cardDetails.spacing : inset
+                    x: inset * scale
+                    y: textTop * scale
+                    width: Math.max(0, layoutWidth - 2 * inset)
+                    height: Math.max(0, layoutHeight - textTop - inset)
+                    scale: cardItem.linkCard ? root.zoom : 1
+                    transformOrigin: Item.TopLeft
                     visible: !cardItem.textCard && !cardItem.markdownCard
                     clip: true
 
                     ColumnLayout {
+                        id: cardDetails
                         anchors.fill: parent
-                        visible: cardItem.width >= 42 && cardItem.height >= 22
+                        visible: cardDetailsArea.layoutWidth >= 42 && cardDetailsArea.layoutHeight >= 22
                             && (!cardItem.mediaCard || !cardItem.referenceUrl
                                 || cardItem.mediaPreview?.status === "failed")
-                        spacing: (cardItem.linkCard ? 3 : 5) * root.zoom
-
-                        Image {
-                            id: linkImage
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            Layout.preferredHeight: 0
-                            source: cardItem.linkThumbnail?.source ?? ""
-                            visible: status === Image.Ready && cardItem.height >= Math.max(55, 96 * root.zoom)
-                            asynchronous: true
-                            fillMode: Image.PreserveAspectCrop
-                            clip: true
-                        }
+                        spacing: (cardItem.linkCard ? 3 : 5) * cardDetailsArea.fontZoom
 
                         Label {
                             Layout.fillWidth: true
@@ -1070,7 +1108,7 @@ FocusScope {
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.bold: true
-                            font.pixelSize: Math.max(1, 15 * root.zoom)
+                            font.pixelSize: Math.max(1, 15 * cardDetailsArea.fontZoom)
                         }
 
                         Label {
@@ -1079,7 +1117,7 @@ FocusScope {
                             text: cardItem.linkThumbnail?.website ?? ""
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            font.pixelSize: Math.max(1, 12 * root.zoom)
+                            font.pixelSize: Math.max(1, 12 * cardDetailsArea.fontZoom)
                         }
 
                         Label {
@@ -1088,7 +1126,7 @@ FocusScope {
                             text: cardItem.linkCard ? cardItem.modelData.url : ""
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            font.pixelSize: Math.max(1, 9 * root.zoom)
+                            font.pixelSize: Math.max(1, 9 * cardDetailsArea.fontZoom)
                             opacity: 0.58
                         }
 
@@ -1106,7 +1144,7 @@ FocusScope {
                             wrapMode: Text.Wrap
                             elide: Text.ElideRight
                             horizontalAlignment: cardItem.textAlignment
-                            font.pixelSize: Math.max(1, 13 * root.zoom)
+                            font.pixelSize: Math.max(1, 13 * cardDetailsArea.fontZoom)
                             opacity: 0.72
                         }
                     }
