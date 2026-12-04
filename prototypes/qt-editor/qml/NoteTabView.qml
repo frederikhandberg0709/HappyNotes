@@ -95,7 +95,23 @@ Item {
     readonly property var sidebarDropKinds: ["image", "video"]
     readonly property bool canZoom: !embeddedInCanvas && isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
     readonly property bool canSearch: !embeddedInCanvas && !snapshotMode && !mediaViewer.opened
-    readonly property bool searchOpened: searchBar.opened
+    property bool searchOpened: false
+    property bool searchReplaceExpanded: false
+    property string searchQuery: ""
+    property string searchReplacement: ""
+    property bool searchCaseSensitive: false
+    property bool searchWholeWord: false
+    property bool searchUseRegex: false
+    property int searchMatchCount: 0
+    property int searchActiveIndex: -1
+    property string searchRegexError: ""
+    property real searchOverlayClearance: 0
+    readonly property bool searchHasMatches: searchMatchCount > 0 && searchRegexError.length === 0
+    readonly property bool editorReadOnly: editor.readOnly
+    readonly property bool editorDarkMode: editor.isDarkMode
+    readonly property color editorSurfaceColor: editor.documentBaseColor
+    readonly property color editorInkColor: editor.color
+    readonly property color editorAccentColor: editor.selectionColor
     readonly property alias mediaViewer: viewer
     readonly property alias scrollViewport: editorScrollView
 
@@ -110,9 +126,9 @@ Item {
     readonly property color searchMatchBgColor: Qt.alpha(editor.selectionColor, editor.isDarkMode ? 0.30 : 0.24)
     readonly property color searchActiveBgColor: Qt.alpha(editor.selectionColor, 0.92)
     readonly property color searchActiveFgColor: editor.selectedTextColor
-    onSearchMatchBgColorChanged: if (searchBar.opened) Qt.callLater(refreshSearchHighlightsOnly)
-    onSearchActiveBgColorChanged: if (searchBar.opened) Qt.callLater(refreshSearchHighlightsOnly)
-    onSearchActiveFgColorChanged: if (searchBar.opened) Qt.callLater(refreshSearchHighlightsOnly)
+    onSearchMatchBgColorChanged: if (searchOpened) Qt.callLater(refreshSearchHighlightsOnly)
+    onSearchActiveBgColorChanged: if (searchOpened) Qt.callLater(refreshSearchHighlightsOnly)
+    onSearchActiveFgColorChanged: if (searchOpened) Qt.callLater(refreshSearchHighlightsOnly)
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
@@ -121,6 +137,7 @@ Item {
     signal snapshotRequested(string fileUrl)
     signal noteLinkRequested(string fileUrl)
     signal editingFinished(bool discard)
+    signal searchFocusRequested(bool focusReplace)
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
@@ -198,7 +215,7 @@ Item {
             return
         const docY = editor.y + rect.y
         const docH = Math.max(rect.height, 24)
-        const topSafe = root.topInset + (searchBar.opened ? (searchBar.height + 20) : 24)
+        const topSafe = root.topInset + Math.max(24, root.searchOverlayClearance)
         const bottomSafe = 28
         const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
         const usableHeight = Math.max(40, editorScrollView.height - topSafe - bottomSafe)
@@ -350,7 +367,7 @@ Item {
         inspector.resetMediaState()
 
         // Assigning identical text is a no-op and would keep the previous note's undo history.
-        if (searchBar.opened)
+        if (searchOpened)
             dismissSearch(false)
         editor.clearActiveTableCell()
         editor.tableHeights = ({})
@@ -578,7 +595,7 @@ Item {
         editor.previousCursorPosition = end
         editor.refreshMarkdown()
 
-        if (searchBar.opened)
+        if (searchOpened)
             Qt.callLater(refreshSearchAfterModeSwitch)
 
         if (previewCell && previewCell.tableIndex !== undefined) {
@@ -646,17 +663,35 @@ Item {
         return Math.min(editor.selectionStart, editor.selectionEnd)
     }
 
+    function performUndo() { editor.performUndo() }
+    function performRedo() { editor.performRedo() }
+
+    function setSearchParameters(queryText, caseSensitive, wholeWord, useRegex) {
+        if (!searchOpened && queryText.length > 0 && canSearch) {
+            searchOpened = true
+            searchAnchorPos = currentSearchAnchorPos()
+        }
+        searchQuery = queryText
+        searchCaseSensitive = !!caseSensitive
+        searchWholeWord = !!wholeWord
+        searchUseRegex = !!useRegex
+        runDocumentSearch(false, true, true)
+    }
+
     function openFind() {
         if (!canSearch)
             return
         const editorFocused = editor.activeFocus || editor.activeTableIndex >= 0
-        const prefill = (!searchBar.opened || editorFocused) ? selectedTextForSearch() : ""
-        if (!searchBar.opened || prefill.length > 0)
+        const prefill = (!searchOpened || editorFocused) ? selectedTextForSearch() : ""
+        if (!searchOpened || prefill.length > 0)
             searchAnchorPos = currentSearchAnchorPos()
         if (editor.activeTableIndex >= 0)
             editor.clearActiveTableCell()
         searchHasNavigated = false
-        searchBar.openFind(prefill, false)
+        searchOpened = true
+        if (prefill.length > 0)
+            searchQuery = prefill
+        searchFocusRequested(false)
         Qt.callLater(runInitialDocumentSearch)
     }
 
@@ -664,13 +699,18 @@ Item {
         if (!canSearch)
             return
         const editorFocused = editor.activeFocus || editor.activeTableIndex >= 0
-        const prefill = (!searchBar.opened || editorFocused) ? selectedTextForSearch() : ""
-        if (!searchBar.opened || prefill.length > 0)
+        const prefill = (!searchOpened || editorFocused) ? selectedTextForSearch() : ""
+        if (!searchOpened || prefill.length > 0)
             searchAnchorPos = currentSearchAnchorPos()
         if (editor.activeTableIndex >= 0)
             editor.clearActiveTableCell()
         searchHasNavigated = false
-        searchBar.openFind(prefill, !root.readingMode)
+        searchOpened = true
+        if (!root.readingMode)
+            searchReplaceExpanded = true
+        if (prefill.length > 0)
+            searchQuery = prefill
+        searchFocusRequested(!root.readingMode && searchQuery.length > 0 && prefill.length === 0)
         Qt.callLater(runInitialDocumentSearch)
     }
 
@@ -695,9 +735,9 @@ Item {
     }
 
     function applySearchResult(res, shouldScroll) {
-        searchBar.matchCount = res && res.count !== undefined ? res.count : 0
-        searchBar.activeIndex = res && res.activeIndex !== undefined ? res.activeIndex : -1
-        searchBar.regexError = res && res.error ? res.error : ""
+        searchMatchCount = res && res.count !== undefined ? res.count : 0
+        searchActiveIndex = res && res.activeIndex !== undefined ? res.activeIndex : -1
+        searchRegexError = res && res.error ? res.error : ""
         searchActiveStart = res && res.activeStart !== undefined ? res.activeStart : -1
         searchActiveEnd = res && res.activeEnd !== undefined ? res.activeEnd : -1
         searchActiveTableIndex = res && res.tableIndex !== undefined ? res.tableIndex : -1
@@ -720,15 +760,15 @@ Item {
     }
 
     function runDocumentSearch(preserveActive, shouldScroll, autoExpand) {
-        if (!searchBar.opened)
+        if (!searchOpened)
             return
         const res = inspector.updateSearch(
             editor.textDocument,
             editor.text,
-            searchBar.query,
-            searchBar.caseSensitive,
-            searchBar.wholeWord,
-            searchBar.useRegex,
+            searchQuery,
+            searchCaseSensitive,
+            searchWholeWord,
+            searchUseRegex,
             root.readingMode,
             searchAnchorPos,
             !!preserveActive,
@@ -740,7 +780,7 @@ Item {
     }
 
     function navigateDocumentSearch(delta) {
-        if (!searchBar.opened || !searchBar.hasMatches)
+        if (!searchOpened || !searchHasMatches)
             return
         searchHasNavigated = true
         const res = inspector.navigateSearch(
@@ -756,13 +796,13 @@ Item {
     }
 
     function replaceActiveSearchMatch() {
-        if (!searchBar.opened || editor.readOnly || editor.inputMethodComposing)
+        if (!searchOpened || editor.readOnly || editor.inputMethodComposing)
             return
         editor.clearActiveTableCell()
         replacingInSearch = true
         const res = inspector.replaceActiveMatch(
             editor.textDocument,
-            searchBar.replacement,
+            searchReplacement,
             searchMatchBgColor,
             searchActiveBgColor,
             searchActiveFgColor)
@@ -781,13 +821,13 @@ Item {
     }
 
     function replaceAllSearchMatches() {
-        if (!searchBar.opened || editor.readOnly || editor.inputMethodComposing)
+        if (!searchOpened || editor.readOnly || editor.inputMethodComposing)
             return
         editor.clearActiveTableCell()
         replacingInSearch = true
         const res = inspector.replaceAllMatches(
             editor.textDocument,
-            searchBar.replacement,
+            searchReplacement,
             searchMatchBgColor,
             searchActiveBgColor,
             searchActiveFgColor)
@@ -803,7 +843,7 @@ Item {
     }
 
     function scrollToActiveSearchMatch() {
-        if (!searchBar.opened || searchActiveStart < 0 || searchActiveStart > editor.length)
+        if (!searchOpened || searchActiveStart < 0 || searchActiveStart > editor.length)
             return
 
         let matchY = 0
@@ -833,7 +873,7 @@ Item {
             matchH = Math.max(rect.height, 20)
         }
 
-        const barClearance = searchBar.opened ? (searchBar.height + 20) : 20
+        const barClearance = Math.max(20, root.searchOverlayClearance)
         const topSafe = root.topInset + barClearance
         const bottomSafe = 28
         const currentY = searchScrollAnim.running ? searchScrollAnim.to : editorScrollView.contentY
@@ -856,7 +896,7 @@ Item {
     }
 
     function dismissSearch(restoreFocus = true) {
-        if (!searchBar.opened)
+        if (!searchOpened)
             return
         const targetStart = searchActiveStart
         const targetEnd = searchActiveEnd
@@ -865,10 +905,10 @@ Item {
         const tblCol = searchActiveTableCol
 
         searchScrollAnim.stop()
-        searchBar.opened = false
-        searchBar.matchCount = 0
-        searchBar.activeIndex = -1
-        searchBar.regexError = ""
+        searchOpened = false
+        searchMatchCount = 0
+        searchActiveIndex = -1
+        searchRegexError = ""
         searchActiveStart = -1
         searchActiveEnd = -1
         searchActiveTableIndex = -1
@@ -1764,7 +1804,7 @@ Item {
                             syncToken: editor.tableSyncToken
                             canUndo: editor.customCanUndo
                             canRedo: editor.customCanRedo
-                            searchOpened: searchBar.opened
+                            searchOpened: root.searchOpened
                             onDismissSearchRequested: root.dismissSearch(true)
                             x: editor.textLeft
                             y: (editor.tableLayoutVersion >= 0 && editor.contentHeight >= 0
@@ -2452,7 +2492,7 @@ Item {
                     }
 
                     if (event.key === Qt.Key_Escape && modifiers === Qt.NoModifier) {
-                        if (searchBar.opened) {
+                        if (root.searchOpened) {
                             event.accepted = true
                             root.dismissSearch(true)
                         } else if (root.embeddedInCanvas) {
@@ -2816,7 +2856,7 @@ Item {
                         else
                             Qt.callLater(refreshMarkdown)
                     }
-                    if (searchBar.opened && !root.replacingInSearch)
+                    if (root.searchOpened && !root.replacingInSearch)
                         Qt.callLater(root.refreshSearchHighlightsOnly)
                     root.scheduleAttachmentsRefresh()
                     Qt.callLater(root.sourceEdited)
@@ -2899,31 +2939,6 @@ Item {
             anchors.bottom: parent.bottom
             anchors.right: parent.right
         }
-    }
-
-    DocumentSearchBar {
-        id: searchBar
-        z: 12
-        anchors.right: parent.right
-        anchors.rightMargin: 16
-        topAnchorY: root.topInset + 10
-        readOnly: editor.readOnly
-        darkMode: editor.isDarkMode
-        surfaceColor: editor.documentBaseColor
-        inkColor: editor.color
-        accentColor: editor.selectionColor
-        tooltipHost: root.tooltipHost
-        tooltipKeyPrefix: "button:search:" + root.tabId + ":"
-        tooltipsEnabled: root.isCurrentTab && root.windowActive && !root.modalBlocked && !mediaViewer.opened
-        visible: root.canSearch && (opened || opacity > 0.005)
-        onSearchParametersChanged: root.runDocumentSearch(false, true, true)
-        onFindNextRequested: root.findNext()
-        onFindPreviousRequested: root.findPrevious()
-        onReplaceRequested: root.replaceActiveSearchMatch()
-        onReplaceAllRequested: root.replaceAllSearchMatches()
-        onCloseRequested: root.dismissSearch(true)
-        onUndoRequested: editor.performUndo()
-        onRedoRequested: editor.performRedo()
     }
 
     MediaViewer {

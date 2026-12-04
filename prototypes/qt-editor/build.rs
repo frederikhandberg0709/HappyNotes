@@ -131,7 +131,6 @@ fn main() {
         QmlModule::new("Notes.Editor")
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/AttachmentsPanel.qml")
-            .qml_file("qml/AttachmentsToggleButton.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CanvasTextToolbar.qml")

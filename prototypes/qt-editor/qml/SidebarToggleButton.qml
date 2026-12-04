@@ -7,6 +7,7 @@ ToolButton {
 
     readonly property color glyphColor: Qt.alpha(palette.windowText, hovered ? 0.9 : 0.65)
     property real visualScale: down ? 0.94 : 1.0
+    property bool rightSide: false
     required property var tooltipHost
     required property string tooltipSource
     property bool tooltipAllowed: true
@@ -17,13 +18,15 @@ ToolButton {
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
 
-    Accessible.name: checked ? qsTr("Hide Files Sidebar") : qsTr("Show Files Sidebar")
+    Accessible.name: rightSide
+        ? (checked ? qsTr("Hide Right Sidebar") : qsTr("Show Right Sidebar"))
+        : (checked ? qsTr("Hide Files Sidebar") : qsTr("Show Files Sidebar"))
 
     ButtonTooltip {
         anchorItem: sidebarToggle
         hoverHost: sidebarToggle.tooltipHost
         hoverSource: sidebarToggle.tooltipSource
-        hoverKey: "button:sidebar-toggle"
+        hoverKey: sidebarToggle.rightSide ? "button:right-sidebar-toggle" : "button:sidebar-toggle"
         hovered: sidebarToggle.tooltipAllowed && sidebarToggle.visible && sidebarToggle.enabled
                  && sidebarToggle.hovered && !sidebarToggle.down
         text: sidebarToggle.Accessible.name
@@ -71,7 +74,7 @@ ToolButton {
             border.color: sidebarToggle.glyphColor
 
             Rectangle {
-                x: 4
+                x: sidebarToggle.rightSide ? sidebarGlyph.width - 5 : 4
                 y: 1
                 width: 1
                 height: sidebarGlyph.height - 2

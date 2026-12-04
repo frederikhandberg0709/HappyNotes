@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Shapes
@@ -11,6 +12,8 @@ FocusScope {
     id: bar
 
     property bool opened: false
+    property bool docked: false
+    property bool showHeader: true
     property bool replaceExpanded: false
     property bool readOnly: false
     property bool darkMode: false
@@ -18,11 +21,12 @@ FocusScope {
     property color inkColor: palette.text
     property color accentColor: palette.highlight
     property var tooltipHost: null
+    property Item dragCoordinateSpace: null
     property string tooltipKeyPrefix: "button:search:"
     property bool tooltipsEnabled: true
 
-    property alias query: searchField.text
-    property alias replacement: replaceField.text
+    property string query: ""
+    property string replacement: ""
     property bool caseSensitive: false
     property bool wholeWord: false
     property bool useRegex: false
@@ -30,6 +34,7 @@ FocusScope {
     property int matchCount: 0
     property int activeIndex: -1
     property string regexError: ""
+    property bool syncingExternal: false
 
     readonly property bool showReplaceRow: !readOnly && replaceExpanded
     readonly property bool hasQuery: query.length > 0
@@ -38,8 +43,12 @@ FocusScope {
     readonly property bool hasNoResults: hasQuery && !hasRegexError && matchCount === 0
     readonly property string replaceShortcut: Qt.platform.os === "osx" ? "Ctrl+Alt+F" : "Ctrl+H"
     readonly property string replaceAllShortcut: Qt.platform.os === "osx" ? "Ctrl+Return" : "Ctrl+Alt+Return"
+    readonly property real floatingWidth: 420
+    readonly property real floatingHeight: floatingCardContent.implicitHeight + 16
 
-    signal searchParametersChanged()
+    signal searchParametersEdited(string query, bool caseSensitive, bool wholeWord, bool useRegex)
+    signal replacementEdited(string replacement)
+    signal replaceExpandedToggled(bool expanded)
     signal findNextRequested()
     signal findPreviousRequested()
     signal replaceRequested()
@@ -47,71 +56,134 @@ FocusScope {
     signal closeRequested()
     signal undoRequested()
     signal redoRequested()
+    signal raised()
+    signal dragStarted(bool fromDocked, real targetX, real targetY)
+    signal dragMoved(real targetX, real targetY, real sceneX, real sceneY)
+    signal dragFinished(bool canceled)
+    signal dockRequested()
+    signal undockRequested()
 
-    implicitWidth: Math.min(448, parent ? Math.max(280, parent.width - 32) : 448)
-    implicitHeight: cardContent.implicitHeight + 16
-    width: implicitWidth
-    height: implicitHeight
+    implicitWidth: docked ? 260 : floatingWidth
+    implicitHeight: docked ? dockedCardContent.implicitHeight + 16 : floatingHeight
 
-    visible: opened || opacity > 0.005
-    opacity: opened ? 1.0 : 0.0
-    y: topAnchorY + (opened ? 0 : -6)
-
-    property real topAnchorY: 10
-
-    Behavior on opacity {
-        NumberAnimation {
-            duration: bar.opened ? 130 : 90
-            easing.type: bar.opened ? Easing.OutCubic : Easing.InQuad
-        }
+    onQueryChanged: {
+        syncingExternal = true
+        if (floatingSearchField.text !== query)
+            floatingSearchField.text = query
+        if (dockedSearchField.text !== query)
+            dockedSearchField.text = query
+        syncingExternal = false
     }
 
-    Behavior on y {
-        NumberAnimation {
-            duration: bar.opened ? 130 : 90
-            easing.type: bar.opened ? Easing.OutCubic : Easing.InQuad
-        }
+    onReplacementChanged: {
+        syncingExternal = true
+        if (floatingReplaceField.text !== replacement)
+            floatingReplaceField.text = replacement
+        if (dockedReplaceField.text !== replacement)
+            dockedReplaceField.text = replacement
+        syncingExternal = false
     }
 
     onReadOnlyChanged: {
-        if (readOnly && replaceField.activeFocus && opened)
-            searchField.forceActiveFocus()
+        if (readOnly && (floatingReplaceField.activeFocus || dockedReplaceField.activeFocus) && opened)
+            focusSearchInput()
     }
 
-    function openFind(prefillText, expandReplace) {
-        opened = true
-        if (expandReplace && !readOnly)
-            replaceExpanded = true
-        if (prefillText !== undefined && prefillText !== null && prefillText.length > 0)
-            searchField.text = prefillText
-        Qt.callLater(function() {
-            if (!bar.opened)
-                return
-            if (expandReplace && !bar.readOnly && searchField.text.length > 0 && !prefillText) {
-                replaceField.forceActiveFocus()
-                replaceField.selectAll()
-            } else {
-                searchField.forceActiveFocus()
-                searchField.selectAll()
-            }
-        })
+    function activeSearchField() {
+        return docked ? dockedSearchField : floatingSearchField
+    }
+
+    function activeReplaceField() {
+        return docked ? dockedReplaceField : floatingReplaceField
     }
 
     function focusSearchInput() {
-        searchField.forceActiveFocus()
-        searchField.selectAll()
+        Qt.callLater(function() {
+            if (!bar.visible)
+                return
+            const field = activeSearchField()
+            field.forceActiveFocus()
+            field.selectAll()
+        })
     }
 
     function focusReplaceInput() {
         if (readOnly)
             return
-        replaceExpanded = true
+        if (!replaceExpanded)
+            replaceExpandedToggled(true)
         Qt.callLater(function() {
-            if (!bar.opened || bar.readOnly)
+            if (!bar.visible || bar.readOnly)
                 return
-            replaceField.forceActiveFocus()
-            replaceField.selectAll()
+            const field = activeReplaceField()
+            field.forceActiveFocus()
+            field.selectAll()
         })
+    }
+
+    function emitQueryEdit(text) {
+        if (syncingExternal)
+            return
+        searchParametersEdited(text, caseSensitive, wholeWord, useRegex)
+    }
+
+    function emitOptionToggle(nextCase, nextWord, nextRegex) {
+        searchParametersEdited(query, nextCase, nextWord, nextRegex)
+    }
+
+    function handleSearchKey(event, field) {
+        if (field.inputMethodComposing)
+            return
+        const mods = event.modifiers & ~Qt.KeypadModifier
+        if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
+            event.accepted = true
+            bar.closeRequested()
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && mods === Qt.NoModifier) {
+            event.accepted = true
+            bar.findNextRequested()
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && mods === Qt.ShiftModifier) {
+            event.accepted = true
+            bar.findPreviousRequested()
+        } else if (event.key === Qt.Key_Down && mods === Qt.NoModifier) {
+            event.accepted = true
+            bar.findNextRequested()
+        } else if (event.key === Qt.Key_Up && mods === Qt.NoModifier) {
+            event.accepted = true
+            bar.findPreviousRequested()
+        } else if (event.key === Qt.Key_Tab && mods === Qt.NoModifier && bar.showReplaceRow) {
+            event.accepted = true
+            const rf = bar.activeReplaceField()
+            rf.forceActiveFocus()
+            rf.selectAll()
+        }
+    }
+
+    function handleReplaceKey(event, field) {
+        if (field.inputMethodComposing)
+            return
+        const mods = event.modifiers & ~Qt.KeypadModifier
+        if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
+            event.accepted = true
+            bar.closeRequested()
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && mods === Qt.NoModifier) {
+            event.accepted = true
+            if (bar.hasMatches)
+                bar.replaceRequested()
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && (mods === Qt.ControlModifier || mods === (Qt.ControlModifier | Qt.AltModifier))) {
+            event.accepted = true
+            if (bar.hasMatches)
+                bar.replaceAllRequested()
+        } else if (event.key === Qt.Key_Backtab
+                || (event.key === Qt.Key_Tab && mods === Qt.ShiftModifier)) {
+            event.accepted = true
+            const sf = bar.activeSearchField()
+            sf.forceActiveFocus()
+            sf.selectAll()
+        }
     }
 
     Keys.onPressed: function(event) {
@@ -120,7 +192,9 @@ FocusScope {
             closeRequested()
             return
         }
-        if (!searchField.activeFocus && !replaceField.activeFocus) {
+        const inField = floatingSearchField.activeFocus || floatingReplaceField.activeFocus
+            || dockedSearchField.activeFocus || dockedReplaceField.activeFocus
+        if (!inField) {
             if (event.matches(StandardKey.Undo)) {
                 event.accepted = true
                 undoRequested()
@@ -131,10 +205,31 @@ FocusScope {
         }
     }
 
-    // Floating card backdrop + soft unclipped drop shadow.
+    Menu {
+        id: headerContextMenu
+        popupType: Popup.Native
+
+        MenuItem {
+            text: bar.docked ? qsTr("Float Panel") : qsTr("Dock to Right Sidebar")
+            onTriggered: {
+                if (bar.docked)
+                    bar.undockRequested()
+                else
+                    bar.dockRequested()
+            }
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Close Search")
+            onTriggered: bar.closeRequested()
+        }
+    }
+
+    // Floating card backdrop + soft drop shadow (hidden when docked in right sidebar).
     Rectangle {
         id: cardBackdrop
         anchors.fill: parent
+        visible: !bar.docked
         radius: 10
         color: bar.darkMode
             ? Qt.tint(bar.palette.window, Qt.alpha("#ffffff", 0.06))
@@ -147,7 +242,7 @@ FocusScope {
     MultiEffect {
         anchors.fill: cardBackdrop
         source: cardBackdrop
-        visible: bar.visible
+        visible: !bar.docked && bar.visible
         autoPaddingEnabled: true
         shadowEnabled: true
         shadowColor: Qt.alpha("#000000", bar.darkMode ? 0.42 : 0.16)
@@ -162,19 +257,86 @@ FocusScope {
     // Consume pointer events inside the floating bar so clicks/scrolls don't pass through to the editor.
     MouseArea {
         anchors.fill: parent
+        visible: !bar.docked
         acceptedButtons: Qt.AllButtons
+        onPressed: function(mouse) {
+            bar.raised()
+            mouse.accepted = true
+        }
         onWheel: function(wheel) { wheel.accepted = true }
     }
 
+    // =========================================================================
+    // Floating layout (compact card with slim draggable header)
+    // =========================================================================
     ColumnLayout {
-        id: cardContent
+        id: floatingCardContent
+        visible: !bar.docked
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 8
-        spacing: 6
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 5
+        anchors.bottomMargin: 8
+        spacing: 5
 
-        // Row 1: Expand Replace toggle + Find input (with inline option toggles) + match counter + Prev/Next + Close.
+        // Slim draggable header bar.
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 22
+
+            DragHeaderArea {
+                anchors.fill: parent
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 4
+                anchors.rightMargin: 0
+                spacing: 6
+
+                GripDots {}
+
+                Text {
+                    text: bar.showReplaceRow ? qsTr("Find & Replace") : qsTr("Find")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: Qt.alpha(bar.inkColor, 0.72)
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Item { Layout.fillWidth: true }
+
+                SearchIconButton {
+                    id: floatCloseButton
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    tooltipId: "close"
+                    tooltipShortcut: "Escape"
+                    Accessible.name: qsTr("Close Search")
+                    onClicked: bar.closeRequested()
+
+                    Shape {
+                        anchors.centerIn: parent
+                        width: 9
+                        height: 9
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: floatCloseButton.hovered
+                                ? bar.inkColor
+                                : Qt.alpha(bar.inkColor, 0.62)
+                            strokeWidth: 1.45
+                            capStyle: ShapePath.RoundCap
+                            PathSvg { path: "M 1.8 1.8 L 7.2 7.2 M 7.2 1.8 L 1.8 7.2" }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Row 1: Expand Replace toggle + Find input + match counter + Prev/Next.
         RowLayout {
             Layout.fillWidth: true
             spacing: 4
@@ -188,8 +350,9 @@ FocusScope {
                 tooltipShortcut: bar.replaceShortcut
                 Accessible.name: bar.replaceExpanded ? qsTr("Hide Replace") : qsTr("Show Replace")
                 onClicked: {
-                    bar.replaceExpanded = !bar.replaceExpanded
-                    if (bar.replaceExpanded)
+                    const next = !bar.replaceExpanded
+                    bar.replaceExpandedToggled(next)
+                    if (next)
                         bar.focusReplaceInput()
                     else
                         bar.focusSearchInput()
@@ -201,10 +364,7 @@ FocusScope {
                     height: 10
                     rotation: bar.replaceExpanded ? 90 : 0
                     Behavior on rotation {
-                        NumberAnimation {
-                            duration: 120
-                            easing.type: Easing.OutCubic
-                        }
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
                     }
 
                     ShapePath {
@@ -220,9 +380,7 @@ FocusScope {
                 }
             }
 
-            // Search input container with inline Aa / \b / .* option toggles.
             Rectangle {
-                id: searchBox
                 Layout.fillWidth: true
                 Layout.minimumWidth: 120
                 Layout.preferredHeight: 28
@@ -232,7 +390,7 @@ FocusScope {
                 border.width: 1
                 border.color: bar.hasRegexError
                     ? "#ef4444"
-                    : (searchField.activeFocus
+                    : (floatingSearchField.activeFocus
                         ? Qt.alpha(bar.accentColor, 0.72)
                         : Qt.alpha(bar.inkColor, bar.darkMode ? 0.14 : 0.12))
 
@@ -243,7 +401,7 @@ FocusScope {
                     spacing: 2
 
                     T.TextField {
-                        id: searchField
+                        id: floatingSearchField
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         placeholderText: qsTr("Find…")
@@ -260,48 +418,22 @@ FocusScope {
                         placeholderTextColor: Qt.alpha(bar.inkColor, 0.44)
                         Accessible.name: qsTr("Find in document")
 
-                        onTextChanged: bar.searchParametersChanged()
+                        onTextEdited: bar.emitQueryEdit(text)
+                        onActiveFocusChanged: if (activeFocus) bar.raised()
 
                         Text {
-                            visible: searchField.text.length === 0 && !searchField.preeditText
+                            visible: floatingSearchField.text.length === 0 && !floatingSearchField.preeditText
                             anchors.fill: parent
-                            anchors.leftMargin: searchField.leftPadding
-                            anchors.rightMargin: searchField.rightPadding
-                            text: searchField.placeholderText
-                            font: searchField.font
-                            color: searchField.placeholderTextColor
+                            anchors.leftMargin: floatingSearchField.leftPadding
+                            anchors.rightMargin: floatingSearchField.rightPadding
+                            text: floatingSearchField.placeholderText
+                            font: floatingSearchField.font
+                            color: floatingSearchField.placeholderTextColor
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
                         }
 
-                        Keys.onPressed: function(event) {
-                            if (inputMethodComposing)
-                                return
-                            const mods = event.modifiers & ~Qt.KeypadModifier
-                            if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
-                                event.accepted = true
-                                bar.closeRequested()
-                            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                    && mods === Qt.NoModifier) {
-                                event.accepted = true
-                                bar.findNextRequested()
-                            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                    && mods === Qt.ShiftModifier) {
-                                event.accepted = true
-                                bar.findPreviousRequested()
-                            } else if (event.key === Qt.Key_Down && mods === Qt.NoModifier) {
-                                event.accepted = true
-                                bar.findNextRequested()
-                            } else if (event.key === Qt.Key_Up && mods === Qt.NoModifier) {
-                                event.accepted = true
-                                bar.findPreviousRequested()
-                            } else if (event.key === Qt.Key_Tab && mods === Qt.NoModifier
-                                    && bar.showReplaceRow) {
-                                event.accepted = true
-                                replaceField.forceActiveFocus()
-                                replaceField.selectAll()
-                            }
-                        }
+                        Keys.onPressed: function(event) { bar.handleSearchKey(event, floatingSearchField) }
                     }
 
                     OptionToggleButton {
@@ -309,10 +441,7 @@ FocusScope {
                         active: bar.caseSensitive
                         tooltipId: "caseSensitive"
                         Accessible.name: qsTr("Case Sensitive")
-                        onClicked: {
-                            bar.caseSensitive = !bar.caseSensitive
-                            bar.searchParametersChanged()
-                        }
+                        onClicked: bar.emitOptionToggle(!bar.caseSensitive, bar.wholeWord, bar.useRegex)
                     }
 
                     OptionToggleButton {
@@ -321,10 +450,7 @@ FocusScope {
                         active: bar.wholeWord
                         tooltipId: "wholeWord"
                         Accessible.name: qsTr("Whole Word")
-                        onClicked: {
-                            bar.wholeWord = !bar.wholeWord
-                            bar.searchParametersChanged()
-                        }
+                        onClicked: bar.emitOptionToggle(bar.caseSensitive, !bar.wholeWord, bar.useRegex)
                     }
 
                     OptionToggleButton {
@@ -333,17 +459,12 @@ FocusScope {
                         active: bar.useRegex
                         tooltipId: "useRegex"
                         Accessible.name: qsTr("Regular Expression")
-                        onClicked: {
-                            bar.useRegex = !bar.useRegex
-                            bar.searchParametersChanged()
-                        }
+                        onClicked: bar.emitOptionToggle(bar.caseSensitive, bar.wholeWord, !bar.useRegex)
                     }
                 }
             }
 
-            // Live match counter.
             Text {
-                id: matchCounter
                 visible: bar.hasQuery
                 Layout.minimumWidth: visible ? Math.min(72, implicitWidth) : 0
                 Layout.preferredWidth: visible ? Math.max(implicitWidth + 4, 48) : 0
@@ -353,13 +474,11 @@ FocusScope {
                 font.pixelSize: 12
                 font.weight: bar.hasNoResults || bar.hasRegexError ? Font.Medium : Font.Normal
                 elide: Text.ElideRight
-                text: {
-                    if (bar.hasRegexError)
-                        return qsTr("Invalid")
-                    if (bar.matchCount === 0)
-                        return qsTr("No results")
-                    return qsTr("%1 of %2").arg(bar.activeIndex + 1).arg(bar.matchCount)
-                }
+                text: bar.hasRegexError
+                    ? qsTr("Invalid")
+                    : (bar.matchCount === 0
+                        ? qsTr("No results")
+                        : qsTr("%1 of %2").arg(bar.activeIndex + 1).arg(bar.matchCount))
                 color: bar.hasRegexError
                     ? "#ef4444"
                     : (bar.hasNoResults
@@ -416,38 +535,14 @@ FocusScope {
                     }
                 }
             }
-
-            SearchIconButton {
-                id: closeButton
-                tooltipId: "close"
-                tooltipShortcut: "Escape"
-                Accessible.name: qsTr("Close Search")
-                onClicked: bar.closeRequested()
-
-                Shape {
-                    anchors.centerIn: parent
-                    width: 10
-                    height: 10
-                    ShapePath {
-                        fillColor: "transparent"
-                        strokeColor: closeButton.hovered
-                            ? bar.inkColor
-                            : Qt.alpha(bar.inkColor, 0.66)
-                        strokeWidth: 1.5
-                        capStyle: ShapePath.RoundCap
-                        PathSvg { path: "M 2 2 L 8 8 M 8 2 L 2 8" }
-                    }
-                }
-            }
         }
 
-        // Row 2: Replace input + Replace + Replace All (editable modes only).
+        // Row 2: Replace input + Replace + Replace All.
         RowLayout {
             visible: bar.showReplaceRow
             Layout.fillWidth: true
             spacing: 4
 
-            // Align left edge with the search input box.
             Item {
                 Layout.preferredWidth: 22
                 Layout.preferredHeight: 1
@@ -461,12 +556,12 @@ FocusScope {
                 antialiasing: true
                 color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.05)
                 border.width: 1
-                border.color: replaceField.activeFocus
+                border.color: floatingReplaceField.activeFocus
                     ? Qt.alpha(bar.accentColor, 0.72)
                     : Qt.alpha(bar.inkColor, bar.darkMode ? 0.14 : 0.12)
 
                 T.TextField {
-                    id: replaceField
+                    id: floatingReplaceField
                     anchors.fill: parent
                     anchors.leftMargin: 7
                     anchors.rightMargin: 7
@@ -484,42 +579,22 @@ FocusScope {
                     placeholderTextColor: Qt.alpha(bar.inkColor, 0.44)
                     Accessible.name: qsTr("Replace with")
 
+                    onTextEdited: if (!bar.syncingExternal) bar.replacementEdited(text)
+                    onActiveFocusChanged: if (activeFocus) bar.raised()
+
                     Text {
-                        visible: replaceField.text.length === 0 && !replaceField.preeditText
+                        visible: floatingReplaceField.text.length === 0 && !floatingReplaceField.preeditText
                         anchors.fill: parent
-                        anchors.leftMargin: replaceField.leftPadding
-                        anchors.rightMargin: replaceField.rightPadding
-                        text: replaceField.placeholderText
-                        font: replaceField.font
-                        color: replaceField.placeholderTextColor
+                        anchors.leftMargin: floatingReplaceField.leftPadding
+                        anchors.rightMargin: floatingReplaceField.rightPadding
+                        text: floatingReplaceField.placeholderText
+                        font: floatingReplaceField.font
+                        color: floatingReplaceField.placeholderTextColor
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                     }
 
-                    Keys.onPressed: function(event) {
-                        if (inputMethodComposing)
-                            return
-                        const mods = event.modifiers & ~Qt.KeypadModifier
-                        if (event.key === Qt.Key_Escape && mods === Qt.NoModifier) {
-                            event.accepted = true
-                            bar.closeRequested()
-                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                && mods === Qt.NoModifier) {
-                            event.accepted = true
-                            if (bar.hasMatches)
-                                bar.replaceRequested()
-                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                && (mods === Qt.ControlModifier || mods === (Qt.ControlModifier | Qt.AltModifier))) {
-                            event.accepted = true
-                            if (bar.hasMatches)
-                                bar.replaceAllRequested()
-                        } else if (event.key === Qt.Key_Backtab
-                                || (event.key === Qt.Key_Tab && mods === Qt.ShiftModifier)) {
-                            event.accepted = true
-                            searchField.forceActiveFocus()
-                            searchField.selectAll()
-                        }
-                    }
+                    Keys.onPressed: function(event) { bar.handleReplaceKey(event, floatingReplaceField) }
                 }
             }
 
@@ -542,7 +617,6 @@ FocusScope {
             }
         }
 
-        // Inline regex syntax error message when regular expression compilation fails.
         Text {
             visible: bar.hasRegexError
             Layout.fillWidth: true
@@ -553,6 +627,483 @@ FocusScope {
             font.pixelSize: 11
             color: "#ef4444"
             elide: Text.ElideRight
+        }
+    }
+
+    // =========================================================================
+    // Docked Right Sidebar layout (vertical, fits cleanly at narrow widths)
+    // =========================================================================
+    ColumnLayout {
+        id: dockedCardContent
+        visible: bar.docked
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        spacing: 0
+
+        // Docked header (draggable left to undock back to floating).
+        Item {
+            visible: bar.showHeader
+            Layout.fillWidth: true
+            Layout.preferredHeight: 40
+
+            DragHeaderArea {
+                anchors.fill: parent
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 8
+                spacing: 6
+
+                GripDots {}
+
+                Text {
+                    text: qsTr("Document Search")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    color: bar.inkColor
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Item { Layout.fillWidth: true }
+
+                SearchIconButton {
+                    id: dockedCloseButton
+                    Layout.preferredWidth: 26
+                    Layout.preferredHeight: 26
+                    tooltipId: "close-docked"
+                    tooltipShortcut: "Escape"
+                    Accessible.name: qsTr("Close Search")
+                    onClicked: bar.closeRequested()
+
+                    Shape {
+                        anchors.centerIn: parent
+                        width: 9
+                        height: 9
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: dockedCloseButton.hovered
+                                ? bar.inkColor
+                                : Qt.alpha(bar.inkColor, 0.58)
+                            strokeWidth: 1.45
+                            capStyle: ShapePath.RoundCap
+                            PathSvg { path: "M 1.5 1.5 L 7.5 7.5 M 7.5 1.5 L 1.5 7.5" }
+                        }
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.topMargin: bar.showHeader ? 2 : 10
+            Layout.bottomMargin: 10
+            spacing: 8
+
+            // Full-width search input + inline Aa / \b / .* option toggles.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 30
+                radius: 7
+                antialiasing: true
+                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.055)
+                border.width: 1
+                border.color: bar.hasRegexError
+                    ? "#ef4444"
+                    : (dockedSearchField.activeFocus
+                        ? Qt.alpha(bar.accentColor, 0.72)
+                        : Qt.alpha(bar.inkColor, bar.darkMode ? 0.12 : 0.10))
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 4
+                    spacing: 2
+
+                    T.TextField {
+                        id: dockedSearchField
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        placeholderText: qsTr("Find in document…")
+                        font.pixelSize: 13
+                        selectByMouse: true
+                        leftPadding: 1
+                        rightPadding: 2
+                        topPadding: 0
+                        bottomPadding: 0
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: bar.inkColor
+                        selectionColor: bar.accentColor
+                        selectedTextColor: bar.palette.highlightedText
+                        placeholderTextColor: Qt.alpha(bar.inkColor, 0.44)
+                        Accessible.name: qsTr("Find in document")
+
+                        onTextEdited: bar.emitQueryEdit(text)
+
+                        Text {
+                            visible: dockedSearchField.text.length === 0 && !dockedSearchField.preeditText
+                            anchors.fill: parent
+                            anchors.leftMargin: dockedSearchField.leftPadding
+                            anchors.rightMargin: dockedSearchField.rightPadding
+                            text: dockedSearchField.placeholderText
+                            font: dockedSearchField.font
+                            color: dockedSearchField.placeholderTextColor
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+
+                        Keys.onPressed: function(event) { bar.handleSearchKey(event, dockedSearchField) }
+                    }
+
+                    OptionToggleButton {
+                        label: "Aa"
+                        active: bar.caseSensitive
+                        tooltipId: "dockedCaseSensitive"
+                        Accessible.name: qsTr("Case Sensitive")
+                        onClicked: bar.emitOptionToggle(!bar.caseSensitive, bar.wholeWord, bar.useRegex)
+                    }
+
+                    OptionToggleButton {
+                        label: "\\b"
+                        mono: true
+                        active: bar.wholeWord
+                        tooltipId: "dockedWholeWord"
+                        Accessible.name: qsTr("Whole Word")
+                        onClicked: bar.emitOptionToggle(bar.caseSensitive, !bar.wholeWord, bar.useRegex)
+                    }
+
+                    OptionToggleButton {
+                        label: ".*"
+                        mono: true
+                        active: bar.useRegex
+                        tooltipId: "dockedUseRegex"
+                        Accessible.name: qsTr("Regular Expression")
+                        onClicked: bar.emitOptionToggle(bar.caseSensitive, bar.wholeWord, !bar.useRegex)
+                    }
+                }
+            }
+
+            // Match count + Previous / Next + Replace toggle row.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    font.pixelSize: 12
+                    font.weight: bar.hasNoResults || bar.hasRegexError ? Font.Medium : Font.Normal
+                    elide: Text.ElideRight
+                    text: {
+                        if (!bar.hasQuery)
+                            return qsTr("Type to search")
+                        if (bar.hasRegexError)
+                            return qsTr("Invalid regex")
+                        if (bar.matchCount === 0)
+                            return qsTr("No results")
+                        return qsTr("%1 of %2 matches").arg(bar.activeIndex + 1).arg(bar.matchCount)
+                    }
+                    color: bar.hasRegexError
+                        ? "#ef4444"
+                        : (!bar.hasQuery || bar.hasNoResults
+                            ? Qt.alpha(bar.inkColor, 0.48)
+                            : Qt.alpha(bar.inkColor, 0.72))
+                }
+
+                SearchIconButton {
+                    id: dockedPrevButton
+                    enabled: bar.hasMatches
+                    tooltipId: "dockedPrevMatch"
+                    tooltipShortcut: "Shift+Return"
+                    Accessible.name: qsTr("Previous Match")
+                    onClicked: bar.findPreviousRequested()
+
+                    Shape {
+                        anchors.centerIn: parent
+                        width: 12
+                        height: 12
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: dockedPrevButton.enabled
+                                ? (dockedPrevButton.hovered ? bar.inkColor : Qt.alpha(bar.inkColor, 0.74))
+                                : Qt.alpha(bar.inkColor, 0.28)
+                            strokeWidth: 1.5
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            PathSvg { path: "M 6 9.5 L 6 2.5 M 2.8 5.5 L 6 2.3 L 9.2 5.5" }
+                        }
+                    }
+                }
+
+                SearchIconButton {
+                    id: dockedNextButton
+                    enabled: bar.hasMatches
+                    tooltipId: "dockedNextMatch"
+                    tooltipShortcut: "Return"
+                    Accessible.name: qsTr("Next Match")
+                    onClicked: bar.findNextRequested()
+
+                    Shape {
+                        anchors.centerIn: parent
+                        width: 12
+                        height: 12
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: dockedNextButton.enabled
+                                ? (dockedNextButton.hovered ? bar.inkColor : Qt.alpha(bar.inkColor, 0.74))
+                                : Qt.alpha(bar.inkColor, 0.28)
+                            strokeWidth: 1.5
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            PathSvg { path: "M 6 2.5 L 6 9.5 M 2.8 6.5 L 6 9.7 L 9.2 6.5" }
+                        }
+                    }
+                }
+            }
+
+            // Replace section toggle + Replace input & actions.
+            Rectangle {
+                visible: !bar.readOnly
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.07)
+            }
+
+            Item {
+                visible: !bar.readOnly
+                Layout.fillWidth: true
+                Layout.preferredHeight: 22
+
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 5
+
+                    Shape {
+                        Layout.preferredWidth: 10
+                        Layout.preferredHeight: 10
+                        Layout.alignment: Qt.AlignVCenter
+                        rotation: bar.replaceExpanded ? 90 : 0
+                        Behavior on rotation {
+                            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        }
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: Qt.alpha(bar.inkColor, dockedReplaceToggleMouse.containsMouse ? 0.9 : 0.58)
+                            strokeWidth: 1.4
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            PathSvg { path: "M 3.2 1.8 L 7.0 5.0 L 3.2 8.2" }
+                        }
+                    }
+
+                    Text {
+                        text: qsTr("Replace")
+                        textFormat: Text.PlainText
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: Qt.alpha(bar.inkColor, dockedReplaceToggleMouse.containsMouse ? 0.92 : 0.68)
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+
+                MouseArea {
+                    id: dockedReplaceToggleMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        const next = !bar.replaceExpanded
+                        bar.replaceExpandedToggled(next)
+                        if (next)
+                            bar.focusReplaceInput()
+                        else
+                            bar.focusSearchInput()
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: bar.showReplaceRow
+                Layout.fillWidth: true
+                Layout.preferredHeight: 30
+                radius: 7
+                antialiasing: true
+                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.055)
+                border.width: 1
+                border.color: dockedReplaceField.activeFocus
+                    ? Qt.alpha(bar.accentColor, 0.72)
+                    : Qt.alpha(bar.inkColor, bar.darkMode ? 0.12 : 0.10)
+
+                T.TextField {
+                    id: dockedReplaceField
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    placeholderText: qsTr("Replace with…")
+                    font.pixelSize: 13
+                    selectByMouse: true
+                    leftPadding: 1
+                    rightPadding: 1
+                    topPadding: 0
+                    bottomPadding: 0
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: bar.inkColor
+                    selectionColor: bar.accentColor
+                    selectedTextColor: bar.palette.highlightedText
+                    placeholderTextColor: Qt.alpha(bar.inkColor, 0.44)
+                    Accessible.name: qsTr("Replace with")
+
+                    onTextEdited: if (!bar.syncingExternal) bar.replacementEdited(text)
+
+                    Text {
+                        visible: dockedReplaceField.text.length === 0 && !dockedReplaceField.preeditText
+                        anchors.fill: parent
+                        anchors.leftMargin: dockedReplaceField.leftPadding
+                        anchors.rightMargin: dockedReplaceField.rightPadding
+                        text: dockedReplaceField.placeholderText
+                        font: dockedReplaceField.font
+                        color: dockedReplaceField.placeholderTextColor
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+
+                    Keys.onPressed: function(event) { bar.handleReplaceKey(event, dockedReplaceField) }
+                }
+            }
+
+            RowLayout {
+                visible: bar.showReplaceRow
+                Layout.fillWidth: true
+                spacing: 6
+
+                ActionPillButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Replace")
+                    enabled: bar.hasMatches
+                    tooltipId: "dockedReplaceOne"
+                    tooltipShortcut: "Return"
+                    Accessible.name: qsTr("Replace Match")
+                    onClicked: bar.replaceRequested()
+                }
+
+                ActionPillButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Replace All")
+                    enabled: bar.hasMatches
+                    tooltipId: "dockedReplaceAll"
+                    tooltipShortcut: bar.replaceAllShortcut
+                    Accessible.name: qsTr("Replace All Matches")
+                    onClicked: bar.replaceAllRequested()
+                }
+            }
+
+            Text {
+                visible: bar.hasRegexError
+                Layout.fillWidth: true
+                text: bar.regexError
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                font.pixelSize: 11
+                color: "#ef4444"
+            }
+        }
+    }
+
+    component GripDots: Grid {
+        columns: 2
+        spacing: 2
+        Layout.alignment: Qt.AlignVCenter
+        opacity: 0.42
+        Repeater {
+            model: 6
+            Rectangle {
+                width: 2
+                height: 2
+                radius: 1
+                color: bar.inkColor
+            }
+        }
+    }
+
+    component DragHeaderArea: MouseArea {
+        id: dragArea
+        property point pressScene: Qt.point(0, 0)
+        property real grabOffsetX: 0
+        property real grabOffsetY: 0
+        property bool dragActive: false
+        property bool startedDocked: false
+
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: dragActive ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+        function scenePoint(mouse) {
+            return bar.dragCoordinateSpace
+                ? dragArea.mapToItem(bar.dragCoordinateSpace, mouse.x, mouse.y)
+                : Qt.point(mouse.x, mouse.y)
+        }
+
+        onPressed: function(mouse) {
+            if (mouse.button === Qt.RightButton) {
+                headerContextMenu.popup(dragArea, mouse.x, mouse.y)
+                mouse.accepted = true
+                return
+            }
+            if (!bar.docked)
+                bar.raised()
+            pressScene = scenePoint(mouse)
+            startedDocked = bar.docked
+            dragActive = false
+            if (startedDocked) {
+                grabOffsetX = Math.min(bar.floatingWidth - 48, Math.max(24, mouse.x))
+                grabOffsetY = 14
+            } else {
+                grabOffsetX = pressScene.x - bar.x
+                grabOffsetY = pressScene.y - bar.y
+            }
+            mouse.accepted = true
+        }
+
+        onPositionChanged: function(mouse) {
+            if (!(mouse.buttons & Qt.LeftButton))
+                return
+            const cur = scenePoint(mouse)
+            if (!dragActive) {
+                if (startedDocked) {
+                    if (pressScene.x - cur.x < 20)
+                        return
+                } else {
+                    if (Math.hypot(cur.x - pressScene.x, cur.y - pressScene.y) < 5)
+                        return
+                }
+                dragActive = true
+                bar.dragStarted(startedDocked, cur.x - grabOffsetX, cur.y - grabOffsetY)
+            }
+            bar.dragMoved(cur.x - grabOffsetX, cur.y - grabOffsetY, cur.x, cur.y)
+        }
+
+        onReleased: function(mouse) {
+            if (mouse.button !== Qt.LeftButton)
+                return
+            if (dragActive) {
+                dragActive = false
+                bar.dragFinished(false)
+            }
+        }
+
+        onCanceled: {
+            if (dragActive) {
+                dragActive = false
+                bar.dragFinished(true)
+            }
         }
     }
 
@@ -596,9 +1147,7 @@ FocusScope {
             verticalAlignment: Text.AlignVCenter
         }
 
-        HoverHandler {
-            cursorShape: Qt.PointingHandCursor
-        }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
 
         ButtonTooltip {
             anchorItem: optBtn
@@ -630,9 +1179,7 @@ FocusScope {
                     : (iconBtn.hovered ? Qt.alpha(bar.inkColor, bar.darkMode ? 0.10 : 0.07) : "transparent"))
         }
 
-        HoverHandler {
-            cursorShape: iconBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        }
+        HoverHandler { cursorShape: iconBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
 
         ButtonTooltip {
             anchorItem: iconBtn
@@ -683,9 +1230,7 @@ FocusScope {
             verticalAlignment: Text.AlignVCenter
         }
 
-        HoverHandler {
-            cursorShape: pillBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        }
+        HoverHandler { cursorShape: pillBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
 
         ButtonTooltip {
             anchorItem: pillBtn

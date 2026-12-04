@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import Notes.Editor
@@ -9,12 +10,16 @@ Pane {
     id: panel
 
     property var editorHost: null
+    property Item dragCoordinateSpace: null
+    property bool docked: false
+    property bool showHeader: true
     property real contentOpacity: 1
     property var attachments: []
     property int missingCount: 0
     property string noteKey: ""
     property real devicePixelRatio: 1.0
     property bool allowRemoteMedia: true
+    property real preferredFloatingWidth: 308
 
     property string searchQuery: ""
     property string typeFilter: "all" // "all" | "images" | "documents" | "missing"
@@ -26,7 +31,7 @@ Pane {
     property var thumbnailMetrics: ({})
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
-    readonly property bool contextMenuOpen: itemContextMenu.visible
+    readonly property bool contextMenuOpen: itemContextMenu.visible || headerContextMenu.visible
     readonly property color warningColor: darkMode ? "#fbbf24" : "#d97706"
     readonly property color errorColor: darkMode ? "#f87171" : "#dc2626"
     readonly property string revealMenuLabel: Qt.platform.os === "osx"
@@ -87,8 +92,22 @@ Pane {
     signal copyTextRequested(string text)
     signal revealRequested(string fileUrl)
     signal closeRequested()
+    signal raised()
+    signal dragStarted(bool fromDocked, real targetX, real targetY)
+    signal dragMoved(real targetX, real targetY, real sceneX, real sceneY)
+    signal dragFinished(bool canceled)
+    signal dockRequested()
+    signal undockRequested()
+    signal floatingResized(real nextWidth, real nextHeight)
 
     padding: 0
+    Keys.onEscapePressed: function(event) {
+        event.accepted = true
+        if (panel.searchQuery.length > 0)
+            panel.searchQuery = ""
+        else
+            panel.closeRequested()
+    }
 
     SelectionColors {
         id: selectionColors
@@ -377,28 +396,178 @@ Pane {
         }
     }
 
-    background: SidebarBackground {
-        baseColor: panel.palette.window
-        accentColor: panel.palette.highlight
+    Menu {
+        id: headerContextMenu
+        popupType: Popup.Native
+
+        MenuItem {
+            text: panel.docked ? qsTr("Float Panel") : qsTr("Dock to Right Sidebar")
+            onTriggered: {
+                if (panel.docked)
+                    panel.undockRequested()
+                else
+                    panel.dockRequested()
+            }
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Close Attachments")
+            onTriggered: panel.closeRequested()
+        }
+    }
+
+    background: Item {
+        Rectangle {
+            id: floatingCardBackdrop
+            anchors.fill: parent
+            visible: !panel.docked
+            radius: 10
+            color: panel.darkMode
+                ? Qt.tint(panel.palette.window, Qt.alpha("#ffffff", 0.06))
+                : panel.palette.base
+            border.width: 1
+            border.color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.16 : 0.14)
+            antialiasing: true
+        }
+
+        MultiEffect {
+            anchors.fill: floatingCardBackdrop
+            source: floatingCardBackdrop
+            visible: !panel.docked && panel.visible
+            autoPaddingEnabled: true
+            shadowEnabled: true
+            shadowColor: Qt.alpha("#000000", panel.darkMode ? 0.44 : 0.18)
+            shadowOpacity: 1.0
+            shadowBlur: 0.72
+            blurMax: 26
+            shadowHorizontalOffset: 0
+            shadowVerticalOffset: 6
+            shadowScale: 1.0
+        }
     }
 
     contentItem: Item {
         opacity: panel.contentOpacity
 
+        // Consume pointer events when floating so clicks/scrolls don't pass through to the editor.
+        MouseArea {
+            anchors.fill: parent
+            visible: !panel.docked
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) {
+                panel.raised()
+                mouse.accepted = true
+            }
+            onWheel: function(wheel) { wheel.accepted = true }
+        }
+
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
 
-            // Top header aligned with the 40px tab bar.
+            // Top header (draggable to move when floating, drag left to undock when docked).
             Item {
+                visible: panel.showHeader
                 Layout.fillWidth: true
-                Layout.preferredHeight: 40
+                Layout.preferredHeight: panel.docked ? 40 : 36
+
+                MouseArea {
+                    id: headerDragArea
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    hoverEnabled: true
+                    preventStealing: true
+                    cursorShape: dragActive ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                    property point pressScene: Qt.point(0, 0)
+                    property real grabOffsetX: 0
+                    property real grabOffsetY: 0
+                    property bool dragActive: false
+                    property bool startedDocked: false
+
+                    function scenePoint(mouse) {
+                        return panel.dragCoordinateSpace
+                            ? headerDragArea.mapToItem(panel.dragCoordinateSpace, mouse.x, mouse.y)
+                            : Qt.point(mouse.x, mouse.y)
+                    }
+
+                    onPressed: function(mouse) {
+                        if (mouse.button === Qt.RightButton) {
+                            headerContextMenu.popup(headerDragArea, mouse.x, mouse.y)
+                            mouse.accepted = true
+                            return
+                        }
+                        if (!panel.docked)
+                            panel.raised()
+                        pressScene = scenePoint(mouse)
+                        startedDocked = panel.docked
+                        dragActive = false
+                        if (startedDocked) {
+                            grabOffsetX = Math.min(panel.preferredFloatingWidth - 48, Math.max(24, mouse.x))
+                            grabOffsetY = 18
+                        } else {
+                            grabOffsetX = pressScene.x - panel.x
+                            grabOffsetY = pressScene.y - panel.y
+                        }
+                        mouse.accepted = true
+                    }
+
+                    onPositionChanged: function(mouse) {
+                        if (!(mouse.buttons & Qt.LeftButton))
+                            return
+                        const cur = scenePoint(mouse)
+                        if (!dragActive) {
+                            if (startedDocked) {
+                                if (pressScene.x - cur.x < 20)
+                                    return
+                            } else {
+                                if (Math.hypot(cur.x - pressScene.x, cur.y - pressScene.y) < 5)
+                                    return
+                            }
+                            dragActive = true
+                            panel.dragStarted(startedDocked, cur.x - grabOffsetX, cur.y - grabOffsetY)
+                        }
+                        panel.dragMoved(cur.x - grabOffsetX, cur.y - grabOffsetY, cur.x, cur.y)
+                    }
+
+                    onReleased: function(mouse) {
+                        if (mouse.button !== Qt.LeftButton)
+                            return
+                        if (dragActive) {
+                            dragActive = false
+                            panel.dragFinished(false)
+                        }
+                    }
+
+                    onCanceled: {
+                        if (dragActive) {
+                            dragActive = false
+                            panel.dragFinished(true)
+                        }
+                    }
+                }
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
+                    anchors.leftMargin: 10
                     anchors.rightMargin: 8
                     spacing: 6
+
+                    Grid {
+                        columns: 2
+                        spacing: 2
+                        Layout.alignment: Qt.AlignVCenter
+                        opacity: 0.42
+                        Repeater {
+                            model: 6
+                            Rectangle {
+                                width: 2
+                                height: 2
+                                radius: 1
+                                color: panel.palette.windowText
+                            }
+                        }
+                    }
 
                     Label {
                         text: qsTr("Attachments")
@@ -1345,6 +1514,76 @@ Pane {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Subtle bottom-right resize handle when floating.
+        Item {
+            visible: !panel.docked
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: 16
+            height: 16
+            z: 5
+
+            Canvas {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: 4
+                anchors.bottomMargin: 4
+                width: 8
+                height: 8
+                antialiasing: true
+                readonly property color gripColor: Qt.alpha(panel.palette.windowText,
+                    resizeHandleMouse.containsMouse || resizeHandleMouse.pressed ? 0.55 : 0.24)
+                onGripColorChanged: requestPaint()
+                onAvailableChanged: if (available) requestPaint()
+                onVisibleChanged: if (visible) requestPaint()
+                Component.onCompleted: requestPaint()
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.strokeStyle = gripColor
+                    ctx.lineWidth = 1.2
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(7.2, 2.2)
+                    ctx.lineTo(2.2, 7.2)
+                    ctx.moveTo(7.2, 5.2)
+                    ctx.lineTo(5.2, 7.2)
+                    ctx.stroke()
+                }
+            }
+
+            MouseArea {
+                id: resizeHandleMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: Qt.SizeFDiagCursor
+                property point pressScene: Qt.point(0, 0)
+                property real pressW: 0
+                property real pressH: 0
+
+                function scenePoint(mouse) {
+                    return panel.dragCoordinateSpace
+                        ? resizeHandleMouse.mapToItem(panel.dragCoordinateSpace, mouse.x, mouse.y)
+                        : Qt.point(mouse.x, mouse.y)
+                }
+
+                onPressed: function(mouse) {
+                    panel.raised()
+                    pressScene = scenePoint(mouse)
+                    pressW = panel.width
+                    pressH = panel.height
+                    mouse.accepted = true
+                }
+                onPositionChanged: function(mouse) {
+                    if (!pressed)
+                        return
+                    const cur = scenePoint(mouse)
+                    panel.floatingResized(pressW + (cur.x - pressScene.x), pressH + (cur.y - pressScene.y))
                 }
             }
         }
