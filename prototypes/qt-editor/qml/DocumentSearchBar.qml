@@ -381,19 +381,13 @@ FocusScope {
                 }
             }
 
-            Rectangle {
+            DocumentFieldBackground {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 120
                 Layout.preferredHeight: 28
                 radius: 6
-                antialiasing: true
-                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.05)
-                border.width: 1
-                border.color: bar.hasRegexError
-                    ? "#ef4444"
-                    : (floatingSearchField.activeFocus
-                        ? Qt.alpha(bar.accentColor, 0.72)
-                        : Qt.alpha(bar.inkColor, bar.darkMode ? 0.14 : 0.12))
+                focused: floatingSearchField.activeFocus
+                invalid: bar.hasRegexError
 
                 RowLayout {
                     anchors.fill: parent
@@ -549,17 +543,12 @@ FocusScope {
                 Layout.preferredHeight: 1
             }
 
-            Rectangle {
+            DocumentFieldBackground {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 120
                 Layout.preferredHeight: 28
                 radius: 6
-                antialiasing: true
-                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.05)
-                border.width: 1
-                border.color: floatingReplaceField.activeFocus
-                    ? Qt.alpha(bar.accentColor, 0.72)
-                    : Qt.alpha(bar.inkColor, bar.darkMode ? 0.14 : 0.12)
+                focused: floatingReplaceField.activeFocus
 
                 T.TextField {
                     id: floatingReplaceField
@@ -680,18 +669,12 @@ FocusScope {
             spacing: 8
 
             // Full-width search input + inline Aa / \b / .* option toggles.
-            Rectangle {
+            DocumentFieldBackground {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
                 radius: 7
-                antialiasing: true
-                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.055)
-                border.width: 1
-                border.color: bar.hasRegexError
-                    ? "#ef4444"
-                    : (dockedSearchField.activeFocus
-                        ? Qt.alpha(bar.accentColor, 0.72)
-                        : Qt.alpha(bar.inkColor, bar.darkMode ? 0.12 : 0.10))
+                focused: dockedSearchField.activeFocus
+                invalid: bar.hasRegexError
 
                 RowLayout {
                     anchors.fill: parent
@@ -903,17 +886,12 @@ FocusScope {
                 }
             }
 
-            Rectangle {
+            DocumentFieldBackground {
                 visible: bar.showReplaceRow
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
                 radius: 7
-                antialiasing: true
-                color: Qt.alpha(bar.inkColor, bar.darkMode ? 0.08 : 0.055)
-                border.width: 1
-                border.color: dockedReplaceField.activeFocus
-                    ? Qt.alpha(bar.accentColor, 0.72)
-                    : Qt.alpha(bar.inkColor, bar.darkMode ? 0.12 : 0.10)
+                focused: dockedReplaceField.activeFocus
 
                 T.TextField {
                     id: dockedReplaceField
@@ -987,6 +965,18 @@ FocusScope {
                 font.pixelSize: 11
                 color: "#ef4444"
             }
+        }
+    }
+
+    component DocumentFieldBackground: SearchFieldBackground {
+        inkColor: bar.inkColor
+        accentColor: bar.accentColor
+        darkMode: bar.darkMode
+        hovered: fieldHover.hovered
+
+        HoverHandler {
+            id: fieldHover
+            blocking: false
         }
     }
 

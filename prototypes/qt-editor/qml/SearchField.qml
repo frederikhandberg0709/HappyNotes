@@ -25,22 +25,12 @@ T.TextField {
     placeholderTextColor: Qt.alpha(palette.text, 0.52)
     Accessible.name: placeholderText
 
-    background: Rectangle {
-        radius: 7
-        color: Qt.alpha(field.palette.text, field.pointerInside || field.activeFocus
-            ? (field.darkMode ? 0.12 : 0.085)
-            : (field.darkMode ? 0.08 : 0.055))
-        border.width: 1
-        border.color: field.activeFocus
-            ? Qt.alpha(field.palette.highlight, 0.72)
-            : Qt.alpha(field.palette.text, field.pointerInside ? 0.23 : 0.10)
-
-        Behavior on color {
-            ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
-        }
-        Behavior on border.color {
-            ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
-        }
+    background: SearchFieldBackground {
+        inkColor: field.palette.text
+        accentColor: field.palette.highlight
+        darkMode: field.darkMode
+        hovered: field.pointerInside
+        focused: field.activeFocus
     }
 
     Text {
