@@ -46,3 +46,9 @@ void applyMarkdownFormatting(const QVariant &document, const FormattingRanges &r
                              bool darkMode, bool readingMode);
 void setParagraphFocus(const QVariant &document, std::int32_t start, std::int32_t end,
                        const QColor &textColor);
+void setSearchHighlights(const QVariant &document,
+                         rust::Slice<const std::int32_t> matchRanges,
+                         rust::Slice<const std::int32_t> activeRanges,
+                         const QColor &matchBackground,
+                         const QColor &activeBackground,
+                         const QColor &activeForeground);

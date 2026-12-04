@@ -30,6 +30,10 @@ AppearanceWindow {
     property bool sidebarShown: true
     readonly property bool sidebarOpen: sidebarShown && workspace !== null
     readonly property bool sidebarReady: sidebarOpen && sidebarViewport.openProgress === 1 && noteSidebar.visible
+    property bool attachmentsPanelShown: false
+    property int preferredAttachmentsPanelWidth: 0
+    readonly property bool attachmentsPanelOpen: attachmentsPanelShown && activeNoteView !== null
+    readonly property bool attachmentsPanelReady: attachmentsPanelOpen && attachmentsViewport.openProgress === 1 && attachmentsPanel.visible
     property bool allowClose: false
     property bool closedNotified: false
     property var lastNormalGeometry: null
@@ -777,6 +781,8 @@ AppearanceWindow {
         workspace = result;
         workspaceDirectory = workspaceNote.workspaceDirectory();
         noteSidebar.setWorkspace(result, !!resetExpansion);
+        if (activeNoteView)
+            activeNoteView.refreshAttachments();
         if (activePreview && activePreview.kind === "folder" && folderTooltipOverlay.isOpen)
             presentFolderTooltip(activePreview, false);
         return true;
@@ -1421,8 +1427,51 @@ AppearanceWindow {
         onActivated: window.activeNoteView.setDisplayMode(window.activeNoteView.sourceMode ? "live" : "source")
     }
 
+    Shortcut {
+        sequence: "Ctrl+Alt+F"
+        enabled: Qt.platform.os !== "osx" && window.active && !window.modalBlocked
+            && !!window.activeNoteView?.canSearch && !window.activeNoteView.readingMode
+        onActivated: window.activeNoteView.openFindReplace()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.FindNext]
+        enabled: window.active && !window.modalBlocked && !!window.activeNoteView?.searchOpened
+        onActivated: window.activeNoteView.findNext()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.FindPrevious]
+        enabled: window.active && !window.modalBlocked && !!window.activeNoteView?.searchOpened
+        onActivated: window.activeNoteView.findPrevious()
+    }
+
     function canFormatEditor() {
-        return window.active && activeNoteView !== null && activeNoteView.canFormat && !modalBlocked && !noteSidebar.activeFocus;
+        return window.active && activeNoteView !== null && activeNoteView.canFormat && !modalBlocked
+            && !noteSidebar.activeFocus && !attachmentsPanel.activeFocus;
+    }
+
+    function setAttachmentsPanelShown(shown) {
+        const next = !!shown;
+        if (attachmentsPanelShown === next)
+            return;
+        dismissHoverPreview("all", true, false);
+        attachmentsPanelShown = next;
+        if (next && activeNoteView)
+            activeNoteView.refreshAttachments();
+    }
+
+    function openAttachmentItem(attachment) {
+        if (!attachment || attachment.isMissing || !attachment.fileUrl)
+            return;
+        if (attachment.isRemote || !attachmentsPanel.canOpenInAppTab(attachment)) {
+            Qt.openUrlExternally(attachment.fileUrl);
+            return;
+        }
+        const kind = attachment.isImage
+            ? "image"
+            : (attachment.isVideo ? "video" : (attachment.format === "CANVAS" ? "canvas" : "note"));
+        openFileInTab(attachment.fileUrl, attachment.fileName || "", kind);
     }
 
     Component.onCompleted: {
@@ -1698,6 +1747,22 @@ AppearanceWindow {
                 onTriggered: window.paragraphFocusEnabled = checked
             }
             MenuSeparator {}
+            Action {
+                text: qsTr("&Find…")
+                shortcut: StandardKey.Find
+                enabled: window.active && !window.modalBlocked && !!window.activeNoteView?.canSearch
+                onTriggered: if (window.activeNoteView)
+                    window.activeNoteView.openFind()
+            }
+            Action {
+                text: qsTr("Find && &Replace…")
+                shortcut: Qt.platform.os === "osx" ? "Ctrl+Alt+F" : "Ctrl+H"
+                enabled: window.active && !window.modalBlocked && !!window.activeNoteView?.canSearch
+                    && !window.activeNoteView.readingMode
+                onTriggered: if (window.activeNoteView)
+                    window.activeNoteView.openFindReplace()
+            }
+            MenuSeparator {}
 
             Menu {
                 title: qsTr("F&ormat")
@@ -1889,6 +1954,15 @@ AppearanceWindow {
                 checked: window.sidebarOpen
                 enabled: window.active && !window.modalBlocked && window.workspace !== null
                 onTriggered: window.setSidebarShown(checked)
+            }
+            Action {
+                id: toggleAttachmentsAction
+                text: qsTr("Show &Attachments Panel")
+                shortcut: "Ctrl+Shift+A"
+                checkable: true
+                checked: window.attachmentsPanelOpen
+                enabled: window.active && !window.modalBlocked && window.activeNoteView !== null
+                onTriggered: window.setAttachmentsPanelShown(checked)
             }
         }
         HelpMenu {
@@ -2417,9 +2491,11 @@ AppearanceWindow {
         // Move the workspace once per frame using the combined sidebar and divider width.
         anchors.leftMargin: (noteSidebar.width + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
         anchors.right: parent.right
+        anchors.rightMargin: (attachmentsPanel.width + attachmentsDivider.dividerWidth) * attachmentsViewport.openProgress
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         onXChanged: window.repositionActivePreview()
+        onWidthChanged: window.repositionActivePreview()
 
         Item {
             id: tabContentContainer
@@ -2538,6 +2614,10 @@ AppearanceWindow {
             height: 40
             z: 10
             sidebarAction: toggleSidebarAction
+            attachmentsAction: toggleAttachmentsAction
+            showAttachmentsToggle: window.activeNoteView !== null
+            attachmentCount: window.activeNoteView ? window.activeNoteView.documentAttachments.length : 0
+            missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
             backAction: navigateBackAction
             forwardAction: navigateForwardAction
             backHistory: window.backHistory
@@ -2562,6 +2642,163 @@ AppearanceWindow {
             onTabHoverExited: tabId => window.handleTabHoverExited(tabId)
             onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("tab", immediate, recordAcceleration)
         }
+    }
+
+    Rectangle {
+        id: attachmentsDivider
+        readonly property int dividerWidth: 2
+        readonly property int defaultPanelWidth: Math.min(284, Math.max(220, Math.round(parent.width * 0.30)))
+        readonly property int minimumPanelWidth: Math.min(210, Math.round(parent.width * 0.28))
+        readonly property int maximumPanelWidth: Math.min(440, Math.max(defaultPanelWidth,
+            Math.floor(parent.width - workspaceArea.anchors.leftMargin - dividerWidth - 320)))
+        property real resetStartWidth: 0
+        property real resetProgress: 1
+        readonly property real resetWidth: resetProgress < 1
+            ? resetStartWidth + (defaultPanelWidth - resetStartWidth) * resetProgress
+            : 0
+
+        function boundedWidth(width) {
+            return Math.max(minimumPanelWidth, Math.min(maximumPanelWidth, width));
+        }
+
+        anchors.right: attachmentsViewport.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: dividerWidth * attachmentsViewport.openProgress
+        z: 1
+        color: Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor,
+            attachmentsResizeHandle.pressed ? 0.85 : (attachmentsResizeHandle.containsMouse ? 0.55 : 0)))
+
+        Behavior on color {
+            ColorAnimation {
+                duration: 140
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        NumberAnimation {
+            id: attachmentsResetAnimation
+            target: attachmentsDivider
+            property: "resetProgress"
+            from: 0
+            to: 1
+            duration: 220
+            easing.type: Easing.OutCubic
+            onStopped: attachmentsDivider.resetProgress = 1
+        }
+
+        MouseArea {
+            id: attachmentsResizeHandle
+            property real pressX: 0
+            property int pressWidth: 0
+            property int dragWidth: 0
+
+            anchors.fill: parent
+            anchors.leftMargin: -4
+            anchors.rightMargin: -4
+            visible: window.attachmentsPanelReady
+            enabled: window.active && !window.modalBlocked && !attachmentsPanel.contextMenuOpen && !noteSidebar.dragActive && !tabBar.dragActive
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: Qt.SplitHCursor
+
+            onPressed: mouse => {
+                if (attachmentsResetAnimation.running)
+                    attachmentsResetAnimation.pause();
+                pressX = mapToItem(window.contentItem, mouse.x, mouse.y).x;
+                pressWidth = Math.round(attachmentsPanel.width);
+                window.dismissHoverPreview("all", true, false);
+            }
+
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return;
+                const delta = pressX - mapToItem(window.contentItem, mouse.x, mouse.y).x;
+                if (dragWidth === 0 && Math.abs(delta) < 3)
+                    return;
+                dragWidth = attachmentsDivider.boundedWidth(Math.round(pressWidth + delta));
+                attachmentsResetAnimation.stop();
+            }
+
+            onReleased: {
+                if (dragWidth > 0 && dragWidth !== pressWidth)
+                    window.preferredAttachmentsPanelWidth = dragWidth;
+                dragWidth = 0;
+                if (attachmentsResetAnimation.paused)
+                    attachmentsResetAnimation.resume();
+            }
+
+            onCanceled: {
+                dragWidth = 0;
+                if (attachmentsResetAnimation.paused)
+                    attachmentsResetAnimation.resume();
+            }
+
+            onDoubleClicked: {
+                const startWidth = attachmentsPanel.width;
+                attachmentsResetAnimation.stop();
+                attachmentsDivider.resetStartWidth = startWidth;
+                attachmentsDivider.resetProgress = 0;
+                window.preferredAttachmentsPanelWidth = 0;
+                attachmentsResetAnimation.start();
+            }
+        }
+    }
+
+    Item {
+        id: attachmentsViewport
+        property real openProgress: window.attachmentsPanelOpen ? 1 : 0
+
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: attachmentsPanel.width * openProgress
+        visible: width > 0
+        clip: true
+
+        Behavior on openProgress {
+            enabled: window.visible
+            NumberAnimation {
+                duration: 260
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            z: 1
+            visible: !window.attachmentsPanelOpen
+            acceptedButtons: Qt.AllButtons
+            onWheel: wheel => wheel.accepted = true
+        }
+    }
+
+    AttachmentsPanel {
+        id: attachmentsPanel
+        editorHost: window
+        parent: attachmentsViewport
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: attachmentsDivider.boundedWidth(attachmentsResizeHandle.dragWidth || attachmentsDivider.resetWidth || window.preferredAttachmentsPanelWidth || attachmentsDivider.defaultPanelWidth)
+        contentOpacity: attachmentsViewport.openProgress
+        devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
+        noteKey: window.activeNoteView ? (window.activeNoteView.tabId + "|" + window.activeNoteView.noteUrl) : ""
+        attachments: window.activeNoteView ? window.activeNoteView.documentAttachments : []
+        missingCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
+        allowRemoteMedia: window.activeNoteView ? window.activeNoteView.allowRemoteMedia : true
+        onJumpRequested: (start, end) => {
+            if (window.activeNoteView)
+                window.activeNoteView.jumpToAttachmentOccurrence(start, end);
+        }
+        onPreviewRequested: (attachment, sequence) => {
+            if (window.activeNoteView)
+                window.activeNoteView.previewAttachment(attachment, sequence);
+        }
+        onOpenFileRequested: attachment => window.openAttachmentItem(attachment)
+        onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
+        onRevealRequested: url => window.revealUrlInFileManager(url)
+        onCloseRequested: window.setAttachmentsPanelShown(false)
     }
 
     PreviewOverlay {

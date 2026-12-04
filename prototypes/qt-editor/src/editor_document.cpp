@@ -436,6 +436,82 @@ public:
             focusFade_.start();
     }
 
+    void setSearchHighlights(rust::Slice<const std::int32_t> matchRanges,
+                             rust::Slice<const std::int32_t> activeRanges,
+                             const QColor &matchBackground,
+                             const QColor &activeBackground,
+                             const QColor &activeForeground)
+    {
+        const bool matchesSame = matches(matchRanges, searchMatches_)
+                                 && matchBackground == searchMatchBg_;
+        const bool activeSame = matches(activeRanges, activeSearchMatches_)
+                                && activeBackground == activeSearchBg_
+                                && activeForeground == activeSearchFg_;
+        if (matchesSame && activeSame)
+            return;
+
+        std::vector<std::int32_t> oldMatches;
+        std::vector<std::int32_t> oldActive;
+        if (!matchesSame) {
+            oldMatches = std::move(searchMatches_);
+            searchMatches_.assign(matchRanges.begin(), matchRanges.end());
+            searchMatchBg_ = matchBackground;
+        }
+        if (!activeSame) {
+            oldActive = std::move(activeSearchMatches_);
+            activeSearchMatches_.assign(activeRanges.begin(), activeRanges.end());
+            activeSearchBg_ = activeBackground;
+            activeSearchFg_ = activeForeground;
+        }
+
+        auto *doc = document();
+        if (!doc)
+            return;
+
+        constexpr std::size_t kMaxIncrementalBlocks = 64;
+        std::unordered_set<int> dirtyBlocks;
+        bool fullRehighlight = false;
+        const auto markRanges = [&](const std::vector<std::int32_t> &ranges) {
+            if (fullRehighlight)
+                return;
+            const int docLen = std::max(0, doc->characterCount() - 1);
+            for (std::size_t i = 0; i + 1 < ranges.size(); i += 2) {
+                const int start = std::clamp(ranges[i], 0, docLen);
+                const int end = std::clamp(ranges[i + 1], start, docLen);
+                QTextBlock block = doc->findBlock(start);
+                while (block.isValid() && block.position() <= end) {
+                    dirtyBlocks.insert(block.blockNumber());
+                    if (dirtyBlocks.size() > kMaxIncrementalBlocks) {
+                        fullRehighlight = true;
+                        return;
+                    }
+                    if (block.position() + block.length() > end)
+                        break;
+                    block = block.next();
+                }
+            }
+        };
+
+        if (!matchesSame) {
+            markRanges(oldMatches);
+            markRanges(searchMatches_);
+        }
+        if (!activeSame) {
+            markRanges(oldActive);
+            markRanges(activeSearchMatches_);
+        }
+
+        if (fullRehighlight) {
+            rehighlight();
+        } else {
+            for (int blockNum : dirtyBlocks) {
+                QTextBlock block = doc->findBlockByNumber(blockNum);
+                if (block.isValid() && block.isVisible())
+                    rehighlightBlock(block);
+            }
+        }
+    }
+
 protected:
     void highlightBlock(const QString &text) override
     {
@@ -545,6 +621,8 @@ private:
         revealed.setForeground(markerColor_);
         mergeStyle(tablePipes_, length, revealed);
         mergeStyle(revealed_, length, revealed);
+
+        applySearchHighlights(length);
 
         const auto hidden = hiddenCharFormat();
         forEachRange(hidden_, length, [&](int start, int end) {
@@ -935,6 +1013,7 @@ private:
                         fenceFmt.setFont(mono);
                         fenceFmt.setForeground(markerColor_);
                         setFormat(0, length, fenceFmt);
+                        applySearchHighlights(length);
                     } else {
                         setFormat(0, length, hiddenCharFormat());
                     }
@@ -949,6 +1028,7 @@ private:
                         fenceFmt.setFont(mono);
                         fenceFmt.setForeground(markerColor_);
                         setFormat(0, length, fenceFmt);
+                        applySearchHighlights(length);
                     } else {
                         QTextCharFormat spacer;
                         spacer.setForeground(Qt::transparent);
@@ -979,6 +1059,7 @@ private:
                         setFormat(s - blockStart, e - s, styled);
                     }
                 }
+                applySearchHighlights(length);
             }
             return true;
         }
@@ -1172,6 +1253,56 @@ private:
         }
     }
 
+    void applySearchHighlights(int length)
+    {
+        if (searchMatches_.empty() && activeSearchMatches_.empty())
+            return;
+        if (!searchMatches_.empty() && searchMatchBg_.isValid()) {
+            QTextCharFormat matchFmt;
+            matchFmt.setBackground(searchMatchBg_);
+            mergeSortedRanges(searchMatches_, length, matchFmt);
+        }
+        if (!activeSearchMatches_.empty() && activeSearchBg_.isValid()) {
+            QTextCharFormat activeFmt;
+            activeFmt.setBackground(activeSearchBg_);
+            if (activeSearchFg_.isValid())
+                activeFmt.setForeground(activeSearchFg_);
+            mergeSortedRanges(activeSearchMatches_, length, activeFmt);
+        }
+    }
+
+    void mergeSortedRanges(const std::vector<std::int32_t> &ranges, int length,
+                           const QTextCharFormat &style)
+    {
+        const std::size_t pairCount = ranges.size() / 2;
+        if (pairCount == 0)
+            return;
+        const int blockStart = currentBlock().position();
+        const int blockEnd = blockStart + length;
+        std::size_t lo = 0;
+        std::size_t hi = pairCount;
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            if (ranges[mid * 2 + 1] <= blockStart)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        for (std::size_t idx = lo; idx < pairCount; ++idx) {
+            const int rStart = ranges[idx * 2];
+            if (rStart >= blockEnd)
+                break;
+            const int rEnd = ranges[idx * 2 + 1];
+            const int start = std::max(blockStart, rStart) - blockStart;
+            const int end = std::min(blockEnd, rEnd) - blockStart;
+            for (int position = start; position < end; ++position) {
+                auto combined = format(position);
+                combined.merge(style);
+                setFormat(position, 1, combined);
+            }
+        }
+    }
+
     void mergeStyle(const std::vector<std::int32_t> &ranges, int length,
                     const QTextCharFormat &style)
     {
@@ -1217,6 +1348,11 @@ private:
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
     std::vector<std::int32_t> collapsedRanges_;
+    std::vector<std::int32_t> searchMatches_;
+    std::vector<std::int32_t> activeSearchMatches_;
+    QColor searchMatchBg_;
+    QColor activeSearchBg_;
+    QColor activeSearchFg_;
     std::unordered_map<int, QFont> spacerFontCache_;
     QColor markerColor_;
     QColor linkColor_;
@@ -2236,6 +2372,19 @@ void setParagraphFocus(const QVariant &document, std::int32_t start, std::int32_
 {
     if (auto *textDocument = editorDocument(document))
         markdownHighlighter(textDocument)->setParagraphFocus(start, end, textColor);
+}
+
+void setSearchHighlights(const QVariant &document,
+                         rust::Slice<const std::int32_t> matchRanges,
+                         rust::Slice<const std::int32_t> activeRanges,
+                         const QColor &matchBackground,
+                         const QColor &activeBackground,
+                         const QColor &activeForeground)
+{
+    if (auto *textDocument = editorDocument(document)) {
+        markdownHighlighter(textDocument)->setSearchHighlights(
+            matchRanges, activeRanges, matchBackground, activeBackground, activeForeground);
+    }
 }
 
 void setClosedHandOverrideCursor(bool active)

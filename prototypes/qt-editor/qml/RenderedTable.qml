@@ -22,12 +22,14 @@ Item {
     property bool readingMode: false
     property bool canUndo: false
     property bool canRedo: false
+    property bool searchOpened: false
 
     property bool linkModifierHeld: false
     property bool linkInteractionEnabled: false
     property string noteUrl: ""
     required property var canOpenLink
     signal linkActivated(string link)
+    signal dismissSearchRequested()
 
     function openableLink(link) {
         if (!link)
@@ -225,6 +227,19 @@ Item {
     function currentCellSelection() {
         const item = cellItemAt(activeRow, activeCol)
         return item ? item.editableSelection() : null
+    }
+
+    function selectedCellText() {
+        const item = cellItemAt(activeRow, activeCol)
+        return item ? item.selectedEditableText() : ""
+    }
+
+    function cellRectInTable(row, col) {
+        const item = cellItemAt(row, col)
+        if (!item)
+            return null
+        const pos = item.mapToItem(root, 0, 0)
+        return { x: pos.x, y: pos.y, width: item.width, height: item.height }
     }
 
     function focusCell(row, col, mode, clickX, clickY, selection) {
@@ -441,6 +456,10 @@ Item {
                                 ? cellEditor.selectionEnd : cellEditor.selectionStart,
                             end: cursor
                         }
+                    }
+
+                    function selectedEditableText() {
+                        return cellEditor.selectedText || ""
                     }
 
                     function activateEditor(mode, clickX, clickY, selection) {
@@ -780,7 +799,10 @@ Item {
 
                             if (event.key === Qt.Key_Escape) {
                                 event.accepted = true
-                                root.exitBelowRequested()
+                                if (root.searchOpened)
+                                    root.dismissSearchRequested()
+                                else
+                                    root.exitBelowRequested()
                                 return
                             }
 

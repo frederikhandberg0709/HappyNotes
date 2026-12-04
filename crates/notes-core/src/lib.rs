@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
+mod attachments;
 mod autolinks;
 pub mod canvas;
 mod code_blocks;
@@ -11,9 +12,12 @@ mod headings;
 mod lists;
 mod media;
 mod reading;
+mod search;
 mod slash_commands;
 mod syntax;
 mod tables;
+
+pub use attachments::{document_attachments, AttachmentOccurrence, AttachmentSyntax};
 
 pub use code_blocks::{
     code_block_enter, code_block_tab, code_preview_blocks, insert_code_block, set_code_block_language,
@@ -37,6 +41,10 @@ pub use lists::{
 };
 pub use media::{MediaSpan, MediaSyntax};
 pub use reading::{reading_spans, ReadingSpans};
+pub use search::{
+    find_matches, find_reading_matches, reading_selected_text, replace_all_matches, replace_match,
+    SearchMatch, SearchOptions, SearchResult,
+};
 pub use slash_commands::apply_slash_command;
 pub use syntax::{
     canonical_language_id, highlight_code, highlight_math, language_display_name, resolve_language,
@@ -44,11 +52,13 @@ pub use syntax::{
 };
 pub use tables::{
     delete_table, escape_cell_text, format_table, insert_table, position_after_table,
-    position_before_table, render_cell_html, render_cell_html_with_links, render_cell_plain_text, table_add_column,
+    position_before_table, render_cell_html, render_cell_html_with_links,
+    render_cell_html_with_search, render_cell_plain_text, table_add_column,
     table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_alignment,
     table_set_cell, table_tab, unescape_cell_text, unescaped_cell_chars, ArrowDirection, ColumnSide,
-    TableAlignment, TableCell, TableEntry, TableLocation, TableNavigation, TableRow, TableSpan,
+    TableAlignment, TableCell, TableEntry, TableLocation, TableNavigation, TableRow,
+    TableSearchHighlight, TableSpan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

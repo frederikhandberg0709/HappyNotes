@@ -9,21 +9,24 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 use notes_core::{
     apply_slash_command, code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
-    context_menu_selection, cut_paragraph, delete_table, document_spans, duplicate_paragraph,
-    format_table, heading_sections, highlight_code, highlight_math, insert_code_block, insert_new_line,
-    insert_table, is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace,
-    list_enter, list_line_content_start, list_shift_enter, list_tab, move_paragraph,
-    position_after_table, position_before_table, reading_spans, reconcile_collapsed_on_edit,
-    render_cell_html_with_links, render_cell_plain_text, repair_collapsed_caret, set_code_block_language, table_add_column,
-    table_add_row, table_append_column, table_append_row, table_arrow_entry, table_delete_column,
+    context_menu_selection, cut_paragraph, delete_table, document_attachments, document_spans,
+    duplicate_paragraph, find_matches, find_reading_matches, format_table, heading_sections,
+    highlight_code, highlight_math, insert_code_block, insert_new_line, insert_table,
+    is_offset_hidden_by_collapse, is_range_hidden_by_collapse, list_backspace, list_enter,
+    list_line_content_start, list_shift_enter, list_tab, move_paragraph, position_after_table,
+    position_before_table, reading_selected_text, reading_spans, reconcile_collapsed_on_edit,
+    render_cell_html_with_search, render_cell_plain_text, repair_collapsed_caret,
+    replace_all_matches, replace_match, set_code_block_language, table_add_column, table_add_row,
+    table_append_column, table_append_row, table_arrow_entry, table_delete_column,
     table_delete_row, table_enter, table_insert_line_break, table_move_column, table_set_cell,
     table_tab, toggle_checkbox_at_line, toggle_inline_format, toggle_list, toggle_task_completion,
-    unescape_cell_text, unescaped_cell_chars, ArrowDirection, CollapseArrowDirection, ColumnSide,
-    CodeBlockSpan, ContextMenuTarget, DocumentSpans, HeadingId, HeadingSection, HeadingSpan,
-    InlineFormat, InlineKind, InlineSpan,
-    LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MathSpan, MediaSpan,
-    MediaSyntax, ParagraphDuplicateDirection, ParagraphMoveDirection, ReadingSpans,
-    SyntaxToken, TableLocation, TableNavigation, TextEdit, SUPPORTED_LANGUAGES,
+    unescape_cell_text, unescaped_cell_chars, ArrowDirection, AttachmentSyntax,
+    CollapseArrowDirection, ColumnSide, CodeBlockSpan, ContextMenuTarget, DocumentSpans,
+    HeadingId, HeadingSection, HeadingSpan, InlineFormat, InlineKind, InlineSpan,
+    LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MathSpan, MediaSpan, MediaSyntax,
+    ParagraphDuplicateDirection, ParagraphMoveDirection, ReadingSpans, SearchMatch, SearchOptions,
+    SyntaxToken, TableLocation, TableNavigation, TableSearchHighlight, TextEdit,
+    SUPPORTED_LANGUAGES,
 };
 
 use crate::{
@@ -31,7 +34,11 @@ use crate::{
         default_heading_collapse_file_path, load_collapsed_headings, normalize_note_key,
         relocate_collapsed_headings, save_collapsed_headings,
     },
-    local_note::{file_freshness_key, is_video_path, local_path, path_url, resolve_local_media_path},
+    local_note::{
+        file_freshness_key, file_size_and_modified_ns, format_file_size, is_audio_extension,
+        is_image_extension, is_video_extension, is_video_path, local_path, path_url,
+        resolve_attachment_reference, resolve_local_media_path, AttachmentResolution,
+    },
 };
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
@@ -211,6 +218,15 @@ mod ffi {
         );
         #[cxx_name = "setParagraphFocus"]
         fn set_paragraph_focus(document: &QVariant, start: i32, end: i32, text_color: &QColor);
+        #[cxx_name = "setSearchHighlights"]
+        fn set_search_highlights(
+            document: &QVariant,
+            match_ranges: &[i32],
+            active_ranges: &[i32],
+            match_background: &QColor,
+            active_background: &QColor,
+            active_foreground: &QColor,
+        );
     }
 
     extern "RustQt" {
@@ -714,6 +730,15 @@ mod ffi {
         fn reconcile_collapsed_state(self: Pin<&mut SpanInspector>, source: &QString) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "expandHeadingsForRange"]
+        fn expand_headings_for_range(
+            self: Pin<&mut SpanInspector>,
+            source: &QString,
+            start: i32,
+            end: i32,
+        ) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "codeLanguages"]
         fn code_languages(self: &SpanInspector) -> QVariant;
 
@@ -789,6 +814,15 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "documentAttachments"]
+        fn document_attachments(
+            self: &SpanInspector,
+            source: &QString,
+            note_dir: &QString,
+            workspace_dir: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "updateParagraphFocus"]
         fn update_paragraph_focus(
             self: Pin<&mut SpanInspector>,
@@ -848,6 +882,72 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "mathLineAscent"]
         fn math_line_ascent(self: &SpanInspector, document: &QVariant, position: i32) -> f64;
+
+        #[qinvokable]
+        #[cxx_name = "updateSearch"]
+        fn update_search(
+            self: Pin<&mut SpanInspector>,
+            document: &QVariant,
+            source: &QString,
+            query: &QString,
+            case_sensitive: bool,
+            whole_word: bool,
+            use_regex: bool,
+            reading_mode: bool,
+            anchor_pos: i32,
+            preserve_active: bool,
+            auto_expand: bool,
+            match_bg: &QColor,
+            active_bg: &QColor,
+            active_fg: &QColor,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "navigateSearch"]
+        fn navigate_search(
+            self: Pin<&mut SpanInspector>,
+            document: &QVariant,
+            source: &QString,
+            delta: i32,
+            match_bg: &QColor,
+            active_bg: &QColor,
+            active_fg: &QColor,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "clearSearch"]
+        fn clear_search(self: Pin<&mut SpanInspector>, document: &QVariant) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "replaceActiveMatch"]
+        fn replace_active_match(
+            self: Pin<&mut SpanInspector>,
+            document: &QVariant,
+            replacement: &QString,
+            match_bg: &QColor,
+            active_bg: &QColor,
+            active_fg: &QColor,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "replaceAllMatches"]
+        fn replace_all_matches(
+            self: Pin<&mut SpanInspector>,
+            document: &QVariant,
+            replacement: &QString,
+            match_bg: &QColor,
+            active_bg: &QColor,
+            active_fg: &QColor,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "readingSelectedText"]
+        fn reading_selected_text(
+            self: &SpanInspector,
+            source: &QString,
+            start: i32,
+            end: i32,
+        ) -> QString;
     }
 }
 
@@ -1181,12 +1281,53 @@ fn note_key_from_url_qstring(url: &QString) -> Option<String> {
 }
 
 #[derive(Default)]
+struct SearchState {
+    active: bool,
+    query: String,
+    options: SearchOptions,
+    reading_mode: bool,
+    matches: Vec<SearchMatch>,
+    active_index: Option<usize>,
+    error: Option<String>,
+    match_bg_css: String,
+    active_bg_css: String,
+    active_fg_css: String,
+    had_table_matches: bool,
+}
+
+impl SearchState {
+    fn reset(&mut self) {
+        self.active = false;
+        self.query.clear();
+        self.matches.clear();
+        self.active_index = None;
+        self.error = None;
+        self.had_table_matches = false;
+    }
+
+    fn all_visible_byte_ranges(&self) -> Vec<Range<usize>> {
+        self.matches
+            .iter()
+            .flat_map(|m| m.visible_ranges.iter().cloned())
+            .collect()
+    }
+
+    fn active_visible_byte_ranges(&self) -> Vec<Range<usize>> {
+        self.active_index
+            .and_then(|idx| self.matches.get(idx))
+            .map(|m| m.visible_ranges.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Default)]
 pub struct SpanInspectorRust {
     source_formatting: Option<(QString, MarkdownFormatting)>,
     reading_spans: Option<(QString, ParsedReadingSpans)>,
     math_cache: MathRenderCache,
     media_tracker: OccurrenceTracker,
     heading_collapse: HeadingCollapseTracker,
+    search_state: SearchState,
 }
 
 struct ParsedReadingSpans {
@@ -1426,6 +1567,34 @@ impl ffi::SpanInspector {
             .rust_mut()
             .heading_collapse
             .reconcile(&source, &sections)
+    }
+
+    fn expand_headings_for_range(
+        mut self: Pin<&mut Self>,
+        source: &QString,
+        start: i32,
+        end: i32,
+    ) -> bool {
+        if self.heading_collapse.collapsed_ids.is_empty() {
+            return false;
+        }
+        let source = String::from(source);
+        let (start, end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let Some(byte_start) = byte_offset(&source, start) else {
+            return false;
+        };
+        let byte_end = byte_offset(&source, end).unwrap_or(byte_start);
+        let spans = document_spans(&source);
+        let sections = heading_sections(&source, &spans.headings);
+        let mut rust = self.as_mut().rust_mut();
+        let before = rust.heading_collapse.collapsed_ids.len();
+        rust.heading_collapse
+            .expand_for_selection(source.len(), &sections, &(byte_start..byte_end));
+        rust.heading_collapse.collapsed_ids.len() != before
     }
 
     fn is_in_table(&self, source: &QString, start: i32, end: i32) -> bool {
@@ -2244,6 +2413,303 @@ impl ffi::SpanInspector {
         ffi::math_line_ascent(document, position)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn update_search(
+        mut self: Pin<&mut Self>,
+        document: &QVariant,
+        source: &QString,
+        query: &QString,
+        case_sensitive: bool,
+        whole_word: bool,
+        use_regex: bool,
+        reading_mode: bool,
+        anchor_pos: i32,
+        preserve_active: bool,
+        auto_expand: bool,
+        match_bg: &QColor,
+        active_bg: &QColor,
+        active_fg: &QColor,
+    ) -> QVariant {
+        let source_str = String::from(source);
+        let query_str = String::from(query);
+        let options = SearchOptions {
+            case_sensitive,
+            whole_word,
+            use_regex,
+        };
+        let result = if reading_mode {
+            find_reading_matches(&source_str, &query_str, options)
+        } else {
+            find_matches(&source_str, &query_str, options)
+        };
+
+        let mut rust = self.as_mut().rust_mut();
+        let rust = &mut *rust;
+        let prev_active_byte = rust
+            .search_state
+            .active_index
+            .and_then(|idx| rust.search_state.matches.get(idx))
+            .map(|m| m.range.start);
+        let prev_had_table_matches = rust.search_state.had_table_matches;
+
+        let target_byte = if preserve_active {
+            prev_active_byte.or_else(|| byte_offset(&source_str, anchor_pos))
+        } else {
+            byte_offset(&source_str, anchor_pos)
+        };
+        let active_index = select_match_index(&result.matches, target_byte);
+
+        rust.search_state.active = true;
+        rust.search_state.query = query_str;
+        rust.search_state.options = options;
+        rust.search_state.reading_mode = reading_mode;
+        rust.search_state.matches = result.matches;
+        rust.search_state.active_index = active_index;
+        rust.search_state.error = result.error;
+        rust.search_state.match_bg_css = qcolor_css(match_bg);
+        rust.search_state.active_bg_css = qcolor_css(active_bg);
+        rust.search_state.active_fg_css = qcolor_css(active_fg);
+
+        let expanded = if auto_expand {
+            expand_collapsed_for_active_match(&source_str, &mut rust.heading_collapse, &rust.search_state)
+        } else {
+            false
+        };
+        apply_search_highlights_to_document(
+            document,
+            &source_str,
+            &rust.search_state,
+            match_bg,
+            active_bg,
+            active_fg,
+        );
+        build_search_response(
+            &source_str,
+            &mut rust.search_state,
+            &rust.heading_collapse,
+            prev_had_table_matches,
+            expanded,
+            None,
+        )
+    }
+
+    fn navigate_search(
+        mut self: Pin<&mut Self>,
+        document: &QVariant,
+        source: &QString,
+        delta: i32,
+        match_bg: &QColor,
+        active_bg: &QColor,
+        active_fg: &QColor,
+    ) -> QVariant {
+        let source_str = String::from(source);
+        let mut rust = self.as_mut().rust_mut();
+        let rust = &mut *rust;
+        let prev_had_table_matches = rust.search_state.had_table_matches;
+        let count = rust.search_state.matches.len();
+        if count == 0 {
+            rust.search_state.active_index = None;
+            return build_search_response(
+                &source_str,
+                &mut rust.search_state,
+                &rust.heading_collapse,
+                prev_had_table_matches,
+                false,
+                None,
+            );
+        }
+
+        let current = rust.search_state.active_index.unwrap_or(0) as isize;
+        let step = delta as isize;
+        let next = (current + step).rem_euclid(count as isize) as usize;
+        rust.search_state.active_index = Some(next);
+        rust.search_state.match_bg_css = qcolor_css(match_bg);
+        rust.search_state.active_bg_css = qcolor_css(active_bg);
+        rust.search_state.active_fg_css = qcolor_css(active_fg);
+
+        let expanded = expand_collapsed_for_active_match(
+            &source_str,
+            &mut rust.heading_collapse,
+            &rust.search_state,
+        );
+        apply_search_highlights_to_document(
+            document,
+            &source_str,
+            &rust.search_state,
+            match_bg,
+            active_bg,
+            active_fg,
+        );
+        build_search_response(
+            &source_str,
+            &mut rust.search_state,
+            &rust.heading_collapse,
+            prev_had_table_matches,
+            expanded,
+            None,
+        )
+    }
+
+    fn clear_search(mut self: Pin<&mut Self>, document: &QVariant) -> bool {
+        let mut rust = self.as_mut().rust_mut();
+        let had_table = rust.search_state.had_table_matches;
+        rust.search_state.reset();
+        let transparent = QColor::from_rgba(0, 0, 0, 0);
+        ffi::set_search_highlights(document, &[], &[], &transparent, &transparent, &transparent);
+        had_table
+    }
+
+    fn replace_active_match(
+        mut self: Pin<&mut Self>,
+        document: &QVariant,
+        replacement: &QString,
+        match_bg: &QColor,
+        active_bg: &QColor,
+        active_fg: &QColor,
+    ) -> QVariant {
+        let (query, options, active_idx) = {
+            let state = &self.search_state;
+            if !state.active || state.reading_mode || state.query.is_empty() {
+                return QVariant::default();
+            }
+            let Some(idx) = state.active_index else {
+                return QVariant::default();
+            };
+            (state.query.clone(), state.options, idx)
+        };
+        let source = String::from(&ffi::note_text(document));
+        let replacement_str = String::from(replacement);
+        let Some(edit) = replace_match(&source, &query, &replacement_str, options, active_idx)
+        else {
+            return QVariant::default();
+        };
+        let next_anchor_byte = edit.range.start + edit.replacement.len();
+        let utf16 = utf16_edit_from_core(&source, edit);
+        if !ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        ) {
+            return QVariant::default();
+        }
+
+        let new_source = String::from(&ffi::note_text(document));
+        let result = find_matches(&new_source, &query, options);
+        let next_index = select_match_index(&result.matches, Some(next_anchor_byte));
+
+        let mut rust = self.as_mut().rust_mut();
+        let rust = &mut *rust;
+        let prev_had_table_matches = rust.search_state.had_table_matches;
+        rust.search_state.matches = result.matches;
+        rust.search_state.active_index = next_index;
+        rust.search_state.error = result.error;
+        rust.search_state.match_bg_css = qcolor_css(match_bg);
+        rust.search_state.active_bg_css = qcolor_css(active_bg);
+        rust.search_state.active_fg_css = qcolor_css(active_fg);
+
+        let expanded = expand_collapsed_for_active_match(
+            &new_source,
+            &mut rust.heading_collapse,
+            &rust.search_state,
+        );
+        apply_search_highlights_to_document(
+            document,
+            &new_source,
+            &rust.search_state,
+            match_bg,
+            active_bg,
+            active_fg,
+        );
+        build_search_response(
+            &new_source,
+            &mut rust.search_state,
+            &rust.heading_collapse,
+            prev_had_table_matches,
+            expanded,
+            Some(1),
+        )
+    }
+
+    fn replace_all_matches(
+        mut self: Pin<&mut Self>,
+        document: &QVariant,
+        replacement: &QString,
+        match_bg: &QColor,
+        active_bg: &QColor,
+        active_fg: &QColor,
+    ) -> QVariant {
+        let (query, options) = {
+            let state = &self.search_state;
+            if !state.active || state.reading_mode || state.query.is_empty() {
+                return QVariant::default();
+            }
+            (state.query.clone(), state.options)
+        };
+        let source = String::from(&ffi::note_text(document));
+        let replacement_str = String::from(replacement);
+        let Some((edit, replaced_count)) =
+            replace_all_matches(&source, &query, &replacement_str, options)
+        else {
+            return QVariant::default();
+        };
+        let utf16 = utf16_edit_from_core(&source, edit);
+        if !ffi::replace_document_range(
+            document,
+            utf16.start,
+            utf16.end,
+            &QString::from(&utf16.replacement),
+        ) {
+            return QVariant::default();
+        }
+
+        let new_source = String::from(&ffi::note_text(document));
+        let result = find_matches(&new_source, &query, options);
+        let next_index = (!result.matches.is_empty()).then_some(0);
+
+        let mut rust = self.as_mut().rust_mut();
+        let rust = &mut *rust;
+        let prev_had_table_matches = rust.search_state.had_table_matches;
+        rust.search_state.matches = result.matches;
+        rust.search_state.active_index = next_index;
+        rust.search_state.error = result.error;
+        rust.search_state.match_bg_css = qcolor_css(match_bg);
+        rust.search_state.active_bg_css = qcolor_css(active_bg);
+        rust.search_state.active_fg_css = qcolor_css(active_fg);
+
+        apply_search_highlights_to_document(
+            document,
+            &new_source,
+            &rust.search_state,
+            match_bg,
+            active_bg,
+            active_fg,
+        );
+        build_search_response(
+            &new_source,
+            &mut rust.search_state,
+            &rust.heading_collapse,
+            prev_had_table_matches,
+            false,
+            Some(replaced_count as i32),
+        )
+    }
+
+    fn reading_selected_text(&self, source: &QString, start: i32, end: i32) -> QString {
+        let source_str = String::from(source);
+        let (norm_start, norm_end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let Some((byte_start, byte_end)) =
+            byte_offset(&source_str, norm_start).zip(byte_offset(&source_str, norm_end))
+        else {
+            return QString::default();
+        };
+        QString::from(reading_selected_text(&source_str, byte_start..byte_end).as_str())
+    }
+
     fn document_media(
         &self,
         source: &QString,
@@ -2260,6 +2726,23 @@ impl ffi::SpanInspector {
             (!note_dir.is_empty()).then(|| Path::new(&note_dir)),
             (!workspace_dir.is_empty()).then(|| Path::new(&workspace_dir)),
         )
+    }
+
+    fn document_attachments(
+        &self,
+        source: &QString,
+        note_dir: &QString,
+        workspace_dir: &QString,
+    ) -> QVariant {
+        let source = String::from(source);
+        let note_dir = String::from(note_dir);
+        let workspace_dir = String::from(workspace_dir);
+        let grouped = collect_document_attachments(
+            &source,
+            (!note_dir.is_empty()).then(|| Path::new(&note_dir)),
+            (!workspace_dir.is_empty()).then(|| Path::new(&workspace_dir)),
+        );
+        document_attachments_variant(&grouped)
     }
 
     fn update_paragraph_focus(
@@ -2367,6 +2850,7 @@ impl ffi::SpanInspector {
                 &mut rust.heading_collapse,
                 reading_mode.then_some(spans),
                 &spans.links,
+                rust.search_state.active.then_some(&rust.search_state),
             )
         };
         let rendered_math = self.as_mut().rust_mut().math_cache.format(
@@ -2482,6 +2966,180 @@ impl ffi::SpanInspector {
 fn resolved_link_url(note_url: &QString, url: &QUrl) -> QString {
     let url = QUrl::from(note_url).resolved(url);
     QString::from(url.to_encoded().to_string())
+}
+
+fn qcolor_css(color: &QColor) -> String {
+    let r = color.red().clamp(0, 255);
+    let g = color.green().clamp(0, 255);
+    let b = color.blue().clamp(0, 255);
+    let a = color.alpha().clamp(0, 255);
+    if a == 255 {
+        format!("rgb({r}, {g}, {b})")
+    } else {
+        format!("rgba({r}, {g}, {b}, {:.3})", f64::from(a) / 255.0)
+    }
+}
+
+fn select_match_index(matches: &[SearchMatch], anchor_byte: Option<usize>) -> Option<usize> {
+    if matches.is_empty() {
+        return None;
+    }
+    let Some(anchor) = anchor_byte else {
+        return Some(0);
+    };
+    let idx = matches.partition_point(|m| m.range.start < anchor);
+    Some(if idx < matches.len() { idx } else { 0 })
+}
+
+fn collect_utf16_ranges(source: &str, byte_ranges: impl Iterator<Item = Range<usize>>) -> Vec<i32> {
+    let mut out = Vec::new();
+    let mut prev_byte = 0usize;
+    let mut prev_utf16 = 0i32;
+    for range in byte_ranges {
+        if range.start >= range.end || range.end > source.len() {
+            continue;
+        }
+        let start = if range.start >= prev_byte {
+            prev_utf16 + source[prev_byte..range.start].encode_utf16().count() as i32
+        } else {
+            source[..range.start].encode_utf16().count() as i32
+        };
+        let end = start + source[range.start..range.end].encode_utf16().count() as i32;
+        prev_byte = range.end;
+        prev_utf16 = end;
+        out.push(start);
+        out.push(end);
+    }
+    out
+}
+
+fn expand_collapsed_for_active_match(
+    source: &str,
+    collapse: &mut HeadingCollapseTracker,
+    state: &SearchState,
+) -> bool {
+    if collapse.collapsed_ids.is_empty() {
+        return false;
+    }
+    let Some(active) = state.active_index.and_then(|idx| state.matches.get(idx)) else {
+        return false;
+    };
+    let spans = document_spans(source);
+    let sections = heading_sections(source, &spans.headings);
+    collapse.reconcile(source, &sections);
+    let before = collapse.collapsed_ids.len();
+    collapse.expand_for_selection(source.len(), &sections, &active.range);
+    collapse.collapsed_ids.len() != before
+}
+
+fn apply_search_highlights_to_document(
+    document: &QVariant,
+    source: &str,
+    state: &SearchState,
+    match_bg: &QColor,
+    active_bg: &QColor,
+    active_fg: &QColor,
+) {
+    let all_utf16 = collect_utf16_ranges(
+        source,
+        state.matches.iter().flat_map(|m| m.visible_ranges.iter().cloned()),
+    );
+    let active_utf16 = match state.active_index.and_then(|idx| state.matches.get(idx)) {
+        Some(active) => collect_utf16_ranges(source, active.visible_ranges.iter().cloned()),
+        None => Vec::new(),
+    };
+    ffi::set_search_highlights(
+        document,
+        &all_utf16,
+        &active_utf16,
+        match_bg,
+        active_bg,
+        active_fg,
+    );
+}
+
+fn build_search_response(
+    source: &str,
+    state: &mut SearchState,
+    collapse: &HeadingCollapseTracker,
+    prev_had_table_matches: bool,
+    expanded_heading: bool,
+    replaced_count: Option<i32>,
+) -> QVariant {
+    let spans = document_spans(source);
+    let sections = heading_sections(source, &spans.headings);
+    let collapsed_byte_ranges = collapsed_body_ranges(&sections, &collapse.collapsed_ids);
+
+    let has_table_matches = !spans.tables.is_empty()
+        && state.matches.iter().any(|m| {
+            spans
+                .tables
+                .iter()
+                .any(|t| t.source.start < m.range.end && m.range.start < t.source.end)
+        });
+    state.had_table_matches = has_table_matches;
+    let needs_table_refresh = has_table_matches || prev_had_table_matches;
+
+    let mut active_start = -1i32;
+    let mut active_end = -1i32;
+    let mut table_index = -1i32;
+    let mut table_row = -1i32;
+    let mut table_col = -1i32;
+
+    if let Some(active) = state.active_index.and_then(|idx| state.matches.get(idx)) {
+        active_start = source[..active.range.start].encode_utf16().count() as i32;
+        active_end = active_start + source[active.range.clone()].encode_utf16().count() as i32;
+
+        for (raw_idx, table) in spans.tables.iter().enumerate() {
+            if active.range.start >= table.source.start && active.range.start <= table.source.end {
+                if let Some(vis_idx) =
+                    visible_table_index_for_raw(&spans.tables, &collapsed_byte_ranges, raw_idx)
+                {
+                    table_index = vis_idx as i32;
+                    match table.location_at(source, active.range.start) {
+                        Some(TableLocation::Header(col)) | Some(TableLocation::Delimiter(col)) => {
+                            table_row = 0;
+                            table_col = col as i32;
+                        }
+                        Some(TableLocation::Body { row, col }) => {
+                            table_row = (row + 1) as i32;
+                            table_col = col as i32;
+                        }
+                        None => {}
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    let count = state.matches.len() as i32;
+    let active_index = state.active_index.map_or(-1, |idx| idx as i32);
+    let error = state.error.as_deref().unwrap_or("");
+
+    let mut map = VariantMap::default();
+    map.insert(QString::from("count"), QVariant::from(&count));
+    map.insert(QString::from("activeIndex"), QVariant::from(&active_index));
+    map.insert(QString::from("activeStart"), QVariant::from(&active_start));
+    map.insert(QString::from("activeEnd"), QVariant::from(&active_end));
+    map.insert(QString::from("error"), QVariant::from(&QString::from(error)));
+    map.insert(QString::from("tableIndex"), QVariant::from(&table_index));
+    map.insert(QString::from("tableRow"), QVariant::from(&table_row));
+    map.insert(QString::from("tableCol"), QVariant::from(&table_col));
+    map.insert(
+        QString::from("needsTableRefresh"),
+        QVariant::from(&needs_table_refresh),
+    );
+    map.insert(
+        QString::from("expandedHeading"),
+        QVariant::from(&expanded_heading),
+    );
+    if let Some(replaced) = replaced_count {
+        let did_replace = replaced > 0;
+        map.insert(QString::from("replaced"), QVariant::from(&did_replace));
+        map.insert(QString::from("replacedCount"), QVariant::from(&replaced));
+    }
+    QVariant::from(&map)
 }
 
 struct RenderedFormula {
@@ -3127,6 +3785,432 @@ fn document_media_sequence(
     QVariant::from(&sequence)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AttachmentOccurrenceEntry {
+    start: i32,
+    end: i32,
+    line: i32,
+    raw_markdown: String,
+    reference: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GroupedAttachment {
+    id: String,
+    file_name: String,
+    display_path: String,
+    reference: String,
+    markdown_syntax: String,
+    file_url: String,
+    local_path: String,
+    freshness_key: String,
+    format: String,
+    size_bytes: i64,
+    size_text: String,
+    kind: String,
+    category: String,
+    is_image: bool,
+    is_video: bool,
+    is_remote: bool,
+    is_missing: bool,
+    can_preview: bool,
+    host: String,
+    alt: String,
+    occurrences: Vec<AttachmentOccurrenceEntry>,
+}
+
+fn is_document_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "pdf"
+            | "md"
+            | "markdown"
+            | "txt"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "rtf"
+            | "csv"
+            | "epub"
+            | "pages"
+            | "numbers"
+            | "key"
+            | "html"
+            | "htm"
+            | "json"
+            | "xml"
+            | "yaml"
+            | "yml"
+            | "toml"
+    )
+}
+
+fn classify_attachment(
+    file_name: &str,
+    syntax: AttachmentSyntax,
+) -> (&'static str, &'static str, bool, bool, String) {
+    let lower_name = file_name.to_ascii_lowercase();
+    if lower_name.ends_with(".canvas.json") {
+        return ("document", "document", false, false, "CANVAS".to_string());
+    }
+
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    let format = if ext.is_empty() || ext.len() > 10 {
+        String::new()
+    } else {
+        ext.to_ascii_uppercase()
+    };
+
+    if is_image_extension(ext) || ext.eq_ignore_ascii_case("svg") {
+        ("image", "image", true, false, format)
+    } else if is_video_extension(ext) {
+        ("video", "document", false, true, format)
+    } else if is_audio_extension(ext) {
+        ("audio", "document", false, false, format)
+    } else if is_document_extension(ext) {
+        ("document", "document", false, false, format)
+    } else if syntax == AttachmentSyntax::MarkdownImage {
+        ("image", "image", true, false, format)
+    } else {
+        ("file", "document", false, false, format)
+    }
+}
+
+fn extract_remote_url_parts(url: &str) -> (String, String) {
+    let without_qf = url.find(['?', '#']).map_or(url, |idx| &url[..idx]);
+    let after_scheme = without_qf
+        .find("://")
+        .map_or(without_qf, |idx| &without_qf[idx + 3..]);
+    let (host_port, path_part) = match after_scheme.find('/') {
+        Some(slash) => (&after_scheme[..slash], &after_scheme[slash + 1..]),
+        None => (after_scheme, ""),
+    };
+    let host = host_port
+        .rsplit('@')
+        .next()
+        .unwrap_or(host_port)
+        .split(':')
+        .next()
+        .unwrap_or(host_port)
+        .to_string();
+    let file_name = path_part
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    (host, file_name)
+}
+
+fn relative_display_path(
+    path: &Path,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+    fallback: &str,
+) -> String {
+    let canonical = std::fs::canonicalize(path).ok();
+    for base in [note_dir, workspace_dir].into_iter().flatten() {
+        if let Ok(rel) = path.strip_prefix(base) {
+            let s = rel.to_string_lossy();
+            if !s.is_empty() {
+                return s.into_owned();
+            }
+        }
+        if let (Some(canon_path), Ok(canon_base)) = (&canonical, std::fs::canonicalize(base)) {
+            if let Ok(rel) = canon_path.strip_prefix(&canon_base) {
+                let s = rel.to_string_lossy();
+                if !s.is_empty() {
+                    return s.into_owned();
+                }
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+fn collect_document_attachments(
+    source: &str,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> Vec<GroupedAttachment> {
+    let raw_occurrences = document_attachments(source);
+    if raw_occurrences.is_empty() {
+        return Vec::new();
+    }
+
+    let mut groups: Vec<GroupedAttachment> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+
+    // Advance UTF-16 offset and 1-based line counter monotonically across sorted occurrences.
+    let mut cursor_byte = 0usize;
+    let mut cursor_utf16 = 0i32;
+    let mut cursor_line = 1i32;
+
+    for occ in raw_occurrences {
+        if occ.source.start >= cursor_byte && occ.source.start <= source.len() {
+            let slice = &source[cursor_byte..occ.source.start];
+            cursor_utf16 += slice.encode_utf16().count() as i32;
+            cursor_line += slice.bytes().filter(|&b| b == b'\n').count() as i32;
+            cursor_byte = occ.source.start;
+        }
+        let utf16_start = if occ.source.start == cursor_byte {
+            cursor_utf16
+        } else {
+            source[..occ.source.start].encode_utf16().count() as i32
+        };
+        let utf16_len = source[occ.source.clone()].encode_utf16().count() as i32;
+        let utf16_end = utf16_start + utf16_len;
+        let line = cursor_line;
+        let raw_markdown = source[occ.source.clone()].to_string();
+
+        let is_wiki = occ.syntax == AttachmentSyntax::WikiEmbed;
+        let resolution =
+            resolve_attachment_reference(&occ.reference, is_wiki, note_dir, workspace_dir);
+
+        let group_id = match &resolution {
+            AttachmentResolution::LocalExisting(path) => {
+                let canonical =
+                    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                format!("local:{}", canonical.to_string_lossy())
+            }
+            AttachmentResolution::Remote(url) => format!("remote:{url}"),
+            AttachmentResolution::LocalMissing { normalized_key, .. } => {
+                format!("missing:{normalized_key}")
+            }
+        };
+
+        let occ_entry = AttachmentOccurrenceEntry {
+            start: utf16_start,
+            end: utf16_end,
+            line,
+            raw_markdown: raw_markdown.clone(),
+            reference: occ.reference.clone(),
+        };
+
+        if let Some(&existing_idx) = index_by_id.get(&group_id) {
+            let group = &mut groups[existing_idx];
+            if group.alt.is_empty() && !occ.label.is_empty() {
+                group.alt = occ.label;
+            }
+            group.occurrences.push(occ_entry);
+            continue;
+        }
+
+        let (
+            file_name,
+            display_path,
+            file_url,
+            local_path,
+            freshness_key,
+            size_bytes,
+            size_text,
+            is_remote,
+            is_missing,
+            host,
+        ) = match resolution {
+            AttachmentResolution::LocalExisting(path) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| occ.reference.clone());
+                let disp = relative_display_path(&path, note_dir, workspace_dir, &occ.reference);
+                let url = path_url(&path).map(|u| String::from(&u)).unwrap_or_default();
+                let abs = path.to_string_lossy().into_owned();
+                let freshness = file_freshness_key(&path).unwrap_or_default();
+                let (sz_bytes, sz_text) = match file_size_and_modified_ns(&path) {
+                    Some((size, _)) => (size as i64, format_file_size(size)),
+                    None => (-1, String::new()),
+                };
+                (
+                    name, disp, url, abs, freshness, sz_bytes, sz_text, false, false,
+                    String::new(),
+                )
+            }
+            AttachmentResolution::Remote(url) => {
+                let (host, url_file_name) = extract_remote_url_parts(&url);
+                let name = if !url_file_name.is_empty() {
+                    url_file_name
+                } else if !occ.label.is_empty() {
+                    occ.label.clone()
+                } else if !host.is_empty() {
+                    host.clone()
+                } else {
+                    url.clone()
+                };
+                let disp = if !host.is_empty() {
+                    host.clone()
+                } else {
+                    url.clone()
+                };
+                (
+                    name,
+                    disp,
+                    url,
+                    String::new(),
+                    String::new(),
+                    -1,
+                    String::new(),
+                    true,
+                    false,
+                    host,
+                )
+            }
+            AttachmentResolution::LocalMissing { candidate, .. } => {
+                let stripped = occ
+                    .reference
+                    .find(['?', '#'])
+                    .map_or(occ.reference.as_str(), |idx| &occ.reference[..idx]);
+                let name = candidate
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        Path::new(stripped)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .filter(|s| !s.is_empty())
+                    })
+                    .unwrap_or_else(|| occ.reference.clone());
+                (
+                    name,
+                    occ.reference.clone(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    -1,
+                    String::new(),
+                    false,
+                    true,
+                    String::new(),
+                )
+            }
+        };
+
+        let (kind, category, is_image, is_video, format) =
+            classify_attachment(&file_name, occ.syntax);
+        let can_preview = (is_image || is_video) && !is_missing && !file_url.is_empty();
+
+        let idx = groups.len();
+        index_by_id.insert(group_id.clone(), idx);
+        groups.push(GroupedAttachment {
+            id: group_id,
+            file_name,
+            display_path,
+            reference: occ.reference,
+            markdown_syntax: raw_markdown,
+            file_url,
+            local_path,
+            freshness_key,
+            format,
+            size_bytes,
+            size_text,
+            kind: kind.to_string(),
+            category: category.to_string(),
+            is_image,
+            is_video,
+            is_remote,
+            is_missing,
+            can_preview,
+            host,
+            alt: occ.label,
+            occurrences: vec![occ_entry],
+        });
+    }
+
+    groups
+}
+
+fn document_attachments_variant(groups: &[GroupedAttachment]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for group in groups {
+        let mut occurrences = QList::<QVariant>::default();
+        for occ in &group.occurrences {
+            let mut occ_map = VariantMap::default();
+            occ_map.insert(QString::from("start"), QVariant::from(&occ.start));
+            occ_map.insert(QString::from("end"), QVariant::from(&occ.end));
+            occ_map.insert(QString::from("line"), QVariant::from(&occ.line));
+            occ_map.insert(
+                QString::from("rawMarkdown"),
+                QVariant::from(&QString::from(occ.raw_markdown.as_str())),
+            );
+            occ_map.insert(
+                QString::from("reference"),
+                QVariant::from(&QString::from(occ.reference.as_str())),
+            );
+            occurrences.append(QVariant::from(&occ_map));
+        }
+
+        let mut map = VariantMap::default();
+        map.insert(QString::from("id"), QVariant::from(&QString::from(group.id.as_str())));
+        map.insert(
+            QString::from("fileName"),
+            QVariant::from(&QString::from(group.file_name.as_str())),
+        );
+        map.insert(
+            QString::from("displayPath"),
+            QVariant::from(&QString::from(group.display_path.as_str())),
+        );
+        map.insert(
+            QString::from("reference"),
+            QVariant::from(&QString::from(group.reference.as_str())),
+        );
+        map.insert(
+            QString::from("markdownSyntax"),
+            QVariant::from(&QString::from(group.markdown_syntax.as_str())),
+        );
+        map.insert(
+            QString::from("fileUrl"),
+            QVariant::from(&QString::from(group.file_url.as_str())),
+        );
+        map.insert(
+            QString::from("localPath"),
+            QVariant::from(&QString::from(group.local_path.as_str())),
+        );
+        map.insert(
+            QString::from("freshnessKey"),
+            QVariant::from(&QString::from(group.freshness_key.as_str())),
+        );
+        map.insert(
+            QString::from("format"),
+            QVariant::from(&QString::from(group.format.as_str())),
+        );
+        map.insert(QString::from("sizeBytes"), QVariant::from(&group.size_bytes));
+        map.insert(
+            QString::from("sizeText"),
+            QVariant::from(&QString::from(group.size_text.as_str())),
+        );
+        map.insert(QString::from("kind"), QVariant::from(&QString::from(group.kind.as_str())));
+        map.insert(
+            QString::from("category"),
+            QVariant::from(&QString::from(group.category.as_str())),
+        );
+        map.insert(QString::from("isImage"), QVariant::from(&group.is_image));
+        map.insert(QString::from("isVideo"), QVariant::from(&group.is_video));
+        map.insert(QString::from("isRemote"), QVariant::from(&group.is_remote));
+        map.insert(QString::from("isMissing"), QVariant::from(&group.is_missing));
+        map.insert(QString::from("canPreview"), QVariant::from(&group.can_preview));
+        map.insert(QString::from("host"), QVariant::from(&QString::from(group.host.as_str())));
+        map.insert(QString::from("alt"), QVariant::from(&QString::from(group.alt.as_str())));
+        map.insert(
+            QString::from("occurrenceCount"),
+            QVariant::from(&(group.occurrences.len() as i32)),
+        );
+        map.insert(QString::from("occurrences"), QVariant::from(&occurrences));
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
+}
+
 fn rendered_tables_variant(tables: &[RenderedTable]) -> QVariant {
     let mut list = QList::<QVariant>::default();
     for table in tables {
@@ -3344,6 +4428,7 @@ fn markdown_formatting_with_overlays(
         &mut collapse,
         None,
         &[],
+        None,
     );
     (ranges, tables, media, list_markers)
 }
@@ -3501,6 +4586,7 @@ fn markdown_formatting_with_collapse(
     collapse_tracker: &mut HeadingCollapseTracker,
     reading: Option<&ReadingSpans>,
     links: &[(Range<usize>, String)],
+    search: Option<&SearchState>,
 ) -> (
     MarkdownFormatting,
     Vec<RenderedTable>,
@@ -3585,6 +4671,21 @@ fn markdown_formatting_with_collapse(
         });
     }
 
+    let search_match_ranges = search.map(SearchState::all_visible_byte_ranges);
+    let search_active_ranges = search.map(SearchState::active_visible_byte_ranges);
+    let table_search = search.and_then(|s| {
+        if s.matches.is_empty() {
+            return None;
+        }
+        Some(TableSearchHighlight {
+            match_ranges: search_match_ranges.as_deref().unwrap_or(&[]),
+            active_ranges: search_active_ranges.as_deref().unwrap_or(&[]),
+            match_bg: &s.match_bg_css,
+            active_bg: &s.active_bg_css,
+            active_fg: &s.active_fg_css,
+        })
+    });
+
     for (idx, table) in spans.tables.iter().enumerate() {
         if is_range_hidden_by_collapse(&table.source, &collapsed_byte_ranges) {
             continue;
@@ -3616,6 +4717,7 @@ fn markdown_formatting_with_collapse(
             link_color_hex,
             &position,
             links,
+            table_search.as_ref(),
         ));
     }
 
@@ -3913,6 +5015,7 @@ fn build_rendered_table(
     link_color_hex: &str,
     position: &impl Fn(usize) -> i32,
     links: &[(Range<usize>, String)],
+    search: Option<&TableSearchHighlight<'_>>,
 ) -> RenderedTable {
     let cols = table.column_count();
     let row_count = 1 + table.rows.len();
@@ -3921,7 +5024,7 @@ fn build_rendered_table(
         for col_idx in 0..cols {
             let (html, raw_text, plain_text) = match row.cells.get(col_idx) {
                 Some(cell) => (
-                    render_cell_html_with_links(source, cell, spans, link_color_hex, links),
+                    render_cell_html_with_search(source, cell, spans, link_color_hex, links, search),
                     unescape_cell_text(&source[cell.content.clone()]),
                     render_cell_plain_text(source, cell, spans),
                 ),
@@ -4171,17 +5274,18 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{
-        byte_offset, context_menu_selection_utf16, cut_paragraph_utf16, duplicate_paragraph_utf16,
-        heading_tap_position, insert_line_utf16, markdown_formatting,
-        markdown_formatting_with_collapse, markdown_formatting_with_overlays,
-        markdown_formatting_with_tables, move_paragraph_utf16, parse_keyed_heights,
-        source_markdown_formatting, table_cell_offsets, text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw,
-        HeadingCollapseTracker, MathRenderCache,
-        OccurrenceTracker, Utf16TextEdit,
+        byte_offset, collect_utf16_ranges, context_menu_selection_utf16, cut_paragraph_utf16,
+        duplicate_paragraph_utf16, expand_collapsed_for_active_match, heading_tap_position,
+        insert_line_utf16, markdown_formatting, markdown_formatting_with_collapse,
+        markdown_formatting_with_overlays, markdown_formatting_with_tables, move_paragraph_utf16,
+        parse_keyed_heights, select_match_index, source_markdown_formatting, table_cell_offsets,
+        text_edit_utf16, toggle_format_utf16, visible_table_index_for_raw, HeadingCollapseTracker,
+        MathRenderCache, OccurrenceTracker, SearchState, Utf16TextEdit,
     };
     use notes_core::{
-        collapsed_body_ranges, document_spans, format_table, heading_sections, insert_table,
-        InlineFormat, LineInsertPosition, ParagraphDuplicateDirection, ParagraphMoveDirection,
+        collapsed_body_ranges, document_spans, find_matches, format_table, heading_sections,
+        insert_table, InlineFormat, LineInsertPosition, ParagraphDuplicateDirection,
+        ParagraphMoveDirection, SearchOptions,
     };
 
     #[test]
@@ -4209,6 +5313,7 @@ mod tests {
             &mut collapse,
             Some(&spans),
             &spans.links,
+            None,
         );
         let hidden: Vec<&str> = formatting.hidden.chunks_exact(2)
             .map(|r| &source[byte_offset(source, r[0]).unwrap()..byte_offset(source, r[1]).unwrap()])
@@ -5337,6 +6442,7 @@ mod tests {
             &mut collapse,
             None,
             &[],
+            None,
         );
         assert!(fmt0.collapsed_ranges.is_empty());
         assert_eq!(tables0.len(), 2);
@@ -5376,6 +6482,7 @@ mod tests {
             &mut collapse,
             None,
             &[],
+            None,
         );
         assert_eq!(fmt1.collapsed_ranges.len(), 2);
         assert_eq!(tables1.len(), 1);
@@ -5423,6 +6530,7 @@ mod tests {
             &mut reopened,
             None,
             &[],
+            None,
         );
         assert_eq!(tables2.len(), 2);
         assert_eq!(media2.len(), 1);
@@ -5556,6 +6664,7 @@ mod tests {
             &mut collapse,
             None,
             &[],
+            None,
         );
         assert_eq!(fmt.code_blocks.len(), 1);
         assert_eq!(code_blocks.len(), 1);
@@ -5597,6 +6706,7 @@ mod tests {
             &mut collapse,
             None,
             &[],
+            None,
         );
         assert!(fmt_open.code_blocks[0].opening_active);
         assert!(!fmt_open.code_blocks[0].closing_active);
@@ -5618,9 +6728,195 @@ mod tests {
             &mut collapse,
             None,
             &[],
+            None,
         );
         assert!(fmt_collapsed.code_blocks.is_empty());
         assert!(fmt_collapsed.syntax_tokens.is_empty());
         assert!(collapsed_cbs.is_empty());
+    }
+
+    #[test]
+    fn collects_groups_and_classifies_local_remote_and_missing_attachments() {
+        let dir = std::env::temp_dir().join(format!(
+            "notes_qt_editor_attachments_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let assets = dir.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+
+        let photo_path = assets.join("photo.png");
+        std::fs::write(&photo_path, vec![0u8; 2048]).unwrap();
+        let video_path = dir.join("clip.mp4");
+        std::fs::write(&video_path, vec![0u8; 512]).unwrap();
+        let pdf_path = dir.join("spec.pdf");
+        std::fs::write(&pdf_path, vec![0u8; 1500]).unwrap();
+
+        let source = "\
+📝 Intro
+
+![](assets/photo.png)
+
+Again ![Hero](assets/photo.png) and ![[assets/photo.png|300]]
+
+![[clip.mp4]]
+
+See [Spec](./spec.pdf#page=2) and ![Remote](https://cdn.example.com/banner.webp?w=800)
+
+Broken: ![Missing](assets/missing.jpg) and ![Missing2](./assets/missing.jpg)";
+
+        let grouped = super::collect_document_attachments(source, Some(&dir), Some(&dir));
+        assert_eq!(grouped.len(), 5);
+
+        // 1. Grouped local image (3 occurrences across Markdown & wiki syntax)
+        assert_eq!(grouped[0].file_name, "photo.png");
+        assert_eq!(grouped[0].format, "PNG");
+        assert_eq!(grouped[0].kind, "image");
+        assert_eq!(grouped[0].category, "image");
+        assert!(grouped[0].is_image);
+        assert!(!grouped[0].is_video);
+        assert!(!grouped[0].is_missing);
+        assert!(!grouped[0].is_remote);
+        assert!(grouped[0].can_preview);
+        assert_eq!(grouped[0].size_bytes, 2048);
+        assert_eq!(grouped[0].size_text, "2.0 KB");
+        assert_eq!(grouped[0].alt, "Hero");
+        assert_eq!(grouped[0].occurrences.len(), 3);
+        assert_eq!(grouped[0].occurrences[0].line, 3);
+        assert_eq!(grouped[0].occurrences[1].line, 5);
+        assert_eq!(grouped[0].occurrences[2].line, 5);
+        // UTF-16 offset accounts for surrogate pair emoji 📝 (2 UTF-16 code units).
+        let expected_start = source[..source.find("![](assets/photo.png)").unwrap()]
+            .encode_utf16()
+            .count() as i32;
+        assert_eq!(grouped[0].occurrences[0].start, expected_start);
+
+        // 2. Local video
+        assert_eq!(grouped[1].file_name, "clip.mp4");
+        assert_eq!(grouped[1].format, "MP4");
+        assert_eq!(grouped[1].kind, "video");
+        assert_eq!(grouped[1].category, "document");
+        assert!(grouped[1].is_video);
+        assert!(grouped[1].can_preview);
+        assert_eq!(grouped[1].size_text, "512 B");
+
+        // 3. Local document link with fragment
+        assert_eq!(grouped[2].file_name, "spec.pdf");
+        assert_eq!(grouped[2].format, "PDF");
+        assert_eq!(grouped[2].kind, "document");
+        assert_eq!(grouped[2].category, "document");
+        assert!(!grouped[2].is_missing);
+        assert!(!grouped[2].can_preview);
+        assert_eq!(grouped[2].size_bytes, 1500);
+
+        // 4. Remote image
+        assert_eq!(grouped[3].file_name, "banner.webp");
+        assert_eq!(grouped[3].format, "WEBP");
+        assert_eq!(grouped[3].kind, "image");
+        assert_eq!(grouped[3].category, "image");
+        assert!(grouped[3].is_remote);
+        assert!(!grouped[3].is_missing);
+        assert!(grouped[3].can_preview);
+        assert_eq!(grouped[3].host, "cdn.example.com");
+        assert_eq!(grouped[3].size_bytes, -1);
+
+        // 5. Missing local image deduplicated across `assets/missing.jpg` and `./assets/missing.jpg`
+        assert_eq!(grouped[4].file_name, "missing.jpg");
+        assert_eq!(grouped[4].format, "JPG");
+        assert_eq!(grouped[4].kind, "image");
+        assert_eq!(grouped[4].category, "image");
+        assert!(grouped[4].is_missing);
+        assert!(!grouped[4].can_preview);
+        assert_eq!(grouped[4].occurrences.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_file_sizes_cleanly() {
+        use crate::local_note::format_file_size;
+        assert_eq!(format_file_size(0), "0 B");
+        assert_eq!(format_file_size(999), "999 B");
+        assert_eq!(format_file_size(1024), "1.0 KB");
+        assert_eq!(format_file_size(1536), "1.5 KB");
+        assert_eq!(format_file_size(250 * 1024), "250 KB");
+        assert_eq!(format_file_size(3 * 1024 * 1024 + 512 * 1024), "3.5 MB");
+        assert_eq!(format_file_size(2 * 1024 * 1024 * 1024), "2.00 GB");
+    }
+
+    #[test]
+    fn converts_search_matches_with_surrogate_pairs_to_utf16_and_renders_table_highlights() {
+        let source = "📝 alpha\n\n| Col1 | Col2 |\n| --- | --- |\n| **alpha** | beta |\n\n# Section\nHidden alpha";
+        let res = find_matches(source, "alpha", SearchOptions::default());
+        assert_eq!(res.matches.len(), 3);
+
+        // Verify streaming UTF-16 conversion matches exact UTF-16 offsets across emoji.
+        let utf16 = collect_utf16_ranges(
+            source,
+            res.matches
+                .iter()
+                .flat_map(|m| m.visible_ranges.iter().cloned()),
+        );
+        let expected_first = source[..res.matches[0].range.start].encode_utf16().count() as i32;
+        assert_eq!(utf16[0], expected_first);
+        assert_eq!(utf16[1], expected_first + 5);
+        assert_eq!(utf16.len(), 6);
+
+        // Verify anchor selection picks the match at/after anchor and wraps around.
+        assert_eq!(select_match_index(&res.matches, Some(0)), Some(0));
+        assert_eq!(
+            select_match_index(&res.matches, Some(res.matches[1].range.start)),
+            Some(1)
+        );
+        assert_eq!(select_match_index(&res.matches, Some(source.len())), Some(0));
+
+        // Verify active search match inside a collapsed heading auto-expands that heading.
+        let mut collapse = HeadingCollapseTracker::default();
+        collapse.toggle(source, 0, None);
+        assert_eq!(collapse.collapsed_ids.len(), 1);
+        let state = SearchState {
+            active: true,
+            query: "alpha".into(),
+            options: SearchOptions::default(),
+            reading_mode: false,
+            matches: res.matches.clone(),
+            active_index: Some(2),
+            error: None,
+            match_bg_css: "rgba(66, 117, 214, 0.250)".into(),
+            active_bg_css: "rgba(66, 117, 214, 0.920)".into(),
+            active_fg_css: "rgb(255, 255, 255)".into(),
+            had_table_matches: true,
+        };
+        assert!(expand_collapsed_for_active_match(source, &mut collapse, &state));
+        assert!(collapse.collapsed_ids.is_empty());
+
+        // Verify rendered table HTML includes search highlight spans for table cell matches.
+        let mut tracker = OccurrenceTracker::default();
+        let (_, tables, _, _, _, _) = markdown_formatting_with_collapse(
+            source,
+            -1,
+            -1,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0054a8",
+            None,
+            None,
+            &mut tracker,
+            &mut collapse,
+            None,
+            &[],
+            Some(&state),
+        );
+        assert_eq!(tables.len(), 1);
+        let alpha_cell = tables[0]
+            .cells
+            .iter()
+            .find(|c| c.row == 1 && c.col == 0)
+            .unwrap();
+        assert!(
+            alpha_cell.html.contains("rgba(66, 117, 214, 0.250)"),
+            "expected search highlight in table cell html, got: {}",
+            alpha_cell.html
+        );
     }
 }

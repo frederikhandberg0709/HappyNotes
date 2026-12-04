@@ -130,6 +130,8 @@ fn main() {
     let mut builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
             .qml_file("qml/AppearanceWindow.qml")
+            .qml_file("qml/AttachmentsPanel.qml")
+            .qml_file("qml/AttachmentsToggleButton.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
@@ -138,6 +140,7 @@ fn main() {
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")
             .qml_file("qml/DocumentDiskMonitor.qml")
+            .qml_file("qml/DocumentSearchBar.qml")
             .qml_file("qml/DropdownMenu.qml")
             .qml_file("qml/EditorContextMenu.qml")
             .qml_file("qml/EditorWindow.qml")

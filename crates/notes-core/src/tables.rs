@@ -378,6 +378,16 @@ fn column_in_delimiter(
     col
 }
 
+/// Colors for highlighting search matches inside rendered table cells.
+#[derive(Clone, Copy, Debug)]
+pub struct TableSearchHighlight<'a> {
+    pub match_ranges: &'a [Range<usize>],
+    pub active_ranges: &'a [Range<usize>],
+    pub match_bg: &'a str,
+    pub active_bg: &'a str,
+    pub active_fg: &'a str,
+}
+
 /// Render a single table cell's inline Markdown content to safe Qt RichText HTML.
 pub fn render_cell_html(
     source: &str,
@@ -395,6 +405,17 @@ pub fn render_cell_html_with_links(
     link_color: &str,
     links: &[(Range<usize>, String)],
 ) -> String {
+    render_cell_html_with_search(source, cell, spans, link_color, links, None)
+}
+
+pub fn render_cell_html_with_search(
+    source: &str,
+    cell: &TableCell,
+    spans: &DocumentSpans,
+    link_color: &str,
+    links: &[(Range<usize>, String)],
+    search: Option<&TableSearchHighlight<'_>>,
+) -> String {
     let range = &cell.content;
     if range.is_empty() {
         return String::new();
@@ -410,6 +431,8 @@ pub fn render_cell_html_with_links(
     const STRIKE: u8 = 1 << 3;
     const LINK: u8 = 1 << 4;
     const CODE: u8 = 1 << 5;
+    const SEARCH_MATCH: u8 = 1 << 6;
+    const ACTIVE_SEARCH: u8 = 1 << 7;
 
     let mut flags = vec![0u8; len];
     let mut hidden = vec![false; len];
@@ -464,6 +487,19 @@ pub fn render_cell_html_with_links(
         mark_flag(&mut flags, link.label.clone(), LINK);
     }
 
+    if let Some(search) = search {
+        for r in search.match_ranges {
+            if r.end > range.start && r.start < range.end {
+                mark_flag(&mut flags, r.clone(), SEARCH_MATCH);
+            }
+        }
+        for r in search.active_ranges {
+            if r.end > range.start && r.start < range.end {
+                mark_flag(&mut flags, r.clone(), ACTIVE_SEARCH);
+            }
+        }
+    }
+
     let text = &source[range.clone()];
     let mut out = String::with_capacity(len + 32);
     let mut i = 0;
@@ -510,7 +546,24 @@ pub fn render_cell_html_with_links(
         }
 
         // Open tags in deterministic order.
-        if (current_flags & HIGHLIGHT) != 0 {
+        let search_span = if let Some(search) = search {
+            if (current_flags & ACTIVE_SEARCH) != 0 {
+                Some(format!(
+                    r#"<span style="background-color: {}; color: {};">"#,
+                    search.active_bg, search.active_fg
+                ))
+            } else if (current_flags & SEARCH_MATCH) != 0 {
+                Some(format!(
+                    r#"<span style="background-color: {};">"#,
+                    search.match_bg
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if (current_flags & HIGHLIGHT) != 0 && search_span.is_none() {
             out.push_str(r#"<span style="background-color: rgba(255, 196, 32, 0.4);">"#);
         }
         if let Some((_, url)) = link {
@@ -526,6 +579,9 @@ pub fn render_cell_html_with_links(
         }
         if (current_flags & CODE) != 0 {
             out.push_str(r#"<code style="background-color: rgba(128, 128, 128, 0.16);">"#);
+        }
+        if let Some(open_span) = &search_span {
+            out.push_str(open_span);
         }
         if (current_flags & STRIKE) != 0 {
             out.push_str("<s>");
@@ -549,6 +605,9 @@ pub fn render_cell_html_with_links(
         if (current_flags & STRIKE) != 0 {
             out.push_str("</s>");
         }
+        if search_span.is_some() {
+            out.push_str("</span>");
+        }
         if (current_flags & CODE) != 0 {
             out.push_str("</code>");
         }
@@ -557,7 +616,7 @@ pub fn render_cell_html_with_links(
         } else if (current_flags & LINK) != 0 {
             out.push_str("</span>");
         }
-        if (current_flags & HIGHLIGHT) != 0 {
+        if (current_flags & HIGHLIGHT) != 0 && search_span.is_none() {
             out.push_str("</span>");
         }
     }

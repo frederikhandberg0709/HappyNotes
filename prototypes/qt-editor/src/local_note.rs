@@ -820,6 +820,145 @@ pub(crate) fn resolve_local_media_path(
     None
 }
 
+/// Resolution outcome for an attachment reference in a Markdown document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AttachmentResolution {
+    LocalExisting(PathBuf),
+    Remote(String),
+    LocalMissing {
+        candidate: Option<PathBuf>,
+        normalized_key: String,
+    },
+}
+
+/// Resolve a Markdown/wiki attachment reference to an existing local file, a remote HTTP(S) URL,
+/// or a missing local reference with a stable deduplication key.
+pub(crate) fn resolve_attachment_reference(
+    reference: &str,
+    is_wiki: bool,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> AttachmentResolution {
+    let trimmed = reference.trim();
+    if let Some(scheme) = url_scheme(trimmed) {
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            return AttachmentResolution::Remote(trimmed.to_string());
+        }
+        if scheme.eq_ignore_ascii_case("file") {
+            let without_qf = trimmed
+                .find(['?', '#'])
+                .map_or(trimmed, |idx| &trimmed[..idx]);
+            if let Some(path) = parse_file_url(trimmed).or_else(|| parse_file_url(without_qf)) {
+                if is_regular_file(&path) {
+                    return AttachmentResolution::LocalExisting(path);
+                }
+                let normalized = normalize_lexical_path(&path);
+                let key = normalized.to_string_lossy().into_owned();
+                return AttachmentResolution::LocalMissing {
+                    candidate: Some(normalized),
+                    normalized_key: key,
+                };
+            }
+            return AttachmentResolution::LocalMissing {
+                candidate: None,
+                normalized_key: trimmed.to_string(),
+            };
+        }
+    }
+
+    if let Some(existing) = resolve_local_media_path(trimmed, is_wiki, note_dir, workspace_dir) {
+        return AttachmentResolution::LocalExisting(existing);
+    }
+
+    let stripped = if is_wiki {
+        trimmed
+    } else {
+        trimmed
+            .find(['?', '#'])
+            .map_or(trimmed, |idx| &trimmed[..idx])
+    };
+    if stripped != trimmed {
+        if let Some(existing) = resolve_local_media_path(stripped, false, note_dir, workspace_dir) {
+            return AttachmentResolution::LocalExisting(existing);
+        }
+    }
+
+    let base_dir = if is_wiki {
+        workspace_dir.or(note_dir)
+    } else {
+        note_dir
+    };
+    let decoded = if is_wiki {
+        stripped.to_string()
+    } else {
+        percent_decode_once(stripped)
+    };
+    if let Some(candidate) = resolve_candidate(&decoded, base_dir) {
+        let normalized = normalize_lexical_path(&candidate);
+        let key = normalized.to_string_lossy().into_owned();
+        AttachmentResolution::LocalMissing {
+            candidate: Some(normalized),
+            normalized_key: key,
+        }
+    } else {
+        let normalized = normalize_lexical_path(Path::new(&decoded));
+        let key = format!(
+            "{}:{}",
+            if is_wiki { "wiki" } else { "md" },
+            normalized.to_string_lossy()
+        );
+        AttachmentResolution::LocalMissing {
+            candidate: None,
+            normalized_key: key,
+        }
+    }
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push("..");
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+/// Format a byte count into a compact, human-readable file size string.
+pub(crate) fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        let val = bytes as f64 / KB;
+        if val >= 100.0 {
+            format!("{val:.0} KB")
+        } else {
+            format!("{val:.1} KB")
+        }
+    } else if (bytes as f64) < GB {
+        let val = bytes as f64 / MB;
+        if val >= 100.0 {
+            format!("{val:.0} MB")
+        } else {
+            format!("{val:.1} MB")
+        }
+    } else {
+        let val = bytes as f64 / GB;
+        format!("{val:.2} GB")
+    }
+}
+
 /// Return a freshness key combining canonical path, file size, and modification time.
 pub(crate) fn file_freshness_key(path: &Path) -> Option<String> {
     let (size, modified_ns) = file_size_and_modified_ns(path)?;
@@ -1212,7 +1351,7 @@ pub(crate) fn classify_file_kind(path: &Path) -> EntryKind {
     }
 }
 
-fn is_image_extension(extension: &str) -> bool {
+pub(crate) fn is_image_extension(extension: &str) -> bool {
     matches!(
         extension.to_ascii_lowercase().as_str(),
         "png"
@@ -1227,6 +1366,13 @@ fn is_image_extension(extension: &str) -> bool {
             | "avif"
             | "heic"
             | "heif"
+    )
+}
+
+pub(crate) fn is_audio_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" | "opus"
     )
 }
 

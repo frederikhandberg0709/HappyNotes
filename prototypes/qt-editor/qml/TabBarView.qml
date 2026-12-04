@@ -13,6 +13,10 @@ Item {
     property bool modelInitialized: false
     property int activePreviewTabId: 0
     property Action sidebarAction
+    property Action attachmentsAction
+    property bool showAttachmentsToggle: false
+    property int attachmentCount: 0
+    property int missingAttachmentCount: 0
     property Action backAction
     property Action forwardAction
     property var backHistory: []
@@ -704,6 +708,24 @@ Item {
         }
     }
 
+    Row {
+        id: trailingControls
+        visible: root.showAttachmentsToggle
+        anchors.right: parent.right
+        anchors.rightMargin: 10
+        y: tabRow.y
+        z: 1
+
+        AttachmentsToggleButton {
+            action: root.attachmentsAction
+            tooltipHost: root.editorHost
+            tooltipSource: "tab"
+            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+            attachmentCount: root.attachmentCount
+            missingCount: root.missingAttachmentCount
+        }
+    }
+
     Flickable {
         id: tabFlickable
         property real lastContentX: 0
@@ -712,7 +734,7 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.leftMargin: 10 + navigationControls.width
-        anchors.rightMargin: 10
+        anchors.rightMargin: root.showAttachmentsToggle ? (14 + trailingControls.width) : 10
         anchors.topMargin: 0
         anchors.bottomMargin: 0
         clip: true
