@@ -119,6 +119,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/window_backdrop.h");
     println!("cargo:rerun-if-changed=src/window_backdrop.mm");
     println!("cargo:rerun-if-changed=src/window_backdrop.cpp");
+    println!("cargo:rerun-if-changed=src/web_engine.h");
+    println!("cargo:rerun-if-changed=src/web_engine.cpp");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let shaders_qrc = compile_shaders(&out_dir);
@@ -131,6 +133,8 @@ fn main() {
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
+            .qml_file("qml/CanvasWebCard.qml")
+            .qml_file("qml/CanvasWebToolbar.qml")
             .qml_file("qml/CodeLanguagePopup.qml")
             .qml_file("qml/DocumentAutoSave.qml")
             .qml_file("qml/DocumentDiskMonitor.qml")
@@ -174,6 +178,7 @@ fn main() {
     .qt_module("Multimedia")
     .qt_module("Network")
     .qt_module("Quick")
+    .qt_module("WebEngineQuick")
     .include_dir("src")
     .cpp_files([
         "src/app_lifecycle.h",
@@ -190,6 +195,8 @@ fn main() {
         "src/media_image.cpp",
         "src/media_viewer_scroll.h",
         "src/media_viewer_scroll.cpp",
+        "src/web_engine.h",
+        "src/web_engine.cpp",
         "src/workspace_watcher.h",
         "src/workspace_watcher.cpp",
     ])

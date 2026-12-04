@@ -19,6 +19,7 @@ use std::{
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
 fn main() -> ExitCode {
+    canvas_file::initialize_web_engine();
     let mut app = QGuiApplication::new();
     app.pin_mut()
         .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));

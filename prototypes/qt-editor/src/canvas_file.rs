@@ -7,7 +7,9 @@ use std::{
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
-use notes_core::canvas::{CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE};
+use notes_core::canvas::{
+    CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE,
+};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -20,7 +22,7 @@ use crate::local_note::{
 use crate::file_snapshot::{read_snapshot, snapshot_root, write_snapshot};
 
 // Bump when a rendering change requires existing snapshots to be regenerated.
-const CANVAS_SNAPSHOT_VERSION: u64 = 3;
+const CANVAS_SNAPSHOT_VERSION: u64 = 4;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -36,6 +38,9 @@ mod ffi {
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
 
+        include!("web_engine.h");
+        #[cxx_name = "initializeWebEngine"]
+        fn initialize_web_engine();
     }
 
     extern "RustQt" {
@@ -150,6 +155,14 @@ mod ffi {
         fn update_text_card(self: Pin<&mut CanvasFile>, id: &QString, changes: &QString) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "updateWebCard"]
+        fn update_web_card(self: Pin<&mut CanvasFile>, id: &QString, changes: &QString) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "normalizeWebUrl"]
+        fn normalize_web_url_qml(self: &CanvasFile, value: &QString) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "moveCards"]
         fn move_cards(self: Pin<&mut CanvasFile>, ids: &QStringList, x: f64, y: f64) -> bool;
 
@@ -168,6 +181,10 @@ mod ffi {
             one_step: bool,
         ) -> bool;
     }
+}
+
+pub fn initialize_web_engine() {
+    ffi::initialize_web_engine();
 }
 
 #[derive(Default)]
@@ -317,12 +334,17 @@ impl ffi::CanvasFile {
                 "image" | "video" => card.fields.get("rotation").and_then(|angle| angle.as_f64()).unwrap_or_default(),
                 _ => 0.0,
             };
+            let minimum_size = match card.kind.as_str() {
+                "markdown" => Some(MIN_MARKDOWN_CARD_SIZE),
+                "web" => Some(MIN_WEB_CARD_SIZE),
+                _ => None,
+            };
             json!({
                 "id": card.id,
                 "kind": card.kind,
                 "position": card.position,
                 "size": card.size,
-                "minimumSize": (card.kind == "markdown").then_some(MIN_MARKDOWN_CARD_SIZE),
+                "minimumSize": minimum_size,
                 "text": card.markdown_source(),
                 "alignment": card.field("alignment"),
                 "fontSizePoints": card.font_size_points(),
@@ -331,6 +353,8 @@ impl ffi::CanvasFile {
                 "title": card.field("title"),
                 "url": url,
                 "webUrl": http_url(url),
+                "scrollOffset": card.scroll_offset(),
+                "magnification": card.magnification(),
                 "reference": reference,
                 "referenceBaseName": display_name.base_name,
                 "referenceExtension": display_name.visible_extension,
@@ -477,6 +501,14 @@ impl ffi::CanvasFile {
                         .document
                         .add(position, NewCard::Link(&url))
                 }
+                "web" => {
+                    let url = normalize_web_url(&String::from(value))
+                        .ok_or("Enter an HTTP or HTTPS URL.")?;
+                    self.as_mut()
+                        .rust_mut()
+                        .document
+                        .add(position, NewCard::Web(&url))
+                }
                 "file" => {
                     let url = QUrl::from(value);
                     let path =
@@ -548,6 +580,28 @@ impl ffi::CanvasFile {
         self.as_mut().rust_mut().document.update_text_card(id, changes)
     }
 
+    fn update_web_card(mut self: Pin<&mut Self>, id: &QString, changes: &QString) -> bool {
+        let (Some(id), Ok(mut changes)) = (
+            parse_id(id),
+            serde_json::from_str::<Map<String, Value>>(&String::from(changes)),
+        ) else {
+            return false;
+        };
+        if let Some(url_value) = changes.get("url") {
+            let Some(url) = url_value.as_str().and_then(http_url) else {
+                return false;
+            };
+            changes.insert("url".into(), Value::String(url));
+        }
+        self.as_mut().rust_mut().document.update_web_card(id, changes)
+    }
+
+    fn normalize_web_url_qml(&self, value: &QString) -> QString {
+        normalize_web_url(&String::from(value))
+            .map(QString::from)
+            .unwrap_or_default()
+    }
+
     fn move_cards(mut self: Pin<&mut Self>, ids: &QStringList, x: f64, y: f64) -> bool {
         let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
         self.as_mut()
@@ -605,6 +659,32 @@ fn http_url(value: &str) -> Option<String> {
         && url.is_valid()
         && !url.host_or_default().is_empty())
     .then(|| url.to_encoded().to_string())
+}
+
+fn normalize_web_url(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return http_url(trimmed);
+    }
+    let authority = trimmed.split(['/', '?', '#']).next()?;
+    let host = match authority.split_once(':') {
+        Some((host, port)) => {
+            if host.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            host
+        }
+        None => authority,
+    };
+    let is_localhost = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
+    if !is_localhost && !host.contains('.') {
+        return None;
+    }
+    let scheme = if is_localhost { "http" } else { "https" };
+    http_url(&format!("{scheme}://{trimmed}"))
 }
 
 fn reference_version(root: &Path, reference: &str) -> Option<String> {
@@ -731,5 +811,31 @@ mod tests {
             1
         );
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn normalizes_and_validates_website_urls() {
+        assert_eq!(
+            normalize_web_url("https://example.com/path?a=1"),
+            Some("https://example.com/path?a=1".into())
+        );
+        assert_eq!(
+            normalize_web_url("example.com/docs"),
+            Some("https://example.com/docs".into())
+        );
+        assert_eq!(
+            normalize_web_url("  localhost:3000/app  "),
+            Some("http://localhost:3000/app".into())
+        );
+        assert_eq!(
+            normalize_web_url("127.0.0.1:8080"),
+            Some("http://127.0.0.1:8080".into())
+        );
+        assert_eq!(normalize_web_url(""), None);
+        assert_eq!(normalize_web_url("not a url"), None);
+        assert_eq!(normalize_web_url("hello"), None);
+        assert_eq!(normalize_web_url("javascript:alert(1)"), None);
+        assert_eq!(normalize_web_url("file:///etc/passwd"), None);
+        assert_eq!(normalize_web_url("ftp://example.com"), None);
     }
 }

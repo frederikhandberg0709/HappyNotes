@@ -64,12 +64,16 @@ FocusScope {
     onTextModifiedChanged: updateModified()
     property string markdownEditingId: ""
     property Item markdownEditor: null
-    readonly property bool hasOpenDialog: referenceDialog.visible || linkDialog.visible || inlineSaveDialog.visible
-        || textToolbar.colorDialogOpen
+    property Item webInteractiveCard: null
+    readonly property Item webCardItem: webInteractiveCard?.webCardItem ?? null
+    readonly property bool webModified: !!webCardItem && webCardItem.hasPendingChanges
+    onWebModifiedChanged: updateModified()
+    readonly property bool hasOpenDialog: referenceDialog.visible || linkDialog.visible || websiteDialog.visible
+        || inlineSaveDialog.visible || textToolbar.colorDialogOpen
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
-    readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard
+    readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
     property int mediaPreviewRevision: 0
@@ -79,18 +83,18 @@ FocusScope {
         id: diskMonitor
         fileUrl: root.fileUrl
         fileName: root.fileName
-        modified: root.canvasModified || root.textModified
+        modified: root.canvasModified || root.textModified || root.webModified
         reloadBlocked: root.modalBlocked || root.hasOpenDialog || root.editingPointer || panArea.pressed
-            || root.markdownEditingId.length > 0 || !!root.textEditingCard
+            || root.markdownEditingId.length > 0 || !!root.textEditingCard || !!root.webInteractiveCard
         diskChanged: () => file.diskChanged()
-        hasLocalEdits: () => file.isModified() || root.textModified
+        hasLocalEdits: () => file.isModified() || root.textModified || root.webModified
         reloadFromDisk: () => root.reloadFromDisk()
     }
     DocumentAutoSave {
         id: autoSave
         pending: root.canvasModified && root.fileUrl.length > 0
         paused: root.modalBlocked || root.hasOpenDialog || root.diskWarning.length > 0
-            || !!root.textEditingCard
+            || !!root.textEditingCard || !!root.webInteractiveCard
         writeDocument: showError => root.saveCanvasFile(undefined, showError)
     }
     ListModel { id: cardModel }
@@ -107,7 +111,7 @@ FocusScope {
 
     function updateModified() {
         canvasModified = file.isModified()
-        const dirty = canvasModified || textModified || markdownEditor?.isDocumentModified() === true
+        const dirty = canvasModified || textModified || webModified || markdownEditor?.isDocumentModified() === true
         if (dirty !== modified) {
             modified = dirty
             notifyMetadata()
@@ -223,11 +227,16 @@ FocusScope {
             finishTextEditing()
             focusEditor()
         }
+        if (webInteractiveCard) {
+            finishWebEditing()
+            focusEditor()
+        }
         return finishMarkdownEditing(true) && saveCanvasFile(url)
     }
 
     function flushAutoSave() {
         finishTextEditing()
+        finishWebEditing()
         markdownEditor?.flushAutoSave()
         updateModified()
         autoSave.flush()
@@ -258,6 +267,7 @@ FocusScope {
         if (!file.relocate(url, workspaceFolder))
             return false
         finishTextEditing()
+        finishWebEditing()
         fileUrl = file.fileUrl()
         fileName = file.fileName()
         refreshCards(true)
@@ -274,8 +284,22 @@ FocusScope {
             textEditor.focusEditor()
         else if (markdownEditor)
             markdownEditor.focusEditor()
+        else if (webCardItem)
+            webCardItem.focusWebView()
         else
             viewport.forceActiveFocus()
+    }
+
+    function finishWebEditing() {
+        if (!webInteractiveCard)
+            return
+        const card = webInteractiveCard
+        const changes = card.webCardItem?.pendingChanges() ?? null
+        webInteractiveCard = null
+        if (changes && file.updateWebCard(card.modelData.id, JSON.stringify(changes)))
+            refreshCards()
+        else
+            updateModified()
     }
 
     function finishTextEditing(discard = false) {
@@ -485,18 +509,22 @@ FocusScope {
             fileError(qsTr("Could not add card"), error)
     }
 
-    function activateCard(card, point) {
-        if (card.kind === "markdown" || card.kind === "text") {
+    function activateCard(card, point, doubleClicked = false) {
+        if (card.kind === "markdown" || card.kind === "text" || (card.kind === "web" && doubleClicked)) {
             for (let i = 0; i < cardItems.count; i++) {
                 const item = cardItems.itemAt(i)
                 if (item?.modelData.id === card.id) {
                     if (card.kind === "text")
                         item.editText(point)
-                    else
+                    else if (card.kind === "markdown")
                         item.editMarkdown(point)
+                    else
+                        item.interactWeb()
                     break
                 }
             }
+        } else if (card.kind === "web") {
+            return
         } else if (card.webUrl) {
             Qt.openUrlExternally(card.webUrl)
         } else if (card.reference) {
@@ -581,6 +609,7 @@ FocusScope {
             Qt.callLater(focusEditor)
         } else {
             finishTextEditing()
+            finishWebEditing()
             spaceHeld = false
         }
     }
@@ -600,8 +629,12 @@ FocusScope {
         sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
         enabled: root.zoomEnabled && !panArea.pressed
         onActivated: {
-            zoomInButton.flashPress()
-            root.animateCenterZoom(1.25)
+            if (root.webCardItem) {
+                root.webCardItem.zoomIn()
+            } else {
+                zoomInButton.flashPress()
+                root.animateCenterZoom(1.25)
+            }
         }
     }
 
@@ -610,8 +643,27 @@ FocusScope {
         sequence: "Ctrl+-"
         enabled: root.zoomEnabled && !panArea.pressed
         onActivated: {
-            zoomOutButton.flashPress()
-            root.animateCenterZoom(1 / 1.25)
+            if (root.webCardItem) {
+                root.webCardItem.zoomOut()
+            } else {
+                zoomOutButton.flashPress()
+                root.animateCenterZoom(1 / 1.25)
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+0"
+        enabled: root.inputEnabled && !!root.webCardItem && !panArea.pressed
+        onActivated: root.webCardItem.resetZoom()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.inputEnabled && !!root.webInteractiveCard && !webToolbar.urlFieldFocused
+        onActivated: {
+            root.finishWebEditing()
+            root.focusEditor()
         }
     }
 
@@ -687,11 +739,18 @@ FocusScope {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             enabled: root.zoomEnabled && !panArea.pressed
             onWheel: event => {
-                if (textToolbar.visible && textToolbar.contains(textToolbar.mapFromItem(viewport, point.position))) {
+                if ((textToolbar.visible && textToolbar.contains(textToolbar.mapFromItem(viewport, point.position)))
+                    || (webToolbar.visible && webToolbar.contains(webToolbar.mapFromItem(viewport, point.position)))) {
                     event.accepted = true
                     return
                 }
                 const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
+                if (root.webInteractiveCard?.contains(root.webInteractiveCard.mapFromItem(viewport, point.position))) {
+                    if (zoomGesture)
+                        root.webCardItem?.zoomWithWheel(event)
+                    event.accepted = true
+                    return
+                }
                 const editor = root.textEditor?.scrollViewport ?? root.markdownEditor
                 if (!zoomGesture && editor?.contains(editor.mapFromItem(viewport, point.position))) {
                     event.accepted = false
@@ -717,8 +776,11 @@ FocusScope {
             enabled: root.zoomEnabled && !panArea.selecting
             // Native zoom gestures report cursor movement as translation. Trackpad pan comes from wheel events.
             onScaleChanged: factor => {
-                if (active && factor > 0)
+                if (active && factor > 0) {
+                    if (root.webInteractiveCard?.contains(root.webInteractiveCard.mapFromItem(viewport, centroid.position)))
+                        return
                     root.zoomAt(factor, centroid.position.x, centroid.position.y)
+                }
             }
         }
 
@@ -737,6 +799,8 @@ FocusScope {
             }
             onUpdated: {
                 if (!active || activeScale <= 0)
+                    return
+                if (root.webInteractiveCard?.contains(root.webInteractiveCard.mapFromItem(viewport, centroid.position)))
                     return
                 const center = centroid.position
                 root.zoomAt(activeScale / previousScale, previousCenter.x, previousCenter.y)
@@ -831,6 +895,7 @@ FocusScope {
 
             onPressed: mouse => {
                 root.finishTextEditing()
+                root.finishWebEditing()
                 if (!root.finishMarkdownEditing())
                     return
                 zoomAnimation.stop()
@@ -919,6 +984,9 @@ FocusScope {
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
                 readonly property bool linkCard: modelData.kind === "link"
+                readonly property bool webCard: modelData.kind === "web"
+                readonly property bool interactiveWeb: root.webInteractiveCard === cardItem
+                readonly property Item webCardItem: webCard ? inlineWeb.item : null
                 property int linkThumbnailRevision: 0
                 readonly property var linkThumbnail: {
                     if (!linkCard || !modelData.webUrl)
@@ -934,13 +1002,15 @@ FocusScope {
                         Qt.callLater(loadMissingLinkDetails)
                 }
                 readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
-                    && !panArea.pressed && !editingMarkdown && !editingText
+                    && !panArea.pressed && !editingMarkdown && !editingText && !interactiveWeb
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
                 readonly property string referenceName: reference.split("/").pop() || ""
                 readonly property string heading: linkCard
                     ? (linkThumbnail?.title || (modelData.title !== modelData.url ? modelData.title : "") || qsTr("Link"))
-                    : modelData.title || referenceName || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
+                    : webCard
+                        ? (webCardItem?.pageTitle || modelData.title || modelData.url || qsTr("Website"))
+                        : modelData.title || referenceName || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
                 readonly property var mediaPreview: {
                     if (!mediaCard || !referenceUrl)
                         return null
@@ -983,6 +1053,7 @@ FocusScope {
                     if (editingText || !root.finishMarkdownEditing())
                         return
                     root.finishTextEditing()
+                    root.finishWebEditing()
                     root.editingPointer = false
                     root.spaceHeld = false
                     root.selectedIds = new Set([modelData.id])
@@ -1003,6 +1074,7 @@ FocusScope {
                     if (!inlineMarkdown.loadNote(false, true))
                         return
                     root.finishTextEditing()
+                    root.finishWebEditing()
                     const editor = inlineMarkdown.item
                     const editorPoint = point ? editor.mapFromItem(moveArea, point) : Qt.point(0, 0)
                     root.editingPointer = false
@@ -1010,6 +1082,18 @@ FocusScope {
                     root.markdownEditingId = modelData.id
                     root.markdownEditor = editor
                     editor.focusAt(editorPoint)
+                }
+
+                function interactWeb() {
+                    if (interactiveWeb || !inlineWeb.item || !root.finishMarkdownEditing())
+                        return
+                    root.finishTextEditing()
+                    root.finishWebEditing()
+                    root.editingPointer = false
+                    root.spaceHeld = false
+                    root.selectedIds = new Set([modelData.id])
+                    root.webInteractiveCard = cardItem
+                    inlineWeb.item.focusWebView()
                 }
 
                 x: root.offsetX + moveArea.geometryPreview.x * root.zoom + (selected ? root.cardDragDelta.x : 0)
@@ -1034,6 +1118,8 @@ FocusScope {
                     yScale: cardItem.presentationScaleY
                 }
                 Component.onDestruction: {
+                    if (root.webInteractiveCard === cardItem)
+                        root.webInteractiveCard = null
                     if (moveArea.pressed || root.resizeTarget === moveArea) {
                         if (root.resizeTarget === moveArea)
                             root.resizeTarget = null
@@ -1160,7 +1246,7 @@ FocusScope {
                     height: Math.max(0, layoutHeight - textTop - inset)
                     scale: cardItem.linkCard ? root.zoom : 1
                     transformOrigin: Item.TopLeft
-                    visible: !cardItem.textCard && !cardItem.markdownCard
+                    visible: !cardItem.textCard && !cardItem.markdownCard && (!cardItem.webCard || !inlineWeb.active)
                     clip: true
 
                     ColumnLayout {
@@ -1221,13 +1307,14 @@ FocusScope {
 
                 Rectangle {
                     anchors.fill: cardBackground
+                    z: cardItem.interactiveWeb ? 2 : 0
                     visible: cardBackground.visible
                     radius: cardBackground.radius
                     color: "transparent"
-                    border.width: cardItem.selected && !cardItem.textCard ? 2 : 1
+                    border.width: (cardItem.selected || cardItem.interactiveWeb) && !cardItem.textCard ? 2 : 1
                     border.color: cardItem.textCard && cardItem.appearance.borderColor !== null
                         ? cardItem.appearance.borderColor
-                        : cardItem.selected && !cardItem.textCard ? colors.highlight
+                        : (cardItem.selected || cardItem.interactiveWeb) && !cardItem.textCard ? colors.highlight
                             : Qt.tint(cardBackground.color, Qt.alpha(colors.windowText, 0.2))
                 }
 
@@ -1247,7 +1334,7 @@ FocusScope {
                     anchors.alignWhenCentered: false
                     width: cardItem.visibleSize.width
                     height: cardItem.visibleSize.height
-                    enabled: root.inputEnabled && !root.spaceHeld
+                    enabled: root.inputEnabled && !root.spaceHeld && !cardItem.interactiveWeb
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     preventStealing: true
                     hoverEnabled: true
@@ -1275,7 +1362,7 @@ FocusScope {
                         // Let existing undersized cards grow without a jump to the minimum.
                         const minWidth = Math.min(card.size.width, minimumSize.width)
                         const minHeight = Math.min(card.size.height, minimumSize.height)
-                        if ((cardItem.textCard || cardItem.markdownCard) && !resizeFromCenter) {
+                        if ((cardItem.textCard || cardItem.markdownCard || cardItem.webCard) && !resizeFromCenter) {
                             const width = Math.max(minWidth, card.size.width + resizeEdge.x * dx)
                             const height = Math.max(minHeight, card.size.height + resizeEdge.y * dy)
                             const x = resizeEdge.x < 0 ? card.position.x + (card.size.width - width) : card.position.x
@@ -1333,6 +1420,7 @@ FocusScope {
 
                     onPressed: mouse => {
                         root.finishTextEditing()
+                        root.finishWebEditing()
                         if (!root.finishMarkdownEditing())
                             return
                         if (resizing)
@@ -1414,8 +1502,35 @@ FocusScope {
                         if (mouse.button !== Qt.LeftButton || edge.x || edge.y) {
                             mouse.accepted = false
                         } else {
-                            root.activateCard(cardItem.modelData, Qt.point(mouse.x, mouse.y))
+                            root.activateCard(cardItem.modelData, Qt.point(mouse.x, mouse.y), true)
                         }
+                    }
+                }
+
+                Loader {
+                    id: inlineWeb
+                    z: enabled ? 1 : -1
+                    width: moveArea.geometryPreview.width
+                    height: moveArea.geometryPreview.height
+                    scale: root.zoom
+                    transformOrigin: Item.TopLeft
+                    clip: true
+                    active: cardItem.webCard && !root.snapshotMode && !!cardItem.modelData.webUrl
+                    enabled: cardItem.interactiveWeb && root.inputEnabled
+                    visible: active
+
+                    sourceComponent: CanvasWebCard {
+                        storedUrl: cardItem.modelData.webUrl || ""
+                        storedTitle: cardItem.modelData.title || ""
+                        storedMagnification: cardItem.modelData.magnification ?? 1.0
+                        storedScrollX: cardItem.modelData.scrollOffset?.x ?? 0
+                        storedScrollY: cardItem.modelData.scrollOffset?.y ?? 0
+                        interactive: cardItem.interactiveWeb
+                        inputEnabled: root.inputEnabled
+                        canvasZoom: root.zoom
+                        cornerRadius: cardBackground.radius
+                        cardBackgroundColor: colors.base
+                        accentColor: colors.highlight
                     }
                 }
 
@@ -1592,6 +1707,31 @@ FocusScope {
             onAppearanceRequested: (key, value) => root.changeTextAppearance(card, key, value)
             onReturnFocusRequested: root.focusEditor()
             onActiveFocusChanged: if (!activeFocus) Qt.callLater(root.finishUnfocusedTextEditing)
+        }
+
+        CanvasWebToolbar {
+            id: webToolbar
+            z: 2
+            card: root.webInteractiveCard
+            readonly property real cardTop: card ? card.y - card.height * (card.presentationScaleY - 1) / 2 : 0
+            readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScaleY) / 2 : 0
+
+            visible: !!card && root.inputEnabled && !root.editingPointer && !panArea.selecting && !panArea.panning
+                && cardBottom > 0 && cardTop < viewport.height
+                && card.x + card.width > 0 && card.x < viewport.width
+            availableWidth: Math.max(0, viewport.width - 16)
+            x: card ? Math.max(8, Math.min(card.x + (card.width - width) / 2, viewport.width - width - 8)) : 8
+            y: cardTop >= height + 16 ? cardTop - height - 8
+                : Math.max(8, Math.min(cardBottom + 8, viewport.height - height - 8))
+            tooltipHost: root.tooltipHost
+            tooltipKey: "button:canvas-web:" + root.tabId
+            normalizeUrl: value => file.normalizeWebUrl(value)
+            onDoneRequested: {
+                root.finishWebEditing()
+                root.focusEditor()
+            }
+            onOpenExternalRequested: url => Qt.openUrlExternally(url)
+            onUrlInvalid: message => root.fileError(qsTr("Invalid URL"), message)
         }
 
         Rectangle {
@@ -1833,6 +1973,10 @@ FocusScope {
                 onTriggered: linkDialog.open()
             }
             MenuItem {
+                text: qsTr("Website")
+                onTriggered: websiteDialog.open()
+            }
+            MenuItem {
                 text: qsTr("Markdown File")
                 onTriggered: root.chooseReference(qsTr("Choose a Markdown file"),
                     qsTr("Markdown files (*.md *.markdown)"))
@@ -1871,6 +2015,7 @@ FocusScope {
         MenuItem {
             text: root.selectedCard?.kind === "text" ? qsTr("Edit text")
                 : root.selectedCard?.kind === "markdown" ? qsTr("Open in New Tab")
+                : root.selectedCard?.kind === "web" ? qsTr("Open in Browser")
                 : qsTr("Open")
             enabled: !!(root.selectedCard?.kind === "text" || root.selectedCard?.reference || root.selectedCard?.webUrl)
             onTriggered: {
@@ -1879,6 +2024,8 @@ FocusScope {
                     return
                 if (card.kind === "markdown")
                     root.openReference(card)
+                else if (card.kind === "web")
+                    Qt.openUrlExternally(card.webUrl)
                 else
                     root.activateCard(card)
             }
@@ -1986,6 +2133,30 @@ FocusScope {
         }
         onOpened: linkUrlField.forceActiveFocus()
         onAccepted: root.insertCard("link", linkUrlField.text, loadLinkThumbnail.checked)
+        onRejected: root.focusEditor()
+    }
+
+    Dialog {
+        id: websiteDialog
+
+        anchors.centerIn: Overlay.overlay
+        implicitWidth: Math.min(420, Math.max(300, root.width - 64))
+        title: qsTr("Add Website")
+        modal: true
+        focus: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        contentItem: TextField {
+            id: websiteUrlField
+            Accessible.name: qsTr("Website URL")
+            placeholderText: "https://"
+            inputMethodHints: Qt.ImhUrlCharactersOnly
+            onAccepted: websiteDialog.accept()
+        }
+
+        onAboutToShow: websiteUrlField.clear()
+        onOpened: websiteUrlField.forceActiveFocus()
+        onAccepted: root.insertCard("web", websiteUrlField.text)
         onRejected: root.focusEditor()
     }
 

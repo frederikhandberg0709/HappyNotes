@@ -25,6 +25,14 @@ pub const MIN_MARKDOWN_CARD_SIZE: Size = Size {
     height: 120.0,
 };
 
+pub const MIN_WEB_CARD_SIZE: Size = Size {
+    width: 200.0,
+    height: 150.0,
+};
+
+pub const WEB_MAGNIFICATION_MIN: f64 = 0.25;
+pub const WEB_MAGNIFICATION_MAX: f64 = 5.0;
+
 // Early AppKit versions used CoreGraphics' two-element array encoding.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -117,10 +125,31 @@ impl Card {
     pub fn font_size_points(&self) -> Option<f64> {
         self.fields.get("fontSizePoints").and_then(text_font_size)
     }
+
+    pub fn scroll_offset(&self) -> Option<Position> {
+        self.fields.get("scrollOffset").and_then(web_scroll_offset)
+    }
+
+    pub fn magnification(&self) -> Option<f64> {
+        self.fields.get("magnification").and_then(web_magnification)
+    }
 }
 
 fn text_font_size(value: &Value) -> Option<f64> {
     value.as_f64().filter(|size| (8.0..=72.0).contains(size))
+}
+
+fn web_magnification(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|scale| {
+        scale.is_finite() && (WEB_MAGNIFICATION_MIN..=WEB_MAGNIFICATION_MAX).contains(scale)
+    })
+}
+
+fn web_scroll_offset(value: &Value) -> Option<Position> {
+    let object = value.as_object()?;
+    let x = object.get("x")?.as_f64()?;
+    let y = object.get("y")?.as_f64()?;
+    (x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0).then_some(Position { x, y })
 }
 
 fn append_markdown_run(source: &mut String, text: &str, (emphasis, strike): (&str, &str)) {
@@ -179,6 +208,7 @@ pub struct CanvasDocument {
 pub enum NewCard<'a> {
     Text,
     Link(&'a str),
+    Web(&'a str),
     File {
         kind: &'a str,
         relative_path: &'a str,
@@ -279,6 +309,14 @@ impl CanvasDocument {
                 }),
             ),
             NewCard::Link(url) => ("link", json!({ "url": url, "style": "compact" })),
+            NewCard::Web(url) => (
+                "web",
+                json!({
+                    "url": url,
+                    "scrollOffset": { "x": 0.0, "y": 0.0 },
+                    "magnification": 1.0,
+                }),
+            ),
             NewCard::File {
                 kind,
                 relative_path,
@@ -295,13 +333,18 @@ impl CanvasDocument {
                 (kind, fields)
             }
         };
-        let width = 280.0;
-        let size = Size {
-            width,
-            height: if kind == "markdown" {
-                width * 297.0 / 210.0
-            } else {
-                170.0
+        let size = match kind {
+            "markdown" => Size {
+                width: 280.0,
+                height: 280.0 * 297.0 / 210.0,
+            },
+            "web" => Size {
+                width: 800.0,
+                height: 600.0,
+            },
+            _ => Size {
+                width: 280.0,
+                height: 170.0,
             },
         };
         if !valid_geometry(position, size) {
@@ -328,15 +371,45 @@ impl CanvasDocument {
     pub fn set_geometry(&mut self, id: Uuid, position: Position, size: Size) -> bool {
         valid_geometry(position, size)
             && self.edit_card(id, |card| {
-                if card.kind == "markdown"
-                    && (size.width < card.size.width.min(MIN_MARKDOWN_CARD_SIZE.width)
-                        || size.height < card.size.height.min(MIN_MARKDOWN_CARD_SIZE.height))
-                {
-                    return;
+                let minimum_size = match card.kind.as_str() {
+                    "markdown" => Some(MIN_MARKDOWN_CARD_SIZE),
+                    "web" => Some(MIN_WEB_CARD_SIZE),
+                    _ => None,
+                };
+                if let Some(minimum) = minimum_size {
+                    if size.width < card.size.width.min(minimum.width)
+                        || size.height < card.size.height.min(minimum.height)
+                    {
+                        return;
+                    }
                 }
                 card.position = position;
                 card.size = size;
             })
+    }
+
+    pub fn update_web_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
+        if !changes.iter().all(|(key, value)| match key.as_str() {
+            "url" => value.as_str().is_some_and(|url| !url.is_empty()),
+            "title" => value.is_null() || value.is_string(),
+            "magnification" => value.is_null() || web_magnification(value).is_some(),
+            "scrollOffset" => value.is_null() || web_scroll_offset(value).is_some(),
+            _ => false,
+        }) {
+            return false;
+        }
+        self.edit_card(id, |card| {
+            if card.kind != "web" {
+                return;
+            }
+            for (key, value) in changes {
+                if value.is_null() {
+                    card.fields.remove(&key);
+                } else {
+                    card.fields.insert(key, value);
+                }
+            }
+        })
     }
 
     pub fn update_text_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
@@ -786,5 +859,72 @@ mod tests {
         board["objects"][0]["size"]["width"] = json!(120);
         board["objects"][0]["id"] = board["objects"][1]["id"].clone();
         assert!(CanvasDocument::read(board.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn web_cards_start_at_browser_size_and_round_trip_scroll_and_magnification() {
+        let mut document = CanvasDocument::default();
+        let position = Position { x: 40.0, y: 60.0 };
+        let id = document
+            .add(position, NewCard::Web("https://example.com"))
+            .unwrap();
+        let card = &document.cards()[0];
+        assert_eq!(card.kind, "web");
+        assert_eq!(card.size, Size { width: 800.0, height: 600.0 });
+        assert_eq!(card.field("url"), Some("https://example.com"));
+        assert_eq!(card.scroll_offset(), Some(Position { x: 0.0, y: 0.0 }));
+        assert_eq!(card.magnification(), Some(1.0));
+
+        assert!(!document.set_geometry(
+            id,
+            position,
+            Size { width: 199.0, height: 600.0 }
+        ));
+        assert!(!document.set_geometry(
+            id,
+            position,
+            Size { width: 800.0, height: 149.0 }
+        ));
+        assert!(document.set_geometry(id, position, MIN_WEB_CARD_SIZE));
+
+        let changes = json!({
+            "url": "https://example.com/docs",
+            "title": "Example Docs",
+            "scrollOffset": { "x": 12.5, "y": 420.0 },
+            "magnification": 1.25
+        });
+        assert!(document.update_web_card(id, changes.as_object().unwrap().clone()));
+        assert!(!document.update_web_card(id, changes.as_object().unwrap().clone()));
+
+        assert!(!document.update_web_card(
+            id,
+            Map::from_iter([("magnification".into(), json!(0.1))])
+        ));
+        assert!(!document.update_web_card(
+            id,
+            Map::from_iter([("magnification".into(), json!(6.0))])
+        ));
+        assert!(!document.update_web_card(
+            id,
+            Map::from_iter([("scrollOffset".into(), json!({ "x": -1.0, "y": 0.0 }))])
+        ));
+        assert!(!document.update_web_card(
+            id,
+            Map::from_iter([("unknown".into(), json!(true))])
+        ));
+
+        let reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        let card = &reopened.cards()[0];
+        assert_eq!(card.field("url"), Some("https://example.com/docs"));
+        assert_eq!(card.field("title"), Some("Example Docs"));
+        assert_eq!(card.scroll_offset(), Some(Position { x: 12.5, y: 420.0 }));
+        assert_eq!(card.magnification(), Some(1.25));
+
+        assert!(document.undo());
+        assert_eq!(document.cards()[0].field("url"), Some("https://example.com"));
+        assert_eq!(document.cards()[0].magnification(), Some(1.0));
+        assert!(document.redo());
+        assert_eq!(document.cards()[0].field("url"), Some("https://example.com/docs"));
+        assert_eq!(document.cards()[0].magnification(), Some(1.25));
     }
 }
