@@ -202,7 +202,10 @@ pub struct TooltipLayout {
 
 /// Returns whether the target kind supports a timed hover overlay.
 pub fn supports_hover_preview_kind(kind: &str) -> bool {
-    matches!(kind, "image" | "video" | "markdown" | "folder" | "button-tooltip")
+    matches!(
+        kind,
+        "image" | "video" | "markdown" | "canvas" | "folder" | "button-tooltip"
+    )
 }
 
 /// Exact port of AppKit's `ImagePreviewOverlayUtility.calculatePreviewSize(for:)`.
@@ -963,6 +966,7 @@ mod tests {
         assert!(supports_hover_preview_kind("folder"));
         assert!(supports_hover_preview_kind("button-tooltip"));
         assert!(supports_hover_preview_kind("markdown"));
+        assert!(supports_hover_preview_kind("canvas"));
         assert!(!supports_hover_preview_kind("note"));
         assert!(!supports_hover_preview_kind("empty"));
         assert!(!supports_hover_preview_kind("file"));

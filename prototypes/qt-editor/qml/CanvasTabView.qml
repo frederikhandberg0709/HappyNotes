@@ -12,6 +12,7 @@ FocusScope {
 
     readonly property bool isCanvasTab: true
     readonly property bool isEditableDocument: true
+    property bool hoverPreview: false
     property int tabId: 0
     property real topInset: 0
     property bool isCurrentTab: false
@@ -111,6 +112,8 @@ FocusScope {
 
     function refreshCards(reset = false) {
         const nextCards = JSON.parse(file.cards())
+        if (hoverPreview)
+            fitContent(nextCards)
         const nextIds = new Set(nextCards.map(card => card.id))
         const previous = new Map()
         if (reset) {
@@ -163,10 +166,12 @@ FocusScope {
                 fileError(qsTr("Could not open canvas"), error)
             return false
         }
-        fileName = file.fileName()
-        fileUrl = file.fileUrl()
+        if (!hoverPreview) {
+            fileName = file.fileName()
+            fileUrl = file.fileUrl()
+        }
         refreshCards(true)
-        initialFitPending = true
+        initialFitPending = !hoverPreview
         return true
     }
 
@@ -345,12 +350,12 @@ FocusScope {
         zoomAnimation.start()
     }
 
-    function fitContent() {
+    function fitContent(content = cards) {
         if (viewport.width < 1 || viewport.height < 1)
             return
         zoomAnimation.stop()
         initialFitPending = false
-        if (!cards.length) {
+        if (!content.length) {
             zoom = 1
             offsetX = viewport.width / 2
             offsetY = viewport.height / 2
@@ -360,7 +365,7 @@ FocusScope {
         let top = Infinity
         let right = -Infinity
         let bottom = -Infinity
-        for (const card of cards) {
+        for (const card of content) {
             const angle = card.rotation * Math.PI / 180
             const cosine = Math.abs(Math.cos(angle))
             const sine = Math.abs(Math.sin(angle))
@@ -373,9 +378,9 @@ FocusScope {
             right = Math.max(right, centerX + halfWidth)
             bottom = Math.max(bottom, centerY + halfHeight)
         }
-        const availableWidth = Math.max(1, viewport.width - 112)
-        const availableHeight = Math.max(1, viewport.height - 148)
-        zoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, right - left),
+        const availableWidth = Math.max(1, viewport.width - (hoverPreview ? 0 : 112))
+        const availableHeight = Math.max(1, viewport.height - (hoverPreview ? 0 : 148))
+        zoom = Math.max(hoverPreview ? 0 : minimumZoom, Math.min(1, availableWidth / Math.max(1, right - left),
             availableHeight / Math.max(1, bottom - top)))
         offsetX = viewport.width / 2 - (left / 2 + right / 2) * zoom
         offsetY = viewport.height / 2 - (top / 2 + bottom / 2) * zoom
@@ -624,6 +629,7 @@ FocusScope {
             anchors.fill: parent
             anchors.topMargin: -root.topInset
             color: colors.window
+            visible: !root.hoverPreview
         }
 
         WheelHandler {
@@ -977,6 +983,7 @@ FocusScope {
                     }
                 }
                 Accessible.role: Accessible.Button
+                Accessible.ignored: root.hoverPreview
                 Accessible.name: videoCard ? qsTr("Play video: %1").arg(heading)
                     : textCard ? (modelData.text || heading) : heading
                 Accessible.onPressAction: {
@@ -1354,14 +1361,16 @@ FocusScope {
                     id: inlineMarkdown
                     z: enabled ? 1 : -1
                     property bool noteLoaded: false
+                    readonly property bool readableSize: cardItem.width >= 42 && cardItem.height >= 22
                     width: moveArea.geometryPreview.width
                     height: moveArea.geometryPreview.height
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     clip: true
-                    active: cardItem.markdownCard || cardItem.textCard
+                    active: (cardItem.markdownCard || cardItem.textCard) && (!root.hoverPreview || readableSize)
+                    asynchronous: root.hoverPreview
                     enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
-                    visible: active && (cardItem.textCard || enabled || (cardItem.width >= 42 && cardItem.height >= 22))
+                    visible: active && (cardItem.textCard || enabled || readableSize)
 
                     function loadNote(silent, reuseLayout) {
                         noteLoaded = !!cardItem.referenceUrl && item.loadFile(cardItem.referenceUrl, silent, reuseLayout)
@@ -1401,6 +1410,7 @@ FocusScope {
                         baseFontSize: !cardItem.textCard ? 9.75
                             : (textToolbar.card === cardItem ? textToolbar.draggedFontSize : null) ?? cardItem.fontSizePoints
                         canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
+                        allowRemoteMedia: !root.hoverPreview
                         visible: cardItem.textCard || inlineMarkdown.noteLoaded
                         devicePixelRatio: Screen.devicePixelRatio
                         workspaceDirectory: root.workspaceDirectory
@@ -1691,6 +1701,7 @@ FocusScope {
         anchors.bottom: viewport.bottom
         anchors.bottomMargin: 16
         spacing: 6
+        visible: !root.hoverPreview
         enabled: root.zoomEnabled
 
         ZoomButton {

@@ -5,11 +5,14 @@ import QtQuick.Layouts
 import Notes.Editor
 import "markdownPreview.js" as MarkdownPreview
 
-// Floating hover preview card for Markdown, images, and video thumbnails.
+// Floating hover preview card for workspace files.
 Item {
     id: root
 
     property var imageStore: null
+    property url workspaceFolder
+    property string workspaceDirectory: ""
+    property real canvasTextBaseFontSize: 13
     property string previewUrl: ""
     property string previewKind: ""
     property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed"
@@ -23,6 +26,7 @@ Item {
     readonly property string resolvedErrorMessage: errorMessage.length > 0
         ? errorMessage
         : previewKind === "markdown" ? qsTr("Failed to load Markdown")
+        : previewKind === "canvas" ? qsTr("Failed to load canvas")
         : previewKind === "video" ? qsTr("Failed to load video") : qsTr("Failed to load image")
 
     property real cardWidth: 200
@@ -33,7 +37,7 @@ Item {
 
     readonly property real cornerRadius: 12
     readonly property real borderWidth: 1
-    readonly property real markdownInset: 14
+    readonly property real contentInset: 14
 
     x: Math.round(cardX)
     y: Math.round(cardY)
@@ -58,12 +62,12 @@ Item {
 
         const dpr = root.Window.window?.screen?.devicePixelRatio || 1
         const html = MarkdownPreview.render(markdownPreview, markdownTags, markdownMediaStore,
-            markdownGeneration, cardWidth - 2 * markdownInset, dpr, key)
+            markdownGeneration, cardWidth - 2 * contentInset, dpr, key)
         if (html !== null)
             markdownHtml = html
     }
 
-    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, nextMarkdownPreview) {
+    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, fileUrl, nextMarkdownPreview) {
         const sameTargetAlreadyVisible = isOpen && previewUrl === url && url.length > 0
 
         hideAnim.stop()
@@ -80,6 +84,15 @@ Item {
         cardX = nextX
         cardY = nextY
         isOpen = true
+        if (previewKind === "canvas") {
+            canvasContent.fileUrl = fileUrl
+            if (canvasContent.active)
+                canvasContent.loadPreview()
+            else
+                canvasContent.active = true
+        } else {
+            canvasContent.active = false
+        }
         if (markdownPreview && status === "ready") {
             markdownMediaStore.setNoteGeneration(++markdownGeneration)
             updateMarkdownAttachments("")
@@ -121,6 +134,7 @@ Item {
             status = "idle"
             cacheKey = ""
             markdownHtml = ""
+            canvasContent.active = false
             return
         }
 
@@ -148,6 +162,7 @@ Item {
 
     ParallelAnimation {
         id: hideAnim
+        onFinished: canvasContent.active = false
         NumberAnimation {
             target: root
             property: "opacity"
@@ -172,7 +187,7 @@ Item {
         radius: root.cornerRadius
         color: root.palette.window
         antialiasing: true
-        visible: root.previewKind === "markdown"
+        visible: root.previewKind === "markdown" || root.previewKind === "canvas"
     }
 
     MultiEffect {
@@ -205,9 +220,9 @@ Item {
 
     Text {
         anchors.fill: parent
-        anchors.topMargin: root.markdownInset
-        anchors.leftMargin: root.markdownInset
-        anchors.rightMargin: root.markdownInset
+        anchors.topMargin: root.contentInset
+        anchors.leftMargin: root.contentInset
+        anchors.rightMargin: root.contentInset
         enabled: false
         visible: root.previewKind === "markdown" && root.status === "ready"
         text: root.markdownHtml
@@ -217,10 +232,38 @@ Item {
         clip: true
     }
 
+    Loader {
+        id: canvasContent
+        property url fileUrl
+        anchors.fill: parent
+        anchors.margins: root.contentInset
+        active: false
+        asynchronous: true
+        visible: active && root.status === "ready"
+        enabled: false
+
+        function loadPreview() {
+            if (root.isOpen && item) {
+                const loaded = item.loadFile(fileUrl, true)
+                root.status = loaded ? (item.cards.length > 0 ? "ready" : "empty") : "failed"
+            }
+        }
+
+        onLoaded: loadPreview()
+        onStatusChanged: if (status === Loader.Error && root.isOpen) root.status = "failed"
+
+        sourceComponent: CanvasTabView {
+            hoverPreview: true
+            workspaceFolder: root.workspaceFolder
+            workspaceDirectory: root.workspaceDirectory
+            textBaseFontSize: root.canvasTextBaseFontSize
+        }
+    }
+
     Label {
         anchors.centerIn: parent
         visible: root.status === "empty"
-        text: qsTr("No text to preview")
+        text: root.previewKind === "canvas" ? qsTr("Empty canvas") : qsTr("No text to preview")
         font.pixelSize: 11
         color: Qt.alpha(root.palette.windowText, 0.6)
     }

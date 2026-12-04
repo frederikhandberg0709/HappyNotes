@@ -489,7 +489,7 @@ AppearanceWindow {
             width: width,
             height: height
         };
-        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, markdownPreview);
+        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, target.url, markdownPreview);
     }
 
     function triggerHoverPreview() {
@@ -518,11 +518,17 @@ AppearanceWindow {
             pendingPreview = null;
             const width = 200;
             const preview = workspaceNote.markdownPreview(
-                target.url, width - 2 * hoverPreviewOverlay.markdownInset,
+                target.url, width - 2 * hoverPreviewOverlay.contentInset,
                 window.screen?.devicePixelRatio || 1, window.palette.base, window.palette.text
             );
             const status = preview.error ? "failed" : (preview.html ? "ready" : "empty");
             presentHoverPreview(target, status, "", width, 250, preview);
+            return;
+        }
+
+        if (target.kind === "canvas") {
+            pendingPreview = null;
+            presentHoverPreview(target, "loading", "", 200, 250);
             return;
         }
 
@@ -2542,6 +2548,9 @@ AppearanceWindow {
         id: hoverPreviewOverlay
         z: 1000
         imageStore: previewThumbnailStore
+        workspaceFolder: window.workspaceFolder
+        workspaceDirectory: window.workspaceDirectory
+        canvasTextBaseFontSize: window.font.pointSize
     }
 
     FolderTooltipOverlay {

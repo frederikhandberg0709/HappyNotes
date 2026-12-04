@@ -76,6 +76,7 @@ Item {
     property real devicePixelRatio: 1.0
     onDevicePixelRatioChanged: Qt.callLater(root.refreshMarkdown)
     property string workspaceDirectory: ""
+    property bool allowRemoteMedia: true
     property string noteName: ""
     property string noteUrl: ""
     property bool modified: false
@@ -1431,7 +1432,8 @@ Item {
                             imageStore: mediaStore
                             cacheKey: currentMetrics ? (currentMetrics.cacheKey || "") : ""
                             cacheRevision: editor.mediaCacheRevision
-                            fileUrl: currentMedia ? currentMedia.fileUrl : ""
+                            fileUrl: currentMedia && (root.allowRemoteMedia || currentMedia.freshnessKey)
+                                ? currentMedia.fileUrl : ""
                             fileName: currentMedia ? currentMedia.fileName : ""
                             altText: currentMedia ? currentMedia.alt : ""
                             readonly property bool hasLocalPreview: currentMetrics !== null
