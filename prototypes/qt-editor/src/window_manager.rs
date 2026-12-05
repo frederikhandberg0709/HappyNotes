@@ -1070,6 +1070,14 @@ impl ffi::WindowManager {
                     QVariant::from(&win.panels.outline_docked),
                 );
                 panels_map.insert(
+                    QString::from("globalSearchOpen"),
+                    QVariant::from(&win.panels.global_search_open),
+                );
+                panels_map.insert(
+                    QString::from("globalSearchDocked"),
+                    QVariant::from(&win.panels.global_search_docked),
+                );
+                panels_map.insert(
                     QString::from("rightSidebarShown"),
                     QVariant::from(&win.panels.right_sidebar_shown),
                 );
@@ -1137,6 +1145,23 @@ impl ffi::WindowManager {
                     );
                     panels_map.insert(
                         QString::from("outlineFloatHeight"),
+                        QVariant::from(&r.height),
+                    );
+                }
+                let has_global_search_float = win.panels.global_search_float.is_some();
+                panels_map.insert(
+                    QString::from("hasGlobalSearchFloat"),
+                    QVariant::from(&has_global_search_float),
+                );
+                if let Some(ref r) = win.panels.global_search_float {
+                    panels_map.insert(QString::from("globalSearchFloatX"), QVariant::from(&r.x));
+                    panels_map.insert(QString::from("globalSearchFloatY"), QVariant::from(&r.y));
+                    panels_map.insert(
+                        QString::from("globalSearchFloatWidth"),
+                        QVariant::from(&r.width),
+                    );
+                    panels_map.insert(
+                        QString::from("globalSearchFloatHeight"),
                         QVariant::from(&r.height),
                     );
                 }

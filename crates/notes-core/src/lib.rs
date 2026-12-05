@@ -8,6 +8,7 @@ pub mod canvas;
 mod code_blocks;
 mod editing;
 mod formatting;
+mod global_search;
 mod headings;
 mod lists;
 mod media;
@@ -30,6 +31,9 @@ pub use editing::{
     ParagraphDuplicateDirection, ParagraphMoveDirection,
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
+pub use global_search::{
+    normalize_line_endings, CompiledGlobalSearch, GlobalSearchDocumentResult, GlobalSearchLineMatch,
+};
 pub use headings::{
     collapsed_arrow_target, collapsed_body_ranges, document_outline, document_outline_from_spans,
     heading_sections, is_offset_hidden_by_collapse, is_range_hidden_by_collapse,

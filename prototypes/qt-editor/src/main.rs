@@ -1,6 +1,7 @@
 mod canvas_file;
 mod editor;
 mod file_snapshot;
+mod global_search;
 mod heading_collapse_store;
 mod local_note;
 mod preview_overlay;

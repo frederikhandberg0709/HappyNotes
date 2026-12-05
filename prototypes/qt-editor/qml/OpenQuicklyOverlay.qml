@@ -12,7 +12,10 @@ import Notes.Editor
 FocusScope {
     id: root
 
+    property var editorHost: null
     property Item backdropSource: null
+    property var fileSnapshots: null
+    property var thumbnailStore: null
     property real devicePixelRatio: 1.0
     property string workspaceName: ""
     property url workspaceFolder
@@ -22,23 +25,34 @@ FocusScope {
     property string activeFileUrl: ""
 
     property bool openRequested: false
+    property bool gridMode: false
     readonly property bool isOpen: openRequested
 
     signal openFileRequested(var entry)
     signal selectTabRequested(int tabId)
     signal openInNewWindowRequested(var entry)
     signal revealInFileManagerRequested(string url)
+    signal revealInSidebarRequested(string url)
+    signal copyFileRequested(var entry)
+    signal copyPathRequested(string url)
+    signal renameItemRequested(var entry)
+    signal duplicateItemRequested(var entry)
+    signal trashItemRequested(var entry)
     signal dismissed()
 
-    // Animation & layout state.
+    // Animation, thumbnail, & layout state.
     property real overlayProgress: 0.0
     property int highlightedIndex: -1
     property int totalMatches: 0
     property bool animateSelectionSlide: false
     property bool initialCascade: false
-    property bool drawerHeightAnimEnabled: false
+    property bool sizeAnimEnabled: false
     property int scrollBarQuietToken: 0
     property string activeQuery: ""
+    property var contextMenuEntry: null
+    property var snapshotCache: ({})
+    property int snapshotRevision: 0
+    property int mediaThumbnailRevision: 0
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
     readonly property bool isMac: Qt.platform.os === "osx"
@@ -48,6 +62,9 @@ FocusScope {
     readonly property bool showDrawer: hasResults || showEmptyState
     readonly property bool useGlassBlur:
         backdropSource !== null && GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property string revealMenuLabel: Qt.platform.os === "osx"
+        ? qsTr("Reveal in Finder")
+        : (Qt.platform.os === "windows" ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
 
     readonly property real cardRadius: 14
     readonly property real headerHeight: 54
@@ -59,20 +76,41 @@ FocusScope {
     readonly property real footerHeight: showDrawer ? 32 : 0
     readonly property real emptyStateHeight: 94
 
-    readonly property real cardWidth: Math.min(580, Math.max(300, width - 48))
-    readonly property real cardX: Math.round((width - cardWidth) / 2)
-    readonly property real cardTopY: Math.round(Math.max(42, Math.min(126, height * 0.14)))
+    // Grid layout geometry.
+    readonly property real gridPadX: 10
+    readonly property real gridPadY: 8
+    readonly property real gridCellHeight: 180
+    readonly property real targetCardWidth: gridMode
+        ? Math.min(760, Math.max(340, width - 48))
+        : Math.min(580, Math.max(300, width - 48))
+    property real animatedCardWidth: targetCardWidth
+    readonly property real cardX: Math.round((width - animatedCardWidth) / 2)
+    readonly property real cardTopY: Math.round(Math.max(36, Math.min(120, height * (gridMode ? 0.09 : 0.14))))
+
+    readonly property real gridAvailableWidth: Math.max(160, animatedCardWidth - gridPadX * 2)
+    readonly property int gridColumns: Math.max(2, Math.min(4, Math.floor(gridAvailableWidth / 168)))
+    readonly property real gridCellWidth: Math.floor(gridAvailableWidth / gridColumns)
+    readonly property int gridRowCount: hasResults ? Math.ceil(resultsModel.count / gridColumns) : 0
+
     readonly property real maxListHeight:
         Math.max(rowHeight + listPadY * 2, Math.min(368, height - cardTopY - headerHeight - sectionHeaderHeight - footerHeight - 48))
+    readonly property real maxGridHeight:
+        Math.max(gridCellHeight + gridPadY * 2, Math.min(436, height - cardTopY - headerHeight - sectionHeaderHeight - footerHeight - 44))
+
     readonly property real rawListHeight: hasResults
         ? (resultsModel.count * rowStride - rowSpacing + listPadY * 2)
         : 0
-    readonly property real clampedListHeight: Math.min(maxListHeight, rawListHeight)
+    readonly property real rawGridHeight: hasResults
+        ? (gridRowCount * gridCellHeight + gridPadY * 2)
+        : 0
+    readonly property real clampedContentHeight: gridMode
+        ? Math.min(maxGridHeight, rawGridHeight)
+        : Math.min(maxListHeight, rawListHeight)
     readonly property real targetDrawerHeight: {
         if (!showDrawer)
             return 0
         if (hasResults)
-            return 1 + sectionHeaderHeight + clampedListHeight + footerHeight
+            return 1 + sectionHeaderHeight + clampedContentHeight + footerHeight
         return 1 + emptyStateHeight + footerHeight
     }
 
@@ -119,9 +157,39 @@ FocusScope {
         id: resultsModel
     }
 
-    // Smooth drawer height morphing when results appear, narrow, or expand.
+    Connections {
+        target: root.fileSnapshots
+        function onSnapshotReady(fileUrl, kind, snapshot) {
+            if (!fileUrl)
+                return
+            const next = Object.assign({}, root.snapshotCache)
+            next[fileUrl] = snapshot
+            root.snapshotCache = next
+            root.snapshotRevision += 1
+        }
+    }
+
+    Connections {
+        target: root.thumbnailStore
+        function onThumbnailUpdated(fileUrl) {
+            if (!fileUrl || !root.visible)
+                return
+            root.mediaThumbnailRevision += 1
+        }
+    }
+
+    // Smooth drawer height & card width morphing when filtering or toggling List/Grid mode.
     Behavior on animatedDrawerHeight {
-        enabled: root.drawerHeightAnimEnabled
+        enabled: root.sizeAnimEnabled
+        NumberAnimation {
+            duration: 195
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 1.0, 0.36, 1.0, 1.0, 1.0]
+        }
+    }
+
+    Behavior on animatedCardWidth {
+        enabled: root.sizeAnimEnabled
         NumberAnimation {
             duration: 195
             easing.type: Easing.BezierSpline
@@ -148,7 +216,7 @@ FocusScope {
         easing.type: Easing.InCubic
         onFinished: {
             if (!root.openRequested) {
-                root.drawerHeightAnimEnabled = false
+                root.sizeAnimEnabled = false
                 root.animatedDrawerHeight = 0
                 resultsModel.clear()
                 controller.clearIndex()
@@ -160,13 +228,15 @@ FocusScope {
         closeAnimation.stop()
         openAnimation.stop()
 
-        drawerHeightAnimEnabled = false
+        sizeAnimEnabled = false
+        animatedCardWidth = targetCardWidth
         animatedDrawerHeight = 0
         initialCascade = true
         activeQuery = ""
         searchInput.text = ""
         highlightedIndex = -1
         totalMatches = 0
+        contextMenuEntry = null
         resultsModel.clear()
 
         controller.refreshIndex(
@@ -184,7 +254,7 @@ FocusScope {
             if (!root.openRequested)
                 return
             searchInput.forceActiveFocus()
-            root.drawerHeightAnimEnabled = true
+            root.sizeAnimEnabled = true
             root.runSearch("", true)
         })
     }
@@ -193,9 +263,12 @@ FocusScope {
         if (!openRequested && overlayProgress <= 0.005)
             return
         const shouldRestore = restoreEditorFocus !== false
+        if (resultContextMenu.visible)
+            resultContextMenu.close()
         openRequested = false
         openAnimation.stop()
-        scrollToAnim.stop()
+        listScrollAnim.stop()
+        gridScrollAnim.stop()
         closeAnimation.start()
         if (shouldRestore)
             dismissed()
@@ -206,6 +279,28 @@ FocusScope {
             close(true)
         else
             open()
+    }
+
+    function setGridMode(enabled) {
+        const next = !!enabled
+        if (gridMode === next)
+            return
+        animateSelectionSlide = false
+        listScrollAnim.stop()
+        gridScrollAnim.stop()
+        gridMode = next
+        animatedCardWidth = targetCardWidth
+        animatedDrawerHeight = targetDrawerHeight
+        Qt.callLater(function() {
+            if (!root.openRequested)
+                return
+            root.ensureHighlightedVisible(false)
+            searchInput.forceActiveFocus()
+        })
+    }
+
+    function toggleGridMode() {
+        setGridMode(!gridMode)
     }
 
     function runSearch(queryText, cascade) {
@@ -220,8 +315,10 @@ FocusScope {
             animateSelectionSlide = false
             highlightedIndex = 0
             suspendScrollBarReveal()
-            scrollToAnim.stop()
+            listScrollAnim.stop()
+            gridScrollAnim.stop()
             resultsList.positionViewAtBeginning()
+            resultsGrid.positionViewAtBeginning()
             resumeScrollBarRevealLater()
         } else {
             highlightedIndex = -1
@@ -288,6 +385,26 @@ FocusScope {
                 })
             }
         }
+    }
+
+    function snapshotFor(url, kind, revision) {
+        if (!url || !fileSnapshots || (kind !== "markdown" && kind !== "canvas"))
+            return null
+        if (snapshotCache[url])
+            return snapshotCache[url]
+        const result = fileSnapshots.preview(url, kind)
+        if (result && result.status && result.status !== "loading") {
+            const next = Object.assign({}, snapshotCache)
+            next[url] = result
+            snapshotCache = next
+        }
+        return result
+    }
+
+    function mediaThumbnailFor(url, kind, revision) {
+        if (!url || !thumbnailStore || (kind !== "image" && kind !== "video"))
+            return null
+        return thumbnailStore.requestThumbnail(url, Math.max(1.0, devicePixelRatio), kind === "video")
     }
 
     function escapeHtml(text) {
@@ -372,8 +489,40 @@ FocusScope {
     function ensureHighlightedVisible(animated) {
         if (highlightedIndex < 0 || resultsModel.count === 0)
             return
+
+        if (gridMode) {
+            if (!animated) {
+                gridScrollAnim.stop()
+                resultsGrid.forceLayout()
+            }
+            const minY = resultsGrid.originY - resultsGrid.topMargin
+            const maxY = Math.max(
+                minY,
+                resultsGrid.originY + resultsGrid.contentHeight + resultsGrid.bottomMargin - resultsGrid.height
+            )
+            const row = Math.floor(highlightedIndex / Math.max(1, gridColumns))
+            const itemTop = resultsGrid.originY + row * gridCellHeight
+            const itemBottom = itemTop + gridCellHeight
+            const currentY = gridScrollAnim.running ? gridScrollAnim.to : resultsGrid.contentY
+            const rowMinY = itemBottom - resultsGrid.height + resultsGrid.bottomMargin
+            const rowMaxY = itemTop - resultsGrid.topMargin
+            const targetY = Math.max(minY, Math.min(maxY, rowMaxY, Math.max(rowMinY, currentY)))
+            if (Math.abs(targetY - currentY) <= 0.5)
+                return
+
+            resultsGrid.cancelFlick()
+            gridScrollAnim.stop()
+            if (animated) {
+                gridScrollAnim.to = targetY
+                gridScrollAnim.start()
+            } else {
+                resultsGrid.contentY = targetY
+            }
+            return
+        }
+
         if (!animated) {
-            scrollToAnim.stop()
+            listScrollAnim.stop()
             resultsList.forceLayout()
         }
         const minY = resultsList.originY - resultsList.topMargin
@@ -383,7 +532,7 @@ FocusScope {
         )
         const itemTop = resultsList.originY + highlightedIndex * rowStride
         const itemBottom = itemTop + rowHeight
-        const currentY = scrollToAnim.running ? scrollToAnim.to : resultsList.contentY
+        const currentY = listScrollAnim.running ? listScrollAnim.to : resultsList.contentY
 
         const rowMinY = itemBottom - resultsList.height + resultsList.bottomMargin
         const rowMaxY = itemTop - resultsList.topMargin
@@ -392,10 +541,10 @@ FocusScope {
             return
 
         resultsList.cancelFlick()
-        scrollToAnim.stop()
+        listScrollAnim.stop()
         if (animated) {
-            scrollToAnim.to = targetY
-            scrollToAnim.start()
+            listScrollAnim.to = targetY
+            listScrollAnim.start()
         } else {
             resultsList.contentY = targetY
         }
@@ -414,7 +563,8 @@ FocusScope {
         } else {
             nextIdx = Math.max(0, Math.min(count - 1, (prevIdx < 0 ? 0 : prevIdx) + delta))
         }
-        const smooth = prevIdx >= 0 && Math.abs(nextIdx - prevIdx) === 1
+        const smooth = prevIdx >= 0 && (Math.abs(nextIdx - prevIdx) === 1
+            || (gridMode && Math.abs(nextIdx - prevIdx) === gridColumns))
         animateSelectionSlide = smooth
         highlightedIndex = nextIdx
         ensureHighlightedVisible(smooth)
@@ -423,38 +573,71 @@ FocusScope {
     function suspendScrollBarReveal() {
         ++scrollBarQuietToken
         resultsScrollBar.ready = false
+        gridScrollBar.ready = false
     }
 
     function resumeScrollBarRevealLater() {
         const token = ++scrollBarQuietToken
         resultsScrollBar.ready = false
+        gridScrollBar.ready = false
         Qt.callLater(function() {
             if (root.scrollBarQuietToken !== token)
                 return
             resultsScrollBar.lastSize = resultsScrollBar.size
             resultsScrollBar.lastPosition = resultsScrollBar.position
             resultsScrollBar.ready = true
+            gridScrollBar.lastSize = gridScrollBar.size
+            gridScrollBar.lastPosition = gridScrollBar.position
+            gridScrollBar.ready = true
         })
     }
 
-    function activateIndex(index, actionMode) {
+    function entrySnapshotFromIndex(index) {
         if (index < 0 || index >= resultsModel.count)
-            return
+            return null
         const row = resultsModel.get(index)
         if (!row)
-            return
-        const entry = {
+            return null
+        return {
             url: row.url || "",
             name: row.name || "",
             kind: row.kind || "file",
-            tabId: row.tabId || 0
+            tabId: row.tabId || 0,
+            isDir: false,
+            inWorkspace: !!row.inWorkspace
         }
+    }
+
+    function openContextMenuForIndex(index, anchorItem, pos) {
+        const entry = entrySnapshotFromIndex(index)
+        if (!entry)
+            return
+        animateSelectionSlide = false
+        highlightedIndex = index
+        contextMenuEntry = entry
+        if (pos)
+            resultContextMenu.popup(anchorItem, pos.x, pos.y)
+        else
+            resultContextMenu.popup(anchorItem, 0, anchorItem.height)
+    }
+
+    function executeAction(entry, actionMode) {
+        if (!entry)
+            return
 
         if (actionMode === "reveal") {
             if (!entry.url)
                 return
             close(false)
             revealInFileManagerRequested(entry.url)
+            return
+        }
+
+        if (actionMode === "revealSidebar") {
+            if (!entry.url || !entry.inWorkspace)
+                return
+            close(false)
+            revealInSidebarRequested(entry.url)
             return
         }
 
@@ -466,11 +649,55 @@ FocusScope {
             return
         }
 
+        if (actionMode === "copyFile") {
+            if (!entry.url)
+                return
+            close(true)
+            copyFileRequested(entry)
+            return
+        }
+
+        if (actionMode === "copyPath") {
+            if (!entry.url)
+                return
+            close(true)
+            copyPathRequested(entry.url)
+            return
+        }
+
+        if (actionMode === "rename") {
+            if (!entry.url)
+                return
+            close(false)
+            renameItemRequested(entry)
+            return
+        }
+
+        if (actionMode === "duplicate") {
+            if (!entry.url)
+                return
+            close(false)
+            duplicateItemRequested(entry)
+            return
+        }
+
+        if (actionMode === "trash") {
+            if (!entry.url)
+                return
+            close(false)
+            trashItemRequested(entry)
+            return
+        }
+
         close(false)
         if (entry.tabId > 0 && !entry.url)
             selectTabRequested(entry.tabId)
         else if (entry.url)
             openFileRequested(entry)
+    }
+
+    function activateIndex(index, actionMode) {
+        executeAction(entrySnapshotFromIndex(index), actionMode)
     }
 
     function handleInputKey(event) {
@@ -487,15 +714,32 @@ FocusScope {
             close(true)
             return
         }
+        if (event.key === Qt.Key_G && mods === Qt.ControlModifier) {
+            event.accepted = true
+            toggleGridMode()
+            return
+        }
         if (event.key === Qt.Key_Down && mods === Qt.NoModifier) {
             event.accepted = true
-            moveHighlightBy(1)
+            moveHighlightBy(gridMode ? gridColumns : 1)
             return
         }
         if (event.key === Qt.Key_Up && mods === Qt.NoModifier) {
             event.accepted = true
-            moveHighlightBy(-1)
+            moveHighlightBy(gridMode ? -gridColumns : -1)
             return
+        }
+        if (gridMode && mods === Qt.NoModifier && searchInput.text.length === 0) {
+            if (event.key === Qt.Key_Right) {
+                event.accepted = true
+                moveHighlightBy(1)
+                return
+            }
+            if (event.key === Qt.Key_Left) {
+                event.accepted = true
+                moveHighlightBy(-1)
+                return
+            }
         }
         if (event.key === Qt.Key_Tab && mods === Qt.NoModifier) {
             event.accepted = true
@@ -519,18 +763,33 @@ FocusScope {
         }
         if (event.key === Qt.Key_PageDown && mods === Qt.NoModifier) {
             event.accepted = true
-            moveHighlightBy(5)
+            moveHighlightBy(gridMode ? gridColumns * 2 : 5)
             return
         }
         if (event.key === Qt.Key_PageUp && mods === Qt.NoModifier) {
             event.accepted = true
-            moveHighlightBy(-5)
+            moveHighlightBy(gridMode ? -gridColumns * 2 : -5)
             return
         }
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (resultsModel.count > 0) {
+        if (resultsModel.count > 0) {
+            const targetIdx = highlightedIndex >= 0 ? highlightedIndex : 0
+            if (event.key === Qt.Key_R && mods === (Qt.ControlModifier | Qt.ShiftModifier)) {
                 event.accepted = true
-                const targetIdx = highlightedIndex >= 0 ? highlightedIndex : 0
+                activateIndex(targetIdx, "revealSidebar")
+                return
+            }
+            if (event.key === Qt.Key_C && mods === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                event.accepted = true
+                activateIndex(targetIdx, "copyFile")
+                return
+            }
+            if (event.key === Qt.Key_C && mods === (Qt.ControlModifier | Qt.AltModifier)) {
+                event.accepted = true
+                activateIndex(targetIdx, "copyPath")
+                return
+            }
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                event.accepted = true
                 if (mods === Qt.ShiftModifier)
                     activateIndex(targetIdx, "newWindow")
                 else if (mods === Qt.AltModifier)
@@ -542,8 +801,109 @@ FocusScope {
     }
 
     onTargetDrawerHeightChanged: {
-        if (openRequested && drawerHeightAnimEnabled)
+        if (openRequested && sizeAnimEnabled)
             animatedDrawerHeight = targetDrawerHeight
+    }
+
+    onTargetCardWidthChanged: {
+        if (openRequested && sizeAnimEnabled)
+            animatedCardWidth = targetCardWidth
+        else
+            animatedCardWidth = targetCardWidth
+    }
+
+    // Native right-click context menu for results with keyboard shortcuts displayed.
+    Menu {
+        id: resultContextMenu
+        popupType: Popup.Native
+
+        readonly property var targetEntry: root.contextMenuEntry
+        readonly property bool hasUrl: !!(targetEntry && targetEntry.url && targetEntry.url.length > 0)
+        readonly property bool canRevealSidebar: hasUrl && !!targetEntry.inWorkspace && root.workspaceName.length > 0
+
+        MenuItem {
+            action: Action {
+                text: qsTr("Open")
+                shortcut: "Return"
+                enabled: resultContextMenu.visible && resultContextMenu.targetEntry !== null
+                onTriggered: root.executeAction(resultContextMenu.targetEntry, "open")
+            }
+        }
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            action: Action {
+                text: qsTr("Open in New Window")
+                shortcut: "Shift+Return"
+                enabled: resultContextMenu.visible && resultContextMenu.hasUrl
+                onTriggered: root.executeAction(resultContextMenu.targetEntry, "newWindow")
+            }
+        }
+
+        MenuSeparator { visible: resultContextMenu.hasUrl }
+
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            action: Action {
+                text: root.revealMenuLabel
+                shortcut: "Alt+Return"
+                enabled: resultContextMenu.visible && resultContextMenu.hasUrl
+                onTriggered: root.executeAction(resultContextMenu.targetEntry, "reveal")
+            }
+        }
+        MenuItem {
+            visible: resultContextMenu.canRevealSidebar
+            action: Action {
+                text: qsTr("Reveal in Sidebar")
+                shortcut: "Ctrl+Shift+R"
+                enabled: resultContextMenu.visible && resultContextMenu.canRevealSidebar
+                onTriggered: root.executeAction(resultContextMenu.targetEntry, "revealSidebar")
+            }
+        }
+
+        MenuSeparator { visible: resultContextMenu.hasUrl }
+
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            action: Action {
+                text: qsTr("Copy File")
+                shortcut: "Ctrl+Shift+C"
+                enabled: resultContextMenu.visible && resultContextMenu.hasUrl
+                onTriggered: root.executeAction(resultContextMenu.targetEntry, "copyFile")
+            }
+        }
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            action: Action {
+                text: qsTr("Copy Path")
+                shortcut: "Ctrl+Alt+C"
+                enabled: resultContextMenu.visible && resultContextMenu.hasUrl
+                onTriggered: root.executeAction(resultContextMenu.targetEntry, "copyPath")
+            }
+        }
+
+        MenuSeparator { visible: resultContextMenu.hasUrl }
+
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            text: qsTr("Rename…")
+            enabled: resultContextMenu.hasUrl
+            onTriggered: root.executeAction(resultContextMenu.targetEntry, "rename")
+        }
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            text: qsTr("Duplicate")
+            enabled: resultContextMenu.hasUrl
+            onTriggered: root.executeAction(resultContextMenu.targetEntry, "duplicate")
+        }
+
+        MenuSeparator { visible: resultContextMenu.hasUrl }
+
+        MenuItem {
+            visible: resultContextMenu.hasUrl
+            text: qsTr("Move to Trash")
+            enabled: resultContextMenu.hasUrl
+            onTriggered: root.executeAction(resultContextMenu.targetEntry, "trash")
+        }
     }
 
     // Subtle translucent backdrop scrim; clicking anywhere outside the floating bar dismisses it.
@@ -573,7 +933,7 @@ FocusScope {
 
         x: root.cardX
         y: Math.round(root.cardTopY + entranceOffsetY)
-        width: root.cardWidth
+        width: Math.round(root.animatedCardWidth)
         height: Math.round(root.cardHeight)
         opacity: Math.min(1.0, root.overlayProgress * 1.15)
         scale: entranceScale
@@ -714,7 +1074,7 @@ FocusScope {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 14
-                    spacing: 12
+                    spacing: 10
 
                     ControlsImpl.ColorImage {
                         Layout.preferredWidth: 18
@@ -794,6 +1154,102 @@ FocusScope {
                         }
                     }
 
+                    // Minimalistic List / Grid view mode toggle pill.
+                    Rectangle {
+                        id: viewTogglePill
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: 52
+                        implicitHeight: 24
+                        radius: 6
+                        antialiasing: true
+                        color: Qt.alpha(root.palette.windowText, root.darkMode ? 0.07 : 0.05)
+                        border.width: 1
+                        border.color: Qt.alpha(root.palette.windowText, root.darkMode ? 0.11 : 0.09)
+
+                        // Sliding active pill indicator.
+                        Rectangle {
+                            x: root.gridMode ? 26 : 2
+                            y: 2
+                            width: 24
+                            height: 20
+                            radius: 4.5
+                            antialiasing: true
+                            color: Qt.alpha(root.palette.highlight, root.darkMode ? 0.28 : 0.16)
+                            border.width: 1
+                            border.color: selectionColors.border
+
+                            Behavior on x {
+                                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                            }
+                        }
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            spacing: 0
+
+                            ViewModeIconButton {
+                                id: listModeBtn
+                                width: 24
+                                height: 20
+                                active: !root.gridMode
+                                darkMode: root.darkMode
+                                inkColor: root.palette.windowText
+                                accentColor: root.palette.highlight
+                                hoverHost: root.editorHost
+                                hoverKey: "button:quick-open-list-view"
+                                tooltipText: qsTr("List View")
+                                tooltipShortcut: "Ctrl+G"
+                                Accessible.name: qsTr("List View")
+                                onClicked: root.setGridMode(false)
+
+                                Shape {
+                                    anchors.centerIn: parent
+                                    width: 12
+                                    height: 10
+                                    ShapePath {
+                                        fillColor: "transparent"
+                                        strokeColor: listModeBtn.glyphColor
+                                        strokeWidth: 1.4
+                                        capStyle: ShapePath.RoundCap
+                                        PathSvg { path: "M 1 2 L 11 2 M 1 5 L 11 5 M 1 8 L 11 8" }
+                                    }
+                                }
+                            }
+
+                            ViewModeIconButton {
+                                id: gridModeBtn
+                                width: 24
+                                height: 20
+                                active: root.gridMode
+                                darkMode: root.darkMode
+                                inkColor: root.palette.windowText
+                                accentColor: root.palette.highlight
+                                hoverHost: root.editorHost
+                                hoverKey: "button:quick-open-grid-view"
+                                tooltipText: qsTr("Grid View")
+                                tooltipShortcut: "Ctrl+G"
+                                Accessible.name: qsTr("Grid View")
+                                onClicked: root.setGridMode(true)
+
+                                Grid {
+                                    anchors.centerIn: parent
+                                    columns: 2
+                                    spacing: 2
+                                    Repeater {
+                                        model: 4
+                                        Rectangle {
+                                            width: 4
+                                            height: 4
+                                            radius: 1
+                                            color: gridModeBtn.glyphColor
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Subtle ESC keycap badge.
                     KeycapPill {
                         Layout.alignment: Qt.AlignVCenter
@@ -868,14 +1324,16 @@ FocusScope {
                     }
                 }
 
-                // Animated results ListView with sliding highlight pill and row transitions.
+                // =====================================================================
+                // LIST VIEW MODE
+                // =====================================================================
                 ListView {
                     id: resultsList
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: sectionHeader.bottom
                     anchors.bottom: footerBar.top
-                    visible: root.hasResults
+                    visible: root.hasResults && !root.gridMode
                     clip: true
                     topMargin: root.listPadY
                     bottomMargin: root.listPadY
@@ -884,12 +1342,12 @@ FocusScope {
                     keyNavigationEnabled: false
                     model: resultsModel
 
-                    SpanInspector { id: overscrollInspector }
-                    Component.onCompleted: overscrollInspector.installOverscrollFilter(resultsList)
-                    onMovementStarted: scrollToAnim.stop()
+                    SpanInspector { id: listOverscrollInspector }
+                    Component.onCompleted: listOverscrollInspector.installOverscrollFilter(resultsList)
+                    onMovementStarted: listScrollAnim.stop()
 
                     NumberAnimation {
-                        id: scrollToAnim
+                        id: listScrollAnim
                         target: resultsList
                         property: "contentY"
                         duration: 130
@@ -1010,10 +1468,11 @@ FocusScope {
                     // Track pointer in scene coordinates so list animation never steals keyboard selection.
                     HoverHandler {
                         parent: resultsList
+                        enabled: resultsList.visible && !resultContextMenu.visible
                         property point lastPosition: Qt.point(-1, -1)
 
                         function updateHighlight() {
-                            if (!hovered || !root.openRequested)
+                            if (!hovered || !root.openRequested || resultContextMenu.visible)
                                 return
                             const position = point.scenePosition
                             if (position.x === lastPosition.x && position.y === lastPosition.y)
@@ -1023,7 +1482,7 @@ FocusScope {
                             const contentPt = resultsList.contentItem.mapFromItem(null, position)
                             const idx = resultsList.indexAt(contentPt.x, contentPt.y)
                             if (idx >= 0 && idx < resultsModel.count && idx !== root.highlightedIndex) {
-                                scrollToAnim.stop()
+                                listScrollAnim.stop()
                                 root.animateSelectionSlide = false
                                 root.highlightedIndex = idx
                             }
@@ -1049,7 +1508,7 @@ FocusScope {
 
                     ScrollBar.vertical: OverlayScrollBar {
                         id: resultsScrollBar
-                        onPressedChanged: if (pressed) scrollToAnim.stop()
+                        onPressedChanged: if (pressed) listScrollAnim.stop()
                         policy: resultsList.contentHeight + resultsList.topMargin + resultsList.bottomMargin > resultsList.height + 0.5
                             ? ScrollBar.AsNeeded
                             : ScrollBar.AlwaysOff
@@ -1093,7 +1552,7 @@ FocusScope {
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 10
-                                anchors.rightMargin: 10
+                                anchors.rightMargin: 12
                                 spacing: 11
 
                                 // Leading icon chip.
@@ -1194,28 +1653,24 @@ FocusScope {
                                             : Qt.alpha(root.palette.windowText, 0.56)
                                     }
                                 }
-
-                                // Return glyph shown smoothly on the highlighted row.
-                                Text {
-                                    Layout.alignment: Qt.AlignVCenter
-                                    Layout.preferredWidth: 16
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: "↵"
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 13
-                                    color: Qt.alpha(root.palette.windowText, 0.58)
-                                    opacity: resultRow.highlighted ? 1.0 : 0.0
-
-                                    Behavior on opacity {
-                                        NumberAnimation { duration: 115; easing.type: Easing.OutCubic }
-                                    }
-                                }
                             }
 
                             MouseArea {
+                                id: rowMouse
                                 anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.RightButton
+                                            || (root.isMac && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
+                                        mouse.accepted = true
+                                        root.openContextMenuForIndex(resultRow.index, rowMouse, Qt.point(mouse.x, mouse.y))
+                                    }
+                                }
                                 onClicked: function(mouse) {
+                                    if (mouse.button === Qt.RightButton
+                                            || (root.isMac && (mouse.modifiers & Qt.MetaModifier)))
+                                        return
                                     const mods = mouse.modifiers
                                     if (mods & Qt.ShiftModifier)
                                         root.activateIndex(resultRow.index, "newWindow")
@@ -1223,6 +1678,445 @@ FocusScope {
                                         root.activateIndex(resultRow.index, "reveal")
                                     else
                                         root.activateIndex(resultRow.index, "open")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =====================================================================
+                // GRID VIEW MODE (Large Thumbnail Previews)
+                // =====================================================================
+                GridView {
+                    id: resultsGrid
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: sectionHeader.bottom
+                    anchors.bottom: footerBar.top
+                    anchors.leftMargin: root.gridPadX
+                    anchors.rightMargin: root.gridPadX
+                    visible: root.hasResults && root.gridMode
+                    clip: true
+                    topMargin: root.gridPadY
+                    bottomMargin: root.gridPadY
+                    cellWidth: root.gridCellWidth
+                    cellHeight: root.gridCellHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    keyNavigationEnabled: false
+                    model: resultsModel
+
+                    SpanInspector { id: gridOverscrollInspector }
+                    Component.onCompleted: gridOverscrollInspector.installOverscrollFilter(resultsGrid)
+                    onMovementStarted: gridScrollAnim.stop()
+
+                    NumberAnimation {
+                        id: gridScrollAnim
+                        target: resultsGrid
+                        property: "contentY"
+                        duration: 130
+                        easing.type: Easing.OutCubic
+                    }
+
+                    add: Transition {
+                        id: gridAddTransition
+                        SequentialAnimation {
+                            PropertyAction { property: "opacity"; value: 0.0 }
+                            PropertyAction { property: "scale"; value: 0.94 }
+                            PauseAnimation {
+                                duration: root.initialCascade
+                                    ? Math.min(gridAddTransition.ViewTransition.index, 7) * 18
+                                    : 0
+                            }
+                            ParallelAnimation {
+                                NumberAnimation {
+                                    property: "opacity"
+                                    from: 0.0
+                                    to: 1.0
+                                    duration: 160
+                                    easing.type: Easing.OutCubic
+                                }
+                                NumberAnimation {
+                                    property: "scale"
+                                    from: 0.94
+                                    to: 1.0
+                                    duration: 175
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
+                    }
+
+                    remove: Transition {
+                        ParallelAnimation {
+                            NumberAnimation {
+                                property: "opacity"
+                                to: 0.0
+                                duration: 115
+                                easing.type: Easing.InQuad
+                            }
+                            NumberAnimation {
+                                property: "scale"
+                                to: 0.94
+                                duration: 115
+                                easing.type: Easing.InQuad
+                            }
+                        }
+                    }
+
+                    move: Transition {
+                        ParallelAnimation {
+                            NumberAnimation {
+                                properties: "x,y"
+                                duration: 175
+                                easing.type: Easing.OutCubic
+                            }
+                            NumberAnimation {
+                                property: "opacity"
+                                to: 1.0
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                            NumberAnimation {
+                                property: "scale"
+                                to: 1.0
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                    }
+
+                    displaced: Transition {
+                        ParallelAnimation {
+                            NumberAnimation {
+                                properties: "x,y"
+                                duration: 175
+                                easing.type: Easing.OutCubic
+                            }
+                            NumberAnimation {
+                                property: "opacity"
+                                to: 1.0
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                            NumberAnimation {
+                                property: "scale"
+                                to: 1.0
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                    }
+
+                    // Smoothly gliding accent highlight card behind the active grid cell.
+                    Rectangle {
+                        id: gridSelectionPill
+                        parent: resultsGrid.contentItem
+                        z: -1
+                        readonly property bool active:
+                            root.highlightedIndex >= 0 && root.highlightedIndex < resultsModel.count
+                        readonly property int col: active ? (root.highlightedIndex % Math.max(1, root.gridColumns)) : 0
+                        readonly property int row: active ? Math.floor(root.highlightedIndex / Math.max(1, root.gridColumns)) : 0
+
+                        opacity: active ? 1.0 : 0.0
+                        visible: opacity > 0.005
+                        x: resultsGrid.originX + col * resultsGrid.cellWidth + 4
+                        y: resultsGrid.originY + row * resultsGrid.cellHeight + 4
+                        width: Math.max(0, resultsGrid.cellWidth - 8)
+                        height: Math.max(0, resultsGrid.cellHeight - 8)
+                        radius: 10
+                        antialiasing: true
+                        color: Qt.alpha(root.palette.highlight, root.darkMode ? 0.22 : 0.13)
+                        border.width: 1
+                        border.color: selectionColors.border
+
+                        Behavior on opacity {
+                            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        }
+                        Behavior on x {
+                            enabled: root.animateSelectionSlide
+                            NumberAnimation { duration: 135; easing.type: Easing.OutCubic }
+                        }
+                        Behavior on y {
+                            enabled: root.animateSelectionSlide
+                            NumberAnimation { duration: 135; easing.type: Easing.OutCubic }
+                        }
+                    }
+
+                    // Pointer-movement-gated hover tracking for grid cells.
+                    HoverHandler {
+                        parent: resultsGrid
+                        enabled: resultsGrid.visible && !resultContextMenu.visible
+                        property point lastPosition: Qt.point(-1, -1)
+
+                        function updateHighlight() {
+                            if (!hovered || !root.openRequested || resultContextMenu.visible)
+                                return
+                            const position = point.scenePosition
+                            if (position.x === lastPosition.x && position.y === lastPosition.y)
+                                return
+                            lastPosition = position
+
+                            const contentPt = resultsGrid.contentItem.mapFromItem(null, position)
+                            const idx = resultsGrid.indexAt(contentPt.x, contentPt.y)
+                            if (idx >= 0 && idx < resultsModel.count && idx !== root.highlightedIndex) {
+                                gridScrollAnim.stop()
+                                root.animateSelectionSlide = false
+                                root.highlightedIndex = idx
+                            }
+                        }
+
+                        onHoveredChanged: {
+                            if (hovered)
+                                updateHighlight()
+                            else
+                                lastPosition = Qt.point(-1, -1)
+                        }
+                        onPointChanged: updateHighlight()
+                    }
+
+                    onContentYChanged: {
+                        if (!gridScrollBar.ready)
+                            return
+                        const minY = originY - topMargin
+                        const maxY = Math.max(minY, originY + contentHeight + bottomMargin - height)
+                        if (contentY < minY - 0.5 || contentY > maxY + 0.5)
+                            gridScrollBar.showForScroll()
+                    }
+
+                    ScrollBar.vertical: OverlayScrollBar {
+                        id: gridScrollBar
+                        onPressedChanged: if (pressed) gridScrollAnim.stop()
+                        policy: resultsGrid.contentHeight + resultsGrid.topMargin + resultsGrid.bottomMargin > resultsGrid.height + 0.5
+                            ? ScrollBar.AsNeeded
+                            : ScrollBar.AlwaysOff
+                    }
+
+                    delegate: Item {
+                        id: gridCell
+
+                        required property int index
+                        required property string key
+                        required property string url
+                        required property int tabId
+                        required property string name
+                        required property string baseName
+                        required property string visibleExtension
+                        required property string relativeDir
+                        required property string kind
+                        required property bool isOpenTab
+                        required property bool isActiveTab
+                        required property bool isRecent
+                        required property bool inWorkspace
+                        required property string baseMatchesJson
+                        required property string extMatchesJson
+                        required property string dirMatchesJson
+
+                        readonly property bool highlighted: index === root.highlightedIndex
+                        readonly property bool isSnapshotKind: kind === "markdown" || kind === "canvas"
+                        readonly property bool isMediaKind: kind === "image" || kind === "video"
+                        readonly property var snapshot: (root.gridMode && root.openRequested && isSnapshotKind)
+                            ? root.snapshotFor(url, kind, root.snapshotRevision)
+                            : null
+                        readonly property var mediaThumb: (root.gridMode && root.openRequested && isMediaKind)
+                            ? root.mediaThumbnailFor(url, kind, root.mediaThumbnailRevision)
+                            : null
+                        readonly property bool hasSnapshotImage:
+                            !!(snapshot && snapshot.status === "ready" && snapshot.url && snapshot.url.length > 0)
+                        readonly property bool hasMediaImage:
+                            !!(mediaThumb && mediaThumb.status === "ready" && mediaThumb.cacheKey && mediaThumb.cacheKey.length > 0)
+                        readonly property bool hasPreviewImage: hasSnapshotImage || hasMediaImage
+
+                        width: resultsGrid.cellWidth
+                        height: resultsGrid.cellHeight
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: baseName + visibleExtension
+                        Accessible.selected: highlighted
+                        Accessible.onPressAction: root.activateIndex(index, "open")
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 4
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                spacing: 6
+
+                                // Large thumbnail preview surface.
+                                Rectangle {
+                                    id: thumbSurface
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 8
+                                    clip: true
+                                    antialiasing: true
+                                    color: root.darkMode
+                                        ? Qt.alpha(root.palette.window, 0.55)
+                                        : Qt.alpha(root.palette.window, 0.72)
+                                    border.width: 1
+                                    border.color: gridCell.highlighted
+                                        ? Qt.alpha(root.palette.highlight, root.darkMode ? 0.42 : 0.32)
+                                        : Qt.alpha(root.palette.windowText, root.darkMode ? 0.11 : 0.09)
+
+                                    // Markdown / Canvas rendered snapshot preview.
+                                    Image {
+                                        id: snapshotImage
+                                        anchors.fill: parent
+                                        anchors.margins: gridCell.kind === "canvas" ? 6 : 4
+                                        visible: gridCell.hasSnapshotImage
+                                        source: gridCell.hasSnapshotImage ? gridCell.snapshot.url : ""
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+                                        cache: false
+                                        smooth: true
+                                        opacity: status === Image.Ready ? 1.0 : 0.0
+
+                                        Behavior on opacity {
+                                            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+
+                                    // Image / Video decoded thumbnail preview.
+                                    RoundedMediaImage {
+                                        anchors.fill: parent
+                                        anchors.margins: 4
+                                        visible: gridCell.hasMediaImage
+                                        store: root.thumbnailStore
+                                        cacheKey: gridCell.hasMediaImage ? gridCell.mediaThumb.cacheKey : ""
+                                        cornerRadius: 6
+                                        revision: root.mediaThumbnailRevision
+                                        preserveAspectFit: true
+                                    }
+
+                                    // Video play badge over video thumbnails.
+                                    VideoPlayGlyph {
+                                        anchors.centerIn: parent
+                                        width: 28
+                                        height: 28
+                                        visible: gridCell.kind === "video" && gridCell.hasMediaImage
+                                    }
+
+                                    // Clean icon fallback while loading, empty, or for non-previewable files.
+                                    ColumnLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 5
+                                        visible: !gridCell.hasPreviewImage
+                                            || (gridCell.hasSnapshotImage && snapshotImage.status !== Image.Ready)
+
+                                        ControlsImpl.ColorImage {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            Layout.preferredWidth: 26
+                                            Layout.preferredHeight: 26
+                                            source: root.iconSourceForKind(gridCell.kind)
+                                            sourceSize.width: Math.ceil(width * Math.max(1.0, root.devicePixelRatio))
+                                            sourceSize.height: Math.ceil(height * Math.max(1.0, root.devicePixelRatio))
+                                            color: gridCell.highlighted
+                                                ? (root.darkMode ? Qt.lighter(root.palette.highlight, 1.32) : root.palette.highlight)
+                                                : Qt.alpha(root.palette.windowText, 0.44)
+                                        }
+
+                                        Text {
+                                            visible: !!(gridCell.snapshot && gridCell.snapshot.status === "empty")
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: gridCell.kind === "canvas" ? qsTr("Empty canvas") : qsTr("Empty note")
+                                            textFormat: Text.PlainText
+                                            font.pixelSize: 10
+                                            color: Qt.alpha(root.palette.windowText, 0.42)
+                                        }
+                                    }
+
+                                    // Subtle status badge in top-right corner of the thumbnail.
+                                    Rectangle {
+                                        visible: gridCell.isActiveTab || gridCell.isOpenTab
+                                        anchors.top: parent.top
+                                        anchors.right: parent.right
+                                        anchors.margins: 5
+                                        implicitWidth: gridBadgeText.implicitWidth + 10
+                                        implicitHeight: 17
+                                        radius: 4.5
+                                        color: root.darkMode
+                                            ? Qt.alpha("#141418", 0.78)
+                                            : Qt.alpha("#ffffff", 0.86)
+                                        border.width: 1
+                                        border.color: Qt.alpha(root.palette.highlight, root.darkMode ? 0.45 : 0.35)
+
+                                        Text {
+                                            id: gridBadgeText
+                                            anchors.centerIn: parent
+                                            text: gridCell.isActiveTab ? qsTr("Active") : qsTr("Open")
+                                            textFormat: Text.PlainText
+                                            font.pixelSize: 9
+                                            font.weight: Font.Medium
+                                            color: root.darkMode
+                                                ? Qt.lighter(root.palette.highlight, 1.32)
+                                                : Qt.darker(root.palette.highlight, 1.1)
+                                        }
+                                    }
+                                }
+
+                                // File name + optional relative folder below thumbnail.
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: root.formatFileTitle(
+                                            gridCell.baseName,
+                                            gridCell.visibleExtension,
+                                            gridCell.baseMatchesJson,
+                                            gridCell.extMatchesJson,
+                                            gridCell.highlighted
+                                        )
+                                        textFormat: Text.StyledText
+                                        font.pixelSize: 12
+                                        font.weight: Font.Normal
+                                        color: gridCell.highlighted
+                                            ? root.palette.windowText
+                                            : Qt.alpha(root.palette.windowText, 0.90)
+                                        elide: Text.ElideMiddle
+                                        maximumLineCount: 1
+                                    }
+
+                                    Text {
+                                        visible: gridCell.relativeDir.length > 0
+                                        Layout.fillWidth: true
+                                        text: root.formatRelativeDir(
+                                            gridCell.relativeDir,
+                                            gridCell.dirMatchesJson
+                                        )
+                                        textFormat: Text.StyledText
+                                        font.pixelSize: 10
+                                        color: Qt.alpha(root.palette.windowText, gridCell.highlighted ? 0.60 : 0.44)
+                                        elide: Text.ElideMiddle
+                                        maximumLineCount: 1
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: gridCellMouse
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: Qt.PointingHandCursor
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.RightButton
+                                            || (root.isMac && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
+                                        mouse.accepted = true
+                                        root.openContextMenuForIndex(gridCell.index, gridCellMouse, Qt.point(mouse.x, mouse.y))
+                                    }
+                                }
+                                onClicked: function(mouse) {
+                                    if (mouse.button === Qt.RightButton
+                                            || (root.isMac && (mouse.modifiers & Qt.MetaModifier)))
+                                        return
+                                    const mods = mouse.modifiers
+                                    if (mods & Qt.ShiftModifier)
+                                        root.activateIndex(gridCell.index, "newWindow")
+                                    else if (mods & Qt.AltModifier)
+                                        root.activateIndex(gridCell.index, "reveal")
+                                    else
+                                        root.activateIndex(gridCell.index, "open")
                                 }
                             }
                         }
@@ -1304,7 +2198,7 @@ FocusScope {
                             visible: root.hasResults
 
                             KeycapPill {
-                                text: "↑↓"
+                                text: root.gridMode ? "↑↓←→" : "↑↓"
                                 darkMode: root.darkMode
                                 inkColor: root.palette.windowText
                                 compact: true
@@ -1384,6 +2278,51 @@ FocusScope {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    component ViewModeIconButton: T.ToolButton {
+        id: modeBtn
+        required property bool active
+        required property bool darkMode
+        required property color inkColor
+        required property color accentColor
+        required property var hoverHost
+        required property string hoverKey
+        required property string tooltipText
+        property string tooltipShortcut: ""
+
+        readonly property color glyphColor: active
+            ? (darkMode ? Qt.lighter(accentColor, 1.32) : accentColor)
+            : Qt.alpha(inkColor, hovered ? 0.85 : 0.50)
+
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.NoFocus
+
+        HoverHandler {
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        ButtonTooltip {
+            anchorItem: modeBtn
+            hoverHost: modeBtn.hoverHost
+            hoverSource: "tab"
+            hoverKey: modeBtn.hoverKey
+            hovered: modeBtn.visible && modeBtn.hovered && !modeBtn.down
+            text: modeBtn.tooltipText
+            shortcut: modeBtn.tooltipShortcut
+        }
+
+        background: Rectangle {
+            radius: 4.5
+            color: !modeBtn.active && modeBtn.hovered
+                ? Qt.alpha(modeBtn.inkColor, modeBtn.down ? 0.14 : 0.08)
+                : "transparent"
+
+            Behavior on color {
+                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
             }
         }
     }

@@ -411,6 +411,45 @@ Item {
         attachmentScrollAnim.start()
     }
 
+    function documentSourceText() {
+        return editor.text
+    }
+
+    function selectedTextForGlobalSearch() {
+        const editorFocused = editor.activeFocus || editor.activeTableIndex >= 0
+        if (!editorFocused)
+            return ""
+        const text = selectedTextForSearch()
+        if (!text || text.length > 200)
+            return ""
+        return text
+    }
+
+    function jumpToGlobalSearchMatch(start, end) {
+        if (mediaViewer.opened)
+            mediaViewer.close()
+        editor.clearActiveTableCell()
+        const clampedStart = Math.max(0, Math.min(start, editor.length))
+        const clampedEnd = Math.max(clampedStart, Math.min(end, editor.length))
+        const expanded = !root.sourceMode && inspector.expandHeadingsForRange(editor.text, clampedStart, clampedEnd)
+        editor.suppressCaretReveal = true
+        editor.select(clampedStart, clampedEnd)
+        editor.previousCursorPosition = clampedEnd
+        editor.forceActiveFocus()
+        editor.suppressCaretReveal = false
+        if (expanded || !root.sourceMode)
+            editor.refreshMarkdown()
+        Qt.callLater(function() {
+            if (editor.contentHeight > 0) {
+                root.scrollToAttachmentPosition(clampedStart)
+            } else {
+                Qt.callLater(function() {
+                    root.scrollToAttachmentPosition(clampedStart)
+                })
+            }
+        })
+    }
+
     function jumpToAttachmentOccurrence(start, end) {
         if (mediaViewer.opened)
             mediaViewer.close()

@@ -78,6 +78,7 @@ Item {
             rows: [
                 { label: qsTr("Find in Document"), keys: cmdKey + "F" },
                 { label: qsTr("Find & Replace"), keys: isMac ? altKey + cmdKey + "F" : cmdKey + "H" },
+                { label: qsTr("Global Search"), keys: shiftKey + cmdKey + "F" },
                 { label: qsTr("Toggle Attachments Panel"), keys: shiftKey + cmdKey + "A" },
                 { label: qsTr("Toggle Outline Panel"), keys: altKey + cmdKey + "O" },
                 { label: qsTr("Insert Table"), keys: altKey + cmdKey + "T" },

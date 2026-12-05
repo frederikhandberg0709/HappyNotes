@@ -151,6 +151,7 @@ fn main() {
             .qml_file("qml/FileSnapshots.qml")
             .qml_file("qml/FileKindIcon.qml")
             .qml_file("qml/FolderTooltipOverlay.qml")
+            .qml_file("qml/GlobalSearchPanel.qml")
             .qml_file("qml/HeadingCollapseOverlay.qml")
             .qml_file("qml/HelpDialogs.qml")
             .qml_file("qml/HelpMenu.qml")
@@ -231,6 +232,7 @@ fn main() {
         "src/canvas_file.rs",
         "src/editor.rs",
         "src/file_snapshot.rs",
+        "src/global_search.rs",
         "src/local_note.rs",
         "src/preview_overlay.rs",
         "src/quick_open.rs",

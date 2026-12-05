@@ -51,7 +51,7 @@ fn format_regex_error(err: &regex::Error) -> String {
     }
 }
 
-fn compile_search_regex(query: &str, options: SearchOptions) -> Result<Regex, String> {
+pub(crate) fn compile_search_regex(query: &str, options: SearchOptions) -> Result<Regex, String> {
     let pattern = if options.use_regex {
         if options.whole_word {
             format!(r"\b(?:{query})\b")

@@ -53,6 +53,8 @@ Item {
     function panelTitle(panelId) {
         if (panelId === "search")
             return qsTr("Document Search")
+        if (panelId === "globalSearch")
+            return qsTr("Global Search")
         if (panelId === "attachments")
             return qsTr("Attachments")
         if (panelId === "outline")
@@ -63,6 +65,8 @@ Item {
     function panelShortcut(panelId) {
         if (panelId === "search")
             return StandardKey.Find
+        if (panelId === "globalSearch")
+            return "Ctrl+Shift+F"
         if (panelId === "attachments")
             return "Ctrl+Shift+A"
         if (panelId === "outline")
@@ -73,6 +77,8 @@ Item {
     function panelCloseLabel(panelId) {
         if (panelId === "search")
             return qsTr("Close Search")
+        if (panelId === "globalSearch")
+            return qsTr("Close Global Search")
         if (panelId === "attachments")
             return qsTr("Close Attachments")
         if (panelId === "outline")
@@ -269,6 +275,8 @@ Item {
                             switch (panelBtn.panelId) {
                             case "search":
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/file-search-corner.svg"
+                            case "globalSearch":
+                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/search.svg"
                             case "attachments":
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/paperclip.svg"
                             case "outline":

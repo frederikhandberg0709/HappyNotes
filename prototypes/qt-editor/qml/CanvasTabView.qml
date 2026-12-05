@@ -52,6 +52,7 @@ FocusScope {
     readonly property real minimumZoom: 0.02
     readonly property real maximumZoom: 8
     property bool initialFitPending: false
+    property string pendingFocusCardId: ""
     property bool canUndo: false
     property bool canRedo: false
     property bool spaceHeld: false
@@ -441,6 +442,37 @@ FocusScope {
         return Qt.rect(left, top, right - left, bottom - top)
     }
 
+    function focusCardById(cardId) {
+        if (!cardId || cardId.length === 0)
+            return
+        if (viewport.width < 1 || viewport.height < 1) {
+            pendingFocusCardId = cardId
+            initialFitPending = false
+            return
+        }
+        let target = null
+        for (let i = 0; i < cards.length; ++i) {
+            if (cards[i] && cards[i].id === cardId) {
+                target = cards[i]
+                break
+            }
+        }
+        pendingFocusCardId = ""
+        if (!target)
+            return
+        zoomAnimation.stop()
+        initialFitPending = false
+        selectedIds = new Set([target.id])
+        const bounds = contentBounds([target])
+        const availableWidth = Math.max(1, viewport.width - 140)
+        const availableHeight = Math.max(1, viewport.height - 160)
+        zoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
+            availableHeight / Math.max(1, bounds.height)))
+        offsetX = viewport.width / 2 - (bounds.x + bounds.width / 2) * zoom
+        offsetY = viewport.height / 2 - (bounds.y + bounds.height / 2) * zoom
+        focusEditor()
+    }
+
     function fitContent() {
         if (viewport.width < 1 || viewport.height < 1)
             return
@@ -686,8 +718,22 @@ FocusScope {
         // Keep the camera inset while allowing cards to extend under the tab bar.
         anchors.topMargin: root.topInset
         property MouseArea cardMoveArea: null
-        onWidthChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
-        onHeightChanged: if (root.isCurrentTab && root.initialFitPending) Qt.callLater(root.fitContent)
+        onWidthChanged: {
+            if (!root.isCurrentTab)
+                return
+            if (root.pendingFocusCardId.length > 0)
+                Qt.callLater(() => root.focusCardById(root.pendingFocusCardId))
+            else if (root.initialFitPending)
+                Qt.callLater(root.fitContent)
+        }
+        onHeightChanged: {
+            if (!root.isCurrentTab)
+                return
+            if (root.pendingFocusCardId.length > 0)
+                Qt.callLater(() => root.focusCardById(root.pendingFocusCardId))
+            else if (root.initialFitPending)
+                Qt.callLater(root.fitContent)
+        }
         onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
 
         Keys.onPressed: event => {
