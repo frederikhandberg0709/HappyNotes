@@ -507,10 +507,17 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                                         r.start < line_range.end && line_range.start < r.end
                                     });
                                 if !line_has_image && !line_has_code_or_html {
-                                    if let Some(wiki) =
-                                        media::parse_wiki_embed(source, trimmed, line_range)
+                                    if let Some(media_span) =
+                                        media::parse_wiki_embed(source, trimmed.clone(), line_range.clone())
+                                            .or_else(|| {
+                                                media::parse_relaxed_markdown_image(
+                                                    source,
+                                                    trimmed,
+                                                    line_range,
+                                                )
+                                            })
                                     {
-                                        spans.media.push(wiki);
+                                        spans.media.push(media_span);
                                     }
                                 }
                             }

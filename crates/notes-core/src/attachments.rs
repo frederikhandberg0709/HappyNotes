@@ -174,10 +174,40 @@ pub fn document_attachments(source: &str) -> Vec<AttachmentOccurrence> {
     }
 
     scan_wiki_embeds(source, &merged_excluded, &mut attachments);
+    scan_relaxed_markdown_images(source, &merged_excluded, &mut attachments);
 
     attachments.sort_by_key(|item| (item.source.start, item.source.end));
     attachments.dedup_by(|a, b| a.source == b.source && a.syntax == b.syntax);
     attachments
+}
+
+fn scan_relaxed_markdown_images(
+    source: &str,
+    excluded: &[Range<usize>],
+    out: &mut Vec<AttachmentOccurrence>,
+) {
+    for line_range in crate::media::line_ranges(source, 0..source.len()) {
+        let trimmed = crate::media::trim_whitespace_range(source, line_range.clone());
+        if trimmed.is_empty() {
+            continue;
+        }
+        let overlaps_excluded = excluded
+            .iter()
+            .any(|r| r.start < trimmed.end && trimmed.start < r.end);
+        if overlaps_excluded {
+            continue;
+        }
+        if let Some(span) = crate::media::parse_relaxed_markdown_image(source, trimmed, line_range)
+        {
+            out.push(AttachmentOccurrence {
+                syntax: AttachmentSyntax::MarkdownImage,
+                source: span.source,
+                reference: span.reference,
+                label: span.alt.trim().to_string(),
+                uuid: None,
+            });
+        }
+    }
 }
 
 fn scan_wiki_embeds(

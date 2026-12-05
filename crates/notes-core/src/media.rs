@@ -188,6 +188,119 @@ pub(crate) fn parse_wiki_embed(
     })
 }
 
+/// Parse a standalone Markdown inline image `![alt](destination)` whose destination
+/// contains unescaped spaces (which strict CommonMark rejects unless wrapped in `<...>`
+/// or percent-encoded).
+pub(crate) fn parse_relaxed_markdown_image(
+    source: &str,
+    trimmed: Range<usize>,
+    paragraph: Range<usize>,
+) -> Option<MediaSpan> {
+    let raw = &source[trimmed.clone()];
+    if raw.len() < 5 || !raw.starts_with("![") || raw.starts_with("![[") || !raw.ends_with(')') {
+        return None;
+    }
+    if raw.contains(['\r', '\n']) {
+        return None;
+    }
+
+    let bytes = raw.as_bytes();
+    let mut i = 2;
+    let mut bracket_depth = 0usize;
+    let mut close_bracket = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() => {
+                i += 2;
+                continue;
+            }
+            b'[' => bracket_depth += 1,
+            b']' => {
+                if bracket_depth == 0 {
+                    close_bracket = Some(i);
+                    break;
+                }
+                bracket_depth -= 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let close_bracket = close_bracket?;
+    if bytes.get(close_bracket + 1) != Some(&b'(') {
+        return None;
+    }
+
+    let dest_start = close_bracket + 2;
+    let dest_end = raw.len() - 1;
+    let mut paren_depth = 0usize;
+    let mut j = dest_start;
+    while j < dest_end {
+        match bytes[j] {
+            b'\\' if j + 1 < dest_end => {
+                j += 2;
+                continue;
+            }
+            b'(' => paren_depth += 1,
+            b')' => {
+                if paren_depth == 0 {
+                    return None;
+                }
+                paren_depth -= 1;
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    if paren_depth != 0 {
+        return None;
+    }
+
+    let mut reference = raw[dest_start..dest_end].trim();
+    if reference.starts_with('<') && reference.ends_with('>') && reference.len() >= 2 {
+        reference = reference[1..reference.len() - 1].trim();
+    }
+    if reference.is_empty() || reference.contains(['<', '>']) {
+        return None;
+    }
+
+    let alt = extract_alt_text(&raw[2..close_bracket]);
+
+    Some(MediaSpan {
+        syntax: MediaSyntax::Markdown,
+        source: trimmed,
+        paragraph,
+        target: None,
+        reference: reference.to_string(),
+        alt,
+        uuid: None,
+        requested_width: None,
+    })
+}
+
+fn extract_alt_text(raw_alt: &str) -> String {
+    if raw_alt.is_empty() {
+        return String::new();
+    }
+    let parser = pulldown_cmark::Parser::new_ext(
+        raw_alt,
+        pulldown_cmark::Options::ENABLE_STRIKETHROUGH | pulldown_cmark::Options::ENABLE_MATH,
+    );
+    let mut out = String::new();
+    for event in parser {
+        match event {
+            pulldown_cmark::Event::Text(text) | pulldown_cmark::Event::Code(text) => {
+                out.push_str(&text);
+            }
+            pulldown_cmark::Event::SoftBreak | pulldown_cmark::Event::HardBreak => {
+                out.push(' ');
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn parse_positive_width(value: &str) -> Option<f64> {
     let parsed = value.parse::<f64>().ok()?;
     (parsed.is_finite() && parsed > 0.0).then_some(parsed)
@@ -458,5 +571,42 @@ Lorem ipsum dolor sit amet.";
         assert_eq!(&source[spans.media[0].paragraph.clone()], "![[clip.mp4]]");
         assert_eq!(spans.media[1].reference, "img.png");
         assert_eq!(&source[spans.media[1].paragraph.clone()], "![alt](img.png)");
+    }
+
+    #[test]
+    fn parses_standalone_markdown_images_with_unescaped_spaces_in_destination() {
+        let source = "\
+![alt](Assets/Behind the Seams- How We Create Durable, Stylish Denim.mp4)
+
+![A **caption**](Assets/My (Final) Shot.png)
+
+![first](a b.png) ![second](c d.png)
+
+\\![escaped](a b.png)
+
+Inline ![alt](a b.png) text";
+        let spans = document_spans(source);
+        assert_eq!(spans.media.len(), 2);
+
+        assert_eq!(spans.media[0].syntax, MediaSyntax::Markdown);
+        assert_eq!(
+            spans.media[0].reference,
+            "Assets/Behind the Seams- How We Create Durable, Stylish Denim.mp4"
+        );
+        assert_eq!(spans.media[0].alt, "alt");
+
+        assert_eq!(spans.media[1].syntax, MediaSyntax::Markdown);
+        assert_eq!(spans.media[1].reference, "Assets/My (Final) Shot.png");
+        assert_eq!(spans.media[1].alt, "A caption");
+
+        let attachments = crate::document_attachments(source);
+        assert_eq!(attachments.len(), 2);
+        assert_eq!(
+            attachments[0].reference,
+            "Assets/Behind the Seams- How We Create Durable, Stylish Denim.mp4"
+        );
+        assert_eq!(attachments[0].label, "alt");
+        assert_eq!(attachments[1].reference, "Assets/My (Final) Shot.png");
+        assert_eq!(attachments[1].label, "A caption");
     }
 }

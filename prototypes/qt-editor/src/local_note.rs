@@ -804,16 +804,32 @@ pub(crate) fn resolve_local_media_path(
 
     // Standard Markdown: decode URL percent-escapes once first, then fall back to the
     // literal filename if a file on disk literally contains `%XX`.
+    // Resolve against note_dir first, falling back to workspace_dir when the note is in a
+    // subfolder and references a workspace-relative asset path.
     let decoded = percent_decode_once(trimmed);
-    if let Some(candidate) = resolve_candidate(&decoded, base_dir) {
-        if is_regular_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-    if decoded != trimmed {
-        if let Some(candidate) = resolve_candidate(trimmed, base_dir) {
+    let try_markdown_in = |dir: Option<&Path>| -> Option<PathBuf> {
+        if let Some(candidate) = resolve_candidate(&decoded, dir) {
             if is_regular_file(&candidate) {
                 return Some(candidate);
+            }
+        }
+        if decoded != trimmed {
+            if let Some(candidate) = resolve_candidate(trimmed, dir) {
+                if is_regular_file(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    };
+
+    if let Some(found) = try_markdown_in(base_dir) {
+        return Some(found);
+    }
+    if let Some(ws) = workspace_dir {
+        if base_dir != Some(ws) {
+            if let Some(found) = try_markdown_in(Some(ws)) {
+                return Some(found);
             }
         }
     }
@@ -2172,6 +2188,11 @@ mod tests {
         assert_eq!(
             resolve_local_media_path("file%2520name.png", false, Some(&note_dir), None),
             Some(literal_pct.clone())
+        );
+        // Standard Markdown falls back to workspace_dir when not found in note_dir.
+        assert_eq!(
+            resolve_local_media_path("shot.png", false, Some(&note_dir), Some(&workspace_dir)),
+            Some(ws_file.clone())
         );
         // Wiki resolves against workspace_dir when open.
         assert_eq!(
