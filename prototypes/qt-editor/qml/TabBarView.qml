@@ -27,6 +27,8 @@ Item {
     property string spaceIconValue: ""
     property bool spaceSwitcherOpen: false
     readonly property Item spaceSwitcherAnchor: spaceSwitcherButton
+    readonly property bool hasNavigationHistory:
+        (backHistory && backHistory.length > 0) || (forwardHistory && forwardHistory.length > 0)
     signal spaceSwitcherToggleRequested()
     readonly property bool anyContextMenuOpen:
         fileTabContextMenu.visible || plainTabContextMenu.visible || backButton.historyOpen
@@ -716,29 +718,58 @@ Item {
         }
 
         Item {
-            width: 6
-            height: 1
-        }
+            id: navigationHistoryContainer
+            property bool animateReveal: false
+            property real revealProgress: root.hasNavigationHistory ? 1.0 : 0.0
+            readonly property real fullWidth: 6 + navigationHistoryRow.implicitWidth
 
-        NavigationButton {
-            id: backButton
-            action: root.backAction
-            entries: root.backHistory
-            tooltipHost: root.editorHost
-            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
-            onHistoryEntryRequested: index => root.historyEntryRequested(false, index)
-            onHistoryOpenChanged: if (historyOpen) root.hoverPreviewDismissRequested(true, false)
-        }
+            width: Math.round(fullWidth * revealProgress)
+            height: tabRow.height
+            visible: revealProgress > 0.005
+            clip: revealProgress < 0.995
 
-        NavigationButton {
-            id: forwardButton
-            forward: true
-            action: root.forwardAction
-            entries: root.forwardHistory
-            tooltipHost: root.editorHost
-            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
-            onHistoryEntryRequested: index => root.historyEntryRequested(true, index)
-            onHistoryOpenChanged: if (historyOpen) root.hoverPreviewDismissRequested(true, false)
+            Component.onCompleted: Qt.callLater(function() { animateReveal = true })
+
+            Behavior on revealProgress {
+                enabled: navigationHistoryContainer.animateReveal
+                NumberAnimation {
+                    duration: 220
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            Row {
+                id: navigationHistoryRow
+                x: Math.round(6 - (1.0 - navigationHistoryContainer.revealProgress) * 10)
+                anchors.verticalCenter: parent.verticalCenter
+                enabled: root.hasNavigationHistory
+                opacity: Math.max(0.0, Math.min(1.0, (navigationHistoryContainer.revealProgress - 0.12) / 0.88))
+                scale: 0.92 + 0.08 * navigationHistoryContainer.revealProgress
+                transformOrigin: Item.Left
+
+                NavigationButton {
+                    id: backButton
+                    action: root.backAction
+                    entries: root.backHistory
+                    tooltipHost: root.editorHost
+                    tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+                        && root.hasNavigationHistory && navigationHistoryContainer.revealProgress > 0.95
+                    onHistoryEntryRequested: index => root.historyEntryRequested(false, index)
+                    onHistoryOpenChanged: if (historyOpen) root.hoverPreviewDismissRequested(true, false)
+                }
+
+                NavigationButton {
+                    id: forwardButton
+                    forward: true
+                    action: root.forwardAction
+                    entries: root.forwardHistory
+                    tooltipHost: root.editorHost
+                    tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+                        && root.hasNavigationHistory && navigationHistoryContainer.revealProgress > 0.95
+                    onHistoryEntryRequested: index => root.historyEntryRequested(true, index)
+                    onHistoryOpenChanged: if (historyOpen) root.hoverPreviewDismissRequested(true, false)
+                }
+            }
         }
     }
 
@@ -766,7 +797,7 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 10 + navigationControls.width
+        anchors.leftMargin: 16 + navigationControls.width
         anchors.rightMargin: root.showRightSidebarToggle ? (14 + trailingControls.width) : 10
         anchors.topMargin: 0
         anchors.bottomMargin: 0
