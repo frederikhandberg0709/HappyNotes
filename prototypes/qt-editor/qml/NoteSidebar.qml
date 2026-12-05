@@ -216,6 +216,9 @@ Pane {
     signal undockRequested()
     signal floatingResized(real nextWidth, real nextHeight)
 
+    // The titlebar spans the full width and sits flush with the top edge.
+    topPadding: 0
+
     Component.onDestruction: cancelDrag()
 
     function isUrlSelected(url) {
@@ -1572,6 +1575,194 @@ Pane {
             anchors.fill: parent
             spacing: 8
 
+            // Top titlebar (draggable to move when floating, drag away from the edge to undock when docked).
+            ColumnLayout {
+                id: titleBarBox
+                Layout.fillWidth: true
+                // Nested layouts fill height by default; keep the titlebar at its own height.
+                Layout.fillHeight: false
+                Layout.leftMargin: -sidebar.leftPadding
+                Layout.rightMargin: -sidebar.rightPadding
+                spacing: 0
+
+                Item {
+                    id: titleBar
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: sidebar.docked ? 40 : 36
+
+                    MouseArea {
+                        id: headerDragArea
+                        anchors.fill: parent
+                        enabled: !sidebar.dragActive
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        hoverEnabled: true
+                        preventStealing: true
+                        cursorShape: dragActive ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                        property point pressScene: Qt.point(0, 0)
+                        property real grabOffsetX: 0
+                        property real grabOffsetY: 0
+                        property bool dragActive: false
+                        property string startedDockSide: "left"
+
+                        function scenePoint(mouse) {
+                            return sidebar.dragCoordinateSpace
+                                ? headerDragArea.mapToItem(sidebar.dragCoordinateSpace, mouse.x, mouse.y)
+                                : Qt.point(mouse.x, mouse.y)
+                        }
+
+                        onPressed: function(mouse) {
+                            if (mouse.button === Qt.RightButton
+                                    || (Qt.platform.os === "osx" && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
+                                headerContextMenu.popup(headerDragArea, mouse.x, mouse.y)
+                                mouse.accepted = true
+                                return
+                            }
+                            if (!sidebar.docked)
+                                sidebar.raised()
+                            pressScene = scenePoint(mouse)
+                            startedDockSide = sidebar.dockSide
+                            dragActive = false
+                            if (startedDockSide !== "none") {
+                                grabOffsetX = Math.min(sidebar.preferredFloatingWidth - 48, Math.max(24, mouse.x))
+                                grabOffsetY = 18
+                            } else {
+                                grabOffsetX = pressScene.x - sidebar.x
+                                grabOffsetY = pressScene.y - sidebar.y
+                            }
+                            mouse.accepted = true
+                        }
+
+                        onPositionChanged: function(mouse) {
+                            if (!(mouse.buttons & Qt.LeftButton))
+                                return
+                            const cur = scenePoint(mouse)
+                            if (!dragActive) {
+                                if (startedDockSide === "left") {
+                                    if (cur.x - pressScene.x < 20)
+                                        return
+                                } else if (startedDockSide === "right") {
+                                    if (pressScene.x - cur.x < 20)
+                                        return
+                                } else {
+                                    if (Math.hypot(cur.x - pressScene.x, cur.y - pressScene.y) < 5)
+                                        return
+                                }
+                                dragActive = true
+                                sidebar.dragStarted(startedDockSide, cur.x - grabOffsetX, cur.y - grabOffsetY)
+                            }
+                            sidebar.dragMoved(cur.x - grabOffsetX, cur.y - grabOffsetY, cur.x, cur.y)
+                        }
+
+                        onReleased: function(mouse) {
+                            if (mouse.button !== Qt.LeftButton)
+                                return
+                            if (dragActive) {
+                                dragActive = false
+                                sidebar.dragFinished(false)
+                            }
+                        }
+
+                        onCanceled: {
+                            if (dragActive) {
+                                dragActive = false
+                                sidebar.dragFinished(true)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 8
+                        spacing: 6
+
+                        Label {
+                            text: qsTr("Explorer")
+                            textFormat: Text.PlainText
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            color: sidebar.palette.windowText
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Close button (shown only when floating; docked panels close via header context menu).
+                        ToolButton {
+                            id: closeExplorerButton
+                            visible: !sidebar.docked
+                            implicitWidth: 24
+                            implicitHeight: 24
+                            padding: 0
+                            hoverEnabled: true
+                            focusPolicy: Qt.TabFocus
+                            Accessible.name: qsTr("Hide Explorer")
+                            onClicked: sidebar.closeRequested()
+
+                            HoverHandler {
+                                cursorShape: Qt.PointingHandCursor
+                            }
+
+                            ButtonTooltip {
+                                anchorItem: closeExplorerButton
+                                hoverHost: sidebar.editorHost
+                                hoverSource: "tab"
+                                hoverKey: "button:explorer-close"
+                                hovered: closeExplorerButton.visible && closeExplorerButton.hovered && !closeExplorerButton.down
+                                text: closeExplorerButton.Accessible.name
+                            }
+
+                            background: Rectangle {
+                                radius: height / 2
+                                color: Qt.alpha(sidebar.palette.windowText,
+                                                closeExplorerButton.down
+                                                    ? AppearanceSettings.pressedBackgroundOpacity
+                                                    : (closeExplorerButton.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
+                                Behavior on color {
+                                    ColorAnimation { duration: 130; easing.type: Easing.OutCubic }
+                                }
+                            }
+
+                            contentItem: Item {
+                                Canvas {
+                                    anchors.centerIn: parent
+                                    width: 9
+                                    height: 9
+                                    antialiasing: true
+                                    readonly property color strokeColor: Qt.alpha(sidebar.palette.windowText,
+                                        closeExplorerButton.hovered ? 0.9 : 0.58)
+                                    onStrokeColorChanged: requestPaint()
+                                    onAvailableChanged: if (available) requestPaint()
+                                    onVisibleChanged: if (visible) requestPaint()
+                                    Component.onCompleted: requestPaint()
+                                    onPaint: {
+                                        const ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.strokeStyle = strokeColor
+                                        ctx.lineWidth = 1.4
+                                        ctx.lineCap = "round"
+                                        ctx.beginPath()
+                                        ctx.moveTo(1.5, 1.5)
+                                        ctx.lineTo(7.5, 7.5)
+                                        ctx.moveTo(7.5, 1.5)
+                                        ctx.lineTo(1.5, 7.5)
+                                        ctx.stroke()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Hairline separator below the titlebar.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: Qt.alpha(sidebar.palette.windowText, sidebar.darkMode ? 0.09 : 0.08)
+                }
+            }
+
             Rectangle {
                 id: rootHeaderBox
                 Layout.fillWidth: true
@@ -1592,84 +1783,14 @@ Pane {
                     }
                 }
 
+                // Right-click the workspace folder row for the root folder context menu.
                 MouseArea {
-                    id: headerDragArea
                     anchors.fill: parent
                     enabled: !sidebar.dragActive
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    hoverEnabled: true
-                    preventStealing: true
-                    cursorShape: dragActive ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-
-                    property point pressScene: Qt.point(0, 0)
-                    property real grabOffsetX: 0
-                    property real grabOffsetY: 0
-                    property bool dragActive: false
-                    property string startedDockSide: "left"
-
-                    function scenePoint(mouse) {
-                        return sidebar.dragCoordinateSpace
-                            ? headerDragArea.mapToItem(sidebar.dragCoordinateSpace, mouse.x, mouse.y)
-                            : Qt.point(mouse.x, mouse.y)
-                    }
-
+                    acceptedButtons: Qt.RightButton
                     onPressed: function(mouse) {
-                        if (mouse.button === Qt.RightButton
-                                || (Qt.platform.os === "osx" && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
-                            headerContextMenu.popup(headerDragArea, mouse.x, mouse.y)
-                            mouse.accepted = true
-                            return
-                        }
-                        if (!sidebar.docked)
-                            sidebar.raised()
-                        pressScene = scenePoint(mouse)
-                        startedDockSide = sidebar.dockSide
-                        dragActive = false
-                        if (startedDockSide !== "none") {
-                            grabOffsetX = Math.min(sidebar.preferredFloatingWidth - 48, Math.max(24, mouse.x))
-                            grabOffsetY = 18
-                        } else {
-                            grabOffsetX = pressScene.x - sidebar.x
-                            grabOffsetY = pressScene.y - sidebar.y
-                        }
+                        sidebar.openRootContextMenu(rootHeaderBox, Qt.point(mouse.x, mouse.y))
                         mouse.accepted = true
-                    }
-
-                    onPositionChanged: function(mouse) {
-                        if (!(mouse.buttons & Qt.LeftButton))
-                            return
-                        const cur = scenePoint(mouse)
-                        if (!dragActive) {
-                            if (startedDockSide === "left") {
-                                if (cur.x - pressScene.x < 20)
-                                    return
-                            } else if (startedDockSide === "right") {
-                                if (pressScene.x - cur.x < 20)
-                                    return
-                            } else {
-                                if (Math.hypot(cur.x - pressScene.x, cur.y - pressScene.y) < 5)
-                                    return
-                            }
-                            dragActive = true
-                            sidebar.dragStarted(startedDockSide, cur.x - grabOffsetX, cur.y - grabOffsetY)
-                        }
-                        sidebar.dragMoved(cur.x - grabOffsetX, cur.y - grabOffsetY, cur.x, cur.y)
-                    }
-
-                    onReleased: function(mouse) {
-                        if (mouse.button !== Qt.LeftButton)
-                            return
-                        if (dragActive) {
-                            dragActive = false
-                            sidebar.dragFinished(false)
-                        }
-                    }
-
-                    onCanceled: {
-                        if (dragActive) {
-                            dragActive = false
-                            sidebar.dragFinished(true)
-                        }
                     }
                 }
 
@@ -1726,71 +1847,6 @@ Pane {
                                     sidebar.exitMobileSelectionMode()
                                 else
                                     sidebar.mobileSelectionMode = true
-                            }
-                        }
-                    }
-
-                    // Close button (shown only when floating).
-                    ToolButton {
-                        id: closeExplorerButton
-                        visible: !sidebar.docked
-                        implicitWidth: 24
-                        implicitHeight: 24
-                        padding: 0
-                        hoverEnabled: true
-                        focusPolicy: Qt.TabFocus
-                        Accessible.name: qsTr("Hide Explorer")
-                        onClicked: sidebar.closeRequested()
-
-                        HoverHandler {
-                            cursorShape: Qt.PointingHandCursor
-                        }
-
-                        ButtonTooltip {
-                            anchorItem: closeExplorerButton
-                            hoverHost: sidebar.editorHost
-                            hoverSource: "tab"
-                            hoverKey: "button:explorer-close"
-                            hovered: closeExplorerButton.visible && closeExplorerButton.hovered && !closeExplorerButton.down
-                            text: closeExplorerButton.Accessible.name
-                        }
-
-                        background: Rectangle {
-                            radius: height / 2
-                            color: Qt.alpha(sidebar.palette.windowText,
-                                            closeExplorerButton.down
-                                                ? AppearanceSettings.pressedBackgroundOpacity
-                                                : (closeExplorerButton.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0))
-                            Behavior on color {
-                                ColorAnimation { duration: 130; easing.type: Easing.OutCubic }
-                            }
-                        }
-
-                        contentItem: Item {
-                            Canvas {
-                                anchors.centerIn: parent
-                                width: 9
-                                height: 9
-                                antialiasing: true
-                                readonly property color strokeColor: Qt.alpha(sidebar.palette.windowText,
-                                    closeExplorerButton.hovered ? 0.9 : 0.58)
-                                onStrokeColorChanged: requestPaint()
-                                onAvailableChanged: if (available) requestPaint()
-                                onVisibleChanged: if (visible) requestPaint()
-                                Component.onCompleted: requestPaint()
-                                onPaint: {
-                                    const ctx = getContext("2d")
-                                    ctx.clearRect(0, 0, width, height)
-                                    ctx.strokeStyle = strokeColor
-                                    ctx.lineWidth = 1.4
-                                    ctx.lineCap = "round"
-                                    ctx.beginPath()
-                                    ctx.moveTo(1.5, 1.5)
-                                    ctx.lineTo(7.5, 7.5)
-                                    ctx.moveTo(7.5, 1.5)
-                                    ctx.lineTo(1.5, 7.5)
-                                    ctx.stroke()
-                                }
                             }
                         }
                     }
