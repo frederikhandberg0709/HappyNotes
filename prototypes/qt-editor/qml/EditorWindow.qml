@@ -135,15 +135,21 @@ AppearanceWindow {
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
     readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
-    readonly property bool modalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened
+    readonly property bool otherModalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened
         || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || saveDialog.visible
         || helpDialogs.anyOpened || !!activeTabView?.hasOpenDialog
+    readonly property bool modalBlocked: otherModalBlocked || openQuicklyOverlay.isOpen
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
     property var pendingPreview: null
     property var activePreview: null
     readonly property string activeSidebarPreviewUrl: (activePreview && activePreview.source === "sidebar") ? activePreview.url : ""
     readonly property int activeTabPreviewId: (activePreview && activePreview.source === "tab") ? activePreview.tabId : 0
+
+    onOtherModalBlockedChanged: {
+        if (otherModalBlocked && openQuicklyOverlay.isOpen)
+            openQuicklyOverlay.close(false);
+    }
 
     onModalBlockedChanged: {
         if (modalBlocked) {
@@ -472,6 +478,8 @@ AppearanceWindow {
         } else {
             noteSidebar.cancelDrag();
             dismissHoverPreview("all", true, false);
+            if (openQuicklyOverlay.isOpen)
+                openQuicklyOverlay.close(false);
         }
     }
 
@@ -1783,6 +1791,26 @@ AppearanceWindow {
         errorDialog.open();
     }
 
+    function toggleOpenQuickly() {
+        if (otherModalBlocked)
+            return;
+        dismissHoverPreview("all", true, false);
+        openQuicklyOverlay.toggle();
+    }
+
+    function restoreFocusAfterOpenQuickly() {
+        if (activeDocumentView)
+            Qt.callLater(activeDocumentView.focusEditor);
+        else
+            workspaceArea.forceActiveFocus();
+    }
+
+    Shortcut {
+        sequence: "Ctrl+P"
+        enabled: window.active && !window.otherModalBlocked
+        onActivated: window.toggleOpenQuickly()
+    }
+
     Shortcut {
         sequence: "Ctrl+Shift+M"
         enabled: window.active && !window.modalBlocked && window.activeNoteView !== null && window.activeNoteView.canSwitchDisplayMode
@@ -2322,6 +2350,13 @@ AppearanceWindow {
                     else
                         canvasFolderDialog.open();
                 }
+            }
+            Action {
+                id: openQuicklyAction
+                text: qsTr("Open &Quickly…")
+                shortcut: "Ctrl+K"
+                enabled: window.active && !window.otherModalBlocked
+                onTriggered: window.toggleOpenQuickly()
             }
             Action {
                 text: qsTr("&Open…")
@@ -3113,6 +3148,19 @@ AppearanceWindow {
         buttons: NativeDialogs.MessageDialog.Ok
     }
 
+    // Backdrop container wrapping the main window chrome so floating glass overlays
+    // (such as Open Quickly) can sample and blur the live content behind them.
+    Item {
+        id: windowBackdropTarget
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: parent
+            visible: !AppearanceSettings.translucent
+            color: window.palette.window
+            z: -10
+        }
+
     Item {
         id: sidebarViewport
         property real openProgress: window.sidebarOpen ? 1 : 0
@@ -3888,6 +3936,7 @@ AppearanceWindow {
             }
         }
     }
+    }
 
     AttachmentsPanel {
         id: attachmentsPanel
@@ -4097,5 +4146,24 @@ AppearanceWindow {
     FolderTooltipOverlay {
         id: folderTooltipOverlay
         z: 1000
+    }
+
+    OpenQuicklyOverlay {
+        id: openQuicklyOverlay
+        anchors.fill: parent
+        z: 1200
+        backdropSource: windowBackdropTarget
+        devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
+        workspaceName: window.workspace ? (window.workspace.name || "") : ""
+        workspaceFolder: window.workspaceFolder
+        openTabs: window.tabsList
+        recentFiles: window.recentFilesList
+        activeTabId: tabManager.isHomeSelected ? 0 : tabManager.selectedTabId
+        activeFileUrl: window.activeFileUrl
+        onOpenFileRequested: entry => window.requestOpenFile(entry)
+        onSelectTabRequested: tabId => window.selectTabById(tabId)
+        onOpenInNewWindowRequested: entry => window.openFileInNewWindowRequested(window.windowId, entry)
+        onRevealInFileManagerRequested: url => window.revealUrlInFileManager(url)
+        onDismissed: window.restoreFocusAfterOpenQuickly()
     }
 }

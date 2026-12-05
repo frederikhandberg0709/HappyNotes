@@ -11,6 +11,7 @@ mod formatting;
 mod headings;
 mod lists;
 mod media;
+mod quick_open;
 mod reading;
 mod search;
 mod slash_commands;
@@ -41,6 +42,9 @@ pub use lists::{
     ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
 pub use media::{MediaSpan, MediaSyntax};
+pub use quick_open::{
+    rank_quick_open, search_quick_open, QuickOpenCandidate, QuickOpenMatch, QuickOpenSearchResult,
+};
 pub use reading::{reading_spans, ReadingSpans};
 pub use search::{
     find_matches, find_reading_matches, reading_selected_text, replace_all_matches, replace_match,

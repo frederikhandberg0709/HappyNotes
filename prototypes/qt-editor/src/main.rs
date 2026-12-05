@@ -4,6 +4,7 @@ mod file_snapshot;
 mod heading_collapse_store;
 mod local_note;
 mod preview_overlay;
+mod quick_open;
 mod session;
 mod tab_manager;
 mod window_manager;

@@ -163,6 +163,7 @@ fn main() {
             .qml_file("qml/NavigationButton.qml")
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/NoteTabView.qml")
+            .qml_file("qml/OpenQuicklyOverlay.qml")
             .qml_file("qml/OutlinePanel.qml")
             .qml_file("qml/OverlayScrollBar.qml")
             .qml_file("qml/PreviewOverlay.qml")
@@ -232,6 +233,7 @@ fn main() {
         "src/file_snapshot.rs",
         "src/local_note.rs",
         "src/preview_overlay.rs",
+        "src/quick_open.rs",
         "src/tab_manager.rs",
         "src/window_manager.rs",
     ]);

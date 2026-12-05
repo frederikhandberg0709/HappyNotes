@@ -41,6 +41,7 @@ Item {
                 { label: qsTr("New Window"), keys: cmdKey + "N" },
                 { label: qsTr("Open Launch Window"), keys: shiftKey + cmdKey + "N" },
                 { label: qsTr("New Tab"), keys: cmdKey + "T" },
+                { label: qsTr("Open Quickly"), keys: cmdKey + "K" },
                 { label: qsTr("Open File"), keys: cmdKey + "O" },
                 { label: qsTr("Open Folder"), keys: shiftKey + cmdKey + "O" },
                 { label: qsTr("Save"), keys: cmdKey + "S" },
