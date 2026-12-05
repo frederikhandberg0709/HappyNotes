@@ -179,6 +179,7 @@ fn main() {
             .qml_file("qml/SearchField.qml")
             .qml_file("qml/SearchFieldBackground.qml")
             .qml_file("qml/SelectionColors.qml")
+            .qml_file("qml/SpaceMenu.qml")
             .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/SidebarBackground.qml")
             .qml_file("qml/SidebarToggleButton.qml")
@@ -243,6 +244,7 @@ fn main() {
         "src/local_note.rs",
         "src/preview_overlay.rs",
         "src/quick_open.rs",
+        "src/spaces.rs",
         "src/tab_manager.rs",
         "src/window_manager.rs",
     ]);

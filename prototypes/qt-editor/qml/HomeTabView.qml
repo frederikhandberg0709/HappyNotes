@@ -78,7 +78,7 @@ Item {
                 }
 
                 Button {
-                    text: root.hasWorkspace ? qsTr("Switch Folder…") : qsTr("Open Folder…")
+                    text: root.hasWorkspace ? qsTr("Switch Space…") : qsTr("Open Folder…")
                     onClicked: root.openFolderRequested()
                 }
             }

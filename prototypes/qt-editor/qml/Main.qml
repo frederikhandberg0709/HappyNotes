@@ -5,6 +5,7 @@ QtObject {
     id: app
 
     readonly property WindowManager windowManager: WindowManager {}
+    readonly property SpaceRegistry spaceRegistry: SpaceRegistry {}
     readonly property AppLifecycle appLifecycle: AppLifecycle {
         onQuitRequested: app.handleOsQuitRequested()
         onQuitAborted: app.handleOsQuitAborted()
@@ -578,6 +579,7 @@ QtObject {
             windowId: windowId,
             sidebarShown: opts.sidebarShown ?? AppearanceSettings.sidebarShown,
             tabViewFactory: app,
+            spaceRegistry: app.spaceRegistry,
             editorLayoutMode: Qt.binding(() => app.editorLayoutMode),
             windowMenuEntries: app.windowMenuEntries
         })
@@ -637,6 +639,19 @@ QtObject {
         })
         win.folderChanged.connect(function(id, url) {
             windowManager.setWindowFolder(id, url)
+            if (url.toString().length > 0)
+                app.spaceRegistry.noteOpened(url)
+        })
+        win.spaceLeaving.connect(function(id, spaceUrl, tabsJson) {
+            app.spaceRegistry.rememberTabs(spaceUrl, tabsJson)
+        })
+        win.spaceSwitchRequested.connect(function(id, spaceUrl, newWindow) {
+            const error = app.openSpace(spaceUrl, {
+                sourceWindow: win,
+                inPlace: !newWindow
+            })
+            if (error.length > 0)
+                win.showFileError(qsTr("Could not open Space"), error)
         })
         win.tabsSessionChanged.connect(function(id, tabsJson) {
             windowManager.setWindowTabs(id, tabsJson)
@@ -703,8 +718,14 @@ QtObject {
         } else if (opts.savedTabs && opts.savedTabs.length > 0) {
             const selectedIdx = opts.selectedTabIndex !== undefined ? opts.selectedTabIndex : -1
             win.restoreSessionTabs(opts.savedTabs, selectedIdx)
-        } else if (opts.initialFile && opts.initialFile.url) {
-            win.requestOpenFile(opts.initialFile)
+        } else {
+            if (opts.restoreSpaceTabs && registeredFolder.length > 0) {
+                const saved = app.spaceRegistry.savedTabs(registeredFolder)
+                if (saved && saved.tabs && saved.tabs.length > 0)
+                    win.restoreSessionTabs(saved.tabs, saved.selectedTabIndex)
+            }
+            if (opts.initialFile && opts.initialFile.url)
+                win.requestOpenFile(opts.initialFile)
         }
 
         if (opts.panels)
@@ -746,6 +767,61 @@ QtObject {
         })
     }
 
+    // The editor window currently showing a Space, or null.
+    function windowForSpace(spaceUrl) {
+        const ids = Object.keys(editorWindows)
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            const folder = win ? windowManager.folderForWindow(win.windowId) : ""
+            if (folder.length > 0 && spaceRegistry.sameFolder(folder, spaceUrl))
+                return win
+        }
+        return null
+    }
+
+    // Opens a Space. A window already showing it is brought to the front; otherwise the Space
+    // replaces the source window's Space (`inPlace`) or opens in a new window.
+    // Returns an error message, or "" on success.
+    function openSpace(spaceUrl, options) {
+        const opts = options || ({})
+        const validation = spaceRegistry.validateFolder(spaceUrl)
+        if (!validation.ok)
+            return validation.error || qsTr("Could not read folder.")
+
+        const existing = windowForSpace(validation.url)
+        if (existing) {
+            restoreAndActivateWindow(existing)
+            if (opts.initialFile && opts.initialFile.url)
+                existing.requestOpenFile(opts.initialFile)
+            return ""
+        }
+
+        if (opts.inPlace && opts.sourceWindow) {
+            opts.sourceWindow.switchSpace(validation.url)
+            return ""
+        }
+
+        const created = openEditorWindow(validation.url, {
+            sourceWindow: opts.sourceWindow || activeEditorWindow(),
+            restoreSpaceTabs: true,
+            initialFile: opts.initialFile || null
+        })
+        return created ? "" : qsTr("Could not open a new window.")
+    }
+
+    // Opens a file in the Space that contains it, or in a window without a Space.
+    function openFileFromLaunch(fileUrl) {
+        const entry = { url: fileUrl.toString(), name: "", kind: "" }
+        const spaceUrl = spaceRegistry.spaceForFile(fileUrl)
+        if (spaceUrl.length > 0)
+            return openSpace(spaceUrl, { initialFile: entry })
+        const created = openEditorWindow("", {
+            sourceWindow: activeEditorWindow(),
+            initialFile: entry
+        })
+        return created ? "" : qsTr("Could not open a new window.")
+    }
+
     function openLaunchWindow() {
         if (launchWindow !== null) {
             launchWindow.raiseAndActivate()
@@ -753,7 +829,8 @@ QtObject {
         }
 
         const win = launchWindowComponent.createObject(app, {
-            windowMenuEntries: app.windowMenuEntries
+            windowMenuEntries: app.windowMenuEntries,
+            spaceRegistry: app.spaceRegistry
         })
         if (!win)
             return
@@ -780,22 +857,20 @@ QtObject {
             app.requestApplicationQuit()
         })
 
-        win.folderSelected.connect(function(folderUrl) {
-            const validation = windowManager.validateFolder(folderUrl)
-            if (!validation.ok) {
-                win.showError(
-                    qsTr("Could not open folder"),
-                    validation.error || qsTr("Could not read folder.")
-                )
-                return
-            }
-
-            // Show the new editor window before closing the launch window so
-            // Qt's quitOnLastWindowClosed never exits during the handoff.
-            const created = app.openEditorWindow(validation.url, {
-                sourceWindow: app.activeEditorWindow()
-            })
-            if (created)
+        // Show the new editor window before closing the launch window so
+        // Qt's quitOnLastWindowClosed never exits during the handoff.
+        win.spaceRequested.connect(function(spaceUrl) {
+            const error = app.openSpace(spaceUrl, {})
+            if (error.length > 0)
+                win.showError(qsTr("Could not open Space"), error)
+            else
+                win.close()
+        })
+        win.fileRequested.connect(function(fileUrl) {
+            const error = app.openFileFromLaunch(fileUrl)
+            if (error.length > 0)
+                win.showError(qsTr("Could not open file"), error)
+            else
                 win.close()
         })
 

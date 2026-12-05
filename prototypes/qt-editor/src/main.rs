@@ -8,6 +8,7 @@ mod local_note;
 mod preview_overlay;
 mod quick_open;
 mod session;
+mod spaces;
 mod tab_manager;
 mod window_manager;
 

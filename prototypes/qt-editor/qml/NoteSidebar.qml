@@ -11,6 +11,9 @@ Pane {
     property var localNote: null
     // BookmarkStore used to label the file context menu's Bookmark / Remove Bookmark item.
     property var bookmarkStore: null
+    // SpaceRegistry and its spaces() list, for the Space switcher in the folder row.
+    property var spaceRegistry: null
+    property var spaces: []
     property var editorHost
     property Item dragOverlay: sidebarRoot
     property Item dragCoordinateSpace: null
@@ -36,6 +39,7 @@ Pane {
         Qt.platform.os === "ios" || Qt.platform.os === "android"
     readonly property bool contextMenuOpen:
         fileContextMenu.visible || folderContextMenu.visible || rootContextMenu.visible || headerContextMenu.visible
+        || spaceSwitcherMenu.visible
 
     // Multi-selection state (files and/or folders).
     property var selectedUrls: ({})
@@ -187,6 +191,9 @@ Pane {
         : (Qt.platform.os === "windows" ? qsTr("Show Folder in File Explorer") : qsTr("Show Folder in File Manager"))
 
     signal fileRequested(var entry)
+    signal spaceChosen(string url)
+    signal openFolderRequested()
+    signal showAllSpacesRequested()
     signal folderError(string heading, string message)
     signal watchedFoldersChanged(var urls)
     signal openFileInNewWindowRequested(var entry)
@@ -752,6 +759,11 @@ Pane {
             menu.popup(anchorItem, position.x, position.y)
         else
             menu.popup(anchorItem, 0, anchorItem.height)
+    }
+
+    function openSpaceSwitcher() {
+        hoverPreviewDismissRequested(true, false)
+        spaceSwitcherMenu.popup(rootHeaderBox, 0, rootHeaderBox.height + 2)
     }
 
     function openRootContextMenu(anchorItem, position) {
@@ -1469,6 +1481,17 @@ Pane {
         Qt.callLater(syncCurrentIndex)
     }
 
+    SpaceMenu {
+        id: spaceSwitcherMenu
+        popupType: Popup.Native
+        spaceRegistry: sidebar.spaceRegistry
+        spaces: sidebar.spaces
+        currentSpaceUrl: sidebar.folderUrl
+        onSpaceChosen: url => sidebar.spaceChosen(url)
+        onOpenFolderRequested: sidebar.openFolderRequested()
+        onShowAllSpacesRequested: sidebar.showAllSpacesRequested()
+    }
+
     Menu {
         id: headerContextMenu
         popupType: Popup.Native
@@ -1777,9 +1800,14 @@ Pane {
                 radius: 6
                 readonly property bool isRootDropTarget:
                     sidebar.dragActive && sidebar.dropTargetValid && sidebar.dropTargetIsRoot
+                readonly property bool switcherHighlighted:
+                    !sidebar.dragActive && (spaceSwitcherMenu.visible || rootHeaderMouse.containsMouse)
                 color: isRootDropTarget
                     ? Qt.alpha(sidebar.palette.highlight, 0.22)
-                    : "transparent"
+                    : (switcherHighlighted
+                        ? Qt.alpha(sidebar.palette.windowText,
+                                   rootHeaderMouse.pressed || spaceSwitcherMenu.visible ? 0.1 : AppearanceSettings.hoverBackgroundOpacity)
+                        : "transparent")
                 border.width: isRootDropTarget ? 1.5 : 0
                 border.color: sidebar.palette.highlight
 
@@ -1790,14 +1818,25 @@ Pane {
                     }
                 }
 
-                // Right-click the workspace folder row for the root folder context menu.
+                // Click the Space row to switch Spaces; right-click for the root folder context menu.
                 MouseArea {
+                    id: rootHeaderMouse
                     anchors.fill: parent
                     enabled: !sidebar.dragActive
-                    acceptedButtons: Qt.RightButton
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Switch Space")
                     onPressed: function(mouse) {
-                        sidebar.openRootContextMenu(rootHeaderBox, Qt.point(mouse.x, mouse.y))
-                        mouse.accepted = true
+                        if (mouse.button === Qt.RightButton) {
+                            sidebar.openRootContextMenu(rootHeaderBox, Qt.point(mouse.x, mouse.y))
+                            mouse.accepted = true
+                        }
+                    }
+                    onClicked: function(mouse) {
+                        if (mouse.button === Qt.LeftButton)
+                            sidebar.openSpaceSwitcher()
                     }
                 }
 
@@ -1822,6 +1861,19 @@ Pane {
                         Accessible.name: baseName
 
                         HoverHandler { id: folderTitleHover }
+                    }
+
+                    ControlsImpl.ColorImage {
+                        Layout.preferredWidth: 12
+                        Layout.preferredHeight: 12
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.rightMargin: 4
+                        source: "qrc:/qt/qml/Notes/Editor/assets/lucide/chevrons-up-down.svg"
+                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+                        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+                        color: sidebar.palette.windowText
+                        opacity: rootHeaderBox.switcherHighlighted ? 0.85 : 0.45
+                        Behavior on opacity { NumberAnimation { duration: 120 } }
                     }
 
                     Rectangle {
@@ -1984,7 +2036,7 @@ Pane {
                     preventStealing: !sidebar.isMobilePlatform || sidebar.dragActive
                     cursorShape: sidebar.dragActive && !sidebar.isMobilePlatform
                         ? (sidebar.dropTargetForbidden ? Qt.ForbiddenCursor : Qt.ClosedHandCursor)
-                        : Qt.ArrowCursor
+                        : undefined
 
                     onPressed: function(mouse) {
                         sidebar.beginPointerPress(mouse)

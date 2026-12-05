@@ -26,6 +26,10 @@ AppearanceWindow {
     property var windowMenuEntries: []
     property url workspaceFolder
     property var workspace: null
+    // App-wide SpaceRegistry (owned by Main.qml).
+    property var spaceRegistry: null
+    // Known Spaces; re-read whenever the registry's revision changes.
+    readonly property var spaceList: spaceRegistry ? (spaceRegistry.revision, spaceRegistry.spaces()) : []
     property string workspaceDirectory: ""
     property bool sidebarShown: true
     property bool explorerOpen: true
@@ -578,6 +582,10 @@ AppearanceWindow {
     signal bookmarksChangedGlobally(int sourceWindowId)
     signal windowActivated(int windowId)
     signal folderChanged(int windowId, url folderUrl)
+    // Emitted before the window stops showing a Space, with the tabs to remember for it.
+    signal spaceLeaving(int windowId, string spaceUrl, string tabsJson)
+    // Asks Main.qml to open a Space here (or in a new window), or to focus a window showing it.
+    signal spaceSwitchRequested(int windowId, string spaceUrl, bool newWindow)
     signal windowClosed(int windowId)
     signal tabsSessionChanged(int windowId, string tabsJson)
     signal panelsSessionChanged(int windowId, string panelsJson, bool persistNow)
@@ -1440,6 +1448,47 @@ AppearanceWindow {
         if (sidebarOpen && effectiveActiveLeftSidebarPanel === "explorer")
             noteSidebar.focusFiles();
         return true;
+    }
+
+    function requestSwitchSpace(url, newWindow) {
+        if (modalBlocked || !url || url.toString().length === 0)
+            return;
+        spaceSwitchRequested(windowId, url.toString(), !!newWindow);
+    }
+
+    function noteLeavingSpace() {
+        const current = workspaceFolder.toString();
+        if (current.length > 0 && windowId > 0)
+            spaceLeaving(windowId, current, tabManager.serializeSessionTabs());
+    }
+
+    // Replaces this window's Space with `url` (already validated by Main.qml). Unsaved tabs are
+    // prompted for, the current Space's tabs are remembered and closed, and the tabs last open
+    // in the new Space are restored. A window without a Space keeps its tabs.
+    function switchSpace(url) {
+        if (modalBlocked)
+            return;
+        const current = workspaceFolder.toString();
+        if (current.length > 0 && spaceRegistry && spaceRegistry.sameFolder(current, url))
+            return;
+        if (current.length === 0) {
+            openFolder(url);
+            return;
+        }
+
+        syncAllModifiedStates(true);
+        promptUnsavedTabsForQuit(function () {
+            noteLeavingSpace();
+            const ids = tabManager.allTabIds() || [];
+            for (let i = 0; i < ids.length; ++i)
+                performCloseTab(ids[i]);
+            selectHomeTab();
+            if (!openFolder(url))
+                return;
+            const saved = spaceRegistry ? spaceRegistry.savedTabs(url) : null;
+            if (saved && saved.tabs && saved.tabs.length > 0)
+                restoreSessionTabs(saved.tabs, saved.selectedTabIndex);
+        }, null);
     }
 
     function setSidebarShown(shown) {
@@ -3018,6 +3067,7 @@ AppearanceWindow {
             tabBar.cancelDrag(false);
             dismissHoverPreview("all", true, false);
             workspaceWatcher.clear();
+            noteLeavingSpace();
             destroyAllTabViews();
             windowClosed(windowId);
         }
@@ -3046,10 +3096,19 @@ AppearanceWindow {
                 onTriggered: window.newWindowRequested(window.windowId)
             }
             Action {
-                text: qsTr("Open &Launch Window…")
+                text: qsTr("Show All &Spaces…")
                 shortcut: "Ctrl+Shift+N"
                 enabled: window.active
                 onTriggered: window.launchWindowRequested()
+            }
+            SpaceMenu {
+                title: qsTr("Switch S&pace")
+                enabled: window.active && !window.modalBlocked
+                showActions: false
+                spaceRegistry: window.spaceRegistry
+                spaces: window.spaceList
+                currentSpaceUrl: window.workspaceFolder.toString()
+                onSpaceChosen: url => window.requestSwitchSpace(url, false)
             }
             Action {
                 id: newTabMenuAction
@@ -3599,8 +3658,8 @@ AppearanceWindow {
 
     NativeDialogs.FolderDialog {
         id: folderDialog
-        title: qsTr("Open Notes Folder")
-        onAccepted: window.openFolder(selectedFolder)
+        title: qsTr("Open Folder as Space")
+        onAccepted: window.requestSwitchSpace(selectedFolder, false)
     }
 
     NativeDialogs.FolderDialog {
@@ -4281,6 +4340,11 @@ AppearanceWindow {
             ? sidebarViewport.openProgress
             : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         localNote: workspaceNote
+        spaceRegistry: window.spaceRegistry
+        spaces: window.spaceList
+        onSpaceChosen: url => window.requestSwitchSpace(url, false)
+        onOpenFolderRequested: folderDialog.open()
+        onShowAllSpacesRequested: window.launchWindowRequested()
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
         onFileRequested: entry => window.requestOpenFile(entry)
@@ -4467,7 +4531,7 @@ AppearanceWindow {
                 recentFiles: window.recentFilesList
                 openTabCount: tabManager.tabCount
                 onOpenRecentRequested: entry => window.requestOpenFile(entry)
-                onOpenFolderRequested: folderDialog.open()
+                onOpenFolderRequested: window.workspace ? window.launchWindowRequested() : folderDialog.open()
                 onOpenFileRequested: openDialog.open()
                 onNewTabRequested: window.openEmptyTab()
             }

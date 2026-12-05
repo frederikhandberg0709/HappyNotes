@@ -275,8 +275,8 @@ Pane {
             }
         }
         flatRows = rows
-        if (keyboardIndex < 0 || keyboardIndex >= rows.length || rows[keyboardIndex].rowType !== "match")
-            keyboardIndex = firstVisibleMatch
+        if (keyboardIndex >= rows.length || (keyboardIndex >= 0 && rows[keyboardIndex].rowType !== "match"))
+            keyboardIndex = -1
     }
 
     function isRowHiddenByCollapse(row) {
