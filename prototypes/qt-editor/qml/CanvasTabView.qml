@@ -845,6 +845,7 @@ FocusScope {
 
         WheelHandler {
             target: null
+            orientation: Qt.Horizontal | Qt.Vertical
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             enabled: root.zoomEnabled && !panArea.pressed
             onWheel: event => {

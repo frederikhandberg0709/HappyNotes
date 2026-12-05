@@ -1317,7 +1317,16 @@ Item {
     }
 
     readonly property real pageHorizontalMargin: root.snapshotMode ? 0 : 15
-    readonly property real pageMaxWidth: 850
+    // Each editor layout keeps its own width; file snapshots always render at the default width.
+    readonly property real pageMaxWidth: root.snapshotMode ? MarkdownEditorSettings.defaultPageEditorWidth
+        : root.isPaginated ? MarkdownEditorSettings.paginatedEditorWidth
+        : MarkdownEditorSettings.singlePageEditorWidth
+    // Full Width caps the text column only below the slider's maximum, which means "no limit".
+    readonly property real fullWidthEditorWidth:
+        root.embeddedInCanvas || root.snapshotMode
+            || MarkdownEditorSettings.fullWidthEditorWidth >= MarkdownEditorSettings.maximumEditorWidth
+        ? editorScrollView.width
+        : Math.min(editorScrollView.width, MarkdownEditorSettings.fullWidthEditorWidth + editor.leftPadding * 2)
     readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + 30
     readonly property real pageBottomMargin: root.snapshotMode ? 0 : 30
     readonly property real pageHeight: 1100
@@ -1441,9 +1450,9 @@ Item {
             id: editor
             implicitWidth: contentWidth + leftPadding + rightPadding
             implicitHeight: (inputMethodComposing ? contentHeight : documentHeight) + topPadding + bottomPadding
-            x: root.showsPage ? root.pageX : 0
+            x: root.showsPage ? root.pageX : Math.max(0, (editorScrollView.width - width) / 2)
             y: root.showsPage ? root.pageTopMargin : 0
-            width: root.showsPage ? root.pageWidth : editorScrollView.width
+            width: root.showsPage ? root.pageWidth : root.fullWidthEditorWidth
             height: root.isPaginated
                 ? pageCount * root.pageHeight - root.pageGap
                 : Math.max(minimumEditorHeight, implicitHeight)

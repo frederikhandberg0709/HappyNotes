@@ -7,6 +7,9 @@ namespace {
 constexpr auto textScaleKey = "markdownEditor/textScale";
 constexpr auto defaultSourceModeKey = "markdownEditor/defaultSourceMode";
 constexpr auto mediaAlignmentKey = "markdownEditor/mediaAlignment";
+constexpr auto paginatedEditorWidthKey = "markdownEditor/paginatedEditorWidth";
+constexpr auto singlePageEditorWidthKey = "markdownEditor/singlePageEditorWidth";
+constexpr auto fullWidthEditorWidthKey = "markdownEditor/fullWidthEditorWidth";
 
 } // namespace
 
@@ -22,7 +25,10 @@ MarkdownEditorSettings::MarkdownEditorSettings(QObject *parent)
       textScale_(defaultTextScale()),
       defaultSourceMode_(settings_.value(defaultSourceModeKey, false).toBool()),
       mediaAlignment_(static_cast<MediaAlignment>(qBound(
-          int(Left), settings_.value(mediaAlignmentKey, int(Left)).toInt(), int(Center))))
+          int(Left), settings_.value(mediaAlignmentKey, int(Left)).toInt(), int(Center)))),
+      paginatedEditorWidth_(storedEditorWidth(paginatedEditorWidthKey, defaultPageEditorWidth())),
+      singlePageEditorWidth_(storedEditorWidth(singlePageEditorWidthKey, defaultPageEditorWidth())),
+      fullWidthEditorWidth_(storedEditorWidth(fullWidthEditorWidthKey, defaultFullWidthEditorWidth()))
 {
     bool valid = false;
     const qreal scale = settings_.value(textScaleKey).toDouble(&valid);
@@ -62,4 +68,47 @@ void MarkdownEditorSettings::setMediaAlignment(MediaAlignment alignment)
     mediaAlignment_ = alignment;
     settings_.setValue(mediaAlignmentKey, int(mediaAlignment_));
     emit mediaAlignmentChanged();
+}
+
+qreal MarkdownEditorSettings::boundedEditorWidth(qreal width) const
+{
+    width = qRound(width / editorWidthStep()) * editorWidthStep();
+    return qBound(minimumEditorWidth(), width, maximumEditorWidth());
+}
+
+qreal MarkdownEditorSettings::storedEditorWidth(const char *key, qreal fallback) const
+{
+    bool valid = false;
+    const qreal width = settings_.value(key).toDouble(&valid);
+    return valid && qIsFinite(width) ? boundedEditorWidth(width) : fallback;
+}
+
+bool MarkdownEditorSettings::storeEditorWidth(qreal &field, qreal width, const char *key)
+{
+    if (!qIsFinite(width))
+        return false;
+    width = boundedEditorWidth(width);
+    if (qFuzzyCompare(field, width))
+        return false;
+    field = width;
+    settings_.setValue(key, field);
+    return true;
+}
+
+void MarkdownEditorSettings::setPaginatedEditorWidth(qreal width)
+{
+    if (storeEditorWidth(paginatedEditorWidth_, width, paginatedEditorWidthKey))
+        emit paginatedEditorWidthChanged();
+}
+
+void MarkdownEditorSettings::setSinglePageEditorWidth(qreal width)
+{
+    if (storeEditorWidth(singlePageEditorWidth_, width, singlePageEditorWidthKey))
+        emit singlePageEditorWidthChanged();
+}
+
+void MarkdownEditorSettings::setFullWidthEditorWidth(qreal width)
+{
+    if (storeEditorWidth(fullWidthEditorWidth_, width, fullWidthEditorWidthKey))
+        emit fullWidthEditorWidthChanged();
 }

@@ -72,7 +72,6 @@ FocusScope {
     readonly property real rowSpacing: 2
     readonly property real rowStride: rowHeight + rowSpacing
     readonly property real listPadY: 6
-    readonly property real footerHeight: showDrawer ? 32 : 0
     readonly property real emptyStateHeight: 94
 
     // Grid layout geometry.
@@ -92,9 +91,9 @@ FocusScope {
     readonly property int gridRowCount: hasResults ? Math.ceil(resultsModel.count / gridColumns) : 0
 
     readonly property real maxListHeight:
-        Math.max(rowHeight + listPadY * 2, Math.min(368, height - cardTopY - headerHeight - sectionHeaderHeight - footerHeight - 48))
+        Math.max(rowHeight + listPadY * 2, Math.min(368, height - cardTopY - headerHeight - sectionHeaderHeight - 48))
     readonly property real maxGridHeight:
-        Math.max(gridCellHeight + gridPadY * 2, Math.min(436, height - cardTopY - headerHeight - sectionHeaderHeight - footerHeight - 44))
+        Math.max(gridCellHeight + gridPadY * 2, Math.min(436, height - cardTopY - headerHeight - sectionHeaderHeight - 44))
 
     readonly property real rawListHeight: hasResults
         ? (resultsModel.count * rowStride - rowSpacing + listPadY * 2)
@@ -109,8 +108,8 @@ FocusScope {
         if (!showDrawer)
             return 0
         if (hasResults)
-            return 1 + sectionHeaderHeight + clampedContentHeight + footerHeight
-        return 1 + emptyStateHeight + footerHeight
+            return 1 + sectionHeaderHeight + clampedContentHeight
+        return 1 + emptyStateHeight
     }
 
     property real animatedDrawerHeight: 0
@@ -137,8 +136,6 @@ FocusScope {
         (highlightedIndex >= 0 && highlightedIndex < resultsModel.count)
             ? resultsModel.get(highlightedIndex)
             : null
-    readonly property bool highlightedHasFileUrl:
-        !!(highlightedEntry && highlightedEntry.url && highlightedEntry.url.length > 0)
 
     visible: overlayProgress > 0.005
     enabled: openRequested
@@ -1494,7 +1491,7 @@ FocusScope {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: sectionHeader.bottom
-                    anchors.bottom: footerBar.top
+                    anchors.bottom: parent.bottom
                     visible: root.hasResults && !root.gridMode
                     clip: true
                     topMargin: root.listPadY
@@ -1854,7 +1851,7 @@ FocusScope {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: sectionHeader.bottom
-                    anchors.bottom: footerBar.top
+                    anchors.bottom: parent.bottom
                     anchors.leftMargin: root.gridPadX
                     anchors.rightMargin: root.gridPadX
                     visible: root.hasResults && root.gridMode
@@ -2349,7 +2346,7 @@ FocusScope {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.bottom: footerBar.top
+                    anchors.bottom: parent.bottom
                     opacity: root.showEmptyState ? 1.0 : 0.0
                     visible: opacity > 0.01
 
@@ -2385,116 +2382,6 @@ FocusScope {
                             font.pixelSize: 12
                             color: Qt.alpha(root.palette.windowText, 0.44)
                             elide: Text.ElideRight
-                        }
-                    }
-                }
-
-                // Subtle Raycast-inspired keyboard hint footer.
-                Item {
-                    id: footerBar
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: root.footerHeight
-                    visible: root.footerHeight > 0
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        height: 1
-                        color: Qt.alpha(root.palette.windowText, root.darkMode ? 0.09 : 0.08)
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 14
-                        spacing: 12
-
-                        Row {
-                            spacing: 5
-                            Layout.alignment: Qt.AlignVCenter
-                            visible: root.hasResults
-
-                            KeycapPill {
-                                text: root.gridMode ? "↑↓←→" : "↑↓"
-                                darkMode: root.darkMode
-                                inkColor: root.palette.windowText
-                                compact: true
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("Navigate")
-                                textFormat: Text.PlainText
-                                font.pixelSize: 11
-                                color: Qt.alpha(root.palette.windowText, 0.48)
-                            }
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        Row {
-                            spacing: 10
-                            Layout.alignment: Qt.AlignVCenter
-                            visible: root.hasResults
-
-                            Row {
-                                spacing: 5
-                                visible: root.highlightedHasFileUrl
-
-                                KeycapPill {
-                                    text: root.isMac ? "⌥↵" : "Alt+↵"
-                                    darkMode: root.darkMode
-                                    inkColor: root.palette.windowText
-                                    compact: true
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTr("Reveal")
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 11
-                                    color: Qt.alpha(root.palette.windowText, 0.48)
-                                }
-                            }
-
-                            Row {
-                                spacing: 5
-                                visible: root.highlightedHasFileUrl
-
-                                KeycapPill {
-                                    text: root.isMac ? "⇧↵" : "Shift+↵"
-                                    darkMode: root.darkMode
-                                    inkColor: root.palette.windowText
-                                    compact: true
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTr("New Window")
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 11
-                                    color: Qt.alpha(root.palette.windowText, 0.48)
-                                }
-                            }
-
-                            Row {
-                                spacing: 5
-
-                                KeycapPill {
-                                    text: "↵"
-                                    darkMode: root.darkMode
-                                    inkColor: root.palette.windowText
-                                    compact: true
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTr("Open")
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 11
-                                    font.weight: Font.Medium
-                                    color: Qt.alpha(root.palette.windowText, 0.66)
-                                }
-                            }
                         }
                     }
                 }

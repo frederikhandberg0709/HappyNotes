@@ -50,6 +50,10 @@ AppearanceWindow {
     readonly property color selectedPageInk: AppearanceSettings.usesGrayscale ? "white" : accent
     readonly property color rule: Qt.alpha(ink, 0.12)
     readonly property color controlFill: Qt.alpha(ink, 0.055)
+    // Shared column widths so resettable slider rows line up vertically.
+    readonly property int defaultButtonWidth: 58
+    readonly property int resettableValueWidth: 56
+    readonly property int resettableSliderWidth: 320
     property ButtonTooltip hoveredTooltip: null
 
     onCurrentPageChanged: scroller.contentY = 0
@@ -364,7 +368,13 @@ AppearanceWindow {
         property alias value: slider.value
         property int percentage: Math.round(value * 100)
         property bool showPercentage: true
+        property string valueText: qsTr("%1%").arg(percentage)
+        property real valueTextWidth: 44
+        // Shows a trailing Default button that restores defaultValue.
+        property bool resettable: false
+        property real defaultValue: 0
         signal moved()
+        signal resetRequested()
 
         Layout.fillWidth: true
         spacing: 10
@@ -380,11 +390,89 @@ AppearanceWindow {
 
         Metadata {
             visible: sliderRow.showPercentage
-            Layout.minimumWidth: 44
-            Layout.preferredWidth: 44
-            Layout.maximumWidth: 44
+            Layout.minimumWidth: sliderRow.valueTextWidth
+            Layout.preferredWidth: sliderRow.valueTextWidth
+            Layout.maximumWidth: sliderRow.valueTextWidth
+            Layout.alignment: Qt.AlignVCenter
             horizontalAlignment: Text.AlignRight
-            text: qsTr("%1%").arg(sliderRow.percentage)
+            text: sliderRow.valueText
+        }
+
+        DefaultButton {
+            visible: sliderRow.resettable
+            Layout.alignment: Qt.AlignVCenter
+            label: sliderRow.label
+            enabled: Math.abs(sliderRow.value - sliderRow.defaultValue) > sliderRow.stepSize / 2
+            onClicked: sliderRow.resetRequested()
+        }
+    }
+
+    component EditorWidthRow: SettingRow {
+        id: widthRow
+
+        required property real value
+        required property real defaultValue
+        // Full Width uses the slider's maximum to mean "no limit".
+        property bool maximumMeansFull: false
+        signal moved(real value)
+
+        controlWidth: window.resettableSliderWidth
+        searchKeywords: qsTr("editor layout page width wide narrow column line length measure reset default")
+
+        ValueSlider {
+            label: widthRow.title
+            from: MarkdownEditorSettings.minimumEditorWidth
+            to: MarkdownEditorSettings.maximumEditorWidth
+            stepSize: MarkdownEditorSettings.editorWidthStep
+            snapMode: Slider.SnapAlways
+            value: widthRow.value
+            valueText: widthRow.maximumMeansFull && value >= to ? qsTr("Full") : qsTr("%1 px").arg(Math.round(value))
+            valueTextWidth: window.resettableValueWidth
+            resettable: true
+            defaultValue: widthRow.defaultValue
+            onMoved: widthRow.moved(value)
+            onResetRequested: widthRow.moved(widthRow.defaultValue)
+        }
+    }
+
+    component DefaultButton: Basic.Button {
+        id: defaultButton
+
+        required property string label
+
+        text: qsTr("Default")
+        hoverEnabled: true
+        focusPolicy: Qt.TabFocus
+        implicitWidth: window.defaultButtonWidth
+        implicitHeight: 22
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: 0
+        bottomPadding: 0
+        font.pixelSize: 12
+        font.weight: Font.Medium
+        Accessible.name: qsTr("Reset %1 to default").arg(label)
+
+        contentItem: Label {
+            text: defaultButton.text
+            font: defaultButton.font
+            color: window.secondaryInk
+            opacity: defaultButton.enabled ? 1 : 0.45
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+        }
+
+        background: Rectangle {
+            radius: height / 2
+            color: !defaultButton.enabled ? "transparent"
+                : defaultButton.down ? window.rule
+                : defaultButton.hovered ? window.controlFill : "transparent"
+            border.color: defaultButton.visualFocus ? window.accent
+                : defaultButton.enabled ? window.rule : "transparent"
+
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
     }
 
@@ -967,11 +1055,37 @@ AppearanceWindow {
                                 }
                             }
 
+                            EditorWidthRow {
+                                title: qsTr("Paginated width")
+                                description: qsTr("Page width for the Paginated layout.")
+                                value: MarkdownEditorSettings.paginatedEditorWidth
+                                defaultValue: MarkdownEditorSettings.defaultPageEditorWidth
+                                onMoved: value => MarkdownEditorSettings.paginatedEditorWidth = value
+                            }
+
+                            EditorWidthRow {
+                                title: qsTr("Single Page width")
+                                description: qsTr("Page width for the Single Page layout.")
+                                value: MarkdownEditorSettings.singlePageEditorWidth
+                                defaultValue: MarkdownEditorSettings.defaultPageEditorWidth
+                                onMoved: value => MarkdownEditorSettings.singlePageEditorWidth = value
+                            }
+
+                            EditorWidthRow {
+                                title: qsTr("Full Width text width")
+                                description: qsTr("Text width limit for the Full Width layout.")
+                                maximumMeansFull: true
+                                value: MarkdownEditorSettings.fullWidthEditorWidth
+                                defaultValue: MarkdownEditorSettings.defaultFullWidthEditorWidth
+                                onMoved: value => MarkdownEditorSettings.fullWidthEditorWidth = value
+                            }
+
                             SettingRow {
                                 id: textSizeRow
                                 title: qsTr("Font size")
                                 description: qsTr("Scale text in the Markdown editor.")
-                                searchKeywords: qsTr("text size zoom typography")
+                                searchKeywords: qsTr("text size zoom typography reset default")
+                                controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {
                                     label: textSizeRow.title
@@ -980,7 +1094,11 @@ AppearanceWindow {
                                     stepSize: MarkdownEditorSettings.textScaleStep
                                     snapMode: Slider.SnapAlways
                                     value: MarkdownEditorSettings.textScale
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: MarkdownEditorSettings.defaultTextScale
                                     onMoved: MarkdownEditorSettings.textScale = value
+                                    onResetRequested: MarkdownEditorSettings.textScale = defaultValue
                                 }
                             }
 
