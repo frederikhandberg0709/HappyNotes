@@ -32,6 +32,8 @@ AppearanceWindow {
         (window.leftSidebarWidth + window.floatingSidebarInset + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
     readonly property real rightSidebarOccupiedWidth:
         (rightSidebarContainer.width + window.floatingSidebarInset + rightSidebarDivider.dividerWidth) * rightSidebarViewport.openProgress
+    readonly property real editorLeftInset: window.floatingSidebars ? window.leftSidebarOccupiedWidth : 0
+    readonly property real editorRightInset: window.floatingSidebars ? window.rightSidebarOccupiedWidth : 0
     onFullWidthToolbarChanged: {
         if (spaceSwitcherOverlay.isOpen)
             Qt.callLater(spaceSwitcherOverlay.syncAnchorPosition);
@@ -4596,6 +4598,8 @@ AppearanceWindow {
                 id: homeTabView
                 anchors.fill: parent
                 topInset: tabBar.height
+                leftInset: window.editorLeftInset
+                rightInset: window.editorRightInset
                 scrollBarOverlay: editorScrollBarOverlay
                 visible: tabManager.isHomeSelected
                 workspaceName: window.workspace ? (window.workspace.name || "") : ""
@@ -4612,6 +4616,8 @@ AppearanceWindow {
                 id: emptyTabView
                 anchors.fill: parent
                 topInset: tabBar.height
+                leftInset: window.editorLeftInset
+                rightInset: window.editorRightInset
                 scrollBarOverlay: editorScrollBarOverlay
                 visible: window.activeTabIsEmpty
                 recentFiles: window.recentFilesList

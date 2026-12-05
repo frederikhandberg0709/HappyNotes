@@ -34,6 +34,8 @@ QtObject {
             required property var tabHost
             anchors.fill: parent
             topInset: tabHost.tabBarHeight
+            leftInset: tabHost.editorLeftInset
+            rightInset: tabHost.editorRightInset
             scrollBarOverlay: tabHost.tabScrollBarOverlay
             windowActive: tabHost.active
             linkModifierHeld: app.appLifecycle.linkModifierHeld

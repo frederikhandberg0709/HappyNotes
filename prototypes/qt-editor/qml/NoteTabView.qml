@@ -16,6 +16,8 @@ Item {
     onDiskWarningChanged: if (!diskWarning.length) autoSave.documentEdited()
     property int tabId: 0
     property real topInset: 0
+    property real leftInset: 0
+    property real rightInset: 0
     property Item scrollBarOverlay: null
     property bool isCurrentTab: false
     property bool embeddedInCanvas: false
@@ -1321,21 +1323,23 @@ Item {
     readonly property real pageMaxWidth: root.snapshotMode ? MarkdownEditorSettings.defaultPageEditorWidth
         : root.isPaginated ? MarkdownEditorSettings.paginatedEditorWidth
         : MarkdownEditorSettings.singlePageEditorWidth
+    readonly property real contentAreaWidth:
+        Math.max(1, editorScrollView.width - root.leftInset - root.rightInset)
     // Full Width caps the text column only below the slider's maximum, which means "no limit".
     readonly property real fullWidthEditorWidth:
         root.embeddedInCanvas || root.snapshotMode
             || MarkdownEditorSettings.fullWidthEditorWidth >= MarkdownEditorSettings.maximumEditorWidth
-        ? editorScrollView.width
-        : Math.min(editorScrollView.width, MarkdownEditorSettings.fullWidthEditorWidth + editor.leftPadding * 2)
+        ? contentAreaWidth
+        : Math.min(contentAreaWidth, MarkdownEditorSettings.fullWidthEditorWidth + editor.leftPadding * 2)
     readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + 30
     readonly property real pageBottomMargin: root.snapshotMode ? 0 : 30
     readonly property real pageHeight: 1100
     readonly property real pageGap: 16
     readonly property real pageCornerRadius: 20
     readonly property real pageWidth:
-        Math.min(Math.max(1, editorScrollView.width - pageHorizontalMargin * 2), pageMaxWidth)
+        Math.min(Math.max(1, contentAreaWidth - pageHorizontalMargin * 2), pageMaxWidth)
     readonly property real pageX:
-        Math.max(0, (editorScrollView.width - pageWidth) / 2)
+        root.leftInset + Math.max(0, (contentAreaWidth - pageWidth) / 2)
 
     Component.onCompleted: {
         displayMode = initialDisplayMode()
@@ -1450,7 +1454,9 @@ Item {
             id: editor
             implicitWidth: contentWidth + leftPadding + rightPadding
             implicitHeight: (inputMethodComposing ? contentHeight : documentHeight) + topPadding + bottomPadding
-            x: root.showsPage ? root.pageX : Math.max(0, (editorScrollView.width - width) / 2)
+            x: root.showsPage
+                ? root.pageX
+                : root.leftInset + Math.max(0, (root.contentAreaWidth - width) / 2)
             y: root.showsPage ? root.pageTopMargin : 0
             width: root.showsPage ? root.pageWidth : root.fullWidthEditorWidth
             height: root.isPaginated
@@ -3404,6 +3410,7 @@ Item {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.right: parent.right
+            anchors.rightMargin: root.rightInset
         }
     }
 

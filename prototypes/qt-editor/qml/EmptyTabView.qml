@@ -8,6 +8,8 @@ Item {
 
     property var recentFiles: []
     property real topInset: 0
+    property real leftInset: 0
+    property real rightInset: 0
     property Item scrollBarOverlay: null
 
     signal openRecentRequested(var entry)
@@ -26,8 +28,9 @@ Item {
         ScrollBar.vertical: emptyScrollBar
 
         ColumnLayout {
-            width: Math.min(parent.width - 64, 400)
-            anchors.horizontalCenter: parent.horizontalCenter
+            readonly property real availableSpan: Math.max(120, parent.width - root.leftInset - root.rightInset)
+            width: Math.min(availableSpan - 64, 400)
+            x: root.leftInset + Math.max(0, (availableSpan - width) / 2)
             spacing: 20
 
             Item { Layout.preferredHeight: root.topInset + 32 }
