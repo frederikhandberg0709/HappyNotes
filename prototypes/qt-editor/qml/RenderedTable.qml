@@ -668,6 +668,7 @@ Item {
                                     textDocument,
                                     selectionStart, selectionEnd,
                                     formattedSelectionStart, formattedSelectionEnd,
+                                    false,
                                     caretPos,
                                     localX, localY,
                                     caretRect.x, caretRect.y, caretRect.height

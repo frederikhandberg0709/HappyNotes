@@ -10,6 +10,7 @@ Item {
 
     property var imageStore: null
     property var fileSnapshot: null
+    property string remoteImageUrl: ""
     property string previewUrl: ""
     property string previewKind: ""
     property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed"
@@ -42,7 +43,7 @@ Item {
     scale: 0.95
     visible: opacity > 0.005
 
-    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, content) {
+    function showOverlay(url, kind, nextStatus, nextCacheKey, nextWidth, nextHeight, nextX, nextY, content, nextErrorMessage) {
         const sameTargetAlreadyVisible = isOpen && previewUrl === url && url.length > 0
 
         hideAnim.stop()
@@ -50,7 +51,9 @@ Item {
         previewKind = kind || ""
         status = nextStatus || "loading"
         cacheKey = nextCacheKey || ""
+        errorMessage = nextErrorMessage || ""
         fileSnapshot = previewKind === "markdown" || previewKind === "canvas" ? content : null
+        remoteImageUrl = (previewKind === "image" && content && content.remoteImageUrl) ? content.remoteImageUrl : ""
         cacheRevision += 1
         cardWidth = nextWidth > 0 ? nextWidth : 200
         cardHeight = nextHeight > 0 ? nextHeight : 250
@@ -86,7 +89,9 @@ Item {
             previewKind = ""
             status = "idle"
             cacheKey = ""
+            errorMessage = ""
             fileSnapshot = null
+            remoteImageUrl = ""
             return
         }
 
@@ -114,7 +119,11 @@ Item {
 
     ParallelAnimation {
         id: hideAnim
-        onFinished: root.fileSnapshot = null
+        onFinished: {
+            root.fileSnapshot = null
+            root.remoteImageUrl = ""
+            root.errorMessage = ""
+        }
         NumberAnimation {
             target: root
             property: "opacity"
@@ -168,6 +177,60 @@ Item {
         cornerRadius: root.cornerRadius
         revision: root.cacheRevision
         preserveAspectFit: true
+    }
+
+    Item {
+        id: remoteImageContent
+        anchors.fill: parent
+        visible: root.previewKind === "image"
+                 && root.status === "ready"
+                 && root.cacheKey.length === 0
+                 && root.remoteImageUrl.length > 0
+        readonly property bool useMask: visible
+            && remoteImage.status === Image.Ready
+            && GraphicsInfo.api !== GraphicsInfo.Software
+
+        Image {
+            id: remoteImage
+            anchors.fill: parent
+            source: root.remoteImageUrl
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            autoTransform: true
+            cache: true
+            visible: !remoteImageContent.useMask
+            onStatusChanged: if (status === Image.Error && root.isOpen) root.status = "failed"
+        }
+
+        Item {
+            id: remoteImageMask
+            anchors.fill: parent
+            visible: remoteImageContent.useMask
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: remoteImage.paintedWidth
+                height: remoteImage.paintedHeight
+                radius: root.cornerRadius
+                antialiasing: true
+            }
+        }
+
+        ShaderEffectSource {
+            id: remoteImageMaskTexture
+            sourceItem: remoteImageContent.useMask ? remoteImageMask : null
+            hideSource: true
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: parent
+            source: remoteImage
+            maskSource: remoteImageMaskTexture
+            maskEnabled: true
+            autoPaddingEnabled: false
+            visible: remoteImageContent.useMask
+        }
     }
 
     Image {

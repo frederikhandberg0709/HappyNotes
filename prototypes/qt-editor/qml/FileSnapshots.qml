@@ -34,7 +34,8 @@ Item {
     readonly property string canvasStyle: JSON.stringify(styleValues)
     readonly property string markdownStyle: JSON.stringify(styleValues.concat([
         editorLayoutMode, noteViewportWidth, markdownPreviewWidth, AppearanceSettings.translucent,
-        AppearanceSettings.panelBackgroundOpacity, palette.placeholderText.toString()
+        AppearanceSettings.panelBackgroundOpacity, palette.placeholderText.toString(),
+        MarkdownEditorSettings.mediaAlignment
     ]))
     property var queue: []
     property var job: null

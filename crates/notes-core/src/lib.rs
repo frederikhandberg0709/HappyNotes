@@ -25,8 +25,8 @@ pub use code_blocks::{
 };
 pub use editing::{
     context_menu_selection, cut_paragraph, duplicate_paragraph, insert_new_line, move_paragraph,
-    ContextMenuTarget, CutEdit, LineInsertPosition, ParagraphDuplicateDirection,
-    ParagraphMoveDirection,
+    source_context_menu_selection, ContextMenuTarget, CutEdit, LineInsertPosition,
+    ParagraphDuplicateDirection, ParagraphMoveDirection,
 };
 pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
 pub use headings::{

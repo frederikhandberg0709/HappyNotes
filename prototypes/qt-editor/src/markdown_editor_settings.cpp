@@ -6,6 +6,7 @@ namespace {
 
 constexpr auto textScaleKey = "markdownEditor/textScale";
 constexpr auto defaultSourceModeKey = "markdownEditor/defaultSourceMode";
+constexpr auto mediaAlignmentKey = "markdownEditor/mediaAlignment";
 
 } // namespace
 
@@ -19,7 +20,9 @@ MarkdownEditorSettings::MarkdownEditorSettings(QObject *parent)
     : QObject(parent),
       settings_(QStringLiteral("HAPPYDIAMOND"), QStringLiteral("HappyNotes")),
       textScale_(defaultTextScale()),
-      defaultSourceMode_(settings_.value(defaultSourceModeKey, false).toBool())
+      defaultSourceMode_(settings_.value(defaultSourceModeKey, false).toBool()),
+      mediaAlignment_(static_cast<MediaAlignment>(qBound(
+          int(Left), settings_.value(mediaAlignmentKey, int(Left)).toInt(), int(Center))))
 {
     bool valid = false;
     const qreal scale = settings_.value(textScaleKey).toDouble(&valid);
@@ -49,4 +52,14 @@ void MarkdownEditorSettings::setDefaultSourceMode(bool sourceMode)
     defaultSourceMode_ = sourceMode;
     settings_.setValue(defaultSourceModeKey, defaultSourceMode_);
     emit defaultSourceModeChanged();
+}
+
+void MarkdownEditorSettings::setMediaAlignment(MediaAlignment alignment)
+{
+    alignment = static_cast<MediaAlignment>(qBound(int(Left), int(alignment), int(Center)));
+    if (mediaAlignment_ == alignment)
+        return;
+    mediaAlignment_ = alignment;
+    settings_.setValue(mediaAlignmentKey, int(mediaAlignment_));
+    emit mediaAlignmentChanged();
 }

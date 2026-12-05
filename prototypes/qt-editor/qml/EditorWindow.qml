@@ -402,6 +402,10 @@ AppearanceWindow {
     HoverPreviewController {
         id: tabPreviewController
     }
+    HoverPreviewController {
+        id: editorPreviewController
+        initialDelayMs: 500
+    }
     MediaImageStore {
         id: previewThumbnailStore
         onThumbnailUpdated: function (fileUrl) {
@@ -486,7 +490,11 @@ AppearanceWindow {
     }
 
     function previewControllerFor(source) {
-        return source === "tab" ? tabPreviewController : sidebarPreviewController;
+        if (source === "tab")
+            return tabPreviewController;
+        if (source === "editor")
+            return editorPreviewController;
+        return sidebarPreviewController;
     }
 
     function isPreviewTargetStillEligible(target) {
@@ -499,6 +507,11 @@ AppearanceWindow {
         }
         if (target.source === "tab") {
             return tabBar.visible && !tabBar.dragActive && !!target.anchorItem.hovered && !target.anchorItem.selected && !target.anchorItem.closing;
+        }
+        if (target.source === "editor") {
+            return !!target.anchorItem.visible
+                && typeof target.anchorItem.isSourceMediaHoverActive === "function"
+                && target.anchorItem.isSourceMediaHoverActive(target.key);
         }
         return false;
     }
@@ -528,6 +541,11 @@ AppearanceWindow {
                 width: target.anchorItem.targetWidth,
                 height: target.anchorItem.height
             };
+        }
+        if (target.source === "editor") {
+            if (!target.anchorItem.visible || typeof target.anchorItem.sourceMediaAnchorRect !== "function")
+                return null;
+            return target.anchorItem.sourceMediaAnchorRect(target.key, window.contentItem);
         }
         return null;
     }
@@ -610,17 +628,17 @@ AppearanceWindow {
         folderTooltipOverlay.showTooltip(target.url, summary, measured.width, measured.height, layout.x, layout.y, layout.arrowSide, layout.arrowCenterY);
     }
 
-    function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge) {
+    function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge, options) {
         if (!window.active || window.modalBlocked || sidebarResizeHandle.pressed || !anchorItem)
             return;
         if (source === "sidebar" && (!window.sidebarReady || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
             return;
         if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
             return;
-        const otherSource = source === "tab" ? "sidebar" : "tab";
-        if ((pendingPreview && pendingPreview.source === otherSource) || (activePreview && activePreview.source === otherSource)) {
-            dismissHoverPreview(otherSource, false, true);
-        }
+        if (pendingPreview && pendingPreview.source !== source)
+            dismissHoverPreview(pendingPreview.source, false, true);
+        if (activePreview && activePreview.source !== source)
+            dismissHoverPreview(activePreview.source, false, true);
 
         const controller = previewControllerFor(source);
         const decision = controller.hoverEnter(key || "", kind || "", Date.now());
@@ -645,12 +663,18 @@ AppearanceWindow {
                 kind: kind || "",
                 tabId: tabId || 0,
                 anchorItem: anchorItem,
-                preferredEdge: preferredEdge || "right"
+                preferredEdge: preferredEdge || "right",
+                isMissing: !!(options && options.isMissing),
+                isRemote: !!(options && options.isRemote)
             };
-            hoverPreviewTimer.interval = Math.max(1, decision.delayMs);
-            hoverPreviewTimer.restart();
-            if ((kind === "canvas" || kind === "markdown") && decision.delayMs > snapshotWarmup.interval)
-                snapshotWarmup.restart();
+            if (options && options.immediate) {
+                triggerHoverPreview();
+            } else {
+                hoverPreviewTimer.interval = Math.max(1, decision.delayMs);
+                hoverPreviewTimer.restart();
+                if ((kind === "canvas" || kind === "markdown") && decision.delayMs > snapshotWarmup.interval)
+                    snapshotWarmup.restart();
+            }
         } else if (pendingPreview && pendingPreview.source === source && pendingPreview.key !== (key || "")) {
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
@@ -668,11 +692,15 @@ AppearanceWindow {
             hoverPreviewLoadingTimer.stop();
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
+            if (pendingPreview.isRemote && pendingPreview.kind === "image")
+                remotePreviewProbe.source = "";
             pendingPreview = null;
         }
         if (decision.shouldDismiss && activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
+            if (activePreview.isRemote && activePreview.kind === "image")
+                remotePreviewProbe.source = "";
             hideActiveOverlay(activePreview, false);
             activePreview = null;
         }
@@ -684,9 +712,11 @@ AppearanceWindow {
             hoverPreviewTimer.stop();
             hoverPreviewLoadingTimer.stop();
             previewThumbnailStore.cancelVideoThumbnails();
+            remotePreviewProbe.source = "";
             pendingPreview = null;
             sidebarPreviewController.dismiss(now, !!recordAcceleration);
             tabPreviewController.dismiss(now, !!recordAcceleration);
+            editorPreviewController.dismiss(now, !!recordAcceleration);
             hoverPreviewOverlay.hideOverlay(!!immediate);
             folderTooltipOverlay.hideTooltip(!!immediate);
             if (activePreview && activePreview.kind === "button-tooltip")
@@ -701,17 +731,21 @@ AppearanceWindow {
             hoverPreviewLoadingTimer.stop();
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
+            if (pendingPreview.isRemote && pendingPreview.kind === "image")
+                remotePreviewProbe.source = "";
             pendingPreview = null;
         }
         if (activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
+            if (activePreview.isRemote && activePreview.kind === "image")
+                remotePreviewProbe.source = "";
             hideActiveOverlay(activePreview, immediate);
             activePreview = null;
         }
     }
 
-    function presentHoverPreview(target, status, cacheKey, width, height, content) {
+    function presentHoverPreview(target, status, cacheKey, width, height, content, errorMessage) {
         if (!isPreviewTargetStillEligible(target))
             return;
         const controller = previewControllerFor(target.source);
@@ -732,10 +766,12 @@ AppearanceWindow {
             tabId: target.tabId,
             anchorItem: target.anchorItem,
             preferredEdge: target.preferredEdge,
+            isMissing: !!target.isMissing,
+            isRemote: !!target.isRemote,
             width: width,
             height: height
         };
-        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, content);
+        hoverPreviewOverlay.showOverlay(target.source + ":" + target.key, target.kind, status, cacheKey, width, height, pos.x, pos.y, content, errorMessage || "");
     }
 
     function triggerHoverPreview() {
@@ -767,11 +803,45 @@ AppearanceWindow {
         }
 
         if (target.kind === "image" || target.kind === "video") {
+            if (target.isMissing) {
+                pendingPreview = null;
+                presentHoverPreview(
+                    target,
+                    "failed",
+                    "",
+                    200,
+                    140,
+                    null,
+                    target.kind === "video" ? qsTr("Video not found") : qsTr("Image not found"));
+                return;
+            }
+
+            if (target.kind === "image" && target.isRemote) {
+                if (remotePreviewProbe.source.toString() !== target.url) {
+                    remotePreviewProbe.source = "";
+                    remotePreviewProbe.source = target.url;
+                }
+                if (remotePreviewProbe.status === Image.Ready) {
+                    const size = editorPreviewController.imagePreviewSize(
+                        remotePreviewProbe.sourceSize.width, remotePreviewProbe.sourceSize.height);
+                    pendingPreview = null;
+                    presentHoverPreview(target, "ready", "", size.width, size.height, { remoteImageUrl: target.url });
+                } else if (remotePreviewProbe.status === Image.Error) {
+                    pendingPreview = null;
+                    presentHoverPreview(target, "failed", "", 200, 140, null, qsTr("Failed to load image"));
+                } else {
+                    hoverPreviewLoadingTimer.restart();
+                }
+                return;
+            }
+
             const dpr = window.screen ? window.screen.devicePixelRatio : 1.0;
             const res = previewThumbnailStore.requestThumbnail(target.url, dpr, target.kind === "video");
             if (res.status === "ready") {
+                pendingPreview = null;
                 presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight);
             } else if (res.status === "failed") {
+                pendingPreview = null;
                 presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight);
             } else {
                 // Fast local decodes finish in a few milliseconds; delay showing
@@ -798,6 +868,31 @@ AppearanceWindow {
         presentHoverPreview(target, "loading", "", 200, 250);
     }
 
+    function handleRemotePreviewProbeStatusChanged() {
+        const url = remotePreviewProbe.source.toString();
+        if (!url || (remotePreviewProbe.status !== Image.Ready && remotePreviewProbe.status !== Image.Error))
+            return;
+        const target = (pendingPreview && pendingPreview.isRemote && pendingPreview.kind === "image" && pendingPreview.url === url)
+            ? pendingPreview
+            : ((activePreview && activePreview.isRemote && activePreview.kind === "image" && activePreview.url === url)
+                ? activePreview
+                : null);
+        if (!target)
+            return;
+        hoverPreviewLoadingTimer.stop();
+        if (!isPreviewTargetStillEligible(target))
+            return;
+        if (pendingPreview === target)
+            pendingPreview = null;
+        if (remotePreviewProbe.status === Image.Ready) {
+            const size = editorPreviewController.imagePreviewSize(
+                remotePreviewProbe.sourceSize.width, remotePreviewProbe.sourceSize.height);
+            presentHoverPreview(target, "ready", "", size.width, size.height, { remoteImageUrl: url });
+        } else {
+            presentHoverPreview(target, "failed", "", 200, 140, null, qsTr("Failed to load image"));
+        }
+    }
+
     function handlePreviewThumbnailUpdated(fileUrl) {
         if (!fileUrl)
             return;
@@ -810,8 +905,12 @@ AppearanceWindow {
         const dpr = window.screen ? window.screen.devicePixelRatio : 1.0;
         const res = previewThumbnailStore.requestThumbnail(fileUrl, dpr, target.kind === "video");
         if (res.status === "ready") {
+            if (pendingPreview === target)
+                pendingPreview = null;
             presentHoverPreview(target, "ready", res.cacheKey || "", res.previewWidth, res.previewHeight);
         } else if (res.status === "failed") {
+            if (pendingPreview === target)
+                pendingPreview = null;
             presentHoverPreview(target, "failed", "", res.previewWidth, res.previewHeight);
         }
     }
@@ -840,6 +939,39 @@ AppearanceWindow {
         if (!tabId)
             return;
         handleHoverExited("tab", "tab:" + tabId);
+    }
+
+    function handleEditorMediaHoverEntered(key, url, kind, isMissing, isRemote, noteView, immediate) {
+        if (!key || !noteView)
+            return;
+        handleHoverEntered("editor", key, url || "", kind || "image", 0, noteView, "below", {
+            isMissing: !!isMissing,
+            isRemote: !!isRemote,
+            immediate: !!immediate
+        });
+    }
+
+    function handleEditorMediaHoverExited(key) {
+        if (!key)
+            return;
+        handleHoverExited("editor", key);
+    }
+
+    function promoteEditorMediaHoverImmediate(key) {
+        if (!key)
+            return false;
+        if (activePreview && activePreview.source === "editor" && activePreview.key === key)
+            return true;
+        if (pendingPreview && pendingPreview.source === "editor" && pendingPreview.key === key) {
+            hoverPreviewTimer.stop();
+            triggerHoverPreview();
+            return true;
+        }
+        return false;
+    }
+
+    function dismissEditorMediaPreview(immediate, recordAcceleration) {
+        dismissHoverPreview("editor", !!immediate, !!recordAcceleration);
     }
 
     function updateButtonTooltipHover(tooltip) {
@@ -3930,6 +4062,17 @@ AppearanceWindow {
             window.outlineFloatY = pt.y;
             window.notifyPanelsSessionChanged(false);
         }
+    }
+
+    Image {
+        id: remotePreviewProbe
+        visible: false
+        width: 0
+        height: 0
+        asynchronous: true
+        autoTransform: true
+        cache: true
+        onStatusChanged: window.handleRemotePreviewProbeStatusChanged()
     }
 
     PreviewOverlay {

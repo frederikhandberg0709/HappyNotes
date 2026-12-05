@@ -24,8 +24,40 @@ pub fn context_menu_selection(
     formatted_selection: Option<Range<usize>>,
     target: ContextMenuTarget,
 ) -> Option<Range<usize>> {
+    resolve_context_menu_selection(source, current_selection, Some(formatted_selection), target)
+}
+
+/// Resolve the selection to apply before opening a context menu in Source Mode,
+/// where all Markdown syntax markers are visible and none are snapped past.
+///
+/// - Right-clicking inside an existing non-empty selection preserves that selection.
+/// - Right-clicking on a word outside the selection selects that word.
+/// - Right-clicking on whitespace, punctuation, visible syntax markers, or empty space
+///   outside the selection clears the selection and places the caret at the clicked offset.
+pub fn source_context_menu_selection(
+    source: &str,
+    current_selection: Range<usize>,
+    target: ContextMenuTarget,
+) -> Option<Range<usize>> {
+    resolve_context_menu_selection(source, current_selection, None, target)
+}
+
+fn resolve_context_menu_selection(
+    source: &str,
+    current_selection: Range<usize>,
+    formatted_selection: Option<Option<Range<usize>>>,
+    target: ContextMenuTarget,
+) -> Option<Range<usize>> {
     let current = normalize_range(source, current_selection)?;
-    let formatted = formatted_selection.and_then(|range| normalize_range(source, range));
+    let compute_hidden = || match &formatted_selection {
+        Some(active) => {
+            let formatted = active
+                .as_ref()
+                .and_then(|range| normalize_range(source, range.clone()));
+            hidden_markers(source, formatted.as_ref())
+        }
+        None => Vec::new(),
+    };
 
     match target {
         ContextMenuTarget::EmptySpace(pos) => {
@@ -35,7 +67,7 @@ pub fn context_menu_selection(
             if !current.is_empty() && empty_space_inside_selection(source, &current, pos) {
                 return Some(current);
             }
-            let hidden = hidden_markers(source, formatted.as_ref());
+            let hidden = compute_hidden();
             let snapped = snap_empty_space_caret(source, pos, &hidden);
             Some(snapped..snapped)
         }
@@ -47,7 +79,7 @@ pub fn context_menu_selection(
                 return Some(current);
             }
 
-            let hidden = hidden_markers(source, formatted.as_ref());
+            let hidden = compute_hidden();
             let resolved = resolve_hidden_character_hit(source, raw_pos, &hidden);
 
             if !current.is_empty() && current.start <= resolved && resolved < current.end {
@@ -1154,6 +1186,103 @@ mod tests {
                 ContextMenuTarget::Character(num_start)
             ),
             Some(num_start + 3..num_start + 9)
+        );
+    }
+
+    #[test]
+    fn source_context_menu_selects_words_without_snapping_visible_markers() {
+        let source = "# Heading\n- **bold** and [link](https://example.com) don't café";
+        let heading_start = source.find("Heading").unwrap();
+        let bold_start = source.find("bold").unwrap();
+        let link_start = source.find("link").unwrap();
+        let dont_start = source.find("don't").unwrap();
+        let cafe_start = source.find("café").unwrap();
+
+        // Clicking inside words selects the whole word (even inside Markdown syntax).
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                0..0,
+                ContextMenuTarget::Character(heading_start + 2)
+            ),
+            Some(heading_start..heading_start + "Heading".len())
+        );
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                0..0,
+                ContextMenuTarget::Character(bold_start + 1)
+            ),
+            Some(bold_start..bold_start + "bold".len())
+        );
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                0..0,
+                ContextMenuTarget::Character(link_start + 2)
+            ),
+            Some(link_start..link_start + "link".len())
+        );
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                0..0,
+                ContextMenuTarget::Character(dont_start + 3)
+            ),
+            Some(dont_start..dont_start + "don't".len())
+        );
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                0..0,
+                ContextMenuTarget::Character(cafe_start + 3)
+            ),
+            Some(cafe_start..cafe_start + "café".len())
+        );
+
+        // Clicking visible Markdown syntax markers places the caret there without snapping.
+        assert_eq!(
+            source_context_menu_selection(source, 0..0, ContextMenuTarget::Character(0)),
+            Some(0..0)
+        );
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                0..0,
+                ContextMenuTarget::Character(bold_start - 2)
+            ),
+            Some((bold_start - 2)..(bold_start - 2))
+        );
+        let list_start = source.find("- ").unwrap();
+        assert_eq!(
+            source_context_menu_selection(source, 0..0, ContextMenuTarget::Character(list_start)),
+            Some(list_start..list_start)
+        );
+        let link_open = link_start - 1;
+        assert_eq!(
+            source_context_menu_selection(source, 0..0, ContextMenuTarget::Character(link_open)),
+            Some(link_open..link_open)
+        );
+
+        // Clicking empty space in the margin of a heading or list does not snap past `# ` or `- `.
+        assert_eq!(
+            source_context_menu_selection(source, 0..0, ContextMenuTarget::EmptySpace(0)),
+            Some(0..0)
+        );
+        assert_eq!(
+            source_context_menu_selection(source, 0..0, ContextMenuTarget::EmptySpace(list_start)),
+            Some(list_start..list_start)
+        );
+
+        // Existing selection is preserved when right-clicking inside it.
+        let sel = (bold_start - 2)..(bold_start + 6);
+        assert_eq!(
+            source_context_menu_selection(
+                source,
+                sel.clone(),
+                ContextMenuTarget::Character(bold_start + 1)
+            ),
+            Some(sel)
         );
     }
 

@@ -17,7 +17,8 @@ use notes_core::{
     position_after_table, position_before_table, reading_selected_text, reading_spans,
     reconcile_collapsed_on_edit, render_cell_html_with_search, render_cell_plain_text,
     repair_collapsed_caret, replace_all_matches, replace_match, set_code_block_language,
-    table_add_column, table_add_row, table_append_column, table_append_row, table_arrow_entry,
+    source_context_menu_selection, table_add_column, table_add_row, table_append_column,
+    table_append_row, table_arrow_entry,
     table_delete_column, table_delete_row, table_enter, table_insert_line_break,
     table_move_column, table_set_cell, table_tab, toggle_checkbox_at_line, toggle_inline_format,
     toggle_list, toggle_task_completion, unescape_cell_text, unescaped_cell_chars, ArrowDirection,
@@ -285,6 +286,7 @@ mod ffi {
             selection_end: i32,
             formatted_start: i32,
             formatted_end: i32,
+            source_mode: bool,
             caret_position: i32,
             click_x: f64,
             click_y: f64,
@@ -880,6 +882,23 @@ mod ffi {
         ) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "mediaLinkAt"]
+        fn media_link_at(
+            self: Pin<&mut SpanInspector>,
+            document: &QVariant,
+            source: &QString,
+            note_dir: &QString,
+            workspace_dir: &QString,
+            allow_remote_media: bool,
+            position: i32,
+            x: f64,
+            y: f64,
+            caret_x: f64,
+            caret_y: f64,
+            caret_height: f64,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "resolveLink"]
         fn resolve_link(self: &SpanInspector, url: &QString, note_url: &QString) -> QString;
 
@@ -1334,9 +1353,31 @@ pub struct SpanInspectorRust {
     search_state: SearchState,
 }
 
+struct ParsedMediaLink {
+    range: Range<i32>,
+    syntax: AttachmentSyntax,
+    reference: String,
+    alt: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedMediaLink {
+    start: i32,
+    end: i32,
+    file_url: String,
+    file_name: String,
+    alt: String,
+    kind: String,
+    is_video: bool,
+    is_remote: bool,
+    is_missing: bool,
+    can_preview: bool,
+}
+
 struct ParsedReadingSpans {
     spans: ReadingSpans,
     links: Vec<(Range<i32>, String)>,
+    media_links: Vec<ParsedMediaLink>,
 }
 
 fn parsed_reading_spans<'a>(
@@ -1377,7 +1418,160 @@ fn collect_link_targets(source: &str) -> ParsedReadingSpans {
             links.push((start..end, url.clone()));
         }
     }
-    ParsedReadingSpans { spans, links }
+
+    let mut media_links = Vec::new();
+    let mut cursor_byte = 0usize;
+    let mut cursor_utf16 = 0i32;
+    for occ in document_attachments(source) {
+        if occ.source.start >= cursor_byte && occ.source.start <= source.len() {
+            cursor_utf16 += source[cursor_byte..occ.source.start].encode_utf16().count() as i32;
+            cursor_byte = occ.source.start;
+        }
+        let start = if occ.source.start == cursor_byte {
+            cursor_utf16
+        } else {
+            source[..occ.source.start].encode_utf16().count() as i32
+        };
+        let end = start + source[occ.source.clone()].encode_utf16().count() as i32;
+        media_links.push(ParsedMediaLink {
+            range: start..end,
+            syntax: occ.syntax,
+            reference: occ.reference,
+            alt: occ.label,
+        });
+    }
+
+    ParsedReadingSpans {
+        spans,
+        links,
+        media_links,
+    }
+}
+
+fn resolve_media_link(
+    link: &ParsedMediaLink,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+    allow_remote_media: bool,
+) -> Option<ResolvedMediaLink> {
+    let is_wiki = link.syntax == AttachmentSyntax::WikiEmbed;
+    let resolution =
+        resolve_attachment_reference(&link.reference, is_wiki, note_dir, workspace_dir);
+
+    let (file_name, file_url, is_remote, is_missing) = match resolution {
+        AttachmentResolution::LocalExisting(path) => {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| link.reference.clone());
+            let url = path_url(&path).map(|u| String::from(&u)).unwrap_or_default();
+            (name, url, false, false)
+        }
+        AttachmentResolution::Remote(url) => {
+            if link.syntax == AttachmentSyntax::MarkdownLink || !allow_remote_media {
+                return None;
+            }
+            let (host, url_file_name) = extract_remote_url_parts(&url);
+            let name = if !url_file_name.is_empty() {
+                url_file_name
+            } else if !link.alt.is_empty() {
+                link.alt.clone()
+            } else if !host.is_empty() {
+                host
+            } else {
+                url.clone()
+            };
+            (name, url, true, false)
+        }
+        AttachmentResolution::LocalMissing { candidate, .. } => {
+            let stripped = link
+                .reference
+                .find(['?', '#'])
+                .map_or(link.reference.as_str(), |idx| &link.reference[..idx]);
+            let name = candidate
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    Path::new(stripped)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_else(|| link.reference.clone());
+            (name, String::new(), false, true)
+        }
+    };
+
+    let (kind, _, is_image, is_video, _) = classify_attachment(&file_name, link.syntax);
+    if !is_image && !is_video {
+        return None;
+    }
+
+    let can_preview = !is_missing && !file_url.is_empty();
+    Some(ResolvedMediaLink {
+        start: link.range.start,
+        end: link.range.end,
+        file_url,
+        file_name,
+        alt: link.alt.clone(),
+        kind: kind.to_string(),
+        is_video,
+        is_remote,
+        is_missing,
+        can_preview,
+    })
+}
+
+#[cfg(test)]
+fn find_media_link_at_position(
+    source: &str,
+    utf16_position: i32,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+    allow_remote_media: bool,
+) -> Option<ResolvedMediaLink> {
+    let parsed = collect_link_targets(source);
+    let link = parsed
+        .media_links
+        .iter()
+        .find(|link| link.range.contains(&utf16_position))?;
+    resolve_media_link(link, note_dir, workspace_dir, allow_remote_media)
+}
+
+fn resolved_media_link_variant(media: &ResolvedMediaLink) -> QVariant {
+    let mut map = VariantMap::default();
+    map.insert(QString::from("start"), QVariant::from(&media.start));
+    map.insert(QString::from("end"), QVariant::from(&media.end));
+    map.insert(
+        QString::from("fileUrl"),
+        QVariant::from(&QString::from(media.file_url.as_str())),
+    );
+    map.insert(
+        QString::from("fileName"),
+        QVariant::from(&QString::from(media.file_name.as_str())),
+    );
+    map.insert(
+        QString::from("alt"),
+        QVariant::from(&QString::from(media.alt.as_str())),
+    );
+    map.insert(
+        QString::from("kind"),
+        QVariant::from(&QString::from(media.kind.as_str())),
+    );
+    map.insert(QString::from("isVideo"), QVariant::from(&media.is_video));
+    map.insert(QString::from("isRemote"), QVariant::from(&media.is_remote));
+    map.insert(
+        QString::from("isMissing"),
+        QVariant::from(&media.is_missing),
+    );
+    map.insert(
+        QString::from("canPreview"),
+        QVariant::from(&media.can_preview),
+    );
+    QVariant::from(&map)
 }
 
 impl ffi::SpanInspector {
@@ -2227,6 +2421,7 @@ impl ffi::SpanInspector {
         selection_end: i32,
         formatted_start: i32,
         formatted_end: i32,
+        source_mode: bool,
         caret_position: i32,
         click_x: f64,
         click_y: f64,
@@ -2250,6 +2445,7 @@ impl ffi::SpanInspector {
             selection_end,
             formatted_start,
             formatted_end,
+            source_mode,
             hit.on_text,
             hit.position,
         ) else {
@@ -2407,6 +2603,47 @@ impl ffi::SpanInspector {
         parsed.links.iter()
             .find(|(range, _)| range.contains(&hit.position))
             .map_or_else(QString::default, |(_, url)| resolved_link_url(note_url, &QUrl::from(url)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn media_link_at(
+        mut self: Pin<&mut Self>,
+        document: &QVariant,
+        source: &QString,
+        note_dir: &QString,
+        workspace_dir: &QString,
+        allow_remote_media: bool,
+        position: i32,
+        x: f64,
+        y: f64,
+        caret_x: f64,
+        caret_y: f64,
+        caret_height: f64,
+    ) -> QVariant {
+        let hit = ffi::hit_test_document(document, position, x, y, caret_x, caret_y, caret_height);
+        if !hit.on_text {
+            return QVariant::default();
+        }
+        let note_dir_str = String::from(note_dir);
+        let workspace_dir_str = String::from(workspace_dir);
+        let note_dir_path = (!note_dir_str.is_empty()).then(|| Path::new(&note_dir_str));
+        let workspace_dir_path =
+            (!workspace_dir_str.is_empty()).then(|| Path::new(&workspace_dir_str));
+        let mut rust = self.as_mut().rust_mut();
+        let parsed = parsed_reading_spans(&mut rust.reading_spans, source);
+        let Some(link) = parsed
+            .media_links
+            .iter()
+            .find(|link| link.range.contains(&hit.position))
+        else {
+            return QVariant::default();
+        };
+        let Some(resolved) =
+            resolve_media_link(link, note_dir_path, workspace_dir_path, allow_remote_media)
+        else {
+            return QVariant::default();
+        };
+        resolved_media_link_variant(&resolved)
     }
 
     fn resolve_link(&self, url: &QString, note_url: &QString) -> QString {
@@ -3752,42 +3989,54 @@ fn remote_media_info(reference: &str) -> Option<(String, String, bool)> {
     Some((url.to_string(), name, is_video_path(path)))
 }
 
+fn collect_document_media_sequence(
+    source: &str,
+    start: i32,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> (Vec<ResolvedMediaLink>, i32) {
+    let parsed = collect_link_targets(source);
+    let mut index = -1;
+    let mut items = Vec::new();
+    for link in &parsed.media_links {
+        let Some(resolved) = resolve_media_link(link, note_dir, workspace_dir, true) else {
+            continue;
+        };
+        if !resolved.can_preview {
+            continue;
+        }
+        if resolved.start == start {
+            index = items.len() as i32;
+        }
+        items.push(resolved);
+    }
+    (items, index)
+}
+
 fn document_media_sequence(
     source: &str,
     start: i32,
     note_dir: Option<&Path>,
     workspace_dir: Option<&Path>,
 ) -> QVariant {
-    let mut spans = document_spans(source).media;
-    spans.extend(reading_spans(source).inline_media);
-    spans.sort_by_key(|media| media.source.start);
-    spans.dedup_by_key(|media| media.source.start);
-
-    let target = byte_offset(source, start);
-    let mut index = -1;
+    let (resolved_items, index) =
+        collect_document_media_sequence(source, start, note_dir, workspace_dir);
     let mut items = QList::<QVariant>::default();
-    for media in spans {
-        let local = resolve_local_media_path(
-            &media.reference,
-            media.syntax == MediaSyntax::Wiki,
-            note_dir,
-            workspace_dir,
-        );
-        let Some((url, name, is_video)) = local
-            .as_deref()
-            .and_then(local_media_info)
-            .or_else(|| remote_media_info(&media.reference))
-        else {
-            continue;
-        };
-        if target == Some(media.source.start) {
-            index = items.len() as i32;
-        }
+    for media in resolved_items {
         let mut item = VariantMap::default();
-        item.insert(QString::from("fileUrl"), QVariant::from(&QString::from(&url)));
-        item.insert(QString::from("alt"), QVariant::from(&QString::from(&media.alt)));
-        item.insert(QString::from("fileName"), QVariant::from(&QString::from(&name)));
-        item.insert(QString::from("isVideo"), QVariant::from(&is_video));
+        item.insert(
+            QString::from("fileUrl"),
+            QVariant::from(&QString::from(media.file_url.as_str())),
+        );
+        item.insert(
+            QString::from("alt"),
+            QVariant::from(&QString::from(media.alt.as_str())),
+        );
+        item.insert(
+            QString::from("fileName"),
+            QVariant::from(&QString::from(media.file_name.as_str())),
+        );
+        item.insert(QString::from("isVideo"), QVariant::from(&media.is_video));
         items.append(QVariant::from(&item));
     }
     let mut sequence = VariantMap::default();
@@ -5342,27 +5591,33 @@ fn cut_paragraph_utf16(source: &str, position: i32) -> Option<(Utf16TextEdit, St
     Some((utf16_edit_from_core(source, cut.edit), cut.clipboard))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn context_menu_selection_utf16(
     source: &str,
     selection_start: i32,
     selection_end: i32,
     formatted_start: i32,
     formatted_end: i32,
+    source_mode: bool,
     on_text: bool,
     hit_position: i32,
 ) -> Option<(i32, i32)> {
     let current_start = byte_offset(source, selection_start)?;
     let current_end = byte_offset(source, selection_end)?;
-    let formatted = byte_offset(source, formatted_start)
-        .zip(byte_offset(source, formatted_end))
-        .map(|(s, e)| s..e);
     let hit_byte = byte_offset(source, hit_position)?;
     let target = if on_text {
         ContextMenuTarget::Character(hit_byte)
     } else {
         ContextMenuTarget::EmptySpace(hit_byte)
     };
-    let resolved = context_menu_selection(source, current_start..current_end, formatted, target)?;
+    let resolved = if source_mode {
+        source_context_menu_selection(source, current_start..current_end, target)?
+    } else {
+        let formatted = byte_offset(source, formatted_start)
+            .zip(byte_offset(source, formatted_end))
+            .map(|(s, e)| s..e);
+        context_menu_selection(source, current_start..current_end, formatted, target)?
+    };
     let utf16_start = source[..resolved.start].encode_utf16().count() as i32;
     let utf16_end = source[..resolved.end].encode_utf16().count() as i32;
     Some((utf16_start, utf16_end))
@@ -6105,14 +6360,25 @@ mod tests {
 
         // Right-clicking a word selects it in UTF-16 coordinates (including combining marks).
         assert_eq!(
-            context_menu_selection_utf16(source, 0, 0, len, len, true, cafe_start + 2),
+            context_menu_selection_utf16(source, 0, 0, len, len, false, true, cafe_start + 2),
             Some((cafe_start, cafe_end))
         );
 
-        // Right-clicking hidden opening marker before **café** snaps into the word.
+        // Right-clicking hidden opening marker before **café** snaps into the word in live preview.
         assert_eq!(
-            context_menu_selection_utf16(source, 0, 0, len, len, true, cafe_start - 2),
+            context_menu_selection_utf16(source, 0, 0, len, len, false, true, cafe_start - 2),
             Some((cafe_start, cafe_end))
+        );
+
+        // In source mode, right-clicking a word selects the word, while right-clicking visible `**`
+        // places the caret on the marker without snapping into the word.
+        assert_eq!(
+            context_menu_selection_utf16(source, 0, 0, len, len, true, true, cafe_start + 2),
+            Some((cafe_start, cafe_end))
+        );
+        assert_eq!(
+            context_menu_selection_utf16(source, 0, 0, len, len, true, true, cafe_start - 2),
+            Some((cafe_start - 2, cafe_start - 2))
         );
 
         // Right-clicking inside an existing selection keeps it.
@@ -6123,6 +6389,7 @@ mod tests {
                 world_end,
                 cafe_start,
                 world_end,
+                false,
                 true,
                 world_start + 1
             ),
@@ -6137,6 +6404,7 @@ mod tests {
                 cafe_end,
                 cafe_start,
                 cafe_end,
+                false,
                 true,
                 world_start + 2
             ),
@@ -6145,13 +6413,22 @@ mod tests {
 
         // Right-clicking empty space outside the selection clears it and places caret.
         assert_eq!(
-            context_menu_selection_utf16(source, cafe_start, cafe_end, cafe_start, cafe_end, false, len),
+            context_menu_selection_utf16(
+                source,
+                cafe_start,
+                cafe_end,
+                cafe_start,
+                cafe_end,
+                false,
+                false,
+                len
+            ),
             Some((len, len))
         );
 
         // Rejects surrogate-splitting UTF-16 offsets.
         assert_eq!(
-            context_menu_selection_utf16(source, 0, 0, 0, 0, true, 1),
+            context_menu_selection_utf16(source, 0, 0, 0, 0, false, true, 1),
             None
         );
     }
@@ -7110,5 +7387,125 @@ Broken: ![Missing](assets/missing.jpg) and ![Missing2](./assets/missing.jpg)";
         // UTF-16 offset of "## Next" = "# 🚀 **Launch**\nbody line\n" = 15 + 1 + 9 + 1 = 26
         assert_eq!(entries[1].start, 26);
         assert_eq!(entries[1].content_start, 29);
+    }
+
+    #[test]
+    fn resolves_source_mode_media_links_for_hover_and_viewer_sequence() {
+        use super::{collect_document_media_sequence, find_media_link_at_position};
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_source_media_{stamp}"));
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        std::fs::create_dir_all(dir.join("clips")).unwrap();
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("images/hero.png"), b"png").unwrap();
+        std::fs::write(dir.join("clips/demo.mp4"), b"mp4").unwrap();
+        std::fs::write(dir.join("docs/report.pdf"), b"pdf").unwrap();
+        std::fs::write(dir.join("other.md"), b"# note").unwrap();
+
+        let source = "\
+📝 Intro\n\
+![Hero](images/hero.png)\n\
+- Inline ![[clips/demo.mp4|320]] video\n\
+See [Snapshot](images/hero.png) and [Report](docs/report.pdf) and ![[other.md]].\n\
+![Banner](https://cdn.example.com/banner.webp)\n\
+[Remote clip](https://cdn.example.com/demo.mp4)\n\
+![Missing](images/missing.jpg)\n\
+`![InCode](images/hero.png)`";
+
+        let utf16_of = |needle: &str| {
+            let byte = source.find(needle).unwrap();
+            source[..byte].encode_utf16().count() as i32
+        };
+
+        // Plain prose returns None.
+        assert!(find_media_link_at_position(source, 0, Some(&dir), Some(&dir), true).is_none());
+
+        // Markdown image after emoji.
+        let hero_pos = utf16_of("![Hero](images/hero.png)");
+        let hero = find_media_link_at_position(source, hero_pos + 3, Some(&dir), Some(&dir), true)
+            .expect("expected markdown image");
+        assert_eq!(hero.start, hero_pos);
+        assert_eq!(hero.kind, "image");
+        assert!(!hero.is_video);
+        assert!(!hero.is_remote);
+        assert!(!hero.is_missing);
+        assert!(hero.can_preview);
+        assert_eq!(hero.file_name, "hero.png");
+        assert_eq!(hero.alt, "Hero");
+        assert!(hero.file_url.starts_with("file://"));
+
+        // Wiki embed video inside a list item.
+        let clip_pos = utf16_of("![[clips/demo.mp4|320]]");
+        let clip = find_media_link_at_position(source, clip_pos + 6, Some(&dir), Some(&dir), true)
+            .expect("expected wiki video");
+        assert_eq!(clip.start, clip_pos);
+        assert_eq!(clip.kind, "video");
+        assert!(clip.is_video);
+        assert!(clip.can_preview);
+        assert_eq!(clip.file_name, "demo.mp4");
+
+        // Local image Markdown link is previewable.
+        let local_link_pos = utf16_of("[Snapshot](images/hero.png)");
+        let local_link =
+            find_media_link_at_position(source, local_link_pos + 2, Some(&dir), Some(&dir), true)
+                .expect("expected local image link");
+        assert_eq!(local_link.kind, "image");
+        assert!(local_link.can_preview);
+        assert_eq!(local_link.alt, "Snapshot");
+
+        // Non-media document links and markdown note embeds are ignored.
+        let pdf_pos = utf16_of("[Report](docs/report.pdf)");
+        assert!(find_media_link_at_position(source, pdf_pos + 2, Some(&dir), Some(&dir), true).is_none());
+        let note_embed_pos = utf16_of("![[other.md]]");
+        assert!(find_media_link_at_position(source, note_embed_pos + 4, Some(&dir), Some(&dir), true).is_none());
+
+        // Remote Markdown image respects allow_remote_media.
+        let banner_pos = utf16_of("![Banner](https://cdn.example.com/banner.webp)");
+        let banner =
+            find_media_link_at_position(source, banner_pos + 5, Some(&dir), Some(&dir), true)
+                .expect("expected remote image when allowed");
+        assert_eq!(banner.kind, "image");
+        assert!(banner.is_remote);
+        assert!(banner.can_preview);
+        assert_eq!(banner.file_url, "https://cdn.example.com/banner.webp");
+        assert!(
+            find_media_link_at_position(source, banner_pos + 5, Some(&dir), Some(&dir), false)
+                .is_none()
+        );
+
+        // Remote Markdown hyperlink is left for normal browser link opening.
+        let remote_link_pos = utf16_of("[Remote clip](https://cdn.example.com/demo.mp4)");
+        assert!(
+            find_media_link_at_position(source, remote_link_pos + 4, Some(&dir), Some(&dir), true)
+                .is_none()
+        );
+
+        // Missing local image is reported for hover error state, but not viewer-openable.
+        let missing_pos = utf16_of("![Missing](images/missing.jpg)");
+        let missing =
+            find_media_link_at_position(source, missing_pos + 4, Some(&dir), Some(&dir), true)
+                .expect("expected missing media info");
+        assert_eq!(missing.kind, "image");
+        assert!(missing.is_missing);
+        assert!(!missing.can_preview);
+        assert!(missing.file_url.is_empty());
+
+        // Inline code is ignored.
+        let code_pos = utf16_of("![InCode](images/hero.png)");
+        assert!(find_media_link_at_position(source, code_pos + 3, Some(&dir), Some(&dir), true).is_none());
+
+        // Viewer sequence contains all 4 previewable media links in order and indexes the clicked item.
+        let (items, idx) = collect_document_media_sequence(source, clip.start, Some(&dir), Some(&dir));
+        assert_eq!(items.len(), 4);
+        assert_eq!(idx, 1);
+        assert_eq!(items[0].file_name, "hero.png");
+        assert_eq!(items[1].file_name, "demo.mp4");
+        assert_eq!(items[2].file_name, "hero.png");
+        assert_eq!(items[3].file_name, "banner.webp");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

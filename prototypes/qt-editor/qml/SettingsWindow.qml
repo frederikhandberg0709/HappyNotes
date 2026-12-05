@@ -983,6 +983,22 @@ AppearanceWindow {
                                     onMoved: MarkdownEditorSettings.textScale = value
                                 }
                             }
+
+                            SettingRow {
+                                id: mediaAlignmentRow
+                                title: qsTr("Media alignment")
+                                description: qsTr("Align images and videos to the left or center of the page.")
+                                searchKeywords: qsTr("image video photo picture media center left") + " "
+                                                + mediaAlignmentChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: mediaAlignmentChoices
+                                    label: mediaAlignmentRow.title
+                                    labels: [qsTr("Left"), qsTr("Center")]
+                                    currentIndex: MarkdownEditorSettings.mediaAlignment
+                                    onActivated: index => MarkdownEditorSettings.mediaAlignment = index
+                                }
+                            }
                         }
 
                         SettingsGroup {

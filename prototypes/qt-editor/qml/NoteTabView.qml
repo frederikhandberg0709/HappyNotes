@@ -44,7 +44,11 @@ Item {
         return false
     }
     onCanvasTextSourceChanged: if (canvasTextObject) restoreCanvasText()
-    Component.onDestruction: if (embeddedInCanvas) finishingCanvasEdit = true
+    Component.onDestruction: {
+        dismissSourceMediaHover(true, false)
+        if (embeddedInCanvas)
+            finishingCanvasEdit = true
+    }
     property bool canvasPreview: false
     property bool finishingCanvasEdit: false
     onCanvasPreviewChanged: {
@@ -79,6 +83,41 @@ Item {
     property bool linkModifierHeld: false
     property bool modalBlocked: false
     property var tooltipHost: null
+    property var hoveredSourceMedia: null
+    readonly property bool sourceMediaHoverAllowed:
+        root.sourceMode
+        && !root.snapshotMode
+        && editor.mediaInteractionAllowed
+        && !editor.inputMethodComposing
+        && !editorContextMenu.visible
+        && !slashCommandPopup.visible
+        && !codeLanguagePopup.visible
+        && !editorScrollView.moving
+        && !editorTap.pressed
+        && !editorLinkArea.pressed
+    onSourceMediaHoverAllowedChanged: {
+        if (!sourceMediaHoverAllowed)
+            dismissSourceMediaHover(true, false)
+    }
+    onLinkModifierHeldChanged: {
+        if (linkModifierHeld && sourceMediaHoverAllowed && editorHoverHandler.hovered) {
+            if (hoveredSourceMedia && tooltipHost && typeof tooltipHost.promoteEditorMediaHoverImmediate === "function") {
+                if (!tooltipHost.promoteEditorMediaHoverImmediate(hoveredSourceMedia.key)) {
+                    tooltipHost.handleEditorMediaHoverEntered(
+                        hoveredSourceMedia.key,
+                        hoveredSourceMedia.fileUrl,
+                        hoveredSourceMedia.kind,
+                        hoveredSourceMedia.isMissing,
+                        hoveredSourceMedia.isRemote,
+                        root,
+                        true)
+                }
+            } else {
+                updateSourceMediaHover(true)
+            }
+        }
+    }
+    onSourceModeChanged: editor.mediaLayoutVersion += 1
     property real devicePixelRatio: 1.0
     onDevicePixelRatioChanged: Qt.callLater(root.refreshMarkdown)
     property string workspaceDirectory: ""
@@ -632,6 +671,127 @@ Item {
             Qt.openUrlExternally(url)
     }
 
+    function isSourceMediaHoverActive(key) {
+        return sourceMediaHoverAllowed
+            && editorHoverHandler.hovered
+            && hoveredSourceMedia !== null
+            && hoveredSourceMedia.key === key
+    }
+
+    function sourceMediaAnchorRect(key, targetItem) {
+        if (!targetItem || !hoveredSourceMedia || hoveredSourceMedia.key !== key)
+            return null
+        const docLen = editor.length
+        const start = Math.max(0, Math.min(hoveredSourceMedia.start, docLen))
+        const end = Math.max(start, Math.min(hoveredSourceMedia.end, docLen))
+        const startRect = editor.positionToRectangle(start)
+        const lastCharRect = editor.positionToRectangle(Math.max(start, end - 1))
+        if (startRect.height <= 0 && lastCharRect.height <= 0)
+            return null
+
+        let localX = startRect.x
+        let localY = startRect.y
+        let localW = 24
+        let localH = Math.max(16, startRect.height)
+
+        if (Math.abs(startRect.y - lastCharRect.y) < 1) {
+            const afterRect = end <= docLen ? editor.positionToRectangle(end) : lastCharRect
+            const rightX = (Math.abs(afterRect.y - startRect.y) < 1 && afterRect.x > startRect.x)
+                ? afterRect.x
+                : Math.max(lastCharRect.x + 8, startRect.x + 24)
+            localX = startRect.x
+            localY = startRect.y
+            localW = Math.max(24, rightX - startRect.x)
+            localH = Math.max(16, startRect.height)
+        } else {
+            const hoverPos = editor.positionAt(hoveredSourceMedia.hoverX, hoveredSourceMedia.hoverY)
+            const hoverRect = editor.positionToRectangle(hoverPos)
+            localX = Math.max(editor.textLeft, hoveredSourceMedia.hoverX - 24)
+            localY = hoverRect.y
+            localW = 48
+            localH = Math.max(16, hoverRect.height)
+        }
+
+        const inRootTop = editor.mapToItem(root, localX, localY)
+        const inRootBottom = editor.mapToItem(root, localX + localW, localY + localH)
+        if (inRootBottom.y <= root.topInset || inRootTop.y >= root.height)
+            return null
+
+        const mappedTL = editor.mapToItem(targetItem, localX, localY)
+        const mappedBR = editor.mapToItem(targetItem, localX + localW, localY + localH)
+        return {
+            x: Math.min(mappedTL.x, mappedBR.x),
+            y: Math.min(mappedTL.y, mappedBR.y),
+            width: Math.max(1, Math.abs(mappedBR.x - mappedTL.x)),
+            height: Math.max(1, Math.abs(mappedBR.y - mappedTL.y))
+        }
+    }
+
+    function dismissSourceMediaHover(immediate, recordAcceleration) {
+        const hadHovered = hoveredSourceMedia !== null
+        hoveredSourceMedia = null
+        if (hadHovered && tooltipHost && typeof tooltipHost.dismissEditorMediaPreview === "function")
+            tooltipHost.dismissEditorMediaPreview(!!immediate, !!recordAcceleration)
+    }
+
+    function updateSourceMediaHover(forceImmediate) {
+        if (!sourceMediaHoverAllowed || !editorHoverHandler.hovered
+                || !tooltipHost || typeof tooltipHost.handleEditorMediaHoverEntered !== "function") {
+            if (hoveredSourceMedia !== null) {
+                const prevKey = hoveredSourceMedia.key
+                hoveredSourceMedia = null
+                if (tooltipHost && typeof tooltipHost.handleEditorMediaHoverExited === "function")
+                    tooltipHost.handleEditorMediaHoverExited(prevKey)
+            }
+            return
+        }
+
+        const pt = editorHoverHandler.point.position
+        const media = editor.mediaLinkAt(pt.x, pt.y)
+        if (!media) {
+            if (hoveredSourceMedia !== null) {
+                const prevKey = hoveredSourceMedia.key
+                hoveredSourceMedia = null
+                tooltipHost.handleEditorMediaHoverExited(prevKey)
+            }
+            return
+        }
+
+        const key = "media:" + root.tabId + ":" + media.start + ":" + media.end + ":" + (media.fileUrl || media.fileName)
+        if (hoveredSourceMedia && hoveredSourceMedia.key === key) {
+            hoveredSourceMedia.hoverX = pt.x
+            hoveredSourceMedia.hoverY = pt.y
+            if (forceImmediate || root.linkModifierHeld)
+                tooltipHost.promoteEditorMediaHoverImmediate(key)
+            return
+        }
+
+        const next = {
+            key: key,
+            start: media.start,
+            end: media.end,
+            fileUrl: media.fileUrl || "",
+            fileName: media.fileName || "",
+            alt: media.alt || "",
+            kind: media.kind || "image",
+            isVideo: !!media.isVideo,
+            isRemote: !!media.isRemote,
+            isMissing: !!media.isMissing,
+            canPreview: !!media.canPreview,
+            hoverX: pt.x,
+            hoverY: pt.y
+        }
+        hoveredSourceMedia = next
+        tooltipHost.handleEditorMediaHoverEntered(
+            next.key,
+            next.fileUrl,
+            next.kind,
+            next.isMissing,
+            next.isRemote,
+            root,
+            !!(forceImmediate || root.linkModifierHeld))
+    }
+
     function focusEditor() {
         if (!isCurrentTab)
             return
@@ -1173,6 +1333,8 @@ Item {
 
         onContentYChanged: {
             editor.mediaScrollVersion += 1
+            if (root.hoveredSourceMedia !== null)
+                root.dismissSourceMediaHover(false, true)
             if (codeLanguagePopup.opened)
                 codeLanguagePopup.close()
             if (!root.outlineJumpScrollActive)
@@ -1184,6 +1346,7 @@ Item {
             attachmentScrollAnim.stop()
             outlineScrollAnim.stop()
             root.outlineJumpScrollActive = false
+            root.dismissSourceMediaHover(false, true)
             slashCommandPopup.dismiss()
         }
 
@@ -2127,7 +2290,11 @@ Item {
                             viewportItem: editorScrollView
                             interactionAllowed: editor.mediaInteractionAllowed
                             geometryVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
-                            x: editor.textLeft
+                            readonly property bool centerMedia: !root.canvasTextObject
+                                && MarkdownEditorSettings.mediaAlignment === MarkdownEditorSettings.Center
+                            x: centerMedia
+                                ? Math.round(editor.textLeft + Math.max(0, (editor.textWidth - width) / 2))
+                                : editor.textLeft
                             y: {
                                 if (editor.mediaLayoutVersion < 0 || editor.contentHeight < 0
                                         || !currentMedia || currentMedia.paragraphStart > editor.length)
@@ -2147,10 +2314,11 @@ Item {
                                 // RenderedMedia may not have a decoded image yet, but Reading
                                 // keeps a stable placeholder in the space reserved for it.
                                 parent: media.parent
-                                x: media.x
+                                x: editor.textLeft
                                 y: media.y
                                 height: 30
                                 width: Math.max(50, editor.textWidth)
+                                horizontalAlignment: media.centerMedia ? Text.AlignHCenter : Text.AlignLeft
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
                                 color: editor.placeholderTextColor
@@ -2225,6 +2393,8 @@ Item {
                 HoverHandler {
                     id: editorHoverHandler
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onHoveredChanged: root.updateSourceMediaHover(false)
+                    onPointChanged: if (hovered) root.updateSourceMediaHover(false)
                 }
 
                 function linkAt(x, y) {
@@ -2237,13 +2407,46 @@ Item {
                     return root.canOpenLink(url) ? url : ""
                 }
 
+                function mediaLinkAt(x, y) {
+                    if (!root.sourceMode || editor.mapToItem(root, x, y).y < root.topInset)
+                        return null
+                    const position = positionAt(x, y)
+                    const rect = positionToRectangle(position)
+                    const hit = inspector.mediaLinkAt(textDocument, text, note.noteDirectory(),
+                        root.workspaceDirectory, root.allowRemoteMedia,
+                        position, x, y, rect.x, rect.y, rect.height)
+                    return (hit && hit.start !== undefined) ? hit : null
+                }
+
+                function interactiveLinkAt(x, y) {
+                    const url = linkAt(x, y)
+                    if (url)
+                        return url
+                    if (root.sourceMode) {
+                        const media = mediaLinkAt(x, y)
+                        if (media && media.canPreview)
+                            return "media:" + media.start + ":" + media.end
+                    }
+                    return ""
+                }
+
                 LinkMouseArea {
+                    id: editorLinkArea
                     anchors.fill: parent
                     enabled: !root.readingMode && editor.mediaInteractionAllowed && !editor.inputMethodComposing
                     modifierHeld: root.linkModifierHeld
                     layoutVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
-                    linkAt: (x, y) => editor.linkAt(x, y)
-                    onActivated: url => root.openLink(url)
+                    linkAt: (x, y) => editor.interactiveLinkAt(x, y)
+                    onActivated: function(target) {
+                        root.dismissSourceMediaHover(true, false)
+                        if (target.startsWith("media:")) {
+                            const media = editor.mediaLinkAt(editorLinkArea.mouseX, editorLinkArea.mouseY)
+                            if (media && media.canPreview)
+                                editor.openMediaViewer(media)
+                            return
+                        }
+                        root.openLink(target)
+                    }
                 }
 
                 HeadingCollapseOverlay {
@@ -2346,17 +2549,15 @@ Item {
                     if (fromPointer) {
                         const caretPos = positionAt(localX, localY)
                         const caretRect = positionToRectangle(caretPos)
-                        const sel = root.sourceMode
-                            ? (caretPos < selectionStart || caretPos >= selectionEnd
-                                ? { start: caretPos, end: caretPos } : null)
-                            : inspector.contextMenuSelection(
-                                textDocument,
-                                selectionStart, selectionEnd,
-                                formattedSelectionStart, formattedSelectionEnd,
-                                caretPos,
-                                localX, localY,
-                                caretRect.x, caretRect.y, caretRect.height
-                            )
+                        const sel = inspector.contextMenuSelection(
+                            textDocument,
+                            selectionStart, selectionEnd,
+                            formattedSelectionStart, formattedSelectionEnd,
+                            root.sourceMode,
+                            caretPos,
+                            localX, localY,
+                            caretRect.x, caretRect.y, caretRect.height
+                        )
                         if (sel && sel.start !== undefined && sel.end !== undefined) {
                             if (sel.start === sel.end) {
                                 if (selectionStart !== selectionEnd || cursorPosition !== sel.start) {
@@ -2630,6 +2831,10 @@ Item {
                     if (inputMethodComposing)
                         return
 
+                    if (root.hoveredSourceMedia !== null
+                            && event.key !== Qt.Key_Control && event.key !== Qt.Key_Meta)
+                        root.dismissSourceMediaHover(true, false)
+
                     // Qt maps the macOS Command key to ControlModifier.
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
 
@@ -2902,6 +3107,7 @@ Item {
                     if (root.sourceMode) {
                         renderedMedia = []
                         mediaMetrics = ({})
+                        mediaLayoutVersion += 1
                         return
                     }
                     const mediaList = (overlayResult && overlayResult.media) ? overlayResult.media : []
@@ -2998,6 +3204,8 @@ Item {
                     if (text === lastSyncedText)
                         return
                     lastSyncedText = text
+                    if (root.hoveredSourceMedia !== null)
+                        root.dismissSourceMediaHover(true, false)
                     if (root.paragraphFocusEnabled)
                         Qt.callLater(refreshParagraphFocus)
                     suppressCaretReveal = false
