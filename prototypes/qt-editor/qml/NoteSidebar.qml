@@ -9,6 +9,8 @@ Pane {
     id: sidebar
 
     property var localNote: null
+    // BookmarkStore used to label the file context menu's Bookmark / Remove Bookmark item.
+    property var bookmarkStore: null
     property var editorHost
     property Item dragOverlay: sidebarRoot
     property Item dragCoordinateSpace: null
@@ -193,6 +195,8 @@ Pane {
     signal duplicateItemRequested(var entry)
     signal revealItemRequested(string url)
     signal trashItemRequested(var entry)
+    signal bookmarkRequested(var entry)
+    signal removeBookmarkRequested(var entry)
     signal createMarkdownFileRequested(string folderUrl)
     signal createCanvasFileRequested(string folderUrl)
     signal createFolderRequested(string parentUrl)
@@ -818,6 +822,32 @@ Pane {
         MenuItem {
             text: sidebar.revealMenuLabel
             onTriggered: if (sidebar.contextMenuItem) sidebar.revealItemRequested(sidebar.contextMenuItem.url)
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            id: bookmarkMenuItem
+            readonly property bool targetBookmarked: {
+                const store = sidebar.bookmarkStore
+                const entry = sidebar.contextMenuItem
+                if (!store || !entry)
+                    return false
+                store.revision
+                return store.isBookmarked(entry.url)
+            }
+            visible: sidebar.bookmarkStore !== null
+            height: visible ? implicitHeight : 0
+            text: bookmarkMenuItem.targetBookmarked ? qsTr("Remove Bookmark") : qsTr("Bookmark")
+            onTriggered: {
+                const entry = sidebar.contextMenuItem
+                if (!entry)
+                    return
+                if (bookmarkMenuItem.targetBookmarked)
+                    sidebar.removeBookmarkRequested(entry)
+                else
+                    sidebar.bookmarkRequested(entry)
+            }
         }
 
         MenuSeparator {}

@@ -40,8 +40,23 @@ Item {
     property var queue: []
     property var job: null
     property double deadline: 0
+    property bool paused: false
 
     signal snapshotReady(string fileUrl, string kind, var snapshot)
+
+    onPausedChanged: {
+        if (paused)
+            nextJobTimer.stop()
+        else
+            scheduleNext(0)
+    }
+
+    Timer {
+        id: nextJobTimer
+        interval: 60
+        repeat: false
+        onTriggered: root.startNext()
+    }
 
     // Keep the render surface in the scene for grabToImage, outside the visible window.
     x: -width - 1
@@ -71,41 +86,66 @@ Item {
         return { status: "loading" }
     }
 
-    function queueCapture(fileUrl, kind, priority = false) {
+    function scheduleNext(delayMs) {
+        if (paused || job || !queue.length)
+            return
+        if (delayMs > 0) {
+            nextJobTimer.interval = delayMs
+            nextJobTimer.restart()
+        } else {
+            nextJobTimer.stop()
+            Qt.callLater(startNext)
+        }
+    }
+
+    function clearSourceQueue(source) {
+        if (!source || !queue.length)
+            return
+        queue = queue.filter(request => request.source !== source)
+    }
+
+    function queueCapture(fileUrl, kind, priority = false, source = "") {
         if (!fileUrl || (priority && job?.fileUrl === fileUrl && job?.kind === kind))
             return
         const index = queue.findIndex(request => request.fileUrl === fileUrl && request.kind === kind)
         if (index >= 0)
             queue.splice(index, 1)
-        const request = { fileUrl, kind }
+        const request = { fileUrl, kind, source: source || "" }
         if (priority)
             queue.unshift(request)
         else
             queue.push(request)
-        Qt.callLater(startNext)
+        scheduleNext(source === "quick-open" ? 40 : 0)
     }
 
     function startNext() {
-        if (job || !queue.length)
+        if (paused || job || !queue.length)
             return
-        const { fileUrl, kind } = queue.shift()
+        const { fileUrl, kind, source } = queue.shift()
         const snapshot = cached(fileUrl, kind)
         if (snapshot) {
             snapshotReady(fileUrl, kind, snapshot)
-            Qt.callLater(startNext)
+            scheduleNext(0)
             return
         }
-        job = { fileUrl, kind, style: styleFor(kind), workspace: workspaceFolder.toString(), revision: "" }
+        job = {
+            fileUrl,
+            kind,
+            source: source || "",
+            style: styleFor(kind),
+            workspace: workspaceFolder.toString(),
+            revision: ""
+        }
         renderer.active = true
     }
 
     function finish(snapshot) {
-        const { fileUrl, kind } = job
+        const { fileUrl, kind, source } = job
         renderer.active = false
         job = null
         if (snapshot)
             snapshotReady(fileUrl, kind, snapshot)
-        Qt.callLater(startNext)
+        scheduleNext(source === "quick-open" ? 60 : 0)
     }
 
     function capture() {

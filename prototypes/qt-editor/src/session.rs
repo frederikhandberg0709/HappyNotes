@@ -114,6 +114,8 @@ pub struct SavedWindowPanels {
     pub outline_dock_side: String,
     pub global_search_open: bool,
     pub global_search_dock_side: String,
+    pub bookmarks_open: bool,
+    pub bookmarks_dock_side: String,
     pub active_left_sidebar_panel: String,
     pub left_sidebar_panel_order: Vec<String>,
     pub right_sidebar_shown: bool,
@@ -126,6 +128,7 @@ pub struct SavedWindowPanels {
     pub search_float: Option<SavedFloatingPos>,
     pub outline_float: Option<SavedFloatingRect>,
     pub global_search_float: Option<SavedFloatingRect>,
+    pub bookmarks_float: Option<SavedFloatingRect>,
 }
 
 impl Default for SavedWindowPanels {
@@ -141,6 +144,8 @@ impl Default for SavedWindowPanels {
             outline_dock_side: "none".into(),
             global_search_open: false,
             global_search_dock_side: "none".into(),
+            bookmarks_open: false,
+            bookmarks_dock_side: "none".into(),
             active_left_sidebar_panel: "explorer".into(),
             left_sidebar_panel_order: vec!["explorer".into()],
             right_sidebar_shown: true,
@@ -153,6 +158,7 @@ impl Default for SavedWindowPanels {
             search_float: None,
             outline_float: None,
             global_search_float: None,
+            bookmarks_float: None,
         }
     }
 }
@@ -186,13 +192,15 @@ impl SavedWindowPanels {
         let search_dock_side = normalize_dock_side(&self.search_dock_side, "none");
         let outline_dock_side = normalize_dock_side(&self.outline_dock_side, "none");
         let global_search_dock_side = normalize_dock_side(&self.global_search_dock_side, "none");
+        let bookmarks_dock_side = normalize_dock_side(&self.bookmarks_dock_side, "none");
 
-        let sides: [(&str, &str); 5] = [
+        let sides: [(&str, &str); 6] = [
             ("explorer", &explorer_dock_side),
             ("attachments", &attachments_dock_side),
             ("search", &search_dock_side),
             ("outline", &outline_dock_side),
             ("globalSearch", &global_search_dock_side),
+            ("bookmarks", &bookmarks_dock_side),
         ];
 
         let left_order =
@@ -218,7 +226,7 @@ impl SavedWindowPanels {
             first.clone()
         } else if matches!(
             self.active_right_sidebar_panel.as_str(),
-            "explorer" | "attachments" | "search" | "outline" | "globalSearch"
+            "explorer" | "attachments" | "search" | "outline" | "globalSearch" | "bookmarks"
         ) {
             self.active_right_sidebar_panel
         } else {
@@ -230,6 +238,7 @@ impl SavedWindowPanels {
             "attachments" => "attachments".into(),
             "outline" => "outline".into(),
             "globalSearch" => "globalSearch".into(),
+            "bookmarks" => "bookmarks".into(),
             _ => "search".into(),
         };
 
@@ -244,6 +253,8 @@ impl SavedWindowPanels {
             outline_dock_side,
             global_search_open: self.global_search_open,
             global_search_dock_side,
+            bookmarks_open: self.bookmarks_open,
+            bookmarks_dock_side,
             active_left_sidebar_panel,
             left_sidebar_panel_order: left_order,
             right_sidebar_shown: self.right_sidebar_shown,
@@ -256,6 +267,7 @@ impl SavedWindowPanels {
             search_float: self.search_float,
             outline_float: self.outline_float.filter(SavedFloatingRect::is_valid),
             global_search_float: self.global_search_float.filter(SavedFloatingRect::is_valid),
+            bookmarks_float: self.bookmarks_float.filter(SavedFloatingRect::is_valid),
         }
     }
 }
@@ -662,6 +674,10 @@ fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
     out.push_str(if p.global_search_open { "true" } else { "false" });
     out.push_str(",\"globalSearchDockSide\":");
     write_json_string(out, &p.global_search_dock_side);
+    out.push_str(",\"bookmarksOpen\":");
+    out.push_str(if p.bookmarks_open { "true" } else { "false" });
+    out.push_str(",\"bookmarksDockSide\":");
+    write_json_string(out, &p.bookmarks_dock_side);
     out.push_str(",\"activeLeftSidebarPanel\":");
     write_json_string(out, &p.active_left_sidebar_panel);
     out.push_str(",\"leftSidebarPanelOrder\":[");
@@ -735,6 +751,16 @@ fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
         }
         None => out.push_str("null"),
     }
+    out.push_str(",\"bookmarksFloat\":");
+    match &p.bookmarks_float {
+        Some(r) => {
+            out.push_str(&format!(
+                "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+                r.x, r.y, r.width, r.height
+            ));
+        }
+        None => out.push_str("null"),
+    }
     out.push('}');
 }
 
@@ -780,6 +806,14 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
         .and_then(JsonValue::as_str)
         .map(ToString::to_string)
         .unwrap_or(default.global_search_dock_side);
+    let bookmarks_open = matches!(
+        find_field(entries, "bookmarksOpen"),
+        Some(JsonValue::Bool(true))
+    );
+    let bookmarks_dock_side = find_field(entries, "bookmarksDockSide")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.bookmarks_dock_side);
     let active_left_sidebar_panel = find_field(entries, "activeLeftSidebarPanel")
         .and_then(JsonValue::as_str)
         .map(ToString::to_string)
@@ -863,6 +897,16 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
                 height: find_field(r, "height")?.as_i32()?,
             })
         });
+    let bookmarks_float = find_field(entries, "bookmarksFloat")
+        .and_then(JsonValue::as_object)
+        .and_then(|r| {
+            Some(SavedFloatingRect {
+                x: find_field(r, "x")?.as_i32()?,
+                y: find_field(r, "y")?.as_i32()?,
+                width: find_field(r, "width")?.as_i32()?,
+                height: find_field(r, "height")?.as_i32()?,
+            })
+        });
 
     SavedWindowPanels {
         explorer_open,
@@ -875,6 +919,8 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
         outline_dock_side,
         global_search_open,
         global_search_dock_side,
+        bookmarks_open,
+        bookmarks_dock_side,
         active_left_sidebar_panel,
         left_sidebar_panel_order,
         right_sidebar_shown,
@@ -887,6 +933,7 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
         search_float,
         outline_float,
         global_search_float,
+        bookmarks_float,
     }
     .normalized()
 }
@@ -1329,8 +1376,14 @@ mod tests {
                         outline_dock_side: "right".into(),
                         global_search_open: true,
                         global_search_dock_side: "right".into(),
+                        bookmarks_open: true,
+                        bookmarks_dock_side: "left".into(),
                         active_left_sidebar_panel: "search".into(),
-                        left_sidebar_panel_order: vec!["explorer".into(), "search".into()],
+                        left_sidebar_panel_order: vec![
+                            "explorer".into(),
+                            "search".into(),
+                            "bookmarks".into(),
+                        ],
                         right_sidebar_shown: true,
                         active_right_sidebar_panel: "outline".into(),
                         right_sidebar_panel_order: vec![
@@ -1364,6 +1417,12 @@ mod tests {
                             y: 68,
                             width: 340,
                             height: 460,
+                        }),
+                        bookmarks_float: Some(SavedFloatingRect {
+                            x: 90,
+                            y: 70,
+                            width: 280,
+                            height: 420,
                         }),
                     },
                 },

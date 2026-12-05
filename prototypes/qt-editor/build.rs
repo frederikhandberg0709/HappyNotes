@@ -117,6 +117,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/macos_window_menu.h");
     println!("cargo:rerun-if-changed=src/macos_window_menu.mm");
     println!("cargo:rerun-if-changed=src/macos_window_menu_stub.cpp");
+    println!("cargo:rerun-if-changed=src/macos_video_thumbnail.h");
+    println!("cargo:rerun-if-changed=src/macos_video_thumbnail.mm");
     println!("cargo:rerun-if-changed=src/trackpad_feedback.h");
     println!("cargo:rerun-if-changed=src/trackpad_feedback.mm");
     println!("cargo:rerun-if-changed=src/window_backdrop.h");
@@ -134,6 +136,7 @@ fn main() {
         QmlModule::new("Notes.Editor")
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/AttachmentsPanel.qml")
+            .qml_file("qml/BookmarksPanel.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
@@ -187,6 +190,7 @@ fn main() {
     .qrc(shaders_qrc)
     .qrc_resources([
         "assets/hidden-syntax.ttf",
+        "assets/lucide/bookmark.svg",
         "assets/lucide/chevron-right.svg",
         "assets/lucide/chevrons-down-up.svg",
         "assets/lucide/chevrons-up-down.svg",
@@ -230,6 +234,7 @@ fn main() {
         "src/workspace_watcher.cpp",
     ])
     .files([
+        "src/bookmarks.rs",
         "src/canvas_file.rs",
         "src/editor.rs",
         "src/file_snapshot.rs",
@@ -241,7 +246,12 @@ fn main() {
         "src/window_manager.rs",
     ]);
     match target_os.as_str() {
-        "macos" => println!("cargo:rustc-link-lib=framework=AppKit"),
+        "macos" => {
+            println!("cargo:rustc-link-lib=framework=AppKit");
+            println!("cargo:rustc-link-lib=framework=AVFoundation");
+            println!("cargo:rustc-link-lib=framework=CoreMedia");
+            println!("cargo:rustc-link-lib=framework=CoreGraphics");
+        }
         "windows" => println!("cargo:rustc-link-lib=dwmapi"),
         _ => {}
     }
@@ -256,6 +266,7 @@ fn main() {
             cc.file("src/editor_document.cpp");
             if target_os == "macos" {
                 cc.file("src/macos_window_menu.mm");
+                cc.file("src/macos_video_thumbnail.mm");
                 cc.file("src/media_viewer_scroll.mm");
                 cc.file("src/trackpad_horizontal_swipe.mm");
                 cc.file("src/window_backdrop.mm");

@@ -1814,7 +1814,9 @@ protected:
         auto *wheel = static_cast<QWheelEvent *>(event);
         const Qt::ScrollPhase phase = wheel->phase();
 
-        // Leave discrete scroll wheels (NoScrollPhase) to QQuickFlickable.
+        // Leave discrete scroll wheels (NoScrollPhase) to QQuickFlickable when interactive.
+        // Non-interactive desktop flickables (e.g. Explorer file list, where click-drag is
+        // reserved for drag-and-drop) still need discrete wheel scrolling handled here.
         if (phase == Qt::NoScrollPhase) {
             if (isRebounding() || isOverscrolled()) {
                 stopRebound();
@@ -1823,6 +1825,25 @@ protected:
                 gestureActive_ = false;
                 rawOverscroll_ = 0.0;
                 clampContentYToBounds();
+            }
+            if (!flickable_->property("interactive").toBool()) {
+                double deltaY = 0.0;
+                if (!wheel->pixelDelta().isNull()) {
+                    deltaY = static_cast<double>(wheel->pixelDelta().y());
+                } else if (!wheel->angleDelta().isNull()) {
+                    deltaY = static_cast<double>(wheel->angleDelta().y()) * 0.4;
+                }
+                if (deltaY != 0.0) {
+                    const double minY = minContentY();
+                    const double maxY = maxContentY();
+                    if (maxY > minY) {
+                        const double nextY = std::clamp(currentContentY() - deltaY, minY, maxY);
+                        if (nextY != currentContentY())
+                            setContentY(nextY);
+                        wheel->accept();
+                        return true;
+                    }
+                }
             }
             return false;
         }

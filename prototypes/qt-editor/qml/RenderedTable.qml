@@ -26,6 +26,9 @@ Item {
 
     property bool linkModifierHeld: false
     property bool linkInteractionEnabled: false
+    property var tooltipHost: null
+    property string tooltipKeyPrefix: "button:table-link"
+    property bool tooltipsEnabled: true
     property string noteUrl: ""
     required property var canOpenLink
     signal linkActivated(string link)
@@ -567,6 +570,9 @@ Item {
                         anchors.fill: cellText
                         enabled: root.linkInteractionEnabled && cellText.visible
                         modifierHeld: root.linkModifierHeld
+                        tooltipHost: root.tooltipHost
+                        tooltipKey: root.tooltipKeyPrefix + ":display:" + cellBox.cellRow + ":" + cellBox.cellCol
+                        tooltipsEnabled: root.tooltipsEnabled
                         linkAt: (x, y) => root.openableLink(cellText.linkAt(x, y))
                         onActivated: url => root.linkActivated(url)
                     }
@@ -709,6 +715,9 @@ Item {
                             anchors.fill: parent
                             enabled: root.linkInteractionEnabled && cellEditor.visible && !cellEditor.inputMethodComposing
                             modifierHeld: root.linkModifierHeld
+                            tooltipHost: root.tooltipHost
+                            tooltipKey: root.tooltipKeyPrefix + ":edit:" + cellBox.cellRow + ":" + cellBox.cellCol
+                            tooltipsEnabled: root.tooltipsEnabled
                             linkAt: (x, y) => {
                                 const position = cellEditor.positionAt(x, y)
                                 const rect = cellEditor.positionToRectangle(position)

@@ -89,6 +89,15 @@ public:
                                    int naturalHeight,
                                    const QImage &image);
 
+    void onAsyncVideoDecoded(bool isThumbnail,
+                             const QString &fileUrl,
+                             const QString &freshnessKey,
+                             int noteGeneration,
+                             bool valid,
+                             int naturalWidth,
+                             int naturalHeight,
+                             const QImage &image);
+
 signals:
     void mediaUpdated(int noteGeneration, const QString &freshnessKey);
     void thumbnailUpdated(const QString &fileUrl);
@@ -159,11 +168,11 @@ private:
     void touchImage(const QString &cacheKey) const;
     void evictIfNeeded();
 
-    static constexpr int kMaxMetaEntries = 256;
-    static constexpr int kMaxImageEntries = 64;
+    static constexpr int kMaxMetaEntries = 512;
+    static constexpr int kMaxImageEntries = 160;
     static constexpr int kMaxVideoQueue = 64;
     static constexpr int kVideoPosterTimeoutMs = 4000;
-    static constexpr qsizetype kMaxCacheBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype kMaxCacheBytes = 192 * 1024 * 1024;
 
     int currentNoteGeneration_ = 0;
     QThreadPool pool_;
@@ -178,6 +187,7 @@ private:
     std::deque<VideoPosterJob> videoQueue_;
     QSet<QString> videoPendingKeys_;
     std::optional<VideoPosterJob> activeVideoJob_;
+    bool activeVideoJobCancelled_ = false;
     QSize observedVideoMetaSize_;
 
     mutable std::list<ImageEntry> lruList_;

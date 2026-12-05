@@ -622,6 +622,14 @@ QtObject {
                     other.applyItemTrashed(targetUrl, isDir)
             }
         })
+        win.bookmarksChangedGlobally.connect(function(sourceId) {
+            const ids = Object.keys(editorWindows)
+            for (let i = 0; i < ids.length; ++i) {
+                const other = editorWindows[ids[i]]
+                if (other && other.windowId !== sourceId)
+                    other.reloadBookmarks()
+            }
+        })
         win.windowActivated.connect(function(id) {
             editorWindowOrder = editorWindowOrder.filter(function(otherId) { return otherId !== id })
             editorWindowOrder.push(id)

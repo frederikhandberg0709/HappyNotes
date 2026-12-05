@@ -1,3 +1,4 @@
+mod bookmarks;
 mod canvas_file;
 mod editor;
 mod file_snapshot;

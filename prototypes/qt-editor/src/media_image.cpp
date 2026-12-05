@@ -1,5 +1,8 @@
 #include "media_image.h"
 #include "link_thumbnail.h"
+#ifdef Q_OS_MACOS
+#include "macos_video_thumbnail.h"
+#endif
 #include "media_viewer_scroll.h"
 #include "trackpad_horizontal_swipe.h"
 
@@ -294,6 +297,82 @@ private:
     bool isWiki_;
     bool hasCaption_;
 };
+
+#ifdef Q_OS_MACOS
+class MacOsVideoThumbnailTask : public QRunnable {
+public:
+    MacOsVideoThumbnailTask(QPointer<MediaImageStore> store,
+                            bool isThumbnail,
+                            QString fileUrl,
+                            QString localPath,
+                            QString freshnessKey,
+                            int noteGeneration,
+                            int maxWidth,
+                            int maxHeight)
+        : store_(std::move(store))
+        , isThumbnail_(isThumbnail)
+        , fileUrl_(std::move(fileUrl))
+        , localPath_(std::move(localPath))
+        , freshnessKey_(std::move(freshnessKey))
+        , noteGeneration_(noteGeneration)
+        , maxWidth_(maxWidth)
+        , maxHeight_(maxHeight)
+    {
+        setAutoDelete(true);
+    }
+
+    void run() override
+    {
+        if (!store_)
+            return;
+
+        QImage image;
+        int natW = 0;
+        int natH = 0;
+        const bool valid = extractMacOsVideoFrame(
+            localPath_, maxWidth_, maxHeight_, &image, &natW, &natH);
+
+        auto target = store_;
+        if (!target)
+            return;
+
+        QMetaObject::invokeMethod(
+            target,
+            [target,
+             isThumbnail = isThumbnail_,
+             fileUrl = fileUrl_,
+             freshnessKey = freshnessKey_,
+             noteGeneration = noteGeneration_,
+             valid,
+             natW,
+             natH,
+             image]() mutable {
+                if (!target)
+                    return;
+                target->onAsyncVideoDecoded(
+                    isThumbnail,
+                    fileUrl,
+                    freshnessKey,
+                    noteGeneration,
+                    valid,
+                    natW,
+                    natH,
+                    image);
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    QPointer<MediaImageStore> store_;
+    bool isThumbnail_;
+    QString fileUrl_;
+    QString localPath_;
+    QString freshnessKey_;
+    int noteGeneration_;
+    int maxWidth_;
+    int maxHeight_;
+};
+#endif
 
 class ThumbnailDecodeTask : public QRunnable {
 public:
@@ -715,7 +794,14 @@ void MediaImageStore::cancelVideoThumbnails()
     }
 
     if (activeVideoJob_.has_value() && activeVideoJob_->isThumbnail) {
+        if (videoPlayer_ && videoPlayer_->mediaStatus() == QMediaPlayer::LoadingMedia) {
+            // Defer teardown until AVFoundation finishes its async load to avoid
+            // use-after-free in AVFCore's loadValuesAsynchronously completion block.
+            activeVideoJobCancelled_ = true;
+            return;
+        }
         activeVideoJob_.reset();
+        activeVideoJobCancelled_ = false;
         releaseVideoSource();
         if (!videoQueue_.empty()) {
             QMetaObject::invokeMethod(
@@ -823,6 +909,44 @@ void MediaImageStore::onThumbnailDecodeFinished(const QString &fileUrl,
     emit thumbnailUpdated(fileUrl);
 }
 
+void MediaImageStore::onAsyncVideoDecoded(bool isThumbnail,
+                                          const QString &fileUrl,
+                                          const QString &freshnessKey,
+                                          int noteGeneration,
+                                          bool valid,
+                                          int naturalWidth,
+                                          int naturalHeight,
+                                          const QImage &image)
+{
+    const QString posterKey = buildVideoPosterKey(freshnessKey);
+    inFlight_.remove(posterKey);
+
+    if (isThumbnail) {
+        if (valid && !image.isNull() && naturalWidth > 0 && naturalHeight > 0) {
+            storeMetadata(freshnessKey, MetaEntry{true, naturalWidth, naturalHeight});
+            storeImage(freshnessKey, posterKey, image);
+        } else {
+            storeMetadata(freshnessKey, MetaEntry{false, 0, 0});
+        }
+        emit thumbnailUpdated(fileUrl);
+        return;
+    }
+
+    if (noteGeneration != currentNoteGeneration_)
+        return;
+
+    if (valid && !image.isNull() && naturalWidth > 0 && naturalHeight > 0) {
+        storeMetadata(freshnessKey, MetaEntry{true, naturalWidth, naturalHeight, false});
+        storeImage(freshnessKey, posterKey, image);
+    } else {
+        const int w = naturalWidth > 0 ? naturalWidth : kFallbackVideoWidth;
+        const int h = naturalHeight > 0 ? naturalHeight : kFallbackVideoHeight;
+        storeMetadata(freshnessKey, MetaEntry{true, w, h, true});
+        storeImage(freshnessKey, posterKey, buildVideoPlaceholder(w, h));
+    }
+    emit mediaUpdated(noteGeneration, freshnessKey);
+}
+
 void MediaImageStore::ensureVideoExtractor()
 {
     if (videoPlayer_)
@@ -850,6 +974,14 @@ void MediaImageStore::ensureVideoExtractor()
             this, [this](QMediaPlayer::MediaStatus status) {
                 if (!activeVideoJob_.has_value())
                     return;
+                if (activeVideoJobCancelled_ && status != QMediaPlayer::LoadingMedia) {
+                    activeVideoJob_.reset();
+                    activeVideoJobCancelled_ = false;
+                    releaseVideoSource();
+                    QMetaObject::invokeMethod(
+                        this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
+                    return;
+                }
                 if (status == QMediaPlayer::LoadedMedia) {
                     if (videoPlayer_->playbackState() != QMediaPlayer::PlayingState)
                         videoPlayer_->play();
@@ -866,6 +998,24 @@ void MediaImageStore::enqueueVideoPoster(const QString &localPath,
                                          const QString &freshnessKey,
                                          int noteGeneration)
 {
+#ifdef Q_OS_MACOS
+    const QString posterKey = buildVideoPosterKey(freshnessKey);
+    if (inFlight_.contains(posterKey))
+        return;
+    inFlight_.insert(posterKey);
+    auto *task = new MacOsVideoThumbnailTask(
+        this,
+        false,
+        {},
+        localPath,
+        freshnessKey,
+        noteGeneration,
+        kMaxVideoPosterWidth,
+        kMaxVideoPosterHeight);
+    pool_.start(task);
+    return;
+#endif
+
     if (videoPendingKeys_.contains(freshnessKey))
         return;
     if (activeVideoJob_.has_value() && activeVideoJob_->freshnessKey == freshnessKey)
@@ -885,32 +1035,37 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
                                             const QString &freshnessKey,
                                             qreal devicePixelRatio)
 {
+#ifdef Q_OS_MACOS
+    if (source.isLocalFile()) {
+        const QString posterKey = buildVideoPosterKey(freshnessKey);
+        if (inFlight_.contains(posterKey))
+            return;
+        inFlight_.insert(posterKey);
+        const qreal effectiveDpr = std::clamp<qreal>(devicePixelRatio, 2.0, 4.0);
+        const int maxW = std::max(1, static_cast<int>(std::ceil(kThumbMaxWidth * effectiveDpr)));
+        const int maxH = std::max(1, static_cast<int>(std::ceil(kThumbMaxHeight * effectiveDpr)));
+        auto *task = new MacOsVideoThumbnailTask(
+            this,
+            true,
+            fileUrl,
+            source.toLocalFile(),
+            freshnessKey,
+            0,
+            maxW,
+            maxH);
+        pool_.start(task);
+        return;
+    }
+#endif
+
     if (activeVideoJob_.has_value()
         && activeVideoJob_->isThumbnail
+        && !activeVideoJobCancelled_
         && activeVideoJob_->freshnessKey == freshnessKey) {
         return;
     }
     if (videoPendingKeys_.contains(freshnessKey))
         return;
-
-    // Hover previews only display one video at a time: preempt any stale thumbnail extraction
-    // so moving between videos starts decoding the newly hovered target immediately.
-    auto it = videoQueue_.begin();
-    while (it != videoQueue_.end()) {
-        if (it->isThumbnail) {
-            videoPendingKeys_.remove(it->freshnessKey);
-            it = videoQueue_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-
-    bool cancelledActive = false;
-    if (activeVideoJob_.has_value() && activeVideoJob_->isThumbnail) {
-        activeVideoJob_.reset();
-        releaseVideoSource();
-        cancelledActive = true;
-    }
 
     if (static_cast<int>(videoQueue_.size()) >= kMaxVideoQueue)
         return;
@@ -918,14 +1073,8 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
     videoPendingKeys_.insert(freshnessKey);
     videoQueue_.push_back(
         VideoPosterJob{fileUrl, source, freshnessKey, 0, true, devicePixelRatio});
-    if (!activeVideoJob_.has_value()) {
-        if (cancelledActive) {
-            QMetaObject::invokeMethod(
-                this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
-        } else {
-            startNextVideoJob();
-        }
-    }
+    if (!activeVideoJob_.has_value())
+        startNextVideoJob();
 }
 
 void MediaImageStore::startNextVideoJob()
@@ -950,6 +1099,7 @@ void MediaImageStore::startNextVideoJob()
 
         ensureVideoExtractor();
         activeVideoJob_ = std::move(next);
+        activeVideoJobCancelled_ = false;
         observedVideoMetaSize_ = QSize();
 
         videoPlayer_->setAudioOutput(nullptr);
@@ -980,8 +1130,15 @@ void MediaImageStore::finishActiveVideoJob(const QImage &posterImage,
         return;
 
     const VideoPosterJob job = *activeVideoJob_;
+    const bool wasCancelled = activeVideoJobCancelled_;
     activeVideoJob_.reset();
+    activeVideoJobCancelled_ = false;
     releaseVideoSource();
+
+    if (wasCancelled) {
+        QMetaObject::invokeMethod(this, &MediaImageStore::startNextVideoJob, Qt::QueuedConnection);
+        return;
+    }
 
     if (job.isThumbnail) {
         if (!posterImage.isNull() && naturalWidth > 0 && naturalHeight > 0) {

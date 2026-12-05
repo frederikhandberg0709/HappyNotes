@@ -2211,6 +2211,10 @@ Item {
 
                             linkModifierHeld: root.linkModifierHeld
                             linkInteractionEnabled: editor.mediaInteractionAllowed
+                            tooltipHost: root.tooltipHost
+                            tooltipKeyPrefix: "button:table-link:" + root.tabId + ":" + index
+                            tooltipsEnabled: root.isCurrentTab && root.windowActive && !root.modalBlocked
+                                             && !editorScrollView.moving
                             noteUrl: root.noteUrl
                             canOpenLink: root.canOpenLink
                             onLinkActivated: link => root.openLink(link)
@@ -2521,6 +2525,10 @@ Item {
                     enabled: !root.readingMode && editor.mediaInteractionAllowed && !editor.inputMethodComposing
                     modifierHeld: root.linkModifierHeld
                     layoutVersion: editor.mediaLayoutVersion + editor.mediaScrollVersion
+                    tooltipHost: root.tooltipHost
+                    tooltipKey: "button:editor-link:" + root.tabId
+                    tooltipsEnabled: root.isCurrentTab && root.windowActive && !root.modalBlocked
+                                     && !editorScrollView.moving
                     linkAt: (x, y) => editor.interactiveLinkAt(x, y)
                     onActivated: function(target) {
                         root.dismissSourceMediaHover(true, false)

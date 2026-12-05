@@ -78,7 +78,6 @@ FocusScope {
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
-    property int mediaPreviewRevision: 0
     SystemPalette { id: colors }
     CanvasFile { id: file }
     DocumentDiskMonitor {
@@ -100,10 +99,7 @@ FocusScope {
         writeDocument: showError => root.saveCanvasFile(undefined, showError)
     }
     ListModel { id: cardModel }
-    MediaImageStore {
-        id: mediaStore
-        onMediaUpdated: root.mediaPreviewRevision += 1
-    }
+    MediaImageStore { id: mediaStore }
     LinkThumbnailStore { id: linkThumbnails }
 
     function notifyMetadata() {
@@ -121,6 +117,8 @@ FocusScope {
     }
 
     function refreshCards(reset = false) {
+        // Every load, save and move refreshes the cards, so keep previews in this vault.
+        linkThumbnails.folder = file.referenceFolder()
         const nextCards = JSON.parse(file.cards())
         if (snapshotMode)
             snapshotBounds = contentBounds(nextCards)
@@ -1043,11 +1041,11 @@ FocusScope {
                     if (!linkCard || !modelData.webUrl)
                         return null
                     linkThumbnailRevision
+                    linkThumbnails.folder
                     return linkThumbnails.thumbnail(modelData.webUrl)
                 }
-                // A cached image means the preview for this URL was already requested.
-                readonly property bool needsLinkDetails: root.isCurrentTab
-                    && !!linkThumbnail?.source.toString() && !linkThumbnail.hasDetails
+                // A preview loaded earlier that must move into the vault or lacks its details.
+                readonly property bool needsLinkDetails: root.isCurrentTab && linkThumbnail?.needsUpdate === true
                 onNeedsLinkDetailsChanged: {
                     if (needsLinkDetails)
                         Qt.callLater(loadMissingLinkDetails)
@@ -1062,11 +1060,12 @@ FocusScope {
                     : webCard
                         ? (webCardItem?.pageTitle || modelData.title || modelData.url || qsTr("Website"))
                         : modelData.title || referenceName || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
+                property int mediaRevision: 0
                 readonly property var mediaPreview: {
                     if (!mediaCard || !referenceUrl)
                         return null
-                    // Retry queued previews as the shared decoder completes each asset.
-                    root.mediaPreviewRevision
+                    // Retry queued preview only when this card's asset finishes decoding.
+                    mediaRevision
                     const imageWidth = root.snapshotMode ? width * root.snapshotPixelScale : width
                     const previewWidth = videoCard ? 1200 : Math.ceil(imageWidth / 128) * 128
                     return mediaStore.requestMedia(referenceUrl, referenceUrl, 0,
@@ -1078,6 +1077,14 @@ FocusScope {
                 readonly property size visibleSize: mediaAspect > 0
                     ? Qt.size(Math.min(width, height * mediaAspect), Math.min(height, width / mediaAspect))
                     : Qt.size(width, height)
+
+                Connections {
+                    target: cardItem.mediaCard ? mediaStore : null
+                    function onMediaUpdated(noteGen, freshnessKey) {
+                        if (freshnessKey === cardItem.referenceUrl)
+                            cardItem.mediaRevision += 1
+                    }
+                }
 
                 Connections {
                     target: cardItem.linkCard ? linkThumbnails : null
@@ -1199,7 +1206,7 @@ FocusScope {
                     visible: cacheKey.length > 0
                     store: mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
-                    revision: root.mediaPreviewRevision
+                    revision: cardItem.mediaRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
                     textureSize: root.snapshotTextureSize(width, height)
                 }
@@ -2096,8 +2103,7 @@ FocusScope {
             }
         }
         MenuItem {
-            visible: cardMenu.linkThumbnail?.supported === true
-                && !(cardMenu.linkThumbnail?.title && cardMenu.linkThumbnail?.source.toString())
+            visible: cardMenu.linkThumbnail?.supported === true && !cardMenu.linkThumbnail.complete
             enabled: !cardMenu.linkThumbnail?.loading
             text: cardMenu.linkThumbnail?.failed ? qsTr("Retry Link Preview")
                 : cardMenu.linkThumbnail?.source.toString() ? qsTr("Load Link Details") : qsTr("Load Link Preview")

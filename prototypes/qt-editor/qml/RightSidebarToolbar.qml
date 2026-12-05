@@ -64,6 +64,8 @@ Item {
             return qsTr("Attachments")
         if (panelId === "outline")
             return qsTr("Outline")
+        if (panelId === "bookmarks")
+            return qsTr("Bookmarks")
         return panelId
     }
 
@@ -90,6 +92,8 @@ Item {
             return qsTr("Close Attachments")
         if (panelId === "outline")
             return qsTr("Close Outline")
+        if (panelId === "bookmarks")
+            return qsTr("Close Bookmarks")
         return qsTr("Close")
     }
 
@@ -302,6 +306,8 @@ Item {
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/paperclip.svg"
                             case "outline":
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/table-of-contents.svg"
+                            case "bookmarks":
+                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/bookmark.svg"
                             default:
                                 return ""
                             }

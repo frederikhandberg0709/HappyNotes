@@ -1086,6 +1086,14 @@ impl ffi::WindowManager {
                     QVariant::from(&QString::from(win.panels.global_search_dock_side.as_str())),
                 );
                 panels_map.insert(
+                    QString::from("bookmarksOpen"),
+                    QVariant::from(&win.panels.bookmarks_open),
+                );
+                panels_map.insert(
+                    QString::from("bookmarksDockSide"),
+                    QVariant::from(&QString::from(win.panels.bookmarks_dock_side.as_str())),
+                );
+                panels_map.insert(
                     QString::from("activeLeftSidebarPanel"),
                     QVariant::from(&QString::from(
                         win.panels.active_left_sidebar_panel.as_str(),
@@ -1203,6 +1211,23 @@ impl ffi::WindowManager {
                     );
                     panels_map.insert(
                         QString::from("globalSearchFloatHeight"),
+                        QVariant::from(&r.height),
+                    );
+                }
+                let has_bookmarks_float = win.panels.bookmarks_float.is_some();
+                panels_map.insert(
+                    QString::from("hasBookmarksFloat"),
+                    QVariant::from(&has_bookmarks_float),
+                );
+                if let Some(ref r) = win.panels.bookmarks_float {
+                    panels_map.insert(QString::from("bookmarksFloatX"), QVariant::from(&r.x));
+                    panels_map.insert(QString::from("bookmarksFloatY"), QVariant::from(&r.y));
+                    panels_map.insert(
+                        QString::from("bookmarksFloatWidth"),
+                        QVariant::from(&r.width),
+                    );
+                    panels_map.insert(
+                        QString::from("bookmarksFloatHeight"),
                         QVariant::from(&r.height),
                     );
                 }

@@ -39,6 +39,8 @@ FocusScope {
     signal duplicateItemRequested(var entry)
     signal trashItemRequested(var entry)
     signal dismissed()
+    signal cellSnapshotUpdated(string fileUrl, var snapshot)
+    signal cellMediaUpdated(string fileUrl, var mediaThumb)
 
     // Animation, thumbnail, & layout state.
     property real overlayProgress: 0.0
@@ -50,9 +52,6 @@ FocusScope {
     property int scrollBarQuietToken: 0
     property string activeQuery: ""
     property var contextMenuEntry: null
-    property var snapshotCache: ({})
-    property int snapshotRevision: 0
-    property int mediaThumbnailRevision: 0
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
     readonly property bool isMac: Qt.platform.os === "osx"
@@ -157,24 +156,54 @@ FocusScope {
         id: resultsModel
     }
 
+    // Imperative-only preview cache; never read from QML bindings to prevent binding loops.
+    QtObject {
+        id: previewState
+        property var snapshots: ({})
+        property var media: ({})
+        property var mediaKinds: ({})
+        property var pendingScan: []
+        property var pendingCaptures: []
+    }
+
+    Timer {
+        id: previewFetchTimer
+        interval: 180
+        repeat: false
+        onTriggered: root.fetchVisibleGridPreviews()
+    }
+
+    Timer {
+        id: previewChunkTimer
+        interval: 16
+        repeat: true
+        onTriggered: root.processPreviewScanChunk()
+    }
+
     Connections {
         target: root.fileSnapshots
         function onSnapshotReady(fileUrl, kind, snapshot) {
             if (!fileUrl)
                 return
-            const next = Object.assign({}, root.snapshotCache)
-            next[fileUrl] = snapshot
-            root.snapshotCache = next
-            root.snapshotRevision += 1
+            previewState.snapshots[fileUrl] = snapshot
+            if (root.gridMode && root.visible)
+                root.cellSnapshotUpdated(fileUrl, snapshot)
         }
     }
 
     Connections {
         target: root.thumbnailStore
         function onThumbnailUpdated(fileUrl) {
-            if (!fileUrl || !root.visible)
+            if (!fileUrl || !root.visible || !root.gridMode)
                 return
-            root.mediaThumbnailRevision += 1
+            if (previewState.mediaKinds[fileUrl] === undefined)
+                return
+            const isVideo = !!previewState.mediaKinds[fileUrl]
+            const res = root.thumbnailStore.requestThumbnail(
+                fileUrl, Math.max(1.0, root.devicePixelRatio), isVideo
+            )
+            previewState.media[fileUrl] = res
+            root.cellMediaUpdated(fileUrl, res)
         }
     }
 
@@ -227,6 +256,10 @@ FocusScope {
     function open() {
         closeAnimation.stop()
         openAnimation.stop()
+        stopPreviewWork(true)
+        previewState.snapshots = ({})
+        previewState.media = ({})
+        previewState.mediaKinds = ({})
 
         sizeAnimEnabled = false
         animatedCardWidth = targetCardWidth
@@ -266,6 +299,7 @@ FocusScope {
         if (resultContextMenu.visible)
             resultContextMenu.close()
         openRequested = false
+        stopPreviewWork(true)
         openAnimation.stop()
         listScrollAnim.stop()
         gridScrollAnim.stop()
@@ -288,6 +322,7 @@ FocusScope {
         animateSelectionSlide = false
         listScrollAnim.stop()
         gridScrollAnim.stop()
+        stopPreviewWork(true)
         gridMode = next
         animatedCardWidth = targetCardWidth
         animatedDrawerHeight = targetDrawerHeight
@@ -295,6 +330,8 @@ FocusScope {
             if (!root.openRequested)
                 return
             root.ensureHighlightedVisible(false)
+            if (root.gridMode)
+                root.schedulePreviewFetch(50)
             searchInput.forceActiveFocus()
         })
     }
@@ -317,11 +354,16 @@ FocusScope {
             suspendScrollBarReveal()
             listScrollAnim.stop()
             gridScrollAnim.stop()
-            resultsList.positionViewAtBeginning()
-            resultsGrid.positionViewAtBeginning()
+            if (gridMode)
+                resultsGrid.positionViewAtBeginning()
+            else
+                resultsList.positionViewAtBeginning()
             resumeScrollBarRevealLater()
+            if (gridMode)
+                schedulePreviewFetch(cascade ? 50 : 180)
         } else {
             highlightedIndex = -1
+            stopPreviewWork(true)
         }
     }
 
@@ -387,24 +429,144 @@ FocusScope {
         }
     }
 
-    function snapshotFor(url, kind, revision) {
-        if (!url || !fileSnapshots || (kind !== "markdown" && kind !== "canvas"))
+    function cachedSnapshotFor(url) {
+        if (!url)
             return null
-        if (snapshotCache[url])
-            return snapshotCache[url]
-        const result = fileSnapshots.preview(url, kind)
-        if (result && result.status && result.status !== "loading") {
-            const next = Object.assign({}, snapshotCache)
-            next[url] = result
-            snapshotCache = next
-        }
-        return result
+        return previewState.snapshots[url] || null
     }
 
-    function mediaThumbnailFor(url, kind, revision) {
-        if (!url || !thumbnailStore || (kind !== "image" && kind !== "video"))
+    function cachedMediaThumbnailFor(url) {
+        if (!url)
             return null
-        return thumbnailStore.requestThumbnail(url, Math.max(1.0, devicePixelRatio), kind === "video")
+        return previewState.media[url] || null
+    }
+
+    function stopPreviewWork(clearQueue) {
+        previewFetchTimer.stop()
+        previewChunkTimer.stop()
+        previewState.pendingScan = []
+        previewState.pendingCaptures = []
+        if (fileSnapshots) {
+            if (clearQueue)
+                fileSnapshots.clearSourceQueue("quick-open")
+            fileSnapshots.paused = false
+        }
+    }
+
+    function schedulePreviewFetch(delayMs) {
+        if (!openRequested || !gridMode)
+            return
+        previewChunkTimer.stop()
+        previewState.pendingScan = []
+        previewState.pendingCaptures = []
+        if (fileSnapshots)
+            fileSnapshots.paused = true
+        previewFetchTimer.interval = delayMs !== undefined ? delayMs : 180
+        previewFetchTimer.restart()
+    }
+
+    function fetchVisibleGridPreviews() {
+        if (!openRequested || !gridMode || resultsModel.count === 0) {
+            stopPreviewWork(true)
+            return
+        }
+        if (resultsGrid.moving) {
+            previewFetchTimer.interval = 120
+            previewFetchTimer.restart()
+            return
+        }
+
+        if (fileSnapshots) {
+            fileSnapshots.clearSourceQueue("quick-open")
+            fileSnapshots.paused = false
+        }
+
+        const cols = Math.max(1, gridColumns)
+        const cellH = Math.max(1, gridCellHeight)
+        const viewTop = resultsGrid.contentY - resultsGrid.originY
+        const effectiveHeight = resultsGrid.height > cellH ? resultsGrid.height : maxGridHeight
+        const viewBottom = viewTop + Math.max(cellH, effectiveHeight)
+        const firstRow = Math.max(0, Math.floor(viewTop / cellH))
+        const lastRow = Math.max(firstRow, Math.ceil(viewBottom / cellH) - 1)
+        const startIdx = Math.min(resultsModel.count, firstRow * cols)
+        const endIdx = Math.min(resultsModel.count, (lastRow + 1) * cols)
+
+        const scan = []
+        for (let i = startIdx; i < endIdx; ++i) {
+            const row = resultsModel.get(i)
+            if (!row || !row.url)
+                continue
+            const url = row.url
+            const kind = row.kind
+            if ((kind === "markdown" || kind === "canvas") && fileSnapshots) {
+                if (previewState.snapshots[url] === undefined)
+                    scan.push({ url: url, kind: kind })
+            } else if ((kind === "image" || kind === "video") && thumbnailStore) {
+                if (previewState.media[url] === undefined)
+                    scan.push({ url: url, kind: kind })
+            }
+        }
+
+        previewState.pendingScan = scan
+        previewState.pendingCaptures = []
+        if (scan.length > 0) {
+            processPreviewScanChunk()
+            if (previewState.pendingScan.length > 0)
+                previewChunkTimer.start()
+        }
+    }
+
+    function processPreviewScanChunk() {
+        if (!openRequested || !gridMode || resultsGrid.moving) {
+            previewChunkTimer.stop()
+            return
+        }
+
+        const dpr = Math.max(1.0, devicePixelRatio)
+        const budget = 2
+        let processed = 0
+
+        while (processed < budget && previewState.pendingScan.length > 0) {
+            const item = previewState.pendingScan.shift()
+            ++processed
+            const url = item.url
+            const kind = item.kind
+            if (kind === "markdown" || kind === "canvas") {
+                if (!fileSnapshots || previewState.snapshots[url] !== undefined)
+                    continue
+                const diskSnap = fileSnapshots.cached(url, kind)
+                if (diskSnap) {
+                    previewState.snapshots[url] = diskSnap
+                    cellSnapshotUpdated(url, diskSnap)
+                } else {
+                    previewState.snapshots[url] = { status: "loading" }
+                    previewState.pendingCaptures.push(item)
+                }
+            } else if (kind === "image" || kind === "video") {
+                if (!thumbnailStore || previewState.media[url] !== undefined)
+                    continue
+                const isVideo = kind === "video"
+                previewState.mediaKinds[url] = isVideo
+                const res = thumbnailStore.requestThumbnail(url, dpr, isVideo)
+                previewState.media[url] = res
+                if (res && res.status === "ready")
+                    cellMediaUpdated(url, res)
+            }
+        }
+
+        if (previewState.pendingScan.length === 0) {
+            previewChunkTimer.stop()
+            const toCapture = previewState.pendingCaptures
+            previewState.pendingCaptures = []
+            if (fileSnapshots && toCapture.length > 0) {
+                // Queue in reverse order with priority=true so top-left visible items render first.
+                for (let i = toCapture.length - 1; i >= 0; --i) {
+                    fileSnapshots.queueCapture(
+                        toCapture[i].url, toCapture[i].kind, true, "quick-open"
+                    )
+                }
+            }
+        }
     }
 
     function escapeHtml(text) {
@@ -1340,7 +1502,7 @@ FocusScope {
                     spacing: root.rowSpacing
                     boundsBehavior: Flickable.StopAtBounds
                     keyNavigationEnabled: false
-                    model: resultsModel
+                    model: (!root.gridMode && root.visible) ? resultsModel : null
 
                     SpanInspector { id: listOverscrollInspector }
                     Component.onCompleted: listOverscrollInspector.installOverscrollFilter(resultsList)
@@ -1534,7 +1696,7 @@ FocusScope {
                         required property string extMatchesJson
                         required property string dirMatchesJson
 
-                        readonly property bool highlighted: index === root.highlightedIndex
+                        readonly property bool highlighted: index >= 0 && index === root.highlightedIndex
                         readonly property bool hasSubtitle: relativeDir.length > 0
 
                         width: resultsList.width
@@ -1701,13 +1863,22 @@ FocusScope {
                     bottomMargin: root.gridPadY
                     cellWidth: root.gridCellWidth
                     cellHeight: root.gridCellHeight
+                    cacheBuffer: root.gridCellHeight
                     boundsBehavior: Flickable.StopAtBounds
                     keyNavigationEnabled: false
-                    model: resultsModel
+                    model: (root.gridMode && root.visible) ? resultsModel : null
 
                     SpanInspector { id: gridOverscrollInspector }
                     Component.onCompleted: gridOverscrollInspector.installOverscrollFilter(resultsGrid)
-                    onMovementStarted: gridScrollAnim.stop()
+                    onMovementStarted: {
+                        gridScrollAnim.stop()
+                        if (root.gridMode && root.openRequested)
+                            root.schedulePreviewFetch(180)
+                    }
+                    onMovementEnded: {
+                        if (root.gridMode && root.openRequested)
+                            root.schedulePreviewFetch(120)
+                    }
 
                     NumberAnimation {
                         id: gridScrollAnim
@@ -1875,6 +2046,8 @@ FocusScope {
                     }
 
                     onContentYChanged: {
+                        if (root.gridMode && root.openRequested)
+                            root.schedulePreviewFetch(180)
                         if (!gridScrollBar.ready)
                             return
                         const minY = originY - topMargin
@@ -1911,20 +2084,67 @@ FocusScope {
                         required property string extMatchesJson
                         required property string dirMatchesJson
 
-                        readonly property bool highlighted: index === root.highlightedIndex
+                        readonly property bool highlighted: index >= 0 && index === root.highlightedIndex
                         readonly property bool isSnapshotKind: kind === "markdown" || kind === "canvas"
                         readonly property bool isMediaKind: kind === "image" || kind === "video"
-                        readonly property var snapshot: (root.gridMode && root.openRequested && isSnapshotKind)
-                            ? root.snapshotFor(url, kind, root.snapshotRevision)
-                            : null
-                        readonly property var mediaThumb: (root.gridMode && root.openRequested && isMediaKind)
-                            ? root.mediaThumbnailFor(url, kind, root.mediaThumbnailRevision)
-                            : null
+                        property var snapshot: null
+                        property var mediaThumb: null
+                        property int mediaThumbRevision: 0
                         readonly property bool hasSnapshotImage:
                             !!(snapshot && snapshot.status === "ready" && snapshot.url && snapshot.url.length > 0)
                         readonly property bool hasMediaImage:
                             !!(mediaThumb && mediaThumb.status === "ready" && mediaThumb.cacheKey && mediaThumb.cacheKey.length > 0)
                         readonly property bool hasPreviewImage: hasSnapshotImage || hasMediaImage
+
+                        function syncPreviewFromCache() {
+                            if (!root.gridMode || !root.openRequested || !url) {
+                                snapshot = null
+                                mediaThumb = null
+                                return
+                            }
+                            if (isSnapshotKind) {
+                                mediaThumb = null
+                                const cached = root.cachedSnapshotFor(url)
+                                snapshot = cached
+                                if (!cached)
+                                    root.schedulePreviewFetch(180)
+                            } else if (isMediaKind) {
+                                snapshot = null
+                                const cached = root.cachedMediaThumbnailFor(url)
+                                mediaThumb = cached
+                                if (cached && cached.status === "ready")
+                                    mediaThumbRevision += 1
+                                else
+                                    root.schedulePreviewFetch(180)
+                            } else {
+                                snapshot = null
+                                mediaThumb = null
+                            }
+                        }
+
+                        Component.onCompleted: syncPreviewFromCache()
+                        onUrlChanged: syncPreviewFromCache()
+                        onKindChanged: syncPreviewFromCache()
+
+                        Connections {
+                            target: root
+                            enabled: gridCell.isSnapshotKind
+                            function onCellSnapshotUpdated(fileUrl, snap) {
+                                if (fileUrl === gridCell.url)
+                                    gridCell.snapshot = snap
+                            }
+                        }
+
+                        Connections {
+                            target: root
+                            enabled: gridCell.isMediaKind
+                            function onCellMediaUpdated(fileUrl, thumb) {
+                                if (fileUrl === gridCell.url) {
+                                    gridCell.mediaThumb = thumb
+                                    gridCell.mediaThumbRevision += 1
+                                }
+                            }
+                        }
 
                         width: resultsGrid.cellWidth
                         height: resultsGrid.cellHeight
@@ -1967,7 +2187,7 @@ FocusScope {
                                         source: gridCell.hasSnapshotImage ? gridCell.snapshot.url : ""
                                         fillMode: Image.PreserveAspectFit
                                         asynchronous: true
-                                        cache: false
+                                        cache: true
                                         smooth: true
                                         opacity: status === Image.Ready ? 1.0 : 0.0
 
@@ -1984,7 +2204,7 @@ FocusScope {
                                         store: root.thumbnailStore
                                         cacheKey: gridCell.hasMediaImage ? gridCell.mediaThumb.cacheKey : ""
                                         cornerRadius: 6
-                                        revision: root.mediaThumbnailRevision
+                                        revision: gridCell.mediaThumbRevision
                                         preserveAspectFit: true
                                     }
 

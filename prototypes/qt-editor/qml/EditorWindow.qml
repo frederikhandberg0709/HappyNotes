@@ -37,6 +37,8 @@ AppearanceWindow {
     property string outlineDockSide: "none"
     property bool globalSearchOpen: false
     property string globalSearchDockSide: "none"
+    property bool bookmarksOpen: false
+    property string bookmarksDockSide: "none"
 
     readonly property bool explorerDockedLeft: explorerDockSide === "left"
     readonly property bool explorerDockedRight: explorerDockSide === "right"
@@ -45,7 +47,7 @@ AppearanceWindow {
     readonly property bool outlineDocked: outlineDockSide !== "none"
     readonly property bool globalSearchDocked: globalSearchDockSide !== "none"
 
-    // Floating & symmetric left/right dockable panels (Explorer + Attachments + Document Search + Global Search + Outline).
+    // Floating & symmetric left/right dockable panels (Explorer + Attachments + Document Search + Global Search + Outline + Bookmarks).
     property bool restoringPanels: false
     property string activeLeftSidebarPanel: "explorer"
     property var leftSidebarPanelOrder: ["explorer"]
@@ -58,7 +60,7 @@ AppearanceWindow {
         return (order || []).filter(p => {
             if (p === "globalSearch")
                 return true;
-            if (p === "explorer")
+            if (p === "explorer" || p === "bookmarks")
                 return workspace !== null;
             return activeNoteView !== null;
         });
@@ -95,6 +97,7 @@ AppearanceWindow {
     readonly property bool searchFloatingVisible: searchPanelActive && searchDockSide === "none"
     readonly property bool outlineFloatingVisible: activeNoteView !== null && outlineOpen && outlineDockSide === "none"
     readonly property bool globalSearchFloatingVisible: globalSearchOpen && globalSearchDockSide === "none"
+    readonly property bool bookmarksFloatingVisible: workspace !== null && bookmarksOpen && bookmarksDockSide === "none"
 
     function isPanelShownInSidebar(panelId, dockSide) {
         if (dockSide === "left")
@@ -112,12 +115,14 @@ AppearanceWindow {
     readonly property bool searchShownInUi: searchPanelActive && isPanelShownInSidebar("search", searchDockSide)
     readonly property bool outlineShownInUi: activeNoteView !== null && outlineOpen && isPanelShownInSidebar("outline", outlineDockSide)
     readonly property bool globalSearchShownInUi: globalSearchOpen && isPanelShownInSidebar("globalSearch", globalSearchDockSide)
+    readonly property bool bookmarksShownInUi: workspace !== null && bookmarksOpen && isPanelShownInSidebar("bookmarks", bookmarksDockSide)
 
     onExplorerFloatingVisibleChanged: if (explorerFloatingVisible) ensureExplorerFloatingPosition()
     onAttachmentsFloatingVisibleChanged: if (attachmentsFloatingVisible) ensureAttachmentsFloatingPosition()
     onSearchFloatingVisibleChanged: if (searchFloatingVisible) ensureSearchFloatingPosition()
     onOutlineFloatingVisibleChanged: if (outlineFloatingVisible) ensureOutlineFloatingPosition()
     onGlobalSearchFloatingVisibleChanged: if (globalSearchFloatingVisible) ensureGlobalSearchFloatingPosition()
+    onBookmarksFloatingVisibleChanged: if (bookmarksFloatingVisible) ensureBookmarksFloatingPosition()
     onExplorerOpenChanged: notifyPanelsSessionChanged(true)
     onExplorerDockSideChanged: notifyPanelsSessionChanged(true)
     onAttachmentsOpenChanged: notifyPanelsSessionChanged(true)
@@ -128,6 +133,8 @@ AppearanceWindow {
     onOutlineDockSideChanged: notifyPanelsSessionChanged(true)
     onGlobalSearchOpenChanged: notifyPanelsSessionChanged(true)
     onGlobalSearchDockSideChanged: notifyPanelsSessionChanged(true)
+    onBookmarksOpenChanged: notifyPanelsSessionChanged(true)
+    onBookmarksDockSideChanged: notifyPanelsSessionChanged(true)
     onActiveLeftSidebarPanelChanged: notifyPanelsSessionChanged(true)
     onLeftSidebarPanelOrderChanged: notifyPanelsSessionChanged(true)
     onRightSidebarShownChanged: notifyPanelsSessionChanged(true)
@@ -137,7 +144,7 @@ AppearanceWindow {
     onTopFloatingPanelChanged: notifyPanelsSessionChanged(true)
 
     property string topFloatingPanel: "search"
-    property var floatingPanelOrder: ["explorer", "attachments", "outline", "globalSearch", "search"]
+    property var floatingPanelOrder: ["explorer", "attachments", "outline", "bookmarks", "globalSearch", "search"]
     property bool explorerPosInitialized: false
     property real explorerFloatX: 0
     property real explorerFloatY: 0
@@ -161,7 +168,12 @@ AppearanceWindow {
     property real globalSearchFloatY: 0
     property real globalSearchFloatWidth: 340
     property real globalSearchFloatHeight: 460
-    property string draggingPanel: "" // "" | "explorer" | "attachments" | "search" | "outline" | "globalSearch"
+    property bool bookmarksPosInitialized: false
+    property real bookmarksFloatX: 0
+    property real bookmarksFloatY: 0
+    property real bookmarksFloatWidth: 280
+    property real bookmarksFloatHeight: 420
+    property string draggingPanel: "" // "" | "explorer" | "attachments" | "search" | "outline" | "globalSearch" | "bookmarks"
     property bool leftDockDropArmed: false
     property bool rightDockDropArmed: false
     property bool allowClose: false
@@ -257,6 +269,11 @@ AppearanceWindow {
             globalSearchFloatX = pt.x;
             globalSearchFloatY = pt.y;
         }
+        if (bookmarksPosInitialized) {
+            const pt = clampFloatingPosition("bookmarks", bookmarksFloatX, bookmarksFloatY);
+            bookmarksFloatX = pt.x;
+            bookmarksFloatY = pt.y;
+        }
         recordNormalGeometry();
     }
     onHeightChanged: {
@@ -285,6 +302,11 @@ AppearanceWindow {
             const pt = clampFloatingPosition("globalSearch", globalSearchFloatX, globalSearchFloatY);
             globalSearchFloatX = pt.x;
             globalSearchFloatY = pt.y;
+        }
+        if (bookmarksPosInitialized) {
+            const pt = clampFloatingPosition("bookmarks", bookmarksFloatX, bookmarksFloatY);
+            bookmarksFloatX = pt.x;
+            bookmarksFloatY = pt.y;
         }
         recordNormalGeometry();
     }
@@ -340,6 +362,8 @@ AppearanceWindow {
             outlineDockSide: outlineDockSide || "none",
             globalSearchOpen: !!globalSearchOpen,
             globalSearchDockSide: globalSearchDockSide || "none",
+            bookmarksOpen: !!bookmarksOpen,
+            bookmarksDockSide: bookmarksDockSide || "none",
             activeLeftSidebarPanel: activeLeftSidebarPanel || "explorer",
             leftSidebarPanelOrder: Array.isArray(leftSidebarPanelOrder) ? leftSidebarPanelOrder.slice() : [],
             rightSidebarShown: !!rightSidebarShown,
@@ -374,6 +398,12 @@ AppearanceWindow {
                 y: Math.round(globalSearchFloatY),
                 width: Math.round(globalSearchFloatWidth),
                 height: Math.round(globalSearchFloatHeight)
+            } : null,
+            bookmarksFloat: bookmarksPosInitialized ? {
+                x: Math.round(bookmarksFloatX),
+                y: Math.round(bookmarksFloatY),
+                width: Math.round(bookmarksFloatWidth),
+                height: Math.round(bookmarksFloatHeight)
             } : null
         });
     }
@@ -399,7 +429,7 @@ AppearanceWindow {
             function buildSideOrder(rawList, side) {
                 const list = Array.isArray(rawList) ? rawList : [];
                 const out = [];
-                const all = ["explorer", "attachments", "search", "outline", "globalSearch"];
+                const all = ["explorer", "attachments", "search", "outline", "globalSearch", "bookmarks"];
                 for (let i = 0; i < list.length; ++i) {
                     const name = list[i];
                     if (panelDockSide(name) === side && out.indexOf(name) < 0)
@@ -419,6 +449,7 @@ AppearanceWindow {
             searchDockSide = normalizeSide(panels.searchDockSide, "none");
             outlineDockSide = normalizeSide(panels.outlineDockSide, "none");
             globalSearchDockSide = normalizeSide(panels.globalSearchDockSide, "none");
+            bookmarksDockSide = normalizeSide(panels.bookmarksDockSide, "none");
 
             const nextLeftOrder = buildSideOrder(panels.leftSidebarPanelOrder, "left");
             leftSidebarPanelOrder = nextLeftOrder;
@@ -439,13 +470,9 @@ AppearanceWindow {
                 activeRightSidebarPanel = "attachments";
 
             rightSidebarShown = panels.rightSidebarShown !== false;
-            const savedTop = panels.topFloatingPanel === "explorer"
-                ? "explorer"
-                : (panels.topFloatingPanel === "attachments"
-                    ? "attachments"
-                    : (panels.topFloatingPanel === "outline"
-                        ? "outline"
-                        : (panels.topFloatingPanel === "globalSearch" ? "globalSearch" : "search")));
+            const savedTop = (floatingPanelOrder || []).indexOf(panels.topFloatingPanel) >= 0
+                ? panels.topFloatingPanel
+                : "search";
             raiseFloatingPanel(savedTop);
 
             if (panels.hasExplorerFloat) {
@@ -486,6 +513,14 @@ AppearanceWindow {
                 globalSearchFloatY = gsPt.y;
                 globalSearchPosInitialized = true;
             }
+            if (panels.hasBookmarksFloat) {
+                bookmarksFloatWidth = Math.max(220, Math.min(480, Math.round(panels.bookmarksFloatWidth || 280)));
+                bookmarksFloatHeight = Math.max(200, Math.min(window.height - 16, Math.round(panels.bookmarksFloatHeight || 420)));
+                const bmPt = clampFloatingPosition("bookmarks", panels.bookmarksFloatX || 0, panels.bookmarksFloatY || 0);
+                bookmarksFloatX = bmPt.x;
+                bookmarksFloatY = bmPt.y;
+                bookmarksPosInitialized = true;
+            }
 
             explorerOpen = panels.explorerOpen !== false
                 || (explorerDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "explorer")
@@ -506,6 +541,10 @@ AppearanceWindow {
             globalSearchOpen = !!panels.globalSearchOpen
                 || (globalSearchDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "globalSearch")
                 || (globalSearchDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "globalSearch");
+
+            bookmarksOpen = !!panels.bookmarksOpen
+                || (bookmarksDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "bookmarks")
+                || (bookmarksDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "bookmarks");
 
             const shouldOpenSearch = !!panels.searchOpen
                 || (searchDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "search")
@@ -531,6 +570,7 @@ AppearanceWindow {
     signal itemRenamedGlobally(int sourceWindowId, string oldUrl, string newUrl, string newName, bool isDir)
     signal itemsMovedGlobally(int sourceWindowId, var movedItems)
     signal itemTrashedGlobally(int sourceWindowId, string targetUrl, bool isDir)
+    signal bookmarksChangedGlobally(int sourceWindowId)
     signal windowActivated(int windowId)
     signal folderChanged(int windowId, url folderUrl)
     signal windowClosed(int windowId)
@@ -1315,6 +1355,8 @@ AppearanceWindow {
                 activeNoteView.refreshMediaStatus();
         }
         globalSearchPanel.refreshResults();
+        // Re-check bookmark targets (files may have been added or removed outside the app).
+        bookmarkStore.reload();
         if (activePreview && activePreview.kind === "folder" && folderTooltipOverlay.isOpen)
             presentFolderTooltip(activePreview, false);
         return true;
@@ -1724,6 +1766,7 @@ AppearanceWindow {
     function applyItemRelocation(oldUrl, newUrl, newName, isDir) {
         if (!oldUrl || !newUrl)
             return;
+        bookmarkStore.relocate(oldUrl, newUrl, !!isDir);
         if (isDir) {
             noteSidebar.relocateExpandedFolder(oldUrl, newUrl);
             const relocated = tabManager.relocateFolder(oldUrl, newUrl) || [];
@@ -1809,6 +1852,7 @@ AppearanceWindow {
     function applyItemTrashed(targetUrl, isDir) {
         if (!targetUrl)
             return;
+        bookmarkStore.removeTrashed(targetUrl, !!isDir);
         const affectedTabIds = tabManager.handleItemTrashed(targetUrl, !!isDir) || [];
         for (const tabId of affectedTabIds)
             destroyTabView(tabId);
@@ -2011,7 +2055,7 @@ AppearanceWindow {
         return window.active && activeNoteView !== null && activeNoteView.canFormat && !modalBlocked
             && !noteSidebar.activeFocus && !attachmentsPanel.activeFocus
             && !documentSearchPanel.activeFocus && !outlinePanel.activeFocus
-            && !globalSearchPanel.activeFocus;
+            && !globalSearchPanel.activeFocus && !bookmarksPanel.activeFocus;
     }
 
     function raiseFloatingPanel(panelName) {
@@ -2037,6 +2081,8 @@ AppearanceWindow {
             return outlineDockSide;
         if (panelName === "globalSearch")
             return globalSearchDockSide;
+        if (panelName === "bookmarks")
+            return bookmarksDockSide;
         return "none";
     }
 
@@ -2051,6 +2097,8 @@ AppearanceWindow {
             outlineDockSide = side;
         else if (panelName === "globalSearch")
             globalSearchDockSide = side;
+        else if (panelName === "bookmarks")
+            bookmarksDockSide = side;
     }
 
     function isPanelDockedOnSide(panelName, side) {
@@ -2068,6 +2116,8 @@ AppearanceWindow {
             return outlineOpen;
         if (panelName === "globalSearch")
             return globalSearchOpen;
+        if (panelName === "bookmarks")
+            return bookmarksOpen;
         return false;
     }
 
@@ -2127,6 +2177,9 @@ AppearanceWindow {
         } else if (panelName === "globalSearch") {
             panelW = Math.min(globalSearchFloatWidth, Math.max(260, window.width - 32));
             panelH = Math.min(globalSearchFloatHeight, Math.max(240, window.height - 16));
+        } else if (panelName === "bookmarks") {
+            panelW = Math.min(bookmarksFloatWidth, Math.max(220, window.width - 32));
+            panelH = Math.min(bookmarksFloatHeight, Math.max(200, window.height - 16));
         } else {
             panelW = Math.min(documentSearchPanel.floatingWidth, Math.max(280, window.width - 32));
             panelH = documentSearchPanel.floatingHeight;
@@ -2199,6 +2252,17 @@ AppearanceWindow {
         globalSearchFloatX = pt.x;
         globalSearchFloatY = pt.y;
         globalSearchPosInitialized = true;
+    }
+
+    function ensureBookmarksFloatingPosition() {
+        if (bookmarksPosInitialized)
+            return;
+        // Mirror the Explorer: bookmarks are a navigation panel, so default to the left edge.
+        const pt = clampFloatingPosition("bookmarks", 16 + (explorerFloatingVisible ? 24 : 0),
+            tabBar.height + 12 + (explorerFloatingVisible ? 24 : 0));
+        bookmarksFloatX = pt.x;
+        bookmarksFloatY = pt.y;
+        bookmarksPosInitialized = true;
     }
 
     function activateDockedPanelOnSide(panelName, side) {
@@ -2294,6 +2358,8 @@ AppearanceWindow {
                 outlineOpen = false;
             } else if (name === "globalSearch") {
                 globalSearchOpen = false;
+            } else if (name === "bookmarks") {
+                bookmarksOpen = false;
             } else if (name === "search") {
                 if (activeNoteView && activeNoteView.searchOpened)
                     activeNoteView.dismissSearch(true);
@@ -2362,6 +2428,69 @@ AppearanceWindow {
             if (globalSearchPanel.activeFocus && activeDocumentView)
                 Qt.callLater(activeDocumentView.focusEditor);
         }
+    }
+
+    function setBookmarksPanelShown(shown) {
+        const next = !!shown;
+        dismissHoverPreview("all", true, false);
+        if (next) {
+            bookmarksOpen = true;
+            if (bookmarksDockSide === "left" || bookmarksDockSide === "right") {
+                activateDockedPanelOnSide("bookmarks", bookmarksDockSide);
+            } else {
+                ensureBookmarksFloatingPosition();
+                raiseFloatingPanel("bookmarks");
+            }
+        } else {
+            const side = bookmarksDockSide;
+            const hadFocus = bookmarksPanel.activeFocus;
+            bookmarksOpen = false;
+            if (side === "left" || side === "right") {
+                bookmarksDockSide = "none";
+                removePanelFromSidebarOrder(side, "bookmarks");
+                reconcileSidebarAfterRemoval(side, "bookmarks");
+            }
+            if (hadFocus && activeDocumentView)
+                Qt.callLater(activeDocumentView.focusEditor);
+        }
+    }
+
+    function reloadBookmarks() {
+        bookmarkStore.reload();
+    }
+
+    function notifyBookmarksChanged(error) {
+        if (error && error.length > 0) {
+            showFileError(qsTr("Could not update bookmarks"), error);
+            return;
+        }
+        bookmarksChangedGlobally(window.windowId);
+    }
+
+    function addBookmark(entry) {
+        if (!entry || !entry.url || entry.isDir)
+            return;
+        notifyBookmarksChanged(bookmarkStore.addBookmark(entry.url));
+    }
+
+    function removeBookmark(entry) {
+        if (!entry || !entry.url)
+            return;
+        notifyBookmarksChanged(bookmarkStore.removeBookmark(entry.url));
+    }
+
+    function openBookmark(entry) {
+        if (!entry || !entry.url)
+            return;
+        if (!entry.exists) {
+            showFileError(qsTr("Could not open bookmark"), qsTr("“%1” no longer exists.").arg(entry.path || entry.name || ""));
+            return;
+        }
+        if (bookmarksDockSide === "left" && sidebarOpen)
+            activeLeftSidebarPanel = "bookmarks";
+        else if (bookmarksDockSide === "right" && rightSidebarShown)
+            activeRightSidebarPanel = "bookmarks";
+        openFileInTab(entry.url, entry.name || "", entry.kind || "note");
     }
 
     function openGlobalSearch() {
@@ -2552,6 +2681,8 @@ AppearanceWindow {
         } else if (panelName === "globalSearch") {
             globalSearchOpen = true;
             globalSearchPanel.focusSearchInput();
+        } else if (panelName === "bookmarks") {
+            bookmarksOpen = true;
         } else if (panelName === "search" && activeNoteView && activeNoteView.canSearch) {
             if (!activeNoteView.searchOpened)
                 activeNoteView.openFind();
@@ -2613,6 +2744,8 @@ AppearanceWindow {
             setOutlinePanelShown(false);
         else if (panelName === "globalSearch")
             setGlobalSearchPanelShown(false);
+        else if (panelName === "bookmarks")
+            setBookmarksPanelShown(false);
         else if (panelName === "search")
             closeDocumentSearch(true);
     }
@@ -2689,6 +2822,17 @@ AppearanceWindow {
                 ensureGlobalSearchFloatingPosition();
             }
             globalSearchPanel.focusSearchInput();
+        } else if (panelName === "bookmarks") {
+            bookmarksOpen = true;
+            if (hasTarget) {
+                const pt = clampFloatingPosition("bookmarks", targetX, targetY);
+                bookmarksFloatX = pt.x;
+                bookmarksFloatY = pt.y;
+                bookmarksPosInitialized = true;
+            } else {
+                bookmarksPosInitialized = false;
+                ensureBookmarksFloatingPosition();
+            }
         } else if (panelName === "search") {
             if (hasTarget) {
                 const pt = clampFloatingPosition("search", targetX, targetY);
@@ -2735,6 +2879,10 @@ AppearanceWindow {
             globalSearchFloatX = pt.x;
             globalSearchFloatY = pt.y;
             globalSearchPosInitialized = true;
+        } else if (panelName === "bookmarks") {
+            bookmarksFloatX = pt.x;
+            bookmarksFloatY = pt.y;
+            bookmarksPosInitialized = true;
         } else if (panelName === "search") {
             searchFloatX = pt.x;
             searchFloatY = pt.y;
@@ -3300,6 +3448,14 @@ AppearanceWindow {
                 checked: window.globalSearchShownInUi
                 enabled: window.active && !window.modalBlocked
                 onTriggered: window.setGlobalSearchPanelShown(checked)
+            }
+            Action {
+                id: toggleBookmarksAction
+                text: qsTr("Show &Bookmarks")
+                checkable: true
+                checked: window.bookmarksShownInUi
+                enabled: window.active && !window.modalBlocked && window.workspace !== null
+                onTriggered: window.setBookmarksPanelShown(checked)
             }
             Action {
                 id: toggleAttachmentsAction
@@ -3901,6 +4057,7 @@ AppearanceWindow {
                 && !documentSearchPanel.contextMenuOpen
                 && !outlinePanel.contextMenuOpen
                 && !globalSearchPanel.contextMenuOpen
+                && !bookmarksPanel.contextMenuOpen
                 && !pagerHost.toolbarDragActive
                 && !pagerHost.toolbarContextMenuOpen
                 && window.draggingPanel === ""
@@ -4069,6 +4226,9 @@ AppearanceWindow {
         onDuplicateItemRequested: entry => window.duplicateSidebarItem(entry)
         onRevealItemRequested: url => window.revealUrlInFileManager(url)
         onTrashItemRequested: entry => window.openTrashConfirmDialog(entry)
+        bookmarkStore: bookmarkStore
+        onBookmarkRequested: entry => window.addBookmark(entry)
+        onRemoveBookmarkRequested: entry => window.removeBookmark(entry)
         onCreateMarkdownFileRequested: folderUrl => window.createFileInFolder(folderUrl, "note")
         onCreateCanvasFileRequested: folderUrl => window.createFileInFolder(folderUrl, "canvas")
         onCreateFolderRequested: parentUrl => window.createFolderInFolder(parentUrl)
@@ -4151,6 +4311,7 @@ AppearanceWindow {
                 && !documentSearchPanel.contextMenuOpen
                 && !outlinePanel.contextMenuOpen
                 && !globalSearchPanel.contextMenuOpen
+                && !bookmarksPanel.contextMenuOpen
                 && !tabBar.dragActive
             hoverEnabled: true
             preventStealing: true
@@ -4411,7 +4572,7 @@ AppearanceWindow {
             anchors.leftMargin: -4
             anchors.rightMargin: -4
             visible: window.rightSidebarReady
-            enabled: window.active && !window.modalBlocked && !attachmentsPanel.contextMenuOpen && !globalSearchPanel.contextMenuOpen && !noteSidebar.dragActive && !tabBar.dragActive
+            enabled: window.active && !window.modalBlocked && !attachmentsPanel.contextMenuOpen && !globalSearchPanel.contextMenuOpen && !bookmarksPanel.contextMenuOpen && !noteSidebar.dragActive && !tabBar.dragActive
             hoverEnabled: true
             preventStealing: true
             cursorShape: Qt.SplitHCursor
@@ -4941,6 +5102,86 @@ AppearanceWindow {
             const pt = window.clampFloatingPosition("globalSearch", window.globalSearchFloatX, window.globalSearchFloatY);
             window.globalSearchFloatX = pt.x;
             window.globalSearchFloatY = pt.y;
+            window.notifyPanelsSessionChanged(false);
+        }
+    }
+
+    BookmarkStore {
+        id: bookmarkStore
+        Component.onCompleted: setWorkspace(window.workspaceFolder.toString())
+    }
+
+    // Keep the store pointed at this window's workspace folder.
+    Connections {
+        target: window
+        function onWorkspaceFolderChanged() {
+            bookmarkStore.setWorkspace(window.workspaceFolder.toString());
+        }
+    }
+
+    BookmarksPanel {
+        id: bookmarksPanel
+        editorHost: window
+        dragCoordinateSpace: window.contentItem
+        dockSide: window.bookmarksDockSide
+        parent: dockSide === "left"
+            ? leftSidebarContentHost
+            : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
+        visible: dockSide === "left"
+            ? (sidebarViewport.visible && window.workspace !== null
+               && (window.effectiveActiveLeftSidebarPanel === "bookmarks"
+                   || leftSidebarContentHost.isPanelVisibleInPager("bookmarks", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
+            : (dockSide === "right"
+                ? (rightSidebarViewport.visible && window.workspace !== null
+                   && (window.effectiveActiveRightSidebarPanel === "bookmarks"
+                       || rightSidebarContentHost.isPanelVisibleInPager("bookmarks", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
+                : window.bookmarksFloatingVisible)
+        x: dockSide === "left"
+            ? leftSidebarContentHost.panelSlideX("bookmarks", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition, leftSidebarContentHost.width)
+            : (dockSide === "right"
+                ? rightSidebarContentHost.panelSlideX("bookmarks", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition, rightSidebarContentHost.width)
+                : window.bookmarksFloatX)
+        y: dockSide !== "none" ? 0 : window.bookmarksFloatY
+        width: dockSide === "left"
+            ? leftSidebarContentHost.width
+            : (dockSide === "right"
+                ? rightSidebarContentHost.width
+                : Math.min(window.bookmarksFloatWidth, Math.max(220, window.width - 32)))
+        height: dockSide === "left"
+            ? leftSidebarContentHost.height
+            : (dockSide === "right"
+                ? rightSidebarContentHost.height
+                : Math.min(window.bookmarksFloatHeight, Math.max(200, window.height - 16)))
+        z: dockSide !== "none" ? 0 : window.floatingPanelZ("bookmarks")
+        preferredFloatingWidth: window.bookmarksFloatWidth
+        contentOpacity: dockSide === "left"
+            ? sidebarViewport.openProgress
+            : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
+        hasWorkspace: window.workspace !== null
+        bookmarks: {
+            bookmarkStore.revision;
+            return bookmarkStore.bookmarks();
+        }
+        activeFileUrl: window.activeFileUrl
+        onOpenRequested: entry => window.openBookmark(entry)
+        onOpenInNewWindowRequested: entry => window.openFileInNewWindowRequested(window.windowId, entry)
+        onRemoveRequested: entry => window.removeBookmark(entry)
+        onRevealRequested: url => window.revealUrlInFileManager(url)
+        onCopyPathRequested: url => window.copyPathToClipboard(url)
+        onCloseRequested: window.setBookmarksPanelShown(false)
+        onRaised: window.raiseFloatingPanel("bookmarks")
+        onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("bookmarks", fromDockSide, targetX, targetY)
+        onDragMoved: (targetX, targetY, sceneX, sceneY) => window.handlePanelDragMoved("bookmarks", targetX, targetY, sceneX, sceneY)
+        onDragFinished: canceled => window.handlePanelDragFinished("bookmarks", canceled)
+        onDockLeftRequested: window.dockPanelToSidebar("bookmarks", "left")
+        onDockRightRequested: window.dockPanelToSidebar("bookmarks", "right")
+        onUndockRequested: window.undockPanelFromSidebar("bookmarks")
+        onFloatingResized: (nextW, nextH) => {
+            window.bookmarksFloatWidth = Math.max(220, Math.min(480, Math.round(nextW)));
+            window.bookmarksFloatHeight = Math.max(200, Math.min(window.height - 16, Math.round(nextH)));
+            const pt = window.clampFloatingPosition("bookmarks", window.bookmarksFloatX, window.bookmarksFloatY);
+            window.bookmarksFloatX = pt.x;
+            window.bookmarksFloatY = pt.y;
             window.notifyPanelsSessionChanged(false);
         }
     }
