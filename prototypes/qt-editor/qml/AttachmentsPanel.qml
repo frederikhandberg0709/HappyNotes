@@ -32,6 +32,7 @@ Pane {
     property bool showFileSize: true
     property var selectedFilters: []
     property string selectedAttachmentId: ""
+    property string activePreviewKey: ""
     property var occurrenceCursorById: ({})
     property var contextMenuAttachment: null
     property int thumbnailGeneration: 1
@@ -104,6 +105,9 @@ Pane {
     signal openFileRequested(var attachment)
     signal copyTextRequested(string text)
     signal revealRequested(string fileUrl)
+    signal itemHoverEntered(var attachment, var rowItem)
+    signal itemHoverExited(string attachmentKey, var rowItem)
+    signal hoverPreviewDismissRequested(bool immediate, bool recordAcceleration)
     signal closeRequested()
     signal raised()
     signal dragStarted(string fromDockSide, real targetX, real targetY)
@@ -149,6 +153,7 @@ Pane {
     }
 
     onNoteKeyChanged: {
+        hoverPreviewDismissRequested(true, false)
         selectedAttachmentId = ""
         occurrenceCursorById = ({})
         searchQuery = ""
@@ -176,13 +181,37 @@ Pane {
         Qt.callLater(refreshThumbnails)
     }
 
+    onFilteredAttachmentsChanged: {
+        if (activePreviewKey.length > 0) {
+            const stillVisible = filteredAttachments.some(item =>
+                item && ((item.id || item.fileUrl || "") === activePreviewKey)
+                && !item.isMissing
+                && !!(item.fileUrl && item.fileUrl.length > 0)
+                && (!item.isRemote || panel.allowRemoteMedia)
+                && (item.isImage || item.isVideo)
+            )
+            if (!stillVisible)
+                hoverPreviewDismissRequested(true, false)
+        }
+    }
+
+    onAllowRemoteMediaChanged: {
+        if (!allowRemoteMedia && activePreviewKey.length > 0)
+            hoverPreviewDismissRequested(true, false)
+    }
+
     onVisibleChanged: {
         if (visible)
             Qt.callLater(refreshThumbnails)
+        else
+            hoverPreviewDismissRequested(true, false)
     }
 
     onDevicePixelRatioChanged: Qt.callLater(refreshThumbnails)
-    onGridModeChanged: Qt.callLater(refreshThumbnails)
+    onGridModeChanged: {
+        hoverPreviewDismissRequested(true, false)
+        Qt.callLater(refreshThumbnails)
+    }
     onVideoThumbnailStoreChanged: Qt.callLater(refreshThumbnails)
     onVideoThumbnailGenerationChanged: Qt.callLater(refreshThumbnails)
 
@@ -278,9 +307,20 @@ Pane {
         return item.occurrences[clamped]
     }
 
+    function itemVisibleInView(rowItem) {
+        const view = gridMode ? attachmentsGrid : attachmentsList
+        if (!rowItem || !view || !view.visible || view.height <= 0 || view.width <= 0)
+            return false
+        if (rowItem.parent !== view.contentItem)
+            return false
+        const topLeft = rowItem.mapToItem(view, 0, 0)
+        return topLeft.y + rowItem.height > 0 && topLeft.y < view.height
+    }
+
     function triggerPreview(item) {
         if (!item)
             return
+        hoverPreviewDismissRequested(true, false)
         if (item.canPreview && item.fileUrl) {
             selectedAttachmentId = item.id
             previewRequested(item, previewableSequence())
@@ -293,6 +333,7 @@ Pane {
     function openContextMenu(anchorItem, item, position) {
         if (!item)
             return
+        hoverPreviewDismissRequested(true, false)
         contextMenuAttachment = item
         if (position)
             itemContextMenu.popup(anchorItem, position.x, position.y)
@@ -534,6 +575,7 @@ Pane {
                     onPressed: function(mouse) {
                         if (mouse.button === Qt.RightButton
                                 || (Qt.platform.os === "osx" && mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.MetaModifier))) {
+                            panel.hoverPreviewDismissRequested(true, false)
                             headerContextMenu.popup(headerDragArea, mouse.x, mouse.y)
                             mouse.accepted = true
                             return
@@ -668,6 +710,7 @@ Pane {
                             width: 196
                             padding: 10
                             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                            onOpened: panel.hoverPreviewDismissRequested(true, false)
 
                             background: Item {
                                 Rectangle {
@@ -1226,6 +1269,7 @@ Pane {
 
                 ListView {
                     id: attachmentsList
+                    property real lastScrollY: 0
                     visible: !panel.gridMode && count > 0
                     anchors.fill: parent
                     clip: true
@@ -1234,6 +1278,13 @@ Pane {
                     spacing: 2
                     boundsBehavior: Flickable.StopAtBounds
                     model: panel.gridMode ? null : panel.filteredAttachments
+
+                    onContentYChanged: {
+                        if (Math.abs(contentY - lastScrollY) > 0.5) {
+                            lastScrollY = contentY
+                            panel.hoverPreviewDismissRequested(false, true)
+                        }
+                    }
 
                     SpanInspector { id: listOverscrollInspector }
                     Component.onCompleted: listOverscrollInspector.installOverscrollFilter(attachmentsList)
@@ -1250,6 +1301,8 @@ Pane {
                         required property var modelData
 
                         readonly property var item: modelData
+                        readonly property string hoverKey: item ? (item.id || item.fileUrl || "") : ""
+                        readonly property bool hovered: rowHover.hovered && !panel.contextMenuOpen
                         readonly property bool gridTile: GridView.view === attachmentsGrid
                         readonly property int sideInset: gridTile ? 4 : 6
                         readonly property bool isSelected: panel.selectedAttachmentId === item.id
@@ -1271,6 +1324,7 @@ Pane {
                                 return idx
                             return 0
                         }
+                        property string lastHoveredKey: ""
 
                         width: gridTile ? attachmentsGrid.cellWidth : attachmentsList.width
                         height: gridTile ? attachmentsGrid.cellHeight - 8 : 58
@@ -1280,6 +1334,34 @@ Pane {
                             ? qsTr("%1 (Missing)").arg(item.fileName || item.reference)
                             : (item.fileName || item.reference)
                         Accessible.onPressAction: panel.jumpToAttachment(item, true)
+
+                        onHoveredChanged: {
+                            if (hovered && hoverKey.length > 0) {
+                                lastHoveredKey = hoverKey
+                                panel.itemHoverEntered(item, attachmentRow)
+                            } else if (!hovered && lastHoveredKey.length > 0) {
+                                const exitedKey = lastHoveredKey
+                                lastHoveredKey = ""
+                                panel.itemHoverExited(exitedKey, attachmentRow)
+                            }
+                        }
+
+                        onHoverKeyChanged: {
+                            if (lastHoveredKey.length > 0 && hoverKey !== lastHoveredKey) {
+                                const exitedKey = lastHoveredKey
+                                lastHoveredKey = ""
+                                panel.itemHoverExited(exitedKey, attachmentRow)
+                                if (hovered && hoverKey.length > 0) {
+                                    lastHoveredKey = hoverKey
+                                    panel.itemHoverEntered(item, attachmentRow)
+                                }
+                            }
+                        }
+
+                        Component.onDestruction: {
+                            if (lastHoveredKey.length > 0)
+                                panel.itemHoverExited(lastHoveredKey, attachmentRow)
+                        }
 
                         HoverHandler {
                             id: rowHover
@@ -1297,6 +1379,7 @@ Pane {
                             anchors.rightMargin: attachmentRow.sideInset
                             acceptedButtons: Qt.LeftButton
                             cursorShape: Qt.PointingHandCursor
+                            onPressed: panel.hoverPreviewDismissRequested(true, false)
                             onClicked: function(mouse) {
                                 if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.MetaModifier)) {
                                     panel.openContextMenu(attachmentRow, attachmentRow.item,
@@ -1558,6 +1641,7 @@ Pane {
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
+                                                onPressed: panel.hoverPreviewDismissRequested(true, false)
                                                 onClicked: function(mouse) {
                                                     mouse.accepted = true
                                                     panel.jumpToAttachment(attachmentRow.item, true)
@@ -1617,6 +1701,7 @@ Pane {
 
                 GridView {
                     id: attachmentsGrid
+                    property real lastScrollY: 0
                     readonly property int columns: parent.width >= 300 ? 2 : 1
                     readonly property int thumbnailHeight: Math.round(Math.max(80, (cellWidth - 20) * 0.68))
 
@@ -1632,6 +1717,13 @@ Pane {
                     boundsBehavior: Flickable.StopAtBounds
                     model: panel.gridMode ? panel.filteredAttachments : null
                     delegate: attachmentsList.delegate
+
+                    onContentYChanged: {
+                        if (Math.abs(contentY - lastScrollY) > 0.5) {
+                            lastScrollY = contentY
+                            panel.hoverPreviewDismissRequested(false, true)
+                        }
+                    }
 
                     Component.onCompleted: listOverscrollInspector.installOverscrollFilter(attachmentsGrid)
 
@@ -1699,6 +1791,7 @@ Pane {
                 }
 
                 onPressed: function(mouse) {
+                    panel.hoverPreviewDismissRequested(true, false)
                     panel.raised()
                     pressScene = scenePoint(mouse)
                     pressW = panel.width

@@ -112,6 +112,10 @@ AppearanceWindow {
         && (explorerDockSide !== "left" || sidebarViewport.openProgress === 1)
         && (explorerDockSide !== "right" || rightSidebarViewport.openProgress === 1)
     readonly property bool attachmentsShownInUi: activeNoteView !== null && attachmentsOpen && isPanelShownInSidebar("attachments", attachmentsDockSide)
+    readonly property bool attachmentsReady: attachmentsShownInUi
+        && !(activeNoteView && activeNoteView.mediaViewer.opened)
+        && (attachmentsDockSide !== "left" || sidebarViewport.openProgress === 1)
+        && (attachmentsDockSide !== "right" || rightSidebarViewport.openProgress === 1)
     readonly property bool searchShownInUi: searchPanelActive && isPanelShownInSidebar("search", searchDockSide)
     readonly property bool outlineShownInUi: activeNoteView !== null && outlineOpen && isPanelShownInSidebar("outline", outlineDockSide)
     readonly property bool globalSearchShownInUi: globalSearchOpen && isPanelShownInSidebar("globalSearch", globalSearchDockSide)
@@ -225,6 +229,7 @@ AppearanceWindow {
     property var pendingPreview: null
     property var activePreview: null
     readonly property string activeSidebarPreviewUrl: (activePreview && activePreview.source === "sidebar") ? activePreview.url : ""
+    readonly property string activeAttachmentsPreviewKey: (activePreview && activePreview.source === "attachments") ? activePreview.key : ""
     readonly property int activeTabPreviewId: (activePreview && activePreview.source === "tab") ? activePreview.tabId : 0
 
     onOtherModalBlockedChanged: {
@@ -603,6 +608,9 @@ AppearanceWindow {
         id: sidebarPreviewController
     }
     HoverPreviewController {
+        id: attachmentsPreviewController
+    }
+    HoverPreviewController {
         id: tabPreviewController
     }
     HoverPreviewController {
@@ -693,6 +701,8 @@ AppearanceWindow {
     }
 
     function previewControllerFor(source) {
+        if (source === "attachments")
+            return attachmentsPreviewController;
         if (source === "tab")
             return tabPreviewController;
         if (source === "editor")
@@ -709,6 +719,9 @@ AppearanceWindow {
             return target.anchorItem.hovered;
         if (target.source === "sidebar") {
             return window.explorerReady && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
+        }
+        if (target.source === "attachments") {
+            return window.attachmentsReady && !attachmentsPanel.contextMenuOpen && !!target.anchorItem.hovered;
         }
         if (target.source === "tab") {
             return tabBar.visible && !tabBar.dragActive && !!target.anchorItem.hovered && !target.anchorItem.selected && !target.anchorItem.closing;
@@ -733,6 +746,18 @@ AppearanceWindow {
                 x: panelOrigin.x,
                 y: mapped.y,
                 width: noteSidebar.width,
+                height: target.anchorItem.height
+            };
+        }
+        if (target.source === "attachments") {
+            if (!window.attachmentsReady || attachmentsPanel.contextMenuOpen || !attachmentsPanel.itemVisibleInView(target.anchorItem))
+                return null;
+            const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0);
+            const panelOrigin = attachmentsPanel.mapToItem(window.contentItem, 0, 0);
+            return {
+                x: panelOrigin.x,
+                y: mapped.y,
+                width: attachmentsPanel.width,
                 height: target.anchorItem.height
             };
         }
@@ -837,9 +862,11 @@ AppearanceWindow {
     function handleHoverEntered(source, key, url, kind, tabId, anchorItem, preferredEdge, options) {
         const allowQuickOpenTooltip = kind === "button-tooltip" && key && key.startsWith("button:quick-open-");
         const blocked = allowQuickOpenTooltip ? window.otherModalBlocked : window.modalBlocked;
-        if (!window.active || blocked || sidebarResizeHandle.pressed || !anchorItem)
+        if (!window.active || blocked || sidebarResizeHandle.pressed || rightSidebarResizeHandle.pressed || !anchorItem)
             return;
         if (source === "sidebar" && (!window.explorerReady || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
+            return;
+        if (source === "attachments" && (!window.attachmentsReady || attachmentsPanel.contextMenuOpen))
             return;
         if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
             return;
@@ -873,7 +900,8 @@ AppearanceWindow {
                 anchorItem: anchorItem,
                 preferredEdge: preferredEdge || "right",
                 isMissing: !!(options && options.isMissing),
-                isRemote: !!(options && options.isRemote)
+                isRemote: !!(options && options.isRemote),
+                useDirectImage: !!(options && (options.useDirectImage || options.isRemote))
             };
             if (options && options.immediate) {
                 triggerHoverPreview();
@@ -890,9 +918,15 @@ AppearanceWindow {
         }
     }
 
-    function handleHoverExited(source, key) {
+    function handleHoverExited(source, key, anchorItem) {
         if (!key)
             return;
+        if (anchorItem) {
+            const matchesPending = pendingPreview && pendingPreview.source === source && pendingPreview.anchorItem === anchorItem;
+            const matchesActive = activePreview && activePreview.source === source && activePreview.anchorItem === anchorItem;
+            if (!matchesPending && !matchesActive)
+                return;
+        }
         const controller = previewControllerFor(source);
         const decision = controller.hoverExit(key, Date.now());
         if (decision.cancelTimer && pendingPreview && pendingPreview.source === source) {
@@ -900,14 +934,14 @@ AppearanceWindow {
             hoverPreviewLoadingTimer.stop();
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
-            if (pendingPreview.isRemote && pendingPreview.kind === "image")
+            if (pendingPreview.useDirectImage && pendingPreview.kind === "image")
                 remotePreviewProbe.source = "";
             pendingPreview = null;
         }
         if (decision.shouldDismiss && activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
-            if (activePreview.isRemote && activePreview.kind === "image")
+            if (activePreview.useDirectImage && activePreview.kind === "image")
                 remotePreviewProbe.source = "";
             hideActiveOverlay(activePreview, false);
             activePreview = null;
@@ -923,6 +957,7 @@ AppearanceWindow {
             remotePreviewProbe.source = "";
             pendingPreview = null;
             sidebarPreviewController.dismiss(now, !!recordAcceleration);
+            attachmentsPreviewController.dismiss(now, !!recordAcceleration);
             tabPreviewController.dismiss(now, !!recordAcceleration);
             editorPreviewController.dismiss(now, !!recordAcceleration);
             hoverPreviewOverlay.hideOverlay(!!immediate);
@@ -939,14 +974,14 @@ AppearanceWindow {
             hoverPreviewLoadingTimer.stop();
             if (pendingPreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
-            if (pendingPreview.isRemote && pendingPreview.kind === "image")
+            if (pendingPreview.useDirectImage && pendingPreview.kind === "image")
                 remotePreviewProbe.source = "";
             pendingPreview = null;
         }
         if (activePreview && activePreview.source === source) {
             if (activePreview.kind === "video")
                 previewThumbnailStore.cancelVideoThumbnails();
-            if (activePreview.isRemote && activePreview.kind === "image")
+            if (activePreview.useDirectImage && activePreview.kind === "image")
                 remotePreviewProbe.source = "";
             hideActiveOverlay(activePreview, immediate);
             activePreview = null;
@@ -976,6 +1011,7 @@ AppearanceWindow {
             preferredEdge: target.preferredEdge,
             isMissing: !!target.isMissing,
             isRemote: !!target.isRemote,
+            useDirectImage: !!target.useDirectImage,
             width: width,
             height: height
         };
@@ -1021,13 +1057,15 @@ AppearanceWindow {
                 return;
             }
 
-            if (target.kind === "image" && target.isRemote) {
+            if (target.kind === "image" && target.useDirectImage) {
                 if (remotePreviewProbe.source.toString() !== target.url) {
                     remotePreviewProbe.source = "";
                     remotePreviewProbe.source = target.url;
+                    if (pendingPreview !== target)
+                        return;
                 }
                 if (remotePreviewProbe.status === Image.Ready) {
-                    const size = editorPreviewController.imagePreviewSize(
+                    const size = previewControllerFor(target.source).imagePreviewSize(
                         remotePreviewProbe.sourceSize.width, remotePreviewProbe.sourceSize.height);
                     pendingPreview = null;
                     presentHoverPreview(target, "ready", "", size.width, size.height, { remoteImageUrl: target.url });
@@ -1077,9 +1115,9 @@ AppearanceWindow {
         const url = remotePreviewProbe.source.toString();
         if (!url || (remotePreviewProbe.status !== Image.Ready && remotePreviewProbe.status !== Image.Error))
             return;
-        const target = (pendingPreview && pendingPreview.isRemote && pendingPreview.kind === "image" && pendingPreview.url === url)
+        const target = (pendingPreview && pendingPreview.useDirectImage && pendingPreview.kind === "image" && pendingPreview.url === url)
             ? pendingPreview
-            : ((activePreview && activePreview.isRemote && activePreview.kind === "image" && activePreview.url === url)
+            : ((activePreview && activePreview.useDirectImage && activePreview.kind === "image" && activePreview.url === url)
                 ? activePreview
                 : null);
         if (!target)
@@ -1090,7 +1128,7 @@ AppearanceWindow {
         if (pendingPreview === target)
             pendingPreview = null;
         if (remotePreviewProbe.status === Image.Ready) {
-            const size = editorPreviewController.imagePreviewSize(
+            const size = previewControllerFor(target.source).imagePreviewSize(
                 remotePreviewProbe.sourceSize.width, remotePreviewProbe.sourceSize.height);
             presentHoverPreview(target, "ready", "", size.width, size.height, { remoteImageUrl: url });
         } else {
@@ -1129,6 +1167,34 @@ AppearanceWindow {
 
     function handleSidebarRowHoverExited(url) {
         handleHoverExited("sidebar", url);
+    }
+
+    function attachmentsPreferredPreviewEdge() {
+        if (attachmentsDockSide === "right")
+            return "left";
+        if (attachmentsDockSide === "left")
+            return "right";
+        const panelOrigin = attachmentsPanel.mapToItem(window.contentItem, 0, 0);
+        return (panelOrigin.x + attachmentsPanel.width * 0.5) > (window.width * 0.5) ? "left" : "right";
+    }
+
+    function handleAttachmentsItemHoverEntered(attachment, rowItem) {
+        if (!attachment)
+            return;
+        const canPreview = !attachment.isMissing
+            && !!(attachment.fileUrl && attachment.fileUrl.length > 0)
+            && (!attachment.isRemote || attachmentsPanel.allowRemoteMedia)
+            && (attachment.isImage || attachment.isVideo);
+        const kind = canPreview ? (attachment.isVideo ? "video" : "image") : "";
+        const key = attachment.id || attachment.fileUrl || "";
+        handleHoverEntered("attachments", key, canPreview ? (attachment.fileUrl || "") : "", kind, 0, rowItem, attachmentsPreferredPreviewEdge(), {
+            isRemote: !!attachment.isRemote,
+            useDirectImage: !!attachment.isImage && (!!attachment.isRemote || attachment.format === "SVG")
+        });
+    }
+
+    function handleAttachmentsItemHoverExited(key, rowItem) {
+        handleHoverExited("attachments", key, rowItem);
     }
 
     function handleTabHoverEntered(tabInfo, tabItem) {
@@ -4863,6 +4929,7 @@ AppearanceWindow {
         videoThumbnailGeneration: window.activeNoteView ? window.activeNoteView.noteGeneration : 0
         missingCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
         allowRemoteMedia: window.activeNoteView ? window.activeNoteView.allowRemoteMedia : true
+        activePreviewKey: window.activeAttachmentsPreviewKey
         onJumpRequested: (start, end) => {
             if (window.activeNoteView)
                 window.activeNoteView.jumpToAttachmentOccurrence(start, end);
@@ -4874,6 +4941,9 @@ AppearanceWindow {
         onOpenFileRequested: attachment => window.openAttachmentItem(attachment)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onRevealRequested: url => window.revealUrlInFileManager(url)
+        onItemHoverEntered: (attachment, rowItem) => window.handleAttachmentsItemHoverEntered(attachment, rowItem)
+        onItemHoverExited: (key, rowItem) => window.handleAttachmentsItemHoverExited(key, rowItem)
+        onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("attachments", immediate, recordAcceleration)
         onCloseRequested: window.setAttachmentsPanelShown(false)
         onRaised: window.raiseFloatingPanel("attachments")
         onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("attachments", fromDockSide, targetX, targetY)
