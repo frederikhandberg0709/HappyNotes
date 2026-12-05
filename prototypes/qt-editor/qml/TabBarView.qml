@@ -22,8 +22,15 @@ Item {
     property var forwardHistory: []
     signal historyEntryRequested(bool forward, int index)
     property Action newTabAction
+    property string spaceName: ""
+    property string spaceIconKind: ""
+    property string spaceIconValue: ""
+    property bool spaceSwitcherOpen: false
+    readonly property Item spaceSwitcherAnchor: spaceSwitcherButton
+    signal spaceSwitcherToggleRequested()
     readonly property bool anyContextMenuOpen:
-        fileTabContextMenu.visible || plainTabContextMenu.visible || backButton.historyOpen || forwardButton.historyOpen
+        fileTabContextMenu.visible || plainTabContextMenu.visible || backButton.historyOpen
+        || forwardButton.historyOpen || spaceSwitcherOpen
 
     property var editorHost
     property int incomingTabIndex: -1
@@ -684,6 +691,33 @@ Item {
             tooltipHost: root.editorHost
             tooltipSource: "tab"
             tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+        }
+
+        Item {
+            visible: root.showLeftSidebarToggle
+            width: 6
+            height: 1
+        }
+
+        SpaceSwitcherButton {
+            id: spaceSwitcherButton
+            tooltipHost: root.editorHost
+            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+            menuOpen: root.spaceSwitcherOpen
+            compact: root.width < 460
+            maxLabelWidth: Math.max(72, Math.min(148, root.width * 0.22))
+            spaceName: root.spaceName
+            iconKind: root.spaceIconKind
+            iconValue: root.spaceIconValue
+            onToggleRequested: {
+                root.hoverPreviewDismissRequested(true, false)
+                root.spaceSwitcherToggleRequested()
+            }
+        }
+
+        Item {
+            width: 6
+            height: 1
         }
 
         NavigationButton {

@@ -829,15 +829,17 @@ AppearanceWindow {
                                 anchors.rightMargin: 12
                                 spacing: 10
 
-                                ControlsImpl.ColorImage {
-                                    Layout.preferredWidth: 18
-                                    Layout.preferredHeight: 18
+                                SpaceLogo {
                                     Layout.alignment: Qt.AlignVCenter
-                                    source: "qrc:/qt/qml/Notes/Editor/assets/lucide/folder.svg"
-                                    sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-                                    sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-                                    color: spaceRow.space.missing ? window.palette.windowText : window.palette.highlight
-                                    opacity: spaceRow.space.missing ? 0.35 : 0.9
+                                    size: 26
+                                    cornerRadius: 7
+                                    iconKind: spaceRow.space.iconKind || ""
+                                    iconValue: spaceRow.space.iconValue || ""
+                                    spaceName: spaceRow.space.name || ""
+                                    missing: !!spaceRow.space.missing
+                                    darkMode: window.darkMode
+                                    accentColor: window.palette.highlight
+                                    foregroundColor: window.palette.windowText
                                 }
 
                                 ColumnLayout {

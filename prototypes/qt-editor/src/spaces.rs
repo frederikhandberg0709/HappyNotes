@@ -28,6 +28,12 @@ const STORE_VERSION: u64 = 1;
 const STORE_FILE_NAME: &str = "spaces.json";
 /// The directory whose presence makes a folder a Space.
 pub(crate) const SPACE_MARKER_DIRECTORY: &str = ".happynotes";
+/// Per-Space metadata file inside `.happynotes/` (stores Space icon, etc.).
+const SPACE_METADATA_FILE: &str = "space.json";
+const ICON_FILE_PREFIX: &str = "icon-";
+const ALLOWED_ICON_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "heic", "avif", "tif", "tiff",
+];
 /// Unpinned Spaces beyond this count are forgotten, oldest first.
 const MAX_UNPINNED_SPACES: usize = 50;
 
@@ -119,7 +125,44 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "displayPath"]
         fn display_path_for_url(self: &SpaceRegistry, folder_url: &QUrl) -> QString;
+
+        /// Metadata for a single Space folder: `{ url, name, iconKind, iconValue }`.
+        #[qinvokable]
+        #[cxx_name = "spaceInfo"]
+        fn space_info(self: &SpaceRegistry, folder_url: &QUrl) -> QVariant;
+
+        /// Sets an emoji logo for a Space (stored in `<space>/.happynotes/space.json`).
+        /// Returns an error message, or empty string on success.
+        #[qinvokable]
+        #[cxx_name = "setSpaceEmoji"]
+        fn set_space_emoji(
+            self: Pin<&mut SpaceRegistry>,
+            folder_url: &QUrl,
+            emoji: &QString,
+        ) -> QString;
+
+        /// Copies a chosen image into `<space>/.happynotes/` and sets it as the Space's logo.
+        /// Returns an error message, or empty string on success.
+        #[qinvokable]
+        #[cxx_name = "setSpaceImage"]
+        fn set_space_image(
+            self: Pin<&mut SpaceRegistry>,
+            folder_url: &QUrl,
+            image_url: &QUrl,
+        ) -> QString;
+
+        /// Clears any custom emoji or image logo for a Space, reverting to the default icon.
+        /// Returns an error message, or empty string on success.
+        #[qinvokable]
+        #[cxx_name = "clearSpaceIcon"]
+        fn clear_space_icon(self: Pin<&mut SpaceRegistry>, folder_url: &QUrl) -> QString;
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SpaceIcon {
+    Emoji(String),
+    Image(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,6 +463,115 @@ impl ffi::SpaceRegistry {
             .unwrap_or_default()
     }
 
+    fn space_info(&self, folder_url: &QUrl) -> QVariant {
+        let mut map = VariantMap::default();
+        let Ok(path) = local_path(folder_url) else {
+            return QVariant::from(&map);
+        };
+        let path = canonical(&path);
+        let url = path_url(&path).unwrap_or_default();
+        let (icon_kind, icon_value) = resolve_space_icon_fields(&path);
+        map.insert(QString::from("url"), QVariant::from(&url));
+        map.insert(
+            QString::from("name"),
+            QVariant::from(&QString::from(&folder_name(&path))),
+        );
+        map.insert(
+            QString::from("iconKind"),
+            QVariant::from(&QString::from(&icon_kind)),
+        );
+        map.insert(
+            QString::from("iconValue"),
+            QVariant::from(&QString::from(&icon_value)),
+        );
+        QVariant::from(&map)
+    }
+
+    fn set_space_emoji(mut self: Pin<&mut Self>, folder_url: &QUrl, emoji: &QString) -> QString {
+        let path = match local_path(folder_url) {
+            Ok(path) if path.is_dir() => canonical(&path),
+            Ok(_) => return QString::from("The Space folder could not be found."),
+            Err(error) => return QString::from(&error),
+        };
+        let raw = String::from(emoji);
+        let value = raw.trim();
+        if value.is_empty() {
+            return QString::from("Enter an emoji for the Space.");
+        }
+        if value.chars().count() > 16 {
+            return QString::from("Space icon text is too long.");
+        }
+        let icon = SpaceIcon::Emoji(value.to_string());
+        if let Err(error) = write_space_metadata_icon(&path, Some(&icon)) {
+            return QString::from(&error);
+        }
+        remove_old_icon_files(&path.join(SPACE_MARKER_DIRECTORY), None);
+        self.as_mut().bump_revision();
+        QString::default()
+    }
+
+    fn set_space_image(
+        mut self: Pin<&mut Self>,
+        folder_url: &QUrl,
+        image_url: &QUrl,
+    ) -> QString {
+        let space_path = match local_path(folder_url) {
+            Ok(path) if path.is_dir() => canonical(&path),
+            Ok(_) => return QString::from("The Space folder could not be found."),
+            Err(error) => return QString::from(&error),
+        };
+        let source_path = match local_path(image_url) {
+            Ok(path) if path.is_file() => path,
+            Ok(_) => return QString::from("The selected image file could not be found."),
+            Err(error) => return QString::from(&error),
+        };
+        let Some(ext) = source_path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .filter(|ext| ALLOWED_ICON_EXTENSIONS.contains(&ext.as_str()))
+        else {
+            return QString::from("Unsupported image format.");
+        };
+
+        let marker_dir = space_path.join(SPACE_MARKER_DIRECTORY);
+        if let Err(error) = fs::create_dir_all(&marker_dir) {
+            return QString::from(&error.to_string());
+        }
+        let file_name = format!("{ICON_FILE_PREFIX}{}.{ext}", now_ms());
+        let dest_path = marker_dir.join(&file_name);
+        if let Err(error) = fs::copy(&source_path, &dest_path) {
+            return QString::from(&error.to_string());
+        }
+        let icon = SpaceIcon::Image(file_name.clone());
+        if let Err(error) = write_space_metadata_icon(&space_path, Some(&icon)) {
+            let _ = fs::remove_file(&dest_path);
+            return QString::from(&error);
+        }
+        remove_old_icon_files(&marker_dir, Some(&file_name));
+        self.as_mut().bump_revision();
+        QString::default()
+    }
+
+    fn clear_space_icon(mut self: Pin<&mut Self>, folder_url: &QUrl) -> QString {
+        let path = match local_path(folder_url) {
+            Ok(path) if path.is_dir() => canonical(&path),
+            Ok(_) => return QString::from("The Space folder could not be found."),
+            Err(error) => return QString::from(&error),
+        };
+        if let Err(error) = write_space_metadata_icon(&path, None) {
+            return QString::from(&error);
+        }
+        remove_old_icon_files(&path.join(SPACE_MARKER_DIRECTORY), None);
+        self.as_mut().bump_revision();
+        QString::default()
+    }
+
+    fn bump_revision(mut self: Pin<&mut Self>) {
+        let next = self.revision.wrapping_add(1);
+        self.as_mut().set_revision(next);
+    }
+
     fn apply(mut self: Pin<&mut Self>, entries: Vec<SpaceEntry>, persist: bool) {
         let changed = self.entries != entries;
         self.as_mut().rust_mut().entries = entries;
@@ -427,8 +579,7 @@ impl ffi::SpaceRegistry {
             self.as_mut().persist();
         }
         if changed {
-            let next = self.revision.wrapping_add(1);
-            self.as_mut().set_revision(next);
+            self.as_mut().bump_revision();
         }
     }
 
@@ -565,6 +716,116 @@ fn filter_tabs(tabs: SavedWindowTabs, keep: impl Fn(&SavedTab) -> bool) -> Saved
     }
 }
 
+fn load_space_icon(space_dir: &Path) -> Option<SpaceIcon> {
+    let metadata_path = space_dir
+        .join(SPACE_MARKER_DIRECTORY)
+        .join(SPACE_METADATA_FILE);
+    let raw = fs::read_to_string(metadata_path).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let icon = value.get("icon")?.as_object()?;
+    match icon.get("kind").and_then(Value::as_str)? {
+        "emoji" => {
+            let emoji = icon.get("value").and_then(Value::as_str)?.trim();
+            if emoji.is_empty() {
+                None
+            } else {
+                Some(SpaceIcon::Emoji(emoji.to_string()))
+            }
+        }
+        "image" => {
+            let file = icon.get("file").and_then(Value::as_str)?.trim();
+            if file.is_empty()
+                || file == "."
+                || file == ".."
+                || file.contains('/')
+                || file.contains('\\')
+            {
+                return None;
+            }
+            let full = space_dir.join(SPACE_MARKER_DIRECTORY).join(file);
+            if full.is_file() {
+                Some(SpaceIcon::Image(file.to_string()))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn resolve_space_icon_fields(space_dir: &Path) -> (String, String) {
+    match load_space_icon(space_dir) {
+        Some(SpaceIcon::Emoji(emoji)) => ("emoji".to_string(), emoji),
+        Some(SpaceIcon::Image(file)) => {
+            let full = space_dir.join(SPACE_MARKER_DIRECTORY).join(file);
+            match path_url(&full) {
+                Some(url) => ("image".to_string(), String::from(&url)),
+                None => (String::new(), String::new()),
+            }
+        }
+        None => (String::new(), String::new()),
+    }
+}
+
+fn write_space_metadata_icon(space_dir: &Path, icon: Option<&SpaceIcon>) -> Result<(), String> {
+    let marker_dir = space_dir.join(SPACE_MARKER_DIRECTORY);
+    let metadata_path = marker_dir.join(SPACE_METADATA_FILE);
+    let mut root = fs::read_to_string(&metadata_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+
+    match icon {
+        Some(SpaceIcon::Emoji(emoji)) => {
+            root.insert(
+                "icon".to_string(),
+                json!({ "kind": "emoji", "value": emoji }),
+            );
+        }
+        Some(SpaceIcon::Image(file)) => {
+            root.insert(
+                "icon".to_string(),
+                json!({ "kind": "image", "file": file }),
+            );
+        }
+        None => {
+            root.remove("icon");
+            if root.is_empty() {
+                let _ = fs::remove_file(&metadata_path);
+                return Ok(());
+            }
+        }
+    }
+
+    fs::create_dir_all(&marker_dir).map_err(|error| error.to_string())?;
+    let mut bytes =
+        serde_json::to_vec_pretty(&Value::Object(root)).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    write_file_atomically(&metadata_path, &bytes)
+}
+
+fn remove_old_icon_files(marker_dir: &Path, keep_file: Option<&str>) {
+    let Ok(entries) = fs::read_dir(marker_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if keep_file.is_some_and(|keep| keep == name) {
+            continue;
+        }
+        if name.starts_with(ICON_FILE_PREFIX) || name.starts_with("icon.") {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 fn space_variant(entry: &SpaceEntry) -> Option<QVariant> {
     let url = path_url(&entry.path)?;
     let mut map = VariantMap::default();
@@ -588,6 +849,19 @@ fn space_variant(entry: &SpaceEntry) -> Option<QVariant> {
     map.insert(QString::from("missing"), QVariant::from(&missing));
     let last_opened = entry.last_opened_ms as f64;
     map.insert(QString::from("lastOpenedMs"), QVariant::from(&last_opened));
+    let (icon_kind, icon_value) = if missing {
+        (String::new(), String::new())
+    } else {
+        resolve_space_icon_fields(&entry.path)
+    };
+    map.insert(
+        QString::from("iconKind"),
+        QVariant::from(&QString::from(&icon_kind)),
+    );
+    map.insert(
+        QString::from("iconValue"),
+        QVariant::from(&QString::from(&icon_value)),
+    );
     Some(QVariant::from(&map))
 }
 
@@ -768,5 +1042,56 @@ mod tests {
         assert!(validate_space_name("a/b").is_err());
         assert!(validate_space_name("..").is_err());
         assert_eq!(validate_space_name("  Journal ").unwrap(), "Journal");
+    }
+
+    #[test]
+    fn space_icon_emoji_and_image_round_trip_and_cleanup() {
+        let dir = env::temp_dir().join(format!("happynotes-space-icon-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join(SPACE_MARKER_DIRECTORY)).unwrap();
+
+        assert_eq!(load_space_icon(&dir), None);
+
+        write_space_metadata_icon(&dir, Some(&SpaceIcon::Emoji("🪐".to_string()))).unwrap();
+        assert_eq!(load_space_icon(&dir), Some(SpaceIcon::Emoji("🪐".to_string())));
+
+        let marker = dir.join(SPACE_MARKER_DIRECTORY);
+        let first_img = marker.join("icon-100.png");
+        let second_img = marker.join("icon-200.png");
+        fs::write(&first_img, b"img1").unwrap();
+        fs::write(&second_img, b"img2").unwrap();
+        write_space_metadata_icon(&dir, Some(&SpaceIcon::Image("icon-200.png".to_string()))).unwrap();
+        remove_old_icon_files(&marker, Some("icon-200.png"));
+
+        assert!(!first_img.exists());
+        assert!(second_img.exists());
+        assert_eq!(
+            load_space_icon(&dir),
+            Some(SpaceIcon::Image("icon-200.png".to_string()))
+        );
+
+        // Clearing removes metadata file when empty and deletes icon files.
+        write_space_metadata_icon(&dir, None).unwrap();
+        remove_old_icon_files(&marker, None);
+        assert_eq!(load_space_icon(&dir), None);
+        assert!(!second_img.exists());
+        assert!(!marker.join(SPACE_METADATA_FILE).exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn space_icon_rejects_path_traversal_in_metadata() {
+        let dir = env::temp_dir().join(format!("happynotes-space-trav-{}", uuid::Uuid::new_v4()));
+        let marker = dir.join(SPACE_MARKER_DIRECTORY);
+        fs::create_dir_all(&marker).unwrap();
+        fs::write(dir.join("outside.png"), b"nope").unwrap();
+        fs::write(
+            marker.join(SPACE_METADATA_FILE),
+            r#"{"icon":{"kind":"image","file":"../outside.png"}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(load_space_icon(&dir), None);
+        let _ = fs::remove_dir_all(dir);
     }
 }

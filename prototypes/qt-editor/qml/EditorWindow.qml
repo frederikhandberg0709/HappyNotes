@@ -30,6 +30,19 @@ AppearanceWindow {
     property var spaceRegistry: null
     // Known Spaces; re-read whenever the registry's revision changes.
     readonly property var spaceList: spaceRegistry ? (spaceRegistry.revision, spaceRegistry.spaces()) : []
+    readonly property var currentSpaceInfo: {
+        if (!spaceRegistry || workspaceFolder.toString().length === 0)
+            return null;
+        void spaceRegistry.revision;
+        return spaceRegistry.spaceInfo(workspaceFolder);
+    }
+    readonly property string currentSpaceName:
+        (workspace && workspace.name) ? workspace.name
+            : (currentSpaceInfo && currentSpaceInfo.name ? currentSpaceInfo.name : "")
+    readonly property string currentSpaceIconKind:
+        currentSpaceInfo && currentSpaceInfo.iconKind ? currentSpaceInfo.iconKind : ""
+    readonly property string currentSpaceIconValue:
+        currentSpaceInfo && currentSpaceInfo.iconValue ? currentSpaceInfo.iconValue : ""
     property string workspaceDirectory: ""
     property bool sidebarShown: true
     property bool explorerOpen: true
@@ -226,7 +239,7 @@ AppearanceWindow {
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
     readonly property bool otherModalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened
         || renameDialog.opened || trashConfirmDialog.opened || errorDialog.visible || saveDialog.visible
-        || helpDialogs.anyOpened || !!activeTabView?.hasOpenDialog
+        || helpDialogs.anyOpened || !!activeTabView?.hasOpenDialog || spaceSwitcherOverlay.dialogOpen
     readonly property bool modalBlocked: otherModalBlocked || openQuicklyOverlay.isOpen
 
     // Hover preview state shared across Files sidebar and Tab bar (independent acceleration per surface).
@@ -243,6 +256,8 @@ AppearanceWindow {
 
     onModalBlockedChanged: {
         if (modalBlocked) {
+            if (spaceSwitcherOverlay.isOpen && !spaceSwitcherOverlay.dialogOpen)
+                spaceSwitcherOverlay.close(false);
             noteSidebar.cancelDrag();
             tabBar.cancelDrag(false);
             dismissHoverPreview("all", true, false);
@@ -689,6 +704,8 @@ AppearanceWindow {
             if (workspace !== null && workspaceFolder.toString().length > 0)
                 refreshFolder(workspaceFolder, false, true);
         } else {
+            if (spaceSwitcherOverlay.isOpen && !spaceSwitcherOverlay.dialogOpen)
+                spaceSwitcherOverlay.close(false);
             noteSidebar.cancelDrag();
             dismissHoverPreview("all", true, false);
         }
@@ -4223,6 +4240,10 @@ AppearanceWindow {
         width: window.leftSidebarWidth * openProgress
         visible: width > 0
         clip: true
+        onWidthChanged: {
+            if (spaceSwitcherOverlay.isOpen)
+                spaceSwitcherOverlay.syncAnchorPosition();
+        }
 
         Behavior on openProgress {
             enabled: window.visible
@@ -4340,11 +4361,6 @@ AppearanceWindow {
             ? sidebarViewport.openProgress
             : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         localNote: workspaceNote
-        spaceRegistry: window.spaceRegistry
-        spaces: window.spaceList
-        onSpaceChosen: url => window.requestSwitchSpace(url, false)
-        onOpenFolderRequested: folderDialog.open()
-        onShowAllSpacesRequested: window.launchWindowRequested()
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
         onFileRequested: entry => window.requestOpenFile(entry)
@@ -4624,6 +4640,11 @@ AppearanceWindow {
             showLeftSidebarToggle: window.leftSidebarAvailable
             rightSidebarAction: toggleRightSidebarAction
             showRightSidebarToggle: window.rightSidebarAvailable
+            spaceName: window.currentSpaceName
+            spaceIconKind: window.currentSpaceIconKind
+            spaceIconValue: window.currentSpaceIconValue
+            spaceSwitcherOpen: spaceSwitcherOverlay.isOpen
+            onSpaceSwitcherToggleRequested: spaceSwitcherOverlay.toggle()
             backAction: navigateBackAction
             forwardAction: navigateForwardAction
             backHistory: window.backHistory
@@ -5353,6 +5374,25 @@ AppearanceWindow {
     FolderTooltipOverlay {
         id: folderTooltipOverlay
         z: 1000
+    }
+
+    SpaceSwitcherOverlay {
+        id: spaceSwitcherOverlay
+        anchors.fill: parent
+        z: 1150
+        anchorItem: tabBar.spaceSwitcherAnchor
+        backdropSource: windowBackdropTarget
+        devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
+        spaceRegistry: window.spaceRegistry
+        spaces: window.spaceList
+        currentSpaceUrl: window.workspaceFolder.toString()
+        currentSpaceName: window.currentSpaceName
+        currentIconKind: window.currentSpaceIconKind
+        currentIconValue: window.currentSpaceIconValue
+        onSpaceChosen: url => window.requestSwitchSpace(url, false)
+        onOpenFolderRequested: folderDialog.open()
+        onShowAllSpacesRequested: window.launchWindowRequested()
+        onDismissed: window.restoreFocusAfterOpenQuickly()
     }
 
     OpenQuicklyOverlay {

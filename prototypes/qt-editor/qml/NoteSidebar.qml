@@ -11,9 +11,6 @@ Pane {
     property var localNote: null
     // BookmarkStore used to label the file context menu's Bookmark / Remove Bookmark item.
     property var bookmarkStore: null
-    // SpaceRegistry and its spaces() list, for the Space switcher in the folder row.
-    property var spaceRegistry: null
-    property var spaces: []
     property var editorHost
     property Item dragOverlay: sidebarRoot
     property Item dragCoordinateSpace: null
@@ -39,7 +36,6 @@ Pane {
         Qt.platform.os === "ios" || Qt.platform.os === "android"
     readonly property bool contextMenuOpen:
         fileContextMenu.visible || folderContextMenu.visible || rootContextMenu.visible || headerContextMenu.visible
-        || spaceSwitcherMenu.visible
 
     // Multi-selection state (files and/or folders).
     property var selectedUrls: ({})
@@ -191,9 +187,6 @@ Pane {
         : (Qt.platform.os === "windows" ? qsTr("Show Folder in File Explorer") : qsTr("Show Folder in File Manager"))
 
     signal fileRequested(var entry)
-    signal spaceChosen(string url)
-    signal openFolderRequested()
-    signal showAllSpacesRequested()
     signal folderError(string heading, string message)
     signal watchedFoldersChanged(var urls)
     signal openFileInNewWindowRequested(var entry)
@@ -759,11 +752,6 @@ Pane {
             menu.popup(anchorItem, position.x, position.y)
         else
             menu.popup(anchorItem, 0, anchorItem.height)
-    }
-
-    function openSpaceSwitcher() {
-        hoverPreviewDismissRequested(true, false)
-        spaceSwitcherMenu.popup(rootHeaderBox, 0, rootHeaderBox.height + 2)
     }
 
     function openRootContextMenu(anchorItem, position) {
@@ -1481,17 +1469,6 @@ Pane {
         Qt.callLater(syncCurrentIndex)
     }
 
-    SpaceMenu {
-        id: spaceSwitcherMenu
-        popupType: Popup.Native
-        spaceRegistry: sidebar.spaceRegistry
-        spaces: sidebar.spaces
-        currentSpaceUrl: sidebar.folderUrl
-        onSpaceChosen: url => sidebar.spaceChosen(url)
-        onOpenFolderRequested: sidebar.openFolderRequested()
-        onShowAllSpacesRequested: sidebar.showAllSpacesRequested()
-    }
-
     Menu {
         id: headerContextMenu
         popupType: Popup.Native
@@ -1725,6 +1702,40 @@ Pane {
 
                         Item { Layout.fillWidth: true }
 
+                        Rectangle {
+                            id: mobileSelectToggle
+                            visible: sidebar.isMobilePlatform && sidebar.visibleItems.length > 0
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: mobileSelectLabel.implicitWidth + 14
+                            implicitHeight: mobileSelectLabel.implicitHeight + 6
+                            radius: height / 2
+                            color: sidebar.mobileSelectionMode
+                                ? Qt.alpha(sidebar.palette.highlight, 0.22)
+                                : Qt.alpha(sidebar.palette.windowText, mobileSelectMouse.containsPress ? 0.14 : 0.08)
+
+                            Label {
+                                id: mobileSelectLabel
+                                anchors.centerIn: parent
+                                text: sidebar.mobileSelectionMode ? qsTr("Done") : qsTr("Select")
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: sidebar.mobileSelectionMode
+                                    ? sidebar.palette.highlight
+                                    : sidebar.palette.windowText
+                            }
+
+                            MouseArea {
+                                id: mobileSelectMouse
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (sidebar.mobileSelectionMode)
+                                        sidebar.exitMobileSelectionMode()
+                                    else
+                                        sidebar.mobileSelectionMode = true
+                                }
+                            }
+                        }
+
                         // Close button (shown only when floating; docked panels close via header context menu).
                         ToolButton {
                             id: closeExplorerButton
@@ -1787,125 +1798,6 @@ Pane {
                                         ctx.stroke()
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                id: rootHeaderBox
-                Layout.fillWidth: true
-                implicitHeight: Math.max(headerRow.implicitHeight + 6, sidebar.docked ? 30 : 28)
-                radius: 6
-                readonly property bool isRootDropTarget:
-                    sidebar.dragActive && sidebar.dropTargetValid && sidebar.dropTargetIsRoot
-                readonly property bool switcherHighlighted:
-                    !sidebar.dragActive && (spaceSwitcherMenu.visible || rootHeaderMouse.containsMouse)
-                color: isRootDropTarget
-                    ? Qt.alpha(sidebar.palette.highlight, 0.22)
-                    : (switcherHighlighted
-                        ? Qt.alpha(sidebar.palette.windowText,
-                                   rootHeaderMouse.pressed || spaceSwitcherMenu.visible ? 0.1 : AppearanceSettings.hoverBackgroundOpacity)
-                        : "transparent")
-                border.width: isRootDropTarget ? 1.5 : 0
-                border.color: sidebar.palette.highlight
-
-                Behavior on color {
-                    ColorAnimation {
-                        duration: 120
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                // Click the Space row to switch Spaces; right-click for the root folder context menu.
-                MouseArea {
-                    id: rootHeaderMouse
-                    anchors.fill: parent
-                    enabled: !sidebar.dragActive
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Switch Space")
-                    onPressed: function(mouse) {
-                        if (mouse.button === Qt.RightButton) {
-                            sidebar.openRootContextMenu(rootHeaderBox, Qt.point(mouse.x, mouse.y))
-                            mouse.accepted = true
-                        }
-                    }
-                    onClicked: function(mouse) {
-                        if (mouse.button === Qt.LeftButton)
-                            sidebar.openSpaceSwitcher()
-                    }
-                }
-
-                RowLayout {
-                    id: headerRow
-                    anchors.fill: parent
-                    anchors.leftMargin: 4
-                    anchors.rightMargin: 2
-                    anchors.topMargin: 2
-                    anchors.bottomMargin: 2
-                    spacing: 6
-
-                    FileDisplayNameLabel {
-                        id: folderTitle
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        baseName: sidebar.folderName.length > 0 ? sidebar.folderName : qsTr("Explorer")
-                        visibleExtension: ""
-                        font.bold: true
-                        elideMode: Text.ElideMiddle
-                        slideActive: folderTitleHover.hovered && !sidebar.contextMenuOpen && !sidebar.dragActive
-                        Accessible.name: baseName
-
-                        HoverHandler { id: folderTitleHover }
-                    }
-
-                    ControlsImpl.ColorImage {
-                        Layout.preferredWidth: 12
-                        Layout.preferredHeight: 12
-                        Layout.alignment: Qt.AlignVCenter
-                        Layout.rightMargin: 4
-                        source: "qrc:/qt/qml/Notes/Editor/assets/lucide/chevrons-up-down.svg"
-                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-                        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-                        color: sidebar.palette.windowText
-                        opacity: rootHeaderBox.switcherHighlighted ? 0.85 : 0.45
-                        Behavior on opacity { NumberAnimation { duration: 120 } }
-                    }
-
-                    Rectangle {
-                        id: mobileSelectToggle
-                        visible: sidebar.isMobilePlatform && sidebar.visibleItems.length > 0
-                        Layout.alignment: Qt.AlignVCenter
-                        implicitWidth: mobileSelectLabel.implicitWidth + 14
-                        implicitHeight: mobileSelectLabel.implicitHeight + 6
-                        radius: height / 2
-                        color: sidebar.mobileSelectionMode
-                            ? Qt.alpha(sidebar.palette.highlight, 0.22)
-                            : Qt.alpha(sidebar.palette.windowText, mobileSelectMouse.containsPress ? 0.14 : 0.08)
-
-                        Label {
-                            id: mobileSelectLabel
-                            anchors.centerIn: parent
-                            text: sidebar.mobileSelectionMode ? qsTr("Done") : qsTr("Select")
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            color: sidebar.mobileSelectionMode
-                                ? sidebar.palette.highlight
-                                : sidebar.palette.windowText
-                        }
-
-                        MouseArea {
-                            id: mobileSelectMouse
-                            anchors.fill: parent
-                            onClicked: {
-                                if (sidebar.mobileSelectionMode)
-                                    sidebar.exitMobileSelectionMode()
-                                else
-                                    sidebar.mobileSelectionMode = true
                             }
                         }
                     }

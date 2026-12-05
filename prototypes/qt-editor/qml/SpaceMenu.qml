@@ -60,11 +60,12 @@ Menu {
         const count = Math.min(list.length, maxSpaces)
         for (let i = 0; i < count; ++i) {
             const entry = list[i]
+            const prefix = (entry.iconKind === "emoji" && entry.iconValue) ? (entry.iconValue + " ") : ""
             appendItem(created, spaceItemComponent, {
                 spaceUrl: entry.url,
                 current: isCurrent(entry.url),
                 enabled: !entry.missing,
-                text: escapeMenuText(entry.name)
+                text: escapeMenuText(prefix + entry.name)
             })
         }
         if (count === 0)
