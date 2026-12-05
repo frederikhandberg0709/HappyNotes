@@ -19,7 +19,7 @@ AppearanceWindow {
     required property string editorLayoutMode
     signal editorLayoutModeRequested(string mode)
 
-    enum Page { General, Appearance, MarkdownEditor, About }
+    enum Page { General, Appearance, MarkdownEditor, Experimental, About }
     property int currentPage: SettingsWindow.General
     readonly property var pages: [
         {
@@ -33,6 +33,10 @@ AppearanceWindow {
         {
             title: qsTr("Markdown Editor"),
             icon: "M4 1.75H9.5L12.5 4.75V14.25H3.5V1.75Z M9.5 1.75V4.75H12.5 M5.75 8H10.25 M5.75 10.75H10.25"
+        },
+        {
+            title: qsTr("Experimental"),
+            icon: "M6 2H10 M7 2V6L3.25 12.25A1.5 1.5 0 0 0 4.55 14.5H11.45A1.5 1.5 0 0 0 12.75 12.25L9 6V2 M5 10.5H11"
         },
         {
             title: qsTr("About"),
@@ -1135,6 +1139,41 @@ AppearanceWindow {
                                     labels: [qsTr("Live Preview"), qsTr("Source Mode")]
                                     currentIndex: MarkdownEditorSettings.defaultSourceMode ? 1 : 0
                                     onActivated: index => MarkdownEditorSettings.defaultSourceMode = index === 1
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Experimental
+                            title: qsTr("Window layout")
+
+                            SettingRow {
+                                id: fullWidthToolbarRow
+                                title: qsTr("Full-width toolbar")
+                                description: qsTr("Span the top toolbar across the entire window width with left and right sidebars positioned below it.")
+                                searchKeywords: qsTr("experimental toolbar tab bar header sidebar layout full width 100%")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.fullWidthToolbar
+                                    onToggled: GeneralSettings.fullWidthToolbar = checked
+                                    Accessible.name: fullWidthToolbarRow.title
+                                }
+                            }
+
+                            SettingRow {
+                                id: floatingSidebarsRow
+                                title: qsTr("Floating sidebars")
+                                description: qsTr("Display docked left and right sidebars as inset floating cards with rounded corners.")
+                                searchKeywords: qsTr("experimental sidebar floating rounded corners card inset layout")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.floatingSidebars
+                                    onToggled: GeneralSettings.floatingSidebars = checked
+                                    Accessible.name: floatingSidebarsRow.title
                                 }
                             }
                         }

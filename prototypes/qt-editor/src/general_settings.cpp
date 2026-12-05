@@ -5,6 +5,8 @@
 namespace {
 
 constexpr auto autoSaveKey = "saving/autoSave";
+constexpr auto fullWidthToolbarKey = "experimental/fullWidthToolbar";
+constexpr auto floatingSidebarsKey = "experimental/floatingSidebars";
 
 } // namespace
 
@@ -17,7 +19,9 @@ void registerGeneralSettingsQmlType()
 GeneralSettings::GeneralSettings(QObject *parent)
     : QObject(parent),
       settings_(QStringLiteral("HAPPYDIAMOND"), QStringLiteral("HappyNotes")),
-      autoSave_(settings_.value(autoSaveKey, true).toBool())
+      autoSave_(settings_.value(autoSaveKey, true).toBool()),
+      fullWidthToolbar_(settings_.value(fullWidthToolbarKey, false).toBool()),
+      floatingSidebars_(settings_.value(floatingSidebarsKey, false).toBool())
 {
 }
 
@@ -28,4 +32,22 @@ void GeneralSettings::setAutoSave(bool enabled)
     autoSave_ = enabled;
     settings_.setValue(autoSaveKey, enabled);
     emit autoSaveChanged();
+}
+
+void GeneralSettings::setFullWidthToolbar(bool enabled)
+{
+    if (fullWidthToolbar_ == enabled)
+        return;
+    fullWidthToolbar_ = enabled;
+    settings_.setValue(fullWidthToolbarKey, enabled);
+    emit fullWidthToolbarChanged();
+}
+
+void GeneralSettings::setFloatingSidebars(bool enabled)
+{
+    if (floatingSidebars_ == enabled)
+        return;
+    floatingSidebars_ = enabled;
+    settings_.setValue(floatingSidebarsKey, enabled);
+    emit floatingSidebarsChanged();
 }

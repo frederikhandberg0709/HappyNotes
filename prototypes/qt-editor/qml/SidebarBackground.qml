@@ -6,6 +6,8 @@ Rectangle {
 
     required property color baseColor
     required property color accentColor
+    property real cornerRadius: 0
+    property bool floatingStyle: false
     readonly property color selectionBorderColor: selectionColors.border
 
     SelectionColors {
@@ -13,10 +15,20 @@ Rectangle {
         accent: background.accentColor
     }
 
-    color: Qt.alpha(baseColor, 0.64)
+    radius: cornerRadius
+    antialiasing: cornerRadius > 0
+    color: Qt.alpha(baseColor, floatingStyle
+        ? (AppearanceSettings.translucent
+            ? (AppearanceSettings.darkTheme ? 0.84 : 0.86)
+            : 0.98)
+        : 0.64)
+    border.width: floatingStyle ? 1 : 0
+    border.color: Qt.alpha(palette.windowText, AppearanceSettings.darkTheme ? 0.14 : 0.10)
 
     Rectangle {
         anchors.fill: parent
+        radius: background.cornerRadius
+        antialiasing: background.cornerRadius > 0
         color: Qt.alpha(background.accentColor, AppearanceSettings.darkTheme ? 0.035 : 0.025)
     }
 }

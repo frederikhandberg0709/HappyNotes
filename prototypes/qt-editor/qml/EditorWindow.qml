@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as NativeDialogs
+import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
 
@@ -23,6 +24,22 @@ AppearanceWindow {
     property string editorLayoutMode: "page"
     property bool paragraphFocusEnabled: false
     readonly property bool showsPageOutline: editorLayoutMode !== "continuous"
+    readonly property bool fullWidthToolbar: GeneralSettings.fullWidthToolbar
+    readonly property bool floatingSidebars: GeneralSettings.floatingSidebars
+    readonly property int floatingSidebarInset: floatingSidebars ? 8 : 0
+    readonly property real floatingSidebarRadius: floatingSidebars ? 12 : 0
+    readonly property real leftSidebarOccupiedWidth:
+        (window.leftSidebarWidth + window.floatingSidebarInset + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
+    readonly property real rightSidebarOccupiedWidth:
+        (rightSidebarContainer.width + window.floatingSidebarInset + rightSidebarDivider.dividerWidth) * rightSidebarViewport.openProgress
+    onFullWidthToolbarChanged: {
+        if (spaceSwitcherOverlay.isOpen)
+            Qt.callLater(spaceSwitcherOverlay.syncAnchorPosition);
+    }
+    onFloatingSidebarsChanged: {
+        if (spaceSwitcherOverlay.isOpen)
+            Qt.callLater(spaceSwitcherOverlay.syncAnchorPosition);
+    }
     property var windowMenuEntries: []
     property url workspaceFolder
     property var workspace: null
@@ -4235,11 +4252,17 @@ AppearanceWindow {
         property real openProgress: window.sidebarOpen ? 1 : 0
 
         anchors.left: parent.left
+        anchors.leftMargin: window.floatingSidebarInset
         anchors.top: parent.top
+        anchors.topMargin: window.fullWidthToolbar
+            ? (window.floatingSidebars ? tabBar.height + 4 : tabBar.height)
+            : window.floatingSidebarInset
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: window.floatingSidebarInset
         width: window.leftSidebarWidth * openProgress
         visible: width > 0
-        clip: true
+        z: window.floatingSidebars ? 6 : 0
+        clip: !window.floatingSidebars || openProgress < 0.995
         onWidthChanged: {
             if (spaceSwitcherOverlay.isOpen)
                 spaceSwitcherOverlay.syncAnchorPosition();
@@ -4270,10 +4293,37 @@ AppearanceWindow {
         anchors.bottom: parent.bottom
         width: window.leftSidebarWidth
 
+        Rectangle {
+            id: leftSidebarShadowEmitter
+            anchors.fill: parent
+            radius: window.floatingSidebarRadius
+            color: AppearanceSettings.darkTheme ? "#121216" : "#ffffff"
+            antialiasing: true
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: leftSidebarShadowEmitter
+            source: leftSidebarShadowEmitter
+            visible: window.floatingSidebars && sidebarViewport.openProgress > 0.05
+            opacity: sidebarViewport.openProgress
+            autoPaddingEnabled: true
+            shadowEnabled: true
+            shadowColor: Qt.alpha("#000000", AppearanceSettings.darkTheme ? 0.42 : 0.14)
+            shadowOpacity: 1.0
+            shadowBlur: 0.78
+            blurMax: 24
+            shadowHorizontalOffset: 0
+            shadowVerticalOffset: 6
+            shadowScale: 1.0
+        }
+
         SidebarBackground {
             anchors.fill: parent
             baseColor: window.palette.window
             accentColor: window.palette.highlight
+            cornerRadius: window.floatingSidebarRadius
+            floatingStyle: window.floatingSidebars
         }
 
         ColumnLayout {
@@ -4418,10 +4468,15 @@ AppearanceWindow {
 
         anchors.left: sidebarViewport.right
         anchors.top: parent.top
+        anchors.topMargin: sidebarViewport.anchors.topMargin
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: sidebarViewport.anchors.bottomMargin
         width: dividerWidth * sidebarViewport.openProgress
-        z: 1
-        color: Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor, sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0)))
+        radius: window.floatingSidebars ? 1 : 0
+        z: window.floatingSidebars ? 7 : 1
+        color: window.floatingSidebars
+            ? Qt.alpha(AppearanceSettings.primaryColor, sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0))
+            : Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor, sidebarResizeHandle.pressed ? 0.85 : (sidebarResizeHandle.containsMouse ? 0.55 : 0)))
 
         Behavior on color {
             ColorAnimation {
@@ -4511,10 +4566,11 @@ AppearanceWindow {
     Item {
         id: workspaceArea
         anchors.left: parent.left
-        // Move the workspace once per frame using the combined sidebar and divider width.
-        anchors.leftMargin: (window.leftSidebarWidth + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
+        // Move the workspace once per frame using the combined sidebar and divider width,
+        // or let it span edge-to-edge underneath when floating sidebars are enabled.
+        anchors.leftMargin: window.floatingSidebars ? 0 : window.leftSidebarOccupiedWidth
         anchors.right: parent.right
-        anchors.rightMargin: (rightSidebarContainer.width + rightSidebarDivider.dividerWidth) * rightSidebarViewport.openProgress
+        anchors.rightMargin: window.floatingSidebars ? 0 : window.rightSidebarOccupiedWidth
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         onXChanged: window.repositionActivePreview()
@@ -4627,47 +4683,80 @@ AppearanceWindow {
             anchors.fill: parent
             z: 8
         }
+    }
 
-        TabBarView {
-            id: tabBar
-            editorHost: window
+    // Full-width toolbar backdrop above docked (non-floating) sidebars when enabled.
+    Item {
+        id: fullWidthToolbarChrome
+        visible: window.fullWidthToolbar && !window.floatingSidebars
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: tabBar.height
+        z: 9
+
+        SidebarBackground {
+            visible: workspaceArea.anchors.leftMargin > 0
             anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: workspaceArea.anchors.leftMargin
+            baseColor: window.palette.window
+            accentColor: window.palette.highlight
+        }
+
+        SidebarBackground {
+            visible: workspaceArea.anchors.rightMargin > 0
             anchors.right: parent.right
             anchors.top: parent.top
-            height: 40
-            z: 10
-            sidebarAction: toggleSidebarAction
-            showLeftSidebarToggle: window.leftSidebarAvailable
-            rightSidebarAction: toggleRightSidebarAction
-            showRightSidebarToggle: window.rightSidebarAvailable
-            spaceName: window.currentSpaceName
-            spaceIconKind: window.currentSpaceIconKind
-            spaceIconValue: window.currentSpaceIconValue
-            spaceSwitcherOpen: spaceSwitcherOverlay.isOpen
-            onSpaceSwitcherToggleRequested: spaceSwitcherOverlay.toggle()
-            backAction: navigateBackAction
-            forwardAction: navigateForwardAction
-            backHistory: window.backHistory
-            forwardHistory: window.forwardHistory
-            onHistoryEntryRequested: (forward, index) => window.requestHistoryNavigation(forward, index)
-            newTabAction: newTabMenuAction
-            tabs: window.tabsList
-            isHomeSelected: tabManager.isHomeSelected
-            selectedTabId: tabManager.selectedTabId
-            activePreviewTabId: window.activeTabPreviewId
-            onHomeSelected: window.selectHomeTab()
-            onTabSelected: tabId => window.selectTabById(tabId)
-            onTabCloseRequested: tabId => window.requestCloseTab(tabId)
-            onTabMoveRequested: (fromIndex, toIndex) => tabManager.moveTab(fromIndex, toIndex)
-            onNewTabRequested: window.openEmptyTab()
-            onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
-            onCloseAllTabsRequested: window.requestCloseAllTabs()
-            onOpenTabInNewWindowRequested: tabId => window.requestOpenTabInNewWindow(tabId)
-            onRevealTabInFileManagerRequested: tabId => window.revealTabInFileManager(tabId)
-            onTabHoverEntered: (tabInfo, tabItem) => window.handleTabHoverEntered(tabInfo, tabItem)
-            onTabHoverExited: tabId => window.handleTabHoverExited(tabId)
-            onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("tab", immediate, recordAcceleration)
+            anchors.bottom: parent.bottom
+            width: workspaceArea.anchors.rightMargin
+            baseColor: window.palette.window
+            accentColor: window.palette.highlight
         }
+    }
+
+    TabBarView {
+        id: tabBar
+        editorHost: window
+        x: window.fullWidthToolbar ? 0 : window.leftSidebarOccupiedWidth
+        y: 0
+        width: window.fullWidthToolbar
+            ? windowBackdropTarget.width
+            : Math.max(0, windowBackdropTarget.width - window.leftSidebarOccupiedWidth - window.rightSidebarOccupiedWidth)
+        height: 40
+        z: 10
+        sidebarAction: toggleSidebarAction
+        showLeftSidebarToggle: window.leftSidebarAvailable
+        rightSidebarAction: toggleRightSidebarAction
+        showRightSidebarToggle: window.rightSidebarAvailable
+        spaceName: window.currentSpaceName
+        spaceIconKind: window.currentSpaceIconKind
+        spaceIconValue: window.currentSpaceIconValue
+        spaceSwitcherOpen: spaceSwitcherOverlay.isOpen
+        onSpaceSwitcherToggleRequested: spaceSwitcherOverlay.toggle()
+        backAction: navigateBackAction
+        forwardAction: navigateForwardAction
+        backHistory: window.backHistory
+        forwardHistory: window.forwardHistory
+        onHistoryEntryRequested: (forward, index) => window.requestHistoryNavigation(forward, index)
+        newTabAction: newTabMenuAction
+        tabs: window.tabsList
+        isHomeSelected: tabManager.isHomeSelected
+        selectedTabId: tabManager.selectedTabId
+        activePreviewTabId: window.activeTabPreviewId
+        onHomeSelected: window.selectHomeTab()
+        onTabSelected: tabId => window.selectTabById(tabId)
+        onTabCloseRequested: tabId => window.requestCloseTab(tabId)
+        onTabMoveRequested: (fromIndex, toIndex) => tabManager.moveTab(fromIndex, toIndex)
+        onNewTabRequested: window.openEmptyTab()
+        onCloseOtherTabsRequested: tabId => window.requestCloseOtherTabs(tabId)
+        onCloseAllTabsRequested: window.requestCloseAllTabs()
+        onOpenTabInNewWindowRequested: tabId => window.requestOpenTabInNewWindow(tabId)
+        onRevealTabInFileManagerRequested: tabId => window.revealTabInFileManager(tabId)
+        onTabHoverEntered: (tabInfo, tabItem) => window.handleTabHoverEntered(tabInfo, tabItem)
+        onTabHoverExited: tabId => window.handleTabHoverExited(tabId)
+        onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("tab", immediate, recordAcceleration)
     }
 
     Rectangle {
@@ -4689,11 +4778,17 @@ AppearanceWindow {
 
         anchors.right: rightSidebarViewport.left
         anchors.top: parent.top
+        anchors.topMargin: rightSidebarViewport.anchors.topMargin
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: rightSidebarViewport.anchors.bottomMargin
         width: dividerWidth * rightSidebarViewport.openProgress
-        z: 1
-        color: Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor,
-            rightSidebarResizeHandle.pressed ? 0.85 : (rightSidebarResizeHandle.containsMouse ? 0.55 : 0)))
+        radius: window.floatingSidebars ? 1 : 0
+        z: window.floatingSidebars ? 7 : 1
+        color: window.floatingSidebars
+            ? Qt.alpha(AppearanceSettings.primaryColor,
+                rightSidebarResizeHandle.pressed ? 0.85 : (rightSidebarResizeHandle.containsMouse ? 0.55 : 0))
+            : Qt.tint(window.palette.mid, Qt.alpha(AppearanceSettings.primaryColor,
+                rightSidebarResizeHandle.pressed ? 0.85 : (rightSidebarResizeHandle.containsMouse ? 0.55 : 0)))
 
         Behavior on color {
             ColorAnimation {
@@ -4776,11 +4871,17 @@ AppearanceWindow {
         property real openProgress: window.rightSidebarOpen ? 1 : 0
 
         anchors.right: parent.right
+        anchors.rightMargin: window.floatingSidebarInset
         anchors.top: parent.top
+        anchors.topMargin: window.fullWidthToolbar
+            ? (window.floatingSidebars ? tabBar.height + 4 : tabBar.height)
+            : window.floatingSidebarInset
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: window.floatingSidebarInset
         width: rightSidebarContainer.width * openProgress
         visible: width > 0
-        clip: true
+        z: window.floatingSidebars ? 6 : 0
+        clip: !window.floatingSidebars || openProgress < 0.995
 
         Behavior on openProgress {
             enabled: window.visible
@@ -4807,10 +4908,37 @@ AppearanceWindow {
         anchors.bottom: parent.bottom
         width: rightSidebarDivider.boundedWidth(rightSidebarResizeHandle.dragWidth || rightSidebarDivider.resetWidth || window.preferredRightSidebarWidth || rightSidebarDivider.defaultPanelWidth)
 
+        Rectangle {
+            id: rightSidebarShadowEmitter
+            anchors.fill: parent
+            radius: window.floatingSidebarRadius
+            color: AppearanceSettings.darkTheme ? "#121216" : "#ffffff"
+            antialiasing: true
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: rightSidebarShadowEmitter
+            source: rightSidebarShadowEmitter
+            visible: window.floatingSidebars && rightSidebarViewport.openProgress > 0.05
+            opacity: rightSidebarViewport.openProgress
+            autoPaddingEnabled: true
+            shadowEnabled: true
+            shadowColor: Qt.alpha("#000000", AppearanceSettings.darkTheme ? 0.42 : 0.14)
+            shadowOpacity: 1.0
+            shadowBlur: 0.78
+            blurMax: 24
+            shadowHorizontalOffset: 0
+            shadowVerticalOffset: 6
+            shadowScale: 1.0
+        }
+
         SidebarBackground {
             anchors.fill: parent
             baseColor: window.palette.window
             accentColor: window.palette.highlight
+            cornerRadius: window.floatingSidebarRadius
+            floatingStyle: window.floatingSidebars
         }
 
         ColumnLayout {
@@ -4871,6 +4999,7 @@ AppearanceWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.margins: 8
+        anchors.topMargin: window.fullWidthToolbar ? tabBar.height + 8 : 8
         width: Math.min(window.leftSidebarWidth, Math.max(200, parent.width * 0.28))
         z: 25
         visible: opacity > 0.005
@@ -4923,6 +5052,7 @@ AppearanceWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.margins: 8
+        anchors.topMargin: window.fullWidthToolbar ? tabBar.height + 8 : 8
         width: Math.min(rightSidebarDivider.defaultPanelWidth, Math.max(200, parent.width * 0.28))
         z: 25
         visible: opacity > 0.005
