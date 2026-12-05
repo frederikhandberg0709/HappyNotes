@@ -17,7 +17,9 @@ pub struct MediaSpan {
     pub source: Range<usize>,
     /// Containing top-level paragraph range, excluding trailing `\r` / `\n`, in UTF-8 bytes.
     pub paragraph: Range<usize>,
-    /// Target path/name range inside a wiki embed (`![[target]]`), in UTF-8 bytes.
+    /// Alt-text range inside a Markdown image (`![label](...)`), in UTF-8 bytes.
+    pub label: Option<Range<usize>>,
+    /// Target path/URL range inside a wiki embed (`![[target]]`) or inline Markdown image (`![alt](target)`), in UTF-8 bytes.
     pub target: Option<Range<usize>>,
     /// Decoded Markdown destination or wiki embed target name.
     pub reference: String,
@@ -36,23 +38,36 @@ impl MediaSpan {
         range_is_active(&self.paragraph, selection)
     }
 
-    /// The target path range styled as a link when a wiki embed's source is visible.
+    /// The target path/URL range styled as a link when a media embed's source is visible.
     pub fn editable_target(&self) -> Option<Range<usize>> {
-        (self.syntax == MediaSyntax::Wiki)
-            .then(|| self.target.clone())
-            .flatten()
+        self.target.clone()
     }
 
-    /// The syntax delimiters (`![[` and `]]`, including optional `|UUID|width` suffixes)
-    /// styled as faded syntax markers when a wiki embed's source is visible.
-    pub fn delimiters(&self) -> [Range<usize>; 2] {
-        if let Some(target) = self.editable_target() {
-            [self.source.start..target.start, target.end..self.source.end]
-        } else {
-            [
-                self.source.start..self.source.start,
-                self.source.end..self.source.end,
-            ]
+    /// The syntax delimiters styled as faded syntax markers when a media embed's source is visible.
+    pub fn delimiters(&self) -> Vec<Range<usize>> {
+        match self.syntax {
+            MediaSyntax::Wiki => {
+                if let Some(target) = self.target.clone() {
+                    vec![self.source.start..target.start, target.end..self.source.end]
+                } else {
+                    Vec::new()
+                }
+            }
+            MediaSyntax::Markdown => {
+                if let Some(label) = self.label.clone() {
+                    if let Some(target) = self.target.clone() {
+                        vec![
+                            self.source.start..label.start,
+                            label.end..target.start,
+                            target.end..self.source.end,
+                        ]
+                    } else {
+                        vec![self.source.start..label.start, label.end..self.source.end]
+                    }
+                } else {
+                    Vec::new()
+                }
+            }
         }
     }
 }
@@ -180,12 +195,55 @@ pub(crate) fn parse_wiki_embed(
         syntax: MediaSyntax::Wiki,
         source: trimmed,
         paragraph,
+        label: None,
         target: Some(target_start..target_end),
         reference,
         alt: String::new(),
         uuid,
         requested_width,
     })
+}
+
+/// Extract the `(label, target)` byte ranges for a `pulldown-cmark`-parsed Markdown image.
+pub(crate) fn markdown_image_parts(
+    source: &str,
+    range: Range<usize>,
+) -> (Option<Range<usize>>, Option<Range<usize>>) {
+    let raw = &source[range.clone()];
+    if !raw.starts_with("![") {
+        return (None, None);
+    }
+    let Some(close_bracket) = find_closing_bracket(raw) else {
+        return (None, None);
+    };
+    let label = range.start + 2..range.start + close_bracket;
+    let suffix = &raw[close_bracket..];
+    let target = crate::link_destination(suffix, label.end);
+    (Some(label), target)
+}
+
+fn find_closing_bracket(raw: &str) -> Option<usize> {
+    let bytes = raw.as_bytes();
+    let mut i = 2;
+    let mut bracket_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() => {
+                i += 2;
+                continue;
+            }
+            b'[' => bracket_depth += 1,
+            b']' => {
+                if bracket_depth == 0 {
+                    return Some(i);
+                }
+                bracket_depth -= 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Parse a standalone Markdown inline image `![alt](destination)` whose destination
@@ -205,28 +263,7 @@ pub(crate) fn parse_relaxed_markdown_image(
     }
 
     let bytes = raw.as_bytes();
-    let mut i = 2;
-    let mut bracket_depth = 0usize;
-    let mut close_bracket = None;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if i + 1 < bytes.len() => {
-                i += 2;
-                continue;
-            }
-            b'[' => bracket_depth += 1,
-            b']' => {
-                if bracket_depth == 0 {
-                    close_bracket = Some(i);
-                    break;
-                }
-                bracket_depth -= 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    let close_bracket = close_bracket?;
+    let close_bracket = find_closing_bracket(raw)?;
     if bytes.get(close_bracket + 1) != Some(&b'(') {
         return None;
     }
@@ -256,21 +293,29 @@ pub(crate) fn parse_relaxed_markdown_image(
         return None;
     }
 
-    let mut reference = raw[dest_start..dest_end].trim();
+    let raw_dest = &raw[dest_start..dest_end];
+    let leading_ws = raw_dest.len() - raw_dest.trim_start().len();
+    let mut target_start = trimmed.start + dest_start + leading_ws;
+    let mut reference = raw_dest[leading_ws..].trim_end();
     if reference.starts_with('<') && reference.ends_with('>') && reference.len() >= 2 {
-        reference = reference[1..reference.len() - 1].trim();
+        let inner = &reference[1..reference.len() - 1];
+        let inner_leading = inner.len() - inner.trim_start().len();
+        target_start += 1 + inner_leading;
+        reference = inner[inner_leading..].trim_end();
     }
     if reference.is_empty() || reference.contains(['<', '>']) {
         return None;
     }
+    let target_end = target_start + reference.len();
 
     let alt = extract_alt_text(&raw[2..close_bracket]);
 
     Some(MediaSpan {
         syntax: MediaSyntax::Markdown,
-        source: trimmed,
+        source: trimmed.clone(),
         paragraph,
-        target: None,
+        label: Some(trimmed.start + 2..trimmed.start + close_bracket),
+        target: Some(target_start..target_end),
         reference: reference.to_string(),
         alt,
         uuid: None,
@@ -380,9 +425,10 @@ mod tests {
             &source[spans.media[0].editable_target().unwrap()],
             "my_photo_1.png"
         );
-        let [open0, close0] = spans.media[0].delimiters();
-        assert_eq!(&source[open0], "![[");
-        assert_eq!(&source[close0], "]]");
+        let delims0 = spans.media[0].delimiters();
+        assert_eq!(delims0.len(), 2);
+        assert_eq!(&source[delims0[0].clone()], "![[");
+        assert_eq!(&source[delims0[1].clone()], "]]");
         assert_eq!(spans.media[0].uuid, None);
         assert_eq!(spans.media[0].requested_width, None);
 
@@ -394,9 +440,10 @@ mod tests {
             &source[spans.media[1].editable_target().unwrap()],
             "folder/shot.jpg"
         );
-        let [open1, close1] = spans.media[1].delimiters();
-        assert_eq!(&source[open1], "![[");
-        assert_eq!(&source[close1], "|320]]");
+        let delims1 = spans.media[1].delimiters();
+        assert_eq!(delims1.len(), 2);
+        assert_eq!(&source[delims1[0].clone()], "![[");
+        assert_eq!(&source[delims1[1].clone()], "|320]]");
         assert_eq!(
             &source[spans.media[1].paragraph.clone()],
             "  ![[folder/shot.jpg|320]]  "
@@ -594,6 +641,16 @@ Inline ![alt](a b.png) text";
             "Assets/Behind the Seams- How We Create Durable, Stylish Denim.mp4"
         );
         assert_eq!(spans.media[0].alt, "alt");
+        assert_eq!(
+            &source[spans.media[0].editable_target().unwrap()],
+            "Assets/Behind the Seams- How We Create Durable, Stylish Denim.mp4"
+        );
+        let delims: Vec<&str> = spans.media[0]
+            .delimiters()
+            .into_iter()
+            .map(|r| &source[r])
+            .collect();
+        assert_eq!(delims, vec!["![", "](", ")"]);
 
         assert_eq!(spans.media[1].syntax, MediaSyntax::Markdown);
         assert_eq!(spans.media[1].reference, "Assets/My (Final) Shot.png");

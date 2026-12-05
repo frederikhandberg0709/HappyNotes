@@ -5150,7 +5150,7 @@ fn markdown_formatting_with_collapse(
         let resolved_path =
             resolve_local_media_path(&media.reference, is_wiki, note_dir, workspace_dir);
 
-        if reading.is_none() && is_wiki && (active || resolved_path.is_none()) {
+        if reading.is_none() && (active || resolved_path.is_none()) {
             if let Some(target) = media.editable_target().map(&qt_range) {
                 ranges.links.extend([target.start, target.end]);
             }
@@ -6740,6 +6740,68 @@ mod tests {
         assert_eq!(edit.replacement, "x");
         assert_eq!(edit.selection_start, 8);
         assert_eq!(edit.selection_end, 8);
+    }
+
+    #[test]
+    fn styles_markdown_media_link_path_as_link_and_delimiters_as_faded_markers() {
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_md_media_style_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("my clip.mp4"), b"data").unwrap();
+
+        let source = "Intro\n![alt](my clip.mp4)\n![missing](gone.mp4)";
+        let clip_start = source.find("![alt](my clip.mp4)").unwrap() as i32;
+        let missing_start = source.find("![missing](gone.mp4)").unwrap() as i32;
+        let mut tracker = OccurrenceTracker::default();
+
+        // Caret on resolved Markdown media styles destination as link and `![`, `](`, `)` as revealed markers.
+        let (fmt_active, _, _, _) = markdown_formatting_with_overlays(
+            source,
+            clip_start + 3,
+            clip_start + 3,
+            &HashMap::new(),
+            &HashMap::new(),
+            "#0066cc",
+            Some(&dir),
+            Some(&dir),
+            &mut tracker,
+        );
+        assert_eq!(
+            fmt_active.links,
+            [
+                clip_start + 7,
+                clip_start + 18,
+                missing_start + 11,
+                missing_start + 19,
+            ]
+        );
+        assert_eq!(
+            fmt_active.revealed,
+            [
+                clip_start,
+                clip_start + 2,
+                clip_start + 5,
+                clip_start + 7,
+                clip_start + 18,
+                clip_start + 19,
+                missing_start,
+                missing_start + 2,
+                missing_start + 9,
+                missing_start + 11,
+                missing_start + 19,
+                missing_start + 20,
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

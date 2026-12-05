@@ -145,12 +145,14 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
                 let before = source[..range.start].rsplit(['\r', '\n']).next().unwrap();
                 let after = source[range.end..].split(['\r', '\n']).next().unwrap();
                 if !dest_url.is_empty() && (!before.trim().is_empty() || !after.trim().is_empty()) {
+                    let (label, target) = crate::media::markdown_image_parts(source, range.clone());
                     image = Some(MediaSpan {
                         syntax: MediaSyntax::Markdown,
                         paragraph: range.start - before.len()..range.end + after.len(),
                         source: range,
+                        label,
+                        target,
                         reference: dest_url.into_string(),
-                        target: None,
                         alt: String::new(),
                         uuid: None,
                         requested_width: None,

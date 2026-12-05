@@ -461,11 +461,14 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         if para.images.len() == 1 && para.images[0].0 == para_trimmed {
                             let (img_range, reference, alt) = para.images.into_iter().next().unwrap();
                             if !reference.is_empty() {
+                                let (label, target) =
+                                    media::markdown_image_parts(source, img_range.clone());
                                 spans.media.push(MediaSpan {
                                     syntax: MediaSyntax::Markdown,
                                     source: img_range,
                                     paragraph: para.range,
-                                    target: None,
+                                    label,
+                                    target,
                                     reference,
                                     alt,
                                     uuid: None,
@@ -485,11 +488,14 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                                     .find(|(img_range, _, _)| *img_range == trimmed)
                                 {
                                     if !reference.is_empty() {
+                                        let (label, target) =
+                                            media::markdown_image_parts(source, img_range.clone());
                                         spans.media.push(MediaSpan {
                                             syntax: MediaSyntax::Markdown,
                                             source: img_range.clone(),
                                             paragraph: line_range,
-                                            target: None,
+                                            label,
+                                            target,
                                             reference: reference.clone(),
                                             alt: alt.clone(),
                                             uuid: None,
