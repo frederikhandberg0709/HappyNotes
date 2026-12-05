@@ -8,6 +8,7 @@
 
 #include <QBuffer>
 #include <QColor>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QImageReader>
@@ -17,6 +18,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRunnable>
+#include <QThreadPool>
 #include <QTransform>
 #include <QUrl>
 #include <QVideoFrame>
@@ -152,9 +154,28 @@ QImage orientVideoFrameImage(const QVideoFrame &frame)
     return image;
 }
 
+QThreadPool *sharedMediaDecodePool()
+{
+    static QThreadPool *pool = nullptr;
+    if (!pool) {
+        pool = new QThreadPool();
+        pool->setMaxThreadCount(2);
+        qAddPostRoutine([]() {
+            if (pool) {
+                pool->clear();
+                pool->waitForDone();
+                delete pool;
+                pool = nullptr;
+            }
+        });
+    }
+    return pool;
+}
+
 class ImageDecodeTask : public QRunnable {
 public:
     ImageDecodeTask(QPointer<MediaImageStore> store,
+                    std::shared_ptr<std::atomic<bool>> alive,
                     QString localPath,
                     QString freshnessKey,
                     QString requestedCacheKey,
@@ -167,6 +188,7 @@ public:
                     bool isWiki,
                     bool hasCaption)
         : store_(std::move(store))
+        , alive_(std::move(alive))
         , localPath_(std::move(localPath))
         , freshnessKey_(std::move(freshnessKey))
         , requestedCacheKey_(std::move(requestedCacheKey))
@@ -184,7 +206,7 @@ public:
 
     void run() override
     {
-        if (!store_)
+        if (!alive_ || !alive_->load(std::memory_order_acquire))
             return;
 
         QImageReader reader(localPath_);
@@ -253,13 +275,17 @@ public:
             }
         }
 
-        auto target = store_;
-        if (!target)
+        if (!alive_->load(std::memory_order_acquire))
+            return;
+
+        QCoreApplication *app = QCoreApplication::instance();
+        if (!app)
             return;
 
         QMetaObject::invokeMethod(
-            target,
-            [target,
+            app,
+            [target = std::move(store_),
+             alive = std::move(alive_),
              freshnessKey = freshnessKey_,
              requestedCacheKey = requestedCacheKey_,
              finalCacheKey,
@@ -268,7 +294,7 @@ public:
              natW,
              natH,
              image]() mutable {
-                if (!target)
+                if (!alive || !alive->load(std::memory_order_acquire) || !target)
                     return;
                 target->onDecodeFinished(
                     noteGeneration,
@@ -285,6 +311,7 @@ public:
 
 private:
     QPointer<MediaImageStore> store_;
+    std::shared_ptr<std::atomic<bool>> alive_;
     QString localPath_;
     QString freshnessKey_;
     QString requestedCacheKey_;
@@ -302,6 +329,7 @@ private:
 class MacOsVideoThumbnailTask : public QRunnable {
 public:
     MacOsVideoThumbnailTask(QPointer<MediaImageStore> store,
+                            std::shared_ptr<std::atomic<bool>> alive,
                             bool isThumbnail,
                             QString fileUrl,
                             QString localPath,
@@ -310,6 +338,7 @@ public:
                             int maxWidth,
                             int maxHeight)
         : store_(std::move(store))
+        , alive_(std::move(alive))
         , isThumbnail_(isThumbnail)
         , fileUrl_(std::move(fileUrl))
         , localPath_(std::move(localPath))
@@ -323,7 +352,7 @@ public:
 
     void run() override
     {
-        if (!store_)
+        if (!alive_ || !alive_->load(std::memory_order_acquire))
             return;
 
         QImage image;
@@ -332,13 +361,17 @@ public:
         const bool valid = extractMacOsVideoFrame(
             localPath_, maxWidth_, maxHeight_, &image, &natW, &natH);
 
-        auto target = store_;
-        if (!target)
+        if (!alive_->load(std::memory_order_acquire))
+            return;
+
+        QCoreApplication *app = QCoreApplication::instance();
+        if (!app)
             return;
 
         QMetaObject::invokeMethod(
-            target,
-            [target,
+            app,
+            [target = std::move(store_),
+             alive = std::move(alive_),
              isThumbnail = isThumbnail_,
              fileUrl = fileUrl_,
              freshnessKey = freshnessKey_,
@@ -347,7 +380,7 @@ public:
              natW,
              natH,
              image]() mutable {
-                if (!target)
+                if (!alive || !alive->load(std::memory_order_acquire) || !target)
                     return;
                 target->onAsyncVideoDecoded(
                     isThumbnail,
@@ -364,6 +397,7 @@ public:
 
 private:
     QPointer<MediaImageStore> store_;
+    std::shared_ptr<std::atomic<bool>> alive_;
     bool isThumbnail_;
     QString fileUrl_;
     QString localPath_;
@@ -377,6 +411,7 @@ private:
 class ThumbnailDecodeTask : public QRunnable {
 public:
     ThumbnailDecodeTask(QPointer<MediaImageStore> store,
+                        std::shared_ptr<std::atomic<bool>> alive,
                         QString fileUrl,
                         QString localPath,
                         QString freshnessKey,
@@ -385,6 +420,7 @@ public:
                         int requestedDecodeH,
                         qreal dpr)
         : store_(std::move(store))
+        , alive_(std::move(alive))
         , fileUrl_(std::move(fileUrl))
         , localPath_(std::move(localPath))
         , freshnessKey_(std::move(freshnessKey))
@@ -398,7 +434,7 @@ public:
 
     void run() override
     {
-        if (!store_)
+        if (!alive_ || !alive_->load(std::memory_order_acquire))
             return;
 
         QImageReader reader(localPath_);
@@ -464,13 +500,17 @@ public:
             }
         }
 
-        auto target = store_;
-        if (!target)
+        if (!alive_->load(std::memory_order_acquire))
+            return;
+
+        QCoreApplication *app = QCoreApplication::instance();
+        if (!app)
             return;
 
         QMetaObject::invokeMethod(
-            target,
-            [target,
+            app,
+            [target = std::move(store_),
+             alive = std::move(alive_),
              fileUrl = fileUrl_,
              freshnessKey = freshnessKey_,
              requestedCacheKey = requestedCacheKey_,
@@ -479,7 +519,7 @@ public:
              natW,
              natH,
              image]() mutable {
-                if (!target)
+                if (!alive || !alive->load(std::memory_order_acquire) || !target)
                     return;
                 target->onThumbnailDecodeFinished(
                     fileUrl,
@@ -496,6 +536,7 @@ public:
 
 private:
     QPointer<MediaImageStore> store_;
+    std::shared_ptr<std::atomic<bool>> alive_;
     QString fileUrl_;
     QString localPath_;
     QString freshnessKey_;
@@ -584,17 +625,16 @@ QSizeF computeThumbnailPreviewSize(qreal naturalWidth, qreal naturalHeight)
 MediaImageStore::MediaImageStore(QObject *parent)
     : QObject(parent)
 {
-    pool_.setMaxThreadCount(2);
 }
 
 MediaImageStore::~MediaImageStore()
 {
+    if (alive_)
+        alive_->store(false, std::memory_order_release);
     releaseVideoSource();
     videoQueue_.clear();
     videoPendingKeys_.clear();
     activeVideoJob_.reset();
-    pool_.clear();
-    pool_.waitForDone();
 }
 
 void MediaImageStore::setNoteGeneration(int generation)
@@ -1005,6 +1045,7 @@ void MediaImageStore::enqueueVideoPoster(const QString &localPath,
     inFlight_.insert(posterKey);
     auto *task = new MacOsVideoThumbnailTask(
         this,
+        alive_,
         false,
         {},
         localPath,
@@ -1012,7 +1053,7 @@ void MediaImageStore::enqueueVideoPoster(const QString &localPath,
         noteGeneration,
         kMaxVideoPosterWidth,
         kMaxVideoPosterHeight);
-    pool_.start(task);
+    sharedMediaDecodePool()->start(task);
     return;
 #endif
 
@@ -1046,6 +1087,7 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
         const int maxH = std::max(1, static_cast<int>(std::ceil(kThumbMaxHeight * effectiveDpr)));
         auto *task = new MacOsVideoThumbnailTask(
             this,
+            alive_,
             true,
             fileUrl,
             source.toLocalFile(),
@@ -1053,7 +1095,7 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
             0,
             maxW,
             maxH);
-        pool_.start(task);
+        sharedMediaDecodePool()->start(task);
         return;
     }
 #endif
@@ -1250,6 +1292,7 @@ void MediaImageStore::enqueueDecode(const QString &localPath,
 
     auto *task = new ImageDecodeTask(
         this,
+        alive_,
         localPath,
         freshnessKey,
         cacheKey,
@@ -1261,7 +1304,7 @@ void MediaImageStore::enqueueDecode(const QString &localPath,
         requestedWidth,
         isWiki,
         hasCaption);
-    pool_.start(task);
+    sharedMediaDecodePool()->start(task);
 }
 
 void MediaImageStore::enqueueThumbnailDecode(const QString &fileUrl,
@@ -1278,6 +1321,7 @@ void MediaImageStore::enqueueThumbnailDecode(const QString &fileUrl,
 
     auto *task = new ThumbnailDecodeTask(
         this,
+        alive_,
         fileUrl,
         localPath,
         freshnessKey,
@@ -1285,7 +1329,7 @@ void MediaImageStore::enqueueThumbnailDecode(const QString &fileUrl,
         decodeWidth,
         decodeHeight,
         dpr);
-    pool_.start(task);
+    sharedMediaDecodePool()->start(task);
 }
 
 void MediaImageStore::storeMetadata(const QString &freshnessKey, const MetaEntry &entry)

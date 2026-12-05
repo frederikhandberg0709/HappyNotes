@@ -24,9 +24,9 @@ Item {
     readonly property int pixelHeight: Math.max(2, Math.round(bounds.height * previewScale * pixelRatio))
     readonly property real fitScale: Math.min(previewScale,
         width / Math.max(1, bounds.width), height / Math.max(1, bounds.height))
-    // Sample at the editor's full scale before downsampling into the hover card.
+    // Oversample up to 2x the output snapshot resolution before downsampling into the preview card.
     readonly property real captureRatio: Math.max(pixelRatio,
-        Math.min(pixelRatio / fitScale, 4096 / Math.max(width, height)))
+        Math.min(pixelRatio / fitScale, pixelRatio * 2))
     readonly property var styleValues: [
         palette.window.toString(), palette.base.toString(), palette.text.toString(),
         textBaseFontSize, MarkdownEditorSettings.textScale, maxPreviewSize, pixelRatio
@@ -65,6 +65,7 @@ Item {
 
     CanvasFile { id: canvasCache }
     LocalNote { id: markdownCache }
+    MediaImageStore { id: snapshotMediaStore }
 
     function styleFor(kind) {
         return kind === "markdown" ? markdownStyle : canvasStyle
@@ -237,6 +238,7 @@ Item {
         CanvasTabView {
             snapshotMode: true
             snapshotPixelScale: root.fitScale * root.captureRatio
+            externalMediaStore: snapshotMediaStore
             workspaceFolder: root.workspaceFolder
             workspaceDirectory: root.workspaceDirectory
             textBaseFontSize: root.textBaseFontSize

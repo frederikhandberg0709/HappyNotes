@@ -10,12 +10,13 @@
 #include <QSize>
 #include <QSizeF>
 #include <QString>
-#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
+#include <atomic>
 #include <deque>
 #include <list>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 
@@ -175,7 +176,7 @@ private:
     static constexpr qsizetype kMaxCacheBytes = 192 * 1024 * 1024;
 
     int currentNoteGeneration_ = 0;
-    QThreadPool pool_;
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     QHash<QString, MetaEntry> metaCache_;
     QHash<QString, QString> latestImageKey_;
     QSet<QString> inFlight_;

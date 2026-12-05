@@ -1099,7 +1099,10 @@ Item {
                         font: tabTitleLabel.font
                     }
 
-                    // Main click / drag-to-reorder / middle-click area (right-click & Ctrl+click use ContextMenu.onRequested).
+                    // Main click / drag-to-reorder / middle-click / context-menu area. Right-click and
+                    // macOS Ctrl+click open the menu here directly: tab content (e.g. the canvas or
+                    // editor) extends under the translucent tab bar and would otherwise accept the
+                    // press, which stops Qt from synthesizing the ContextMenu event above.
                     MouseArea {
                         id: tabMouse
                         x: tabPill.mouseAreaX
@@ -1108,16 +1111,20 @@ Item {
                         enabled: !tabPill.closing
                         hoverEnabled: true
                         preventStealing: true
-                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                         cursorShape: root.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                         onPressed: function(mouse) {
-                            if (mouse.button === Qt.LeftButton) {
-                                if (Qt.platform.os === "osx" && (mouse.modifiers & Qt.MetaModifier)) {
-                                    mouse.accepted = false
-                                    return
-                                }
-                                root.beginTabPress(tabPill, mouse)
+                            if (mouse.button === Qt.RightButton
+                                    || (Qt.platform.os === "osx" && mouse.button === Qt.LeftButton
+                                        && (mouse.modifiers & Qt.MetaModifier))) {
+                                mouse.accepted = true
+                                if (!root.dragActive)
+                                    root.openTabContextMenu(tabPill, tabPill.tabId, tabPill.tabFileUrl,
+                                                            Qt.point(tabMouse.x + mouse.x, tabMouse.y + mouse.y))
+                                return
                             }
+                            if (mouse.button === Qt.LeftButton)
+                                root.beginTabPress(tabPill, mouse)
                         }
                         onPositionChanged: function(mouse) {
                             if (pressed && (mouse.buttons & Qt.LeftButton))

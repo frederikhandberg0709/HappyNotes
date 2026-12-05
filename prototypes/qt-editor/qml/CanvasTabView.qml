@@ -14,8 +14,14 @@ FocusScope {
     readonly property bool isEditableDocument: true
     property bool snapshotMode: false
     property string snapshotSourceRevision: ""
+    property var snapshotReferenceVersions: ({})
     property rect snapshotBounds: Qt.rect(0, 0, 1, 1)
     property real snapshotPixelScale: 1
+    property MediaImageStore externalMediaStore: null
+    property bool snapshotDirty: false
+    property var pendingSnapshotCards: []
+    property int snapshotLoadedCount: 0
+    readonly property int snapshotBatchSize: 16
     property int tabId: 0
     property real topInset: 0
     property bool isCurrentTab: false
@@ -95,11 +101,19 @@ FocusScope {
         id: autoSave
         pending: root.canvasModified && root.fileUrl.length > 0
         paused: root.modalBlocked || root.hasOpenDialog || root.diskWarning.length > 0
+            || root.editingPointer || panArea.pressed
             || !!root.textEditingCard || !!root.webInteractiveCard
-        writeDocument: showError => root.saveCanvasFile(undefined, showError)
+        writeDocument: showError => root.saveCanvasFile(undefined, showError, true)
+    }
+    Timer {
+        id: snapshotBatchTimer
+        interval: 16
+        repeat: true
+        onTriggered: root.appendSnapshotCardBatch()
     }
     ListModel { id: cardModel }
-    MediaImageStore { id: mediaStore }
+    MediaImageStore { id: ownedMediaStore }
+    readonly property MediaImageStore mediaStore: externalMediaStore || ownedMediaStore
     LinkThumbnailStore { id: linkThumbnails }
 
     function notifyMetadata() {
@@ -116,10 +130,33 @@ FocusScope {
         }
     }
 
+    function appendSnapshotCardBatch() {
+        const end = Math.min(pendingSnapshotCards.length, snapshotLoadedCount + snapshotBatchSize)
+        for (let i = snapshotLoadedCount; i < end; ++i) {
+            const card = pendingSnapshotCards[i]
+            cardModel.append({ cardId: card.id, cardData: card })
+        }
+        snapshotLoadedCount = end
+        if (snapshotLoadedCount >= pendingSnapshotCards.length)
+            snapshotBatchTimer.stop()
+    }
+
     function refreshCards(reset = false) {
         // Every load, save and move refreshes the cards, so keep previews in this vault.
         linkThumbnails.folder = file.referenceFolder()
         const nextCards = JSON.parse(file.cards())
+        if (snapshotMode && reset) {
+            snapshotBounds = contentBounds(nextCards)
+            snapshotBatchTimer.stop()
+            cardModel.clear()
+            cards = nextCards
+            pendingSnapshotCards = nextCards
+            snapshotLoadedCount = 0
+            appendSnapshotCardBatch()
+            if (snapshotLoadedCount < pendingSnapshotCards.length)
+                snapshotBatchTimer.start()
+            return
+        }
         if (snapshotMode)
             snapshotBounds = contentBounds(nextCards)
         const nextIds = new Set(nextCards.map(card => card.id))
@@ -176,9 +213,17 @@ FocusScope {
         }
         if (snapshotMode) {
             snapshotSourceRevision = file.snapshotRevision()
+            try {
+                snapshotReferenceVersions = snapshotSourceRevision
+                    ? (JSON.parse(snapshotSourceRevision).references || ({}))
+                    : ({})
+            } catch (e) {
+                snapshotReferenceVersions = ({})
+            }
         } else {
             fileName = file.fileName()
             fileUrl = file.fileUrl()
+            snapshotDirty = false
         }
         refreshCards(true)
         initialFitPending = !snapshotMode
@@ -196,6 +241,8 @@ FocusScope {
     }
 
     function snapshotReady() {
+        if (snapshotMode && cardModel.count < cards.length)
+            return false
         for (let i = 0; i < cards.length; ++i) {
             if (!cardItems.itemAt(i)?.snapshotReady())
                 return false
@@ -217,6 +264,7 @@ FocusScope {
     function reloadFromDisk() {
         if (file.load(fileUrl, workspaceFolder))
             return false
+        snapshotDirty = false
         refreshCards()
         snapshotRequested(fileUrl)
         return true
@@ -242,7 +290,7 @@ FocusScope {
         autoSave.flush()
     }
 
-    function saveCanvasFile(url, showError = true) {
+    function saveCanvasFile(url, showError = true, isAutoSave = false) {
         const error = url === undefined ? file.save() : file.saveAs(url, workspaceFolder)
         if (error) {
             if (url === undefined && file.isModified())
@@ -259,7 +307,12 @@ FocusScope {
             notifyMetadata()
             fileSavedAs(fileUrl)
         }
-        snapshotRequested(fileUrl)
+        if (!isAutoSave || !isCurrentTab) {
+            snapshotDirty = false
+            snapshotRequested(fileUrl)
+        } else {
+            snapshotDirty = true
+        }
         return true
     }
 
@@ -408,7 +461,13 @@ FocusScope {
     }
 
     function updateSnapshotBounds() {
-        snapshotBounds = contentBounds(cards, true)
+        const next = contentBounds(cards, true)
+        if (Math.abs(next.x - snapshotBounds.x) > 0.5
+            || Math.abs(next.y - snapshotBounds.y) > 0.5
+            || Math.abs(next.width - snapshotBounds.width) > 0.5
+            || Math.abs(next.height - snapshotBounds.height) > 0.5) {
+            snapshotBounds = next
+        }
     }
 
     function contentBounds(content, useRenderedSize = false) {
@@ -642,6 +701,10 @@ FocusScope {
             finishTextEditing()
             finishWebEditing()
             spaceHeld = false
+            if (snapshotDirty && fileUrl.length > 0 && !canvasModified) {
+                snapshotDirty = false
+                snapshotRequested(fileUrl)
+            }
         }
     }
     onZoomEnabledChanged: if (!zoomEnabled) zoomAnimation.stop()
@@ -1060,6 +1123,14 @@ FocusScope {
                     : webCard
                         ? (webCardItem?.pageTitle || modelData.title || modelData.url || qsTr("Website"))
                         : modelData.title || referenceName || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
+                readonly property string mediaFreshnessKey: {
+                    if (!referenceUrl)
+                        return ""
+                    if (!root.snapshotMode)
+                        return referenceUrl
+                    const version = root.snapshotReferenceVersions[reference]
+                    return version ? (referenceUrl + "#" + version) : referenceUrl
+                }
                 property int mediaRevision: 0
                 readonly property var mediaPreview: {
                     if (!mediaCard || !referenceUrl)
@@ -1067,9 +1138,11 @@ FocusScope {
                     // Retry queued preview only when this card's asset finishes decoding.
                     mediaRevision
                     const imageWidth = root.snapshotMode ? width * root.snapshotPixelScale : width
-                    const previewWidth = videoCard ? 1200 : Math.ceil(imageWidth / 128) * 128
-                    return mediaStore.requestMedia(referenceUrl, referenceUrl, 0,
-                        previewWidth, previewWidth, true, false, Screen.devicePixelRatio, videoCard)
+                    const bucket = root.snapshotMode ? 64 : 128
+                    const previewWidth = videoCard ? 1200 : Math.max(bucket, Math.ceil(imageWidth / bucket) * bucket)
+                    const dpr = root.snapshotMode ? 1.0 : Screen.devicePixelRatio
+                    return root.mediaStore.requestMedia(referenceUrl, mediaFreshnessKey, 0,
+                        previewWidth, previewWidth, true, false, dpr, videoCard)
                 }
                 readonly property real mediaAspect: mediaPreview?.naturalHeight > 0
                     ? mediaPreview.naturalWidth / mediaPreview.naturalHeight
@@ -1079,9 +1152,9 @@ FocusScope {
                     : Qt.size(width, height)
 
                 Connections {
-                    target: cardItem.mediaCard ? mediaStore : null
+                    target: cardItem.mediaCard ? root.mediaStore : null
                     function onMediaUpdated(noteGen, freshnessKey) {
-                        if (freshnessKey === cardItem.referenceUrl)
+                        if (freshnessKey === cardItem.mediaFreshnessKey)
                             cardItem.mediaRevision += 1
                     }
                 }
@@ -1104,7 +1177,7 @@ FocusScope {
                         return false
                     if (playGlyph.active && !playGlyph.item?.ready)
                         return false
-                    return !inlineMarkdown.active || inlineMarkdown.item?.snapshotMediaReady()
+                    return !inlineMarkdown.active || inlineMarkdown.item?.snapshotMediaReady() === true
                 }
 
                 function editText(point) {
@@ -1204,7 +1277,7 @@ FocusScope {
                     id: mediaImage
                     anchors.fill: moveArea
                     visible: cacheKey.length > 0
-                    store: mediaStore
+                    store: root.mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
@@ -1610,13 +1683,16 @@ FocusScope {
                     id: inlineMarkdown
                     z: enabled ? 1 : -1
                     property bool noteLoaded: false
-                    readonly property bool readableSize: cardItem.width >= 42 && cardItem.height >= 22
+                    readonly property real snapshotScale: root.snapshotMode ? root.snapshotPixelScale : 1
+                    readonly property bool readableSize: cardItem.width * snapshotScale >= 42
+                        && cardItem.height * snapshotScale >= 22
                     width: moveArea.geometryPreview.width
                     height: moveArea.geometryPreview.height
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     clip: true
-                    active: cardItem.markdownCard || cardItem.textCard
+                    active: (cardItem.markdownCard || cardItem.textCard)
+                        && (!root.snapshotMode || readableSize)
                     asynchronous: root.snapshotMode
                     enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
                     visible: active && (cardItem.textCard || enabled || readableSize)
@@ -1661,7 +1737,9 @@ FocusScope {
                         canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
                         allowRemoteMedia: !root.snapshotMode
                         visible: cardItem.textCard || inlineMarkdown.noteLoaded
-                        devicePixelRatio: Screen.devicePixelRatio
+                        devicePixelRatio: root.snapshotMode
+                            ? Math.min(Screen.devicePixelRatio, Math.max(0.25, root.snapshotPixelScale))
+                            : Screen.devicePixelRatio
                         workspaceDirectory: root.workspaceDirectory
                         isCurrentTab: root.isCurrentTab && !canvasPreview
                         windowActive: root.Window.window?.active === true
@@ -1698,6 +1776,19 @@ FocusScope {
                             acceptedModifiers: Qt.MetaModifier
                         }
                     }
+                }
+
+                Text {
+                    anchors.fill: parent
+                    anchors.margins: cardItem.textInset
+                    visible: root.snapshotMode && cardItem.textCard && !inlineMarkdown.active
+                    text: visible ? (cardItem.modelData.text || "") : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    clip: true
+                    color: cardItem.textColor
+                    horizontalAlignment: cardItem.textAlignment
+                    font.pointSize: Math.max(1, cardItem.fontSizePoints)
                 }
 
                 Loader {
