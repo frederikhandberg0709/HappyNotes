@@ -1852,6 +1852,13 @@ Item {
                                         height: 6
                                         anchors.verticalCenter: parent.verticalCenter
                                         antialiasing: true
+                                        rotation: codeHeaderItem.isDropdownOpenForThis ? 180 : 0
+                                        Behavior on rotation {
+                                            NumberAnimation {
+                                                duration: 150
+                                                easing.type: Easing.InOutQuad
+                                            }
+                                        }
                                         readonly property color strokeColor:
                                             (langMouse.containsMouse || codeHeaderItem.isDropdownOpenForThis)
                                             ? editor.color
