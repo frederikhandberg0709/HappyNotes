@@ -116,7 +116,9 @@ Item {
             return
         if (fromIdx >= panelOrder.length || toIdx >= panelOrder.length)
             return
-        const next = panelOrder.slice()
+        const next = []
+        for (let i = 0; i < panelOrder.length; ++i)
+            next.push(panelOrder[i])
         const moved = next.splice(fromIdx, 1)[0]
         next.splice(toIdx, 0, moved)
         panelReorderRequested(next)

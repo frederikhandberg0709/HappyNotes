@@ -128,25 +128,11 @@ AppearanceWindow {
     onOutlineDockSideChanged: notifyPanelsSessionChanged(true)
     onGlobalSearchOpenChanged: notifyPanelsSessionChanged(true)
     onGlobalSearchDockSideChanged: notifyPanelsSessionChanged(true)
-    onActiveLeftSidebarPanelChanged: {
-        leftSidebarContentHost.handleActivePanelChanged();
-        notifyPanelsSessionChanged(true);
-    }
-    onLeftSidebarPanelOrderChanged: {
-        leftSidebarContentHost.snapToActivePanel();
-        notifyPanelsSessionChanged(true);
-    }
-    onEffectiveLeftSidebarPanelOrderChanged: leftSidebarContentHost.snapToActivePanel()
+    onActiveLeftSidebarPanelChanged: notifyPanelsSessionChanged(true)
+    onLeftSidebarPanelOrderChanged: notifyPanelsSessionChanged(true)
     onRightSidebarShownChanged: notifyPanelsSessionChanged(true)
-    onActiveRightSidebarPanelChanged: {
-        rightSidebarContentHost.handleActivePanelChanged();
-        notifyPanelsSessionChanged(true);
-    }
-    onRightSidebarPanelOrderChanged: {
-        rightSidebarContentHost.snapToActivePanel();
-        notifyPanelsSessionChanged(true);
-    }
-    onEffectiveRightSidebarPanelOrderChanged: rightSidebarContentHost.snapToActivePanel()
+    onActiveRightSidebarPanelChanged: notifyPanelsSessionChanged(true)
+    onRightSidebarPanelOrderChanged: notifyPanelsSessionChanged(true)
     onPreferredRightSidebarWidthChanged: notifyPanelsSessionChanged(true)
     onTopFloatingPanelChanged: notifyPanelsSessionChanged(true)
 
@@ -2246,7 +2232,7 @@ AppearanceWindow {
 
     function reorderSidebarPanels(side, visibleNextOrder) {
         const full = fullOrderForSide(side);
-        if (!Array.isArray(visibleNextOrder) || visibleNextOrder.length === 0)
+        if (!visibleNextOrder || visibleNextOrder.length === 0)
             return;
         const visibleSet = ({});
         for (let i = 0; i < visibleNextOrder.length; ++i)
@@ -3713,6 +3699,10 @@ AppearanceWindow {
         property real pendingTrackpadVelocity: 0
 
         clip: true
+
+        onActivePanelChanged: handleActivePanelChanged()
+        onPanelOrderChanged: snapToActivePanel()
+        Component.onCompleted: snapToActivePanel()
 
         function currentActiveIndex() {
             const order = panelOrder;
