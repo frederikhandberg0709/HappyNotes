@@ -1819,6 +1819,8 @@ Item {
                                 height: 22
                                 radius: 5
                                 antialiasing: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Change language")
                                 color: codeHeaderItem.isDropdownOpenForThis
                                     ? Qt.alpha(editor.color, editor.isDarkMode ? 0.14 : 0.10)
                                     : (langMouse.pressed
@@ -1877,6 +1879,7 @@ Item {
 
                                 MouseArea {
                                     id: langMouse
+                                    property bool suppressNextClick: false
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     enabled: !editor.readOnly && !editor.inputMethodComposing && codeHeaderItem.cb !== null
@@ -1884,9 +1887,15 @@ Item {
                                     preventStealing: true
                                     onPressed: function(mouse) {
                                         mouse.accepted = true
+                                        suppressNextClick = codeHeaderItem.cb !== null
+                                            && codeLanguagePopup.wasOpenFor(codeHeaderItem.cb.start)
                                     }
                                     onClicked: function(mouse) {
                                         mouse.accepted = true
+                                        if (suppressNextClick) {
+                                            suppressNextClick = false
+                                            return
+                                        }
                                         if (!codeHeaderItem.cb)
                                             return
                                         if (codeHeaderItem.isDropdownOpenForThis) {
@@ -1901,9 +1910,17 @@ Item {
                                     }
                                 }
 
-                                ToolTip.visible: langMouse.containsMouse && !codeHeaderItem.isDropdownOpenForThis
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Change language")
+                                ButtonTooltip {
+                                    anchorItem: languageButton
+                                    hoverHost: root.tooltipHost
+                                    hoverSource: "tab"
+                                    hoverKey: "button:code-block:" + root.tabId + ":language:" + index
+                                    hovered: root.isCurrentTab && root.windowActive && !root.modalBlocked
+                                             && !editorScrollView.moving && codeHeaderItem.visible
+                                             && langMouse.enabled && langMouse.containsMouse
+                                             && !langMouse.pressed && !codeLanguagePopup.visible
+                                    text: languageButton.Accessible.name
+                                }
                             }
 
                             // Subtle Copy button on the right edge of the code block header.
@@ -1917,6 +1934,8 @@ Item {
                                 height: 22
                                 radius: 5
                                 antialiasing: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Copy code")
                                 color: copyMouse.pressed
                                     ? Qt.alpha(editor.color, editor.isDarkMode ? 0.12 : 0.09)
                                     : (copyMouse.containsMouse
@@ -1958,9 +1977,18 @@ Item {
                                     }
                                 }
 
-                                ToolTip.visible: copyMouse.containsMouse
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Copy code")
+                                ButtonTooltip {
+                                    anchorItem: copyButton
+                                    hoverHost: root.tooltipHost
+                                    hoverSource: "tab"
+                                    hoverKey: "button:code-block:" + root.tabId + ":copy:" + index
+                                    hovered: root.isCurrentTab && root.windowActive && !root.modalBlocked
+                                             && !editorScrollView.moving && codeHeaderItem.visible
+                                             && copyButton.visible && copyMouse.enabled
+                                             && copyMouse.containsMouse && !copyMouse.pressed
+                                             && !codeLanguagePopup.visible
+                                    text: copyButton.Accessible.name
+                                }
                             }
                         }
                     }

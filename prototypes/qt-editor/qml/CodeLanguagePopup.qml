@@ -6,8 +6,25 @@ DropdownMenu {
 
     property var languages: []
     property int codeBlockStart: -1
+    property int dismissedBlockStart: -1
+    property int dismissToken: 0
 
     signal languageSelected(int blockStart, string languageId)
+
+    function wasOpenFor(blockStart) {
+        return blockStart >= 0
+            && ((opened && codeBlockStart === blockStart)
+                || dismissedBlockStart === blockStart)
+    }
+
+    onAboutToHide: {
+        dismissedBlockStart = codeBlockStart
+        const token = ++dismissToken
+        Qt.callLater(function() {
+            if (popup.dismissToken === token)
+                popup.dismissedBlockStart = -1
+        })
+    }
 
     showSearch: true
     showIcons: true
@@ -73,6 +90,8 @@ DropdownMenu {
         if (!anchorItem || !Overlay.overlay)
             return
 
+        ++dismissToken
+        dismissedBlockStart = -1
         codeBlockStart = blockStart
         selectedId = canonicalLangId || ""
         searchText = ""
