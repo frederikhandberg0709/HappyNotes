@@ -14,6 +14,7 @@ Item {
     property int activePreviewTabId: 0
     property Action sidebarAction
     property Action rightSidebarAction
+    property bool showLeftSidebarToggle: true
     property bool showRightSidebarToggle: false
     property Action backAction
     property Action forwardAction
@@ -678,6 +679,7 @@ Item {
         z: 1
 
         SidebarToggleButton {
+            visible: root.showLeftSidebarToggle
             action: root.sidebarAction
             tooltipHost: root.editorHost
             tooltipSource: "tab"

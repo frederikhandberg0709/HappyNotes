@@ -11,7 +11,8 @@ Pane {
 
     property var editorHost: null
     property Item dragCoordinateSpace: null
-    property bool docked: false
+    property string dockSide: "none" // "none" | "left" | "right"
+    readonly property bool docked: dockSide !== "none"
     property bool showHeader: true
     property real contentOpacity: 1
     property var headings: []
@@ -156,10 +157,11 @@ Pane {
     signal copyTextRequested(string text)
     signal closeRequested()
     signal raised()
-    signal dragStarted(bool fromDocked, real targetX, real targetY)
+    signal dragStarted(string fromDockSide, real targetX, real targetY)
     signal dragMoved(real targetX, real targetY, real sceneX, real sceneY)
     signal dragFinished(bool canceled)
-    signal dockRequested()
+    signal dockLeftRequested()
+    signal dockRightRequested()
     signal undockRequested()
     signal floatingResized(real nextWidth, real nextHeight)
 
@@ -363,13 +365,22 @@ Pane {
         popupType: Popup.Native
 
         MenuItem {
-            text: panel.docked ? qsTr("Float Panel") : qsTr("Dock to Right Sidebar")
-            onTriggered: {
-                if (panel.docked)
-                    panel.undockRequested()
-                else
-                    panel.dockRequested()
-            }
+            text: qsTr("Float Panel")
+            visible: panel.docked
+            height: visible ? implicitHeight : 0
+            onTriggered: panel.undockRequested()
+        }
+        MenuItem {
+            text: qsTr("Dock to Left Sidebar")
+            visible: panel.dockSide !== "left"
+            height: visible ? implicitHeight : 0
+            onTriggered: panel.dockLeftRequested()
+        }
+        MenuItem {
+            text: qsTr("Dock to Right Sidebar")
+            visible: panel.dockSide !== "right"
+            height: visible ? implicitHeight : 0
+            onTriggered: panel.dockRightRequested()
         }
         MenuSeparator {}
         MenuItem {
@@ -445,7 +456,7 @@ Pane {
                     property real grabOffsetX: 0
                     property real grabOffsetY: 0
                     property bool dragActive: false
-                    property bool startedDocked: false
+                    property string startedDockSide: "none"
 
                     function scenePoint(mouse) {
                         return panel.dragCoordinateSpace
@@ -463,9 +474,9 @@ Pane {
                         if (!panel.docked)
                             panel.raised()
                         pressScene = scenePoint(mouse)
-                        startedDocked = panel.docked
+                        startedDockSide = panel.dockSide
                         dragActive = false
-                        if (startedDocked) {
+                        if (startedDockSide !== "none") {
                             grabOffsetX = Math.min(panel.preferredFloatingWidth - 48, Math.max(24, mouse.x))
                             grabOffsetY = 18
                         } else {
@@ -480,7 +491,10 @@ Pane {
                             return
                         const cur = scenePoint(mouse)
                         if (!dragActive) {
-                            if (startedDocked) {
+                            if (startedDockSide === "left") {
+                                if (cur.x - pressScene.x < 20)
+                                    return
+                            } else if (startedDockSide === "right") {
                                 if (pressScene.x - cur.x < 20)
                                     return
                             } else {
@@ -488,7 +502,7 @@ Pane {
                                     return
                             }
                             dragActive = true
-                            panel.dragStarted(startedDocked, cur.x - grabOffsetX, cur.y - grabOffsetY)
+                            panel.dragStarted(startedDockSide, cur.x - grabOffsetX, cur.y - grabOffsetY)
                         }
                         panel.dragMoved(cur.x - grabOffsetX, cur.y - grabOffsetY, cur.x, cur.y)
                     }

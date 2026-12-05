@@ -193,6 +193,7 @@ fn main() {
         "assets/lucide/file-search-corner.svg",
         "assets/lucide/file-text.svg",
         "assets/lucide/file.svg",
+        "assets/lucide/folder.svg",
         "assets/lucide/image.svg",
         "assets/lucide/layout-dashboard.svg",
         "assets/lucide/paperclip.svg",

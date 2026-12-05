@@ -8,6 +8,7 @@ Item {
     id: toolbar
 
     property var editorHost: null
+    property string side: "right" // "left" | "right"
     property var panelOrder: []
     property string activePanel: ""
     property real activePosition: NaN
@@ -40,7 +41,9 @@ Item {
     signal panelSelected(string panelId)
     signal panelReorderRequested(var newOrder)
     signal panelFloatRequested(string panelId)
+    signal panelMoveOtherSideRequested(string panelId)
     signal panelCloseRequested(string panelId)
+    signal closeSidebarRequested()
 
     implicitHeight: 40
     height: 40
@@ -51,6 +54,8 @@ Item {
     }
 
     function panelTitle(panelId) {
+        if (panelId === "explorer")
+            return qsTr("Explorer")
         if (panelId === "search")
             return qsTr("Document Search")
         if (panelId === "globalSearch")
@@ -75,6 +80,8 @@ Item {
     }
 
     function panelCloseLabel(panelId) {
+        if (panelId === "explorer")
+            return qsTr("Close Explorer")
         if (panelId === "search")
             return qsTr("Close Search")
         if (panelId === "globalSearch")
@@ -123,10 +130,20 @@ Item {
             text: qsTr("Float Panel")
             onTriggered: if (toolbar.contextMenuPanelId.length > 0) toolbar.panelFloatRequested(toolbar.contextMenuPanelId)
         }
+        MenuItem {
+            text: toolbar.side === "right" ? qsTr("Move to Left Sidebar") : qsTr("Move to Right Sidebar")
+            onTriggered: if (toolbar.contextMenuPanelId.length > 0) toolbar.panelMoveOtherSideRequested(toolbar.contextMenuPanelId)
+        }
         MenuSeparator {}
         MenuItem {
             text: toolbar.panelCloseLabel(toolbar.contextMenuPanelId)
             onTriggered: if (toolbar.contextMenuPanelId.length > 0) toolbar.panelCloseRequested(toolbar.contextMenuPanelId)
+        }
+        MenuItem {
+            text: toolbar.side === "right" ? qsTr("Close Right Sidebar") : qsTr("Close Left Sidebar")
+            visible: toolbar.panelOrder.length > 1
+            height: visible ? implicitHeight : 0
+            onTriggered: toolbar.closeSidebarRequested()
         }
     }
 
@@ -212,7 +229,7 @@ Item {
                     return base + (1.0 - base) * activeProximity
                 }
 
-                x: isDragged ? toolbar.dragVisualX : (baseSlotX + animatedShiftX)
+                x: isDragged ? toolbar.dragVisualX : (baseSlotX + (toolbar.dragActive ? animatedShiftX : 0))
                 y: 0
                 width: toolbar.buttonWidth
                 height: toolbar.buttonHeight
@@ -273,6 +290,8 @@ Item {
                         color: toolbar.palette.windowText
                         source: {
                             switch (panelBtn.panelId) {
+                            case "explorer":
+                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/folder.svg"
                             case "search":
                                 return "qrc:/qt/qml/Notes/Editor/assets/lucide/file-search-corner.svg"
                             case "globalSearch":
@@ -384,7 +403,7 @@ Item {
                     anchorItem: panelBtn
                     hoverHost: toolbar.editorHost
                     hoverSource: "tab"
-                    hoverKey: "button:right-sidebar-panel-" + panelBtn.panelId
+                    hoverKey: "button:" + toolbar.side + "-sidebar-panel-" + panelBtn.panelId
                     aboveAnchor: true
                     hovered: toolbar.tooltipsEnabled && !toolbar.dragActive && !iconContextMenu.visible
                              && panelBtn.visible && btnMouse.containsMouse && !btnMouse.pressed

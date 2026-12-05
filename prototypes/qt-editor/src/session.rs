@@ -93,21 +93,35 @@ pub struct SavedFloatingPos {
     pub y: i32,
 }
 
+fn normalize_dock_side(raw: &str, default_side: &str) -> String {
+    match raw {
+        "left" => "left".into(),
+        "right" => "right".into(),
+        "none" | "floating" => "none".into(),
+        _ => default_side.into(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedWindowPanels {
+    pub explorer_open: bool,
+    pub explorer_dock_side: String,
     pub attachments_open: bool,
-    pub attachments_docked: bool,
+    pub attachments_dock_side: String,
     pub search_open: bool,
-    pub search_docked: bool,
+    pub search_dock_side: String,
     pub outline_open: bool,
-    pub outline_docked: bool,
+    pub outline_dock_side: String,
     pub global_search_open: bool,
-    pub global_search_docked: bool,
+    pub global_search_dock_side: String,
+    pub active_left_sidebar_panel: String,
+    pub left_sidebar_panel_order: Vec<String>,
     pub right_sidebar_shown: bool,
     pub active_right_sidebar_panel: String,
     pub right_sidebar_panel_order: Vec<String>,
     pub preferred_right_sidebar_width: i32,
     pub top_floating_panel: String,
+    pub explorer_float: Option<SavedFloatingRect>,
     pub attachments_float: Option<SavedFloatingRect>,
     pub search_float: Option<SavedFloatingPos>,
     pub outline_float: Option<SavedFloatingRect>,
@@ -117,19 +131,24 @@ pub struct SavedWindowPanels {
 impl Default for SavedWindowPanels {
     fn default() -> Self {
         Self {
+            explorer_open: true,
+            explorer_dock_side: "left".into(),
             attachments_open: false,
-            attachments_docked: false,
+            attachments_dock_side: "none".into(),
             search_open: false,
-            search_docked: false,
+            search_dock_side: "none".into(),
             outline_open: false,
-            outline_docked: false,
+            outline_dock_side: "none".into(),
             global_search_open: false,
-            global_search_docked: false,
+            global_search_dock_side: "none".into(),
+            active_left_sidebar_panel: "explorer".into(),
+            left_sidebar_panel_order: vec!["explorer".into()],
             right_sidebar_shown: true,
             active_right_sidebar_panel: "attachments".into(),
             right_sidebar_panel_order: Vec::new(),
             preferred_right_sidebar_width: 0,
             top_floating_panel: "search".into(),
+            explorer_float: None,
             attachments_float: None,
             search_float: None,
             outline_float: None,
@@ -139,37 +158,67 @@ impl Default for SavedWindowPanels {
 }
 
 impl SavedWindowPanels {
-    pub fn normalized(self) -> Self {
+    fn normalize_sidebar_order(
+        raw_order: Vec<String>,
+        side: &str,
+        sides: &[(&str, &str)],
+    ) -> Vec<String> {
         let mut order: Vec<String> = Vec::new();
-        for name in self.right_sidebar_panel_order {
-            let valid = (name == "attachments" && self.attachments_docked)
-                || (name == "search" && self.search_docked)
-                || (name == "outline" && self.outline_docked)
-                || (name == "globalSearch" && self.global_search_docked);
+        for name in raw_order {
+            let valid = sides
+                .iter()
+                .any(|&(panel, panel_side)| panel == name && panel_side == side);
             if valid && !order.contains(&name) {
                 order.push(name);
             }
         }
-        if self.attachments_docked && !order.iter().any(|s| s == "attachments") {
-            order.push("attachments".into());
+        for &(panel, panel_side) in sides {
+            if panel_side == side && !order.iter().any(|s| s == panel) {
+                order.push(panel.into());
+            }
         }
-        if self.search_docked && !order.iter().any(|s| s == "search") {
-            order.push("search".into());
-        }
-        if self.outline_docked && !order.iter().any(|s| s == "outline") {
-            order.push("outline".into());
-        }
-        if self.global_search_docked && !order.iter().any(|s| s == "globalSearch") {
-            order.push("globalSearch".into());
-        }
+        order
+    }
 
-        let active_right_sidebar_panel = if order.iter().any(|s| s == &self.active_right_sidebar_panel) {
+    pub fn normalized(self) -> Self {
+        let explorer_dock_side = normalize_dock_side(&self.explorer_dock_side, "left");
+        let attachments_dock_side = normalize_dock_side(&self.attachments_dock_side, "none");
+        let search_dock_side = normalize_dock_side(&self.search_dock_side, "none");
+        let outline_dock_side = normalize_dock_side(&self.outline_dock_side, "none");
+        let global_search_dock_side = normalize_dock_side(&self.global_search_dock_side, "none");
+
+        let sides: [(&str, &str); 5] = [
+            ("explorer", &explorer_dock_side),
+            ("attachments", &attachments_dock_side),
+            ("search", &search_dock_side),
+            ("outline", &outline_dock_side),
+            ("globalSearch", &global_search_dock_side),
+        ];
+
+        let left_order =
+            Self::normalize_sidebar_order(self.left_sidebar_panel_order, "left", &sides);
+        let right_order =
+            Self::normalize_sidebar_order(self.right_sidebar_panel_order, "right", &sides);
+
+        let active_left_sidebar_panel =
+            if left_order.iter().any(|s| s == &self.active_left_sidebar_panel) {
+                self.active_left_sidebar_panel
+            } else if let Some(first) = left_order.first() {
+                first.clone()
+            } else {
+                "explorer".into()
+            };
+
+        let active_right_sidebar_panel = if right_order
+            .iter()
+            .any(|s| s == &self.active_right_sidebar_panel)
+        {
             self.active_right_sidebar_panel
-        } else if let Some(first) = order.first() {
+        } else if let Some(first) = right_order.first() {
             first.clone()
         } else if matches!(
             self.active_right_sidebar_panel.as_str(),
-            "attachments" | "search" | "outline" | "globalSearch"
+            "explorer" | "attachments" | "search" | "outline" | "globalSearch"
         ) {
             self.active_right_sidebar_panel
         } else {
@@ -177,6 +226,7 @@ impl SavedWindowPanels {
         };
 
         let top_floating_panel = match self.top_floating_panel.as_str() {
+            "explorer" => "explorer".into(),
             "attachments" => "attachments".into(),
             "outline" => "outline".into(),
             "globalSearch" => "globalSearch".into(),
@@ -184,19 +234,24 @@ impl SavedWindowPanels {
         };
 
         Self {
+            explorer_open: self.explorer_open,
+            explorer_dock_side,
             attachments_open: self.attachments_open,
-            attachments_docked: self.attachments_docked,
+            attachments_dock_side,
             search_open: self.search_open,
-            search_docked: self.search_docked,
+            search_dock_side,
             outline_open: self.outline_open,
-            outline_docked: self.outline_docked,
+            outline_dock_side,
             global_search_open: self.global_search_open,
-            global_search_docked: self.global_search_docked,
+            global_search_dock_side,
+            active_left_sidebar_panel,
+            left_sidebar_panel_order: left_order,
             right_sidebar_shown: self.right_sidebar_shown,
             active_right_sidebar_panel,
-            right_sidebar_panel_order: order,
+            right_sidebar_panel_order: right_order,
             preferred_right_sidebar_width: self.preferred_right_sidebar_width.max(0),
             top_floating_panel,
+            explorer_float: self.explorer_float.filter(SavedFloatingRect::is_valid),
             attachments_float: self.attachments_float.filter(SavedFloatingRect::is_valid),
             search_float: self.search_float,
             outline_float: self.outline_float.filter(SavedFloatingRect::is_valid),
@@ -587,23 +642,36 @@ pub fn parse_session(input: &str) -> Option<SavedSession> {
 fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
     let p = panels.clone().normalized();
     out.push('{');
-    out.push_str("\"attachmentsOpen\":");
+    out.push_str("\"explorerOpen\":");
+    out.push_str(if p.explorer_open { "true" } else { "false" });
+    out.push_str(",\"explorerDockSide\":");
+    write_json_string(out, &p.explorer_dock_side);
+    out.push_str(",\"attachmentsOpen\":");
     out.push_str(if p.attachments_open { "true" } else { "false" });
-    out.push_str(",\"attachmentsDocked\":");
-    out.push_str(if p.attachments_docked { "true" } else { "false" });
+    out.push_str(",\"attachmentsDockSide\":");
+    write_json_string(out, &p.attachments_dock_side);
     out.push_str(",\"searchOpen\":");
     out.push_str(if p.search_open { "true" } else { "false" });
-    out.push_str(",\"searchDocked\":");
-    out.push_str(if p.search_docked { "true" } else { "false" });
+    out.push_str(",\"searchDockSide\":");
+    write_json_string(out, &p.search_dock_side);
     out.push_str(",\"outlineOpen\":");
     out.push_str(if p.outline_open { "true" } else { "false" });
-    out.push_str(",\"outlineDocked\":");
-    out.push_str(if p.outline_docked { "true" } else { "false" });
+    out.push_str(",\"outlineDockSide\":");
+    write_json_string(out, &p.outline_dock_side);
     out.push_str(",\"globalSearchOpen\":");
     out.push_str(if p.global_search_open { "true" } else { "false" });
-    out.push_str(",\"globalSearchDocked\":");
-    out.push_str(if p.global_search_docked { "true" } else { "false" });
-    out.push_str(",\"rightSidebarShown\":");
+    out.push_str(",\"globalSearchDockSide\":");
+    write_json_string(out, &p.global_search_dock_side);
+    out.push_str(",\"activeLeftSidebarPanel\":");
+    write_json_string(out, &p.active_left_sidebar_panel);
+    out.push_str(",\"leftSidebarPanelOrder\":[");
+    for (i, name) in p.left_sidebar_panel_order.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_json_string(out, name);
+    }
+    out.push_str("],\"rightSidebarShown\":");
     out.push_str(if p.right_sidebar_shown { "true" } else { "false" });
     out.push_str(",\"activeRightSidebarPanel\":");
     write_json_string(out, &p.active_right_sidebar_panel);
@@ -620,6 +688,16 @@ fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
     ));
     out.push_str(",\"topFloatingPanel\":");
     write_json_string(out, &p.top_floating_panel);
+    out.push_str(",\"explorerFloat\":");
+    match &p.explorer_float {
+        Some(r) => {
+            out.push_str(&format!(
+                "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{}}}",
+                r.x, r.y, r.width, r.height
+            ));
+        }
+        None => out.push_str("null"),
+    }
     out.push_str(",\"attachmentsFloat\":");
     match &p.attachments_float {
         Some(r) => {
@@ -662,38 +740,58 @@ fn write_window_panels_json(out: &mut String, panels: &SavedWindowPanels) {
 
 fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPanels {
     let default = SavedWindowPanels::default();
+    let explorer_open = !matches!(
+        find_field(entries, "explorerOpen"),
+        Some(JsonValue::Bool(false))
+    );
+    let explorer_dock_side = find_field(entries, "explorerDockSide")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.explorer_dock_side);
     let attachments_open = matches!(
         find_field(entries, "attachmentsOpen"),
         Some(JsonValue::Bool(true))
     );
-    let attachments_docked = matches!(
-        find_field(entries, "attachmentsDocked"),
-        Some(JsonValue::Bool(true))
-    );
+    let attachments_dock_side = find_field(entries, "attachmentsDockSide")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.attachments_dock_side);
     let search_open = matches!(
         find_field(entries, "searchOpen"),
         Some(JsonValue::Bool(true))
     );
-    let search_docked = matches!(
-        find_field(entries, "searchDocked"),
-        Some(JsonValue::Bool(true))
-    );
+    let search_dock_side = find_field(entries, "searchDockSide")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.search_dock_side);
     let outline_open = matches!(
         find_field(entries, "outlineOpen"),
         Some(JsonValue::Bool(true))
     );
-    let outline_docked = matches!(
-        find_field(entries, "outlineDocked"),
-        Some(JsonValue::Bool(true))
-    );
+    let outline_dock_side = find_field(entries, "outlineDockSide")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.outline_dock_side);
     let global_search_open = matches!(
         find_field(entries, "globalSearchOpen"),
         Some(JsonValue::Bool(true))
     );
-    let global_search_docked = matches!(
-        find_field(entries, "globalSearchDocked"),
-        Some(JsonValue::Bool(true))
-    );
+    let global_search_dock_side = find_field(entries, "globalSearchDockSide")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.global_search_dock_side);
+    let active_left_sidebar_panel = find_field(entries, "activeLeftSidebarPanel")
+        .and_then(JsonValue::as_str)
+        .map(ToString::to_string)
+        .unwrap_or(default.active_left_sidebar_panel);
+    let left_sidebar_panel_order = find_field(entries, "leftSidebarPanelOrder")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or(default.left_sidebar_panel_order);
     let right_sidebar_shown = !matches!(
         find_field(entries, "rightSidebarShown"),
         Some(JsonValue::Bool(false))
@@ -717,6 +815,16 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
         .and_then(JsonValue::as_str)
         .map(ToString::to_string)
         .unwrap_or(default.top_floating_panel);
+    let explorer_float = find_field(entries, "explorerFloat")
+        .and_then(JsonValue::as_object)
+        .and_then(|r| {
+            Some(SavedFloatingRect {
+                x: find_field(r, "x")?.as_i32()?,
+                y: find_field(r, "y")?.as_i32()?,
+                width: find_field(r, "width")?.as_i32()?,
+                height: find_field(r, "height")?.as_i32()?,
+            })
+        });
     let attachments_float = find_field(entries, "attachmentsFloat")
         .and_then(JsonValue::as_object)
         .and_then(|r| {
@@ -757,19 +865,24 @@ fn parse_window_panels_fields(entries: &[(String, JsonValue)]) -> SavedWindowPan
         });
 
     SavedWindowPanels {
+        explorer_open,
+        explorer_dock_side,
         attachments_open,
-        attachments_docked,
+        attachments_dock_side,
         search_open,
-        search_docked,
+        search_dock_side,
         outline_open,
-        outline_docked,
+        outline_dock_side,
         global_search_open,
-        global_search_docked,
+        global_search_dock_side,
+        active_left_sidebar_panel,
+        left_sidebar_panel_order,
         right_sidebar_shown,
         active_right_sidebar_panel,
         right_sidebar_panel_order,
         preferred_right_sidebar_width,
         top_floating_panel,
+        explorer_float,
         attachments_float,
         search_float,
         outline_float,
@@ -1206,24 +1319,33 @@ mod tests {
                         height: 768,
                     }),
                     panels: SavedWindowPanels {
+                        explorer_open: true,
+                        explorer_dock_side: "left".into(),
                         attachments_open: true,
-                        attachments_docked: true,
+                        attachments_dock_side: "right".into(),
                         search_open: true,
-                        search_docked: true,
+                        search_dock_side: "left".into(),
                         outline_open: true,
-                        outline_docked: true,
+                        outline_dock_side: "right".into(),
                         global_search_open: true,
-                        global_search_docked: true,
+                        global_search_dock_side: "right".into(),
+                        active_left_sidebar_panel: "search".into(),
+                        left_sidebar_panel_order: vec!["explorer".into(), "search".into()],
                         right_sidebar_shown: true,
                         active_right_sidebar_panel: "outline".into(),
                         right_sidebar_panel_order: vec![
                             "outline".into(),
                             "globalSearch".into(),
-                            "search".into(),
                             "attachments".into(),
                         ],
                         preferred_right_sidebar_width: 312,
                         top_floating_panel: "globalSearch".into(),
+                        explorer_float: Some(SavedFloatingRect {
+                            x: 32,
+                            y: 48,
+                            width: 260,
+                            height: 440,
+                        }),
                         attachments_float: Some(SavedFloatingRect {
                             x: 120,
                             y: 64,

@@ -28,56 +28,115 @@ AppearanceWindow {
     property var workspace: null
     property string workspaceDirectory: ""
     property bool sidebarShown: true
-    readonly property bool sidebarOpen: sidebarShown && workspace !== null
-    readonly property bool sidebarReady: sidebarOpen && sidebarViewport.openProgress === 1 && noteSidebar.visible
-
-    // Floating & right-dockable panels (Attachments + Document Search + Global Search + Outline).
-    property bool restoringPanels: false
+    property bool explorerOpen: true
+    property string explorerDockSide: "left" // "none" | "left" | "right"
     property bool attachmentsOpen: false
-    property bool attachmentsDocked: false
-    property bool searchDocked: false
+    property string attachmentsDockSide: "none"
+    property string searchDockSide: "none"
     property bool outlineOpen: false
-    property bool outlineDocked: false
+    property string outlineDockSide: "none"
     property bool globalSearchOpen: false
-    property bool globalSearchDocked: false
+    property string globalSearchDockSide: "none"
+
+    readonly property bool explorerDockedLeft: explorerDockSide === "left"
+    readonly property bool explorerDockedRight: explorerDockSide === "right"
+    readonly property bool attachmentsDocked: attachmentsDockSide !== "none"
+    readonly property bool searchDocked: searchDockSide !== "none"
+    readonly property bool outlineDocked: outlineDockSide !== "none"
+    readonly property bool globalSearchDocked: globalSearchDockSide !== "none"
+
+    // Floating & symmetric left/right dockable panels (Explorer + Attachments + Document Search + Global Search + Outline).
+    property bool restoringPanels: false
+    property string activeLeftSidebarPanel: "explorer"
+    property var leftSidebarPanelOrder: ["explorer"]
     property bool rightSidebarShown: true
-    property string activeRightSidebarPanel: "attachments" // "attachments" | "search" | "outline" | "globalSearch"
+    property string activeRightSidebarPanel: "attachments"
     property var rightSidebarPanelOrder: []
     property int preferredRightSidebarWidth: 0
-    readonly property var effectiveRightSidebarPanelOrder: {
-        const order = rightSidebarPanelOrder || [];
-        if (activeNoteView !== null)
-            return order;
-        return order.filter(p => p === "globalSearch");
+
+    function filterEffectivePanelOrder(order) {
+        return (order || []).filter(p => {
+            if (p === "globalSearch")
+                return true;
+            if (p === "explorer")
+                return workspace !== null;
+            return activeNoteView !== null;
+        });
     }
+
+    readonly property var effectiveLeftSidebarPanelOrder: filterEffectivePanelOrder(leftSidebarPanelOrder)
+    readonly property string effectiveActiveLeftSidebarPanel: {
+        const order = effectiveLeftSidebarPanelOrder;
+        if (order.indexOf(activeLeftSidebarPanel) >= 0)
+            return activeLeftSidebarPanel;
+        return order.length > 0 ? order[0] : "";
+    }
+    readonly property bool leftSidebarAvailable: effectiveLeftSidebarPanelOrder.length > 0
+    readonly property bool sidebarOpen: sidebarShown && leftSidebarAvailable
+    readonly property bool sidebarReady: sidebarOpen && sidebarViewport.openProgress === 1
+    readonly property int leftSidebarWidth: sidebarDivider.boundedWidth(
+        sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth
+        || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth)
+
+    readonly property var effectiveRightSidebarPanelOrder: filterEffectivePanelOrder(rightSidebarPanelOrder)
     readonly property string effectiveActiveRightSidebarPanel: {
         const order = effectiveRightSidebarPanelOrder;
         if (order.indexOf(activeRightSidebarPanel) >= 0)
             return activeRightSidebarPanel;
         return order.length > 0 ? order[0] : "";
     }
-    readonly property bool hasDockedRightPanels: attachmentsDocked || searchDocked || outlineDocked || globalSearchDocked
     readonly property bool rightSidebarAvailable: effectiveRightSidebarPanelOrder.length > 0
     readonly property bool rightSidebarOpen: rightSidebarAvailable && rightSidebarShown
     readonly property bool rightSidebarReady: rightSidebarOpen && rightSidebarViewport.openProgress === 1
 
     readonly property bool searchPanelActive: activeNoteView !== null && !!activeNoteView.canSearch && !!activeNoteView.searchOpened
-    readonly property bool attachmentsFloatingVisible: activeNoteView !== null && attachmentsOpen && !attachmentsDocked
-    readonly property bool searchFloatingVisible: searchPanelActive && !searchDocked
-    readonly property bool outlineFloatingVisible: activeNoteView !== null && outlineOpen && !outlineDocked
-    readonly property bool globalSearchFloatingVisible: globalSearchOpen && !globalSearchDocked
+    readonly property bool explorerFloatingVisible: workspace !== null && explorerOpen && explorerDockSide === "none"
+    readonly property bool attachmentsFloatingVisible: activeNoteView !== null && attachmentsOpen && attachmentsDockSide === "none"
+    readonly property bool searchFloatingVisible: searchPanelActive && searchDockSide === "none"
+    readonly property bool outlineFloatingVisible: activeNoteView !== null && outlineOpen && outlineDockSide === "none"
+    readonly property bool globalSearchFloatingVisible: globalSearchOpen && globalSearchDockSide === "none"
+
+    function isPanelShownInSidebar(panelId, dockSide) {
+        if (dockSide === "left")
+            return sidebarOpen && effectiveActiveLeftSidebarPanel === panelId;
+        if (dockSide === "right")
+            return rightSidebarOpen && effectiveActiveRightSidebarPanel === panelId;
+        return true;
+    }
+
+    readonly property bool explorerShownInUi: workspace !== null && explorerOpen && isPanelShownInSidebar("explorer", explorerDockSide)
+    readonly property bool explorerReady: explorerShownInUi
+        && (explorerDockSide !== "left" || sidebarViewport.openProgress === 1)
+        && (explorerDockSide !== "right" || rightSidebarViewport.openProgress === 1)
+    readonly property bool attachmentsShownInUi: activeNoteView !== null && attachmentsOpen && isPanelShownInSidebar("attachments", attachmentsDockSide)
+    readonly property bool searchShownInUi: searchPanelActive && isPanelShownInSidebar("search", searchDockSide)
+    readonly property bool outlineShownInUi: activeNoteView !== null && outlineOpen && isPanelShownInSidebar("outline", outlineDockSide)
+    readonly property bool globalSearchShownInUi: globalSearchOpen && isPanelShownInSidebar("globalSearch", globalSearchDockSide)
+
+    onExplorerFloatingVisibleChanged: if (explorerFloatingVisible) ensureExplorerFloatingPosition()
     onAttachmentsFloatingVisibleChanged: if (attachmentsFloatingVisible) ensureAttachmentsFloatingPosition()
     onSearchFloatingVisibleChanged: if (searchFloatingVisible) ensureSearchFloatingPosition()
     onOutlineFloatingVisibleChanged: if (outlineFloatingVisible) ensureOutlineFloatingPosition()
     onGlobalSearchFloatingVisibleChanged: if (globalSearchFloatingVisible) ensureGlobalSearchFloatingPosition()
+    onExplorerOpenChanged: notifyPanelsSessionChanged(true)
+    onExplorerDockSideChanged: notifyPanelsSessionChanged(true)
     onAttachmentsOpenChanged: notifyPanelsSessionChanged(true)
-    onAttachmentsDockedChanged: notifyPanelsSessionChanged(true)
-    onSearchDockedChanged: notifyPanelsSessionChanged(true)
+    onAttachmentsDockSideChanged: notifyPanelsSessionChanged(true)
+    onSearchDockSideChanged: notifyPanelsSessionChanged(true)
     onSearchPanelActiveChanged: notifyPanelsSessionChanged(true)
     onOutlineOpenChanged: notifyPanelsSessionChanged(true)
-    onOutlineDockedChanged: notifyPanelsSessionChanged(true)
+    onOutlineDockSideChanged: notifyPanelsSessionChanged(true)
     onGlobalSearchOpenChanged: notifyPanelsSessionChanged(true)
-    onGlobalSearchDockedChanged: notifyPanelsSessionChanged(true)
+    onGlobalSearchDockSideChanged: notifyPanelsSessionChanged(true)
+    onActiveLeftSidebarPanelChanged: {
+        leftSidebarContentHost.handleActivePanelChanged();
+        notifyPanelsSessionChanged(true);
+    }
+    onLeftSidebarPanelOrderChanged: {
+        leftSidebarContentHost.snapToActivePanel();
+        notifyPanelsSessionChanged(true);
+    }
+    onEffectiveLeftSidebarPanelOrderChanged: leftSidebarContentHost.snapToActivePanel()
     onRightSidebarShownChanged: notifyPanelsSessionChanged(true)
     onActiveRightSidebarPanelChanged: {
         rightSidebarContentHost.handleActivePanelChanged();
@@ -90,17 +149,14 @@ AppearanceWindow {
     onEffectiveRightSidebarPanelOrderChanged: rightSidebarContentHost.snapToActivePanel()
     onPreferredRightSidebarWidthChanged: notifyPanelsSessionChanged(true)
     onTopFloatingPanelChanged: notifyPanelsSessionChanged(true)
-    readonly property bool attachmentsShownInUi: activeNoteView !== null && attachmentsOpen
-        && (!attachmentsDocked || (rightSidebarOpen && effectiveActiveRightSidebarPanel === "attachments"))
-    readonly property bool searchShownInUi: searchPanelActive
-        && (!searchDocked || (rightSidebarOpen && effectiveActiveRightSidebarPanel === "search"))
-    readonly property bool outlineShownInUi: activeNoteView !== null && outlineOpen
-        && (!outlineDocked || (rightSidebarOpen && effectiveActiveRightSidebarPanel === "outline"))
-    readonly property bool globalSearchShownInUi: globalSearchOpen
-        && (!globalSearchDocked || (rightSidebarOpen && effectiveActiveRightSidebarPanel === "globalSearch"))
 
     property string topFloatingPanel: "search"
-    property var floatingPanelOrder: ["attachments", "outline", "globalSearch", "search"]
+    property var floatingPanelOrder: ["explorer", "attachments", "outline", "globalSearch", "search"]
+    property bool explorerPosInitialized: false
+    property real explorerFloatX: 0
+    property real explorerFloatY: 0
+    property real explorerFloatWidth: 260
+    property real explorerFloatHeight: 460
     property bool attachmentsPosInitialized: false
     property real attachmentsFloatX: 0
     property real attachmentsFloatY: 0
@@ -119,7 +175,8 @@ AppearanceWindow {
     property real globalSearchFloatY: 0
     property real globalSearchFloatWidth: 340
     property real globalSearchFloatHeight: 460
-    property string draggingPanel: "" // "" | "attachments" | "search" | "outline" | "globalSearch"
+    property string draggingPanel: "" // "" | "explorer" | "attachments" | "search" | "outline" | "globalSearch"
+    property bool leftDockDropArmed: false
     property bool rightDockDropArmed: false
     property bool allowClose: false
     property bool closedNotified: false
@@ -189,6 +246,11 @@ AppearanceWindow {
     onYChanged: recordNormalGeometry()
     onWidthChanged: {
         repositionActivePreview();
+        if (explorerPosInitialized) {
+            const pt = clampFloatingPosition("explorer", explorerFloatX, explorerFloatY);
+            explorerFloatX = pt.x;
+            explorerFloatY = pt.y;
+        }
         if (attachmentsPosInitialized) {
             const pt = clampFloatingPosition("attachments", attachmentsFloatX, attachmentsFloatY);
             attachmentsFloatX = pt.x;
@@ -213,6 +275,11 @@ AppearanceWindow {
     }
     onHeightChanged: {
         repositionActivePreview();
+        if (explorerPosInitialized) {
+            const pt = clampFloatingPosition("explorer", explorerFloatX, explorerFloatY);
+            explorerFloatX = pt.x;
+            explorerFloatY = pt.y;
+        }
         if (attachmentsPosInitialized) {
             const pt = clampFloatingPosition("attachments", attachmentsFloatX, attachmentsFloatY);
             attachmentsFloatX = pt.x;
@@ -277,19 +344,29 @@ AppearanceWindow {
 
     function currentPanelsSessionJson() {
         return JSON.stringify({
+            explorerOpen: !!explorerOpen,
+            explorerDockSide: explorerDockSide || "left",
             attachmentsOpen: !!attachmentsOpen,
-            attachmentsDocked: !!attachmentsDocked,
+            attachmentsDockSide: attachmentsDockSide || "none",
             searchOpen: !!searchPanelActive,
-            searchDocked: !!searchDocked,
+            searchDockSide: searchDockSide || "none",
             outlineOpen: !!outlineOpen,
-            outlineDocked: !!outlineDocked,
+            outlineDockSide: outlineDockSide || "none",
             globalSearchOpen: !!globalSearchOpen,
-            globalSearchDocked: !!globalSearchDocked,
+            globalSearchDockSide: globalSearchDockSide || "none",
+            activeLeftSidebarPanel: activeLeftSidebarPanel || "explorer",
+            leftSidebarPanelOrder: Array.isArray(leftSidebarPanelOrder) ? leftSidebarPanelOrder.slice() : [],
             rightSidebarShown: !!rightSidebarShown,
             activeRightSidebarPanel: activeRightSidebarPanel || "attachments",
             rightSidebarPanelOrder: Array.isArray(rightSidebarPanelOrder) ? rightSidebarPanelOrder.slice() : [],
             preferredRightSidebarWidth: Math.max(0, Math.round(preferredRightSidebarWidth || 0)),
             topFloatingPanel: topFloatingPanel || "search",
+            explorerFloat: explorerPosInitialized ? {
+                x: Math.round(explorerFloatX),
+                y: Math.round(explorerFloatY),
+                width: Math.round(explorerFloatWidth),
+                height: Math.round(explorerFloatHeight)
+            } : null,
             attachmentsFloat: attachmentsPosInitialized ? {
                 x: Math.round(attachmentsFloatX),
                 y: Math.round(attachmentsFloatY),
@@ -326,55 +403,76 @@ AppearanceWindow {
             return;
         restoringPanels = true;
         try {
-            preferredRightSidebarWidth = Math.max(0, Math.round(panels.preferredRightSidebarWidth || 0));
-            attachmentsDocked = !!panels.attachmentsDocked;
-            searchDocked = !!panels.searchDocked;
-            outlineDocked = !!panels.outlineDocked;
-            globalSearchDocked = !!panels.globalSearchDocked;
-            const rawOrder = Array.isArray(panels.rightSidebarPanelOrder) ? panels.rightSidebarPanelOrder : [];
-            const nextOrder = [];
-            for (let i = 0; i < rawOrder.length; ++i) {
-                const name = rawOrder[i];
-                if (((name === "attachments" && attachmentsDocked)
-                        || (name === "search" && searchDocked)
-                        || (name === "outline" && outlineDocked)
-                        || (name === "globalSearch" && globalSearchDocked))
-                        && nextOrder.indexOf(name) < 0) {
-                    nextOrder.push(name);
-                }
+            function normalizeSide(raw, fallback) {
+                if (raw === "left" || raw === "right")
+                    return raw;
+                if (raw === "none" || raw === "floating")
+                    return "none";
+                return fallback;
             }
-            if (attachmentsDocked && nextOrder.indexOf("attachments") < 0)
-                nextOrder.push("attachments");
-            if (searchDocked && nextOrder.indexOf("search") < 0)
-                nextOrder.push("search");
-            if (outlineDocked && nextOrder.indexOf("outline") < 0)
-                nextOrder.push("outline");
-            if (globalSearchDocked && nextOrder.indexOf("globalSearch") < 0)
-                nextOrder.push("globalSearch");
-            rightSidebarPanelOrder = nextOrder;
+            function buildSideOrder(rawList, side) {
+                const list = Array.isArray(rawList) ? rawList : [];
+                const out = [];
+                const all = ["explorer", "attachments", "search", "outline", "globalSearch"];
+                for (let i = 0; i < list.length; ++i) {
+                    const name = list[i];
+                    if (panelDockSide(name) === side && out.indexOf(name) < 0)
+                        out.push(name);
+                }
+                for (let i = 0; i < all.length; ++i) {
+                    const name = all[i];
+                    if (panelDockSide(name) === side && out.indexOf(name) < 0)
+                        out.push(name);
+                }
+                return out;
+            }
 
-            if (nextOrder.indexOf(panels.activeRightSidebarPanel) >= 0)
+            preferredRightSidebarWidth = Math.max(0, Math.round(panels.preferredRightSidebarWidth || 0));
+            explorerDockSide = normalizeSide(panels.explorerDockSide, "left");
+            attachmentsDockSide = normalizeSide(panels.attachmentsDockSide, "none");
+            searchDockSide = normalizeSide(panels.searchDockSide, "none");
+            outlineDockSide = normalizeSide(panels.outlineDockSide, "none");
+            globalSearchDockSide = normalizeSide(panels.globalSearchDockSide, "none");
+
+            const nextLeftOrder = buildSideOrder(panels.leftSidebarPanelOrder, "left");
+            leftSidebarPanelOrder = nextLeftOrder;
+            if (nextLeftOrder.indexOf(panels.activeLeftSidebarPanel) >= 0)
+                activeLeftSidebarPanel = panels.activeLeftSidebarPanel;
+            else if (nextLeftOrder.length > 0)
+                activeLeftSidebarPanel = nextLeftOrder[0];
+            else
+                activeLeftSidebarPanel = "explorer";
+
+            const nextRightOrder = buildSideOrder(panels.rightSidebarPanelOrder, "right");
+            rightSidebarPanelOrder = nextRightOrder;
+            if (nextRightOrder.indexOf(panels.activeRightSidebarPanel) >= 0)
                 activeRightSidebarPanel = panels.activeRightSidebarPanel;
-            else if (nextOrder.length > 0)
-                activeRightSidebarPanel = nextOrder[0];
-            else if (panels.activeRightSidebarPanel === "search"
-                    || panels.activeRightSidebarPanel === "outline"
-                    || panels.activeRightSidebarPanel === "globalSearch")
-                activeRightSidebarPanel = panels.activeRightSidebarPanel;
+            else if (nextRightOrder.length > 0)
+                activeRightSidebarPanel = nextRightOrder[0];
             else
                 activeRightSidebarPanel = "attachments";
 
             rightSidebarShown = panels.rightSidebarShown !== false;
-            const savedTop = panels.topFloatingPanel === "attachments"
-                ? "attachments"
-                : (panels.topFloatingPanel === "outline"
-                    ? "outline"
-                    : (panels.topFloatingPanel === "globalSearch" ? "globalSearch" : "search"));
+            const savedTop = panels.topFloatingPanel === "explorer"
+                ? "explorer"
+                : (panels.topFloatingPanel === "attachments"
+                    ? "attachments"
+                    : (panels.topFloatingPanel === "outline"
+                        ? "outline"
+                        : (panels.topFloatingPanel === "globalSearch" ? "globalSearch" : "search")));
             raiseFloatingPanel(savedTop);
 
+            if (panels.hasExplorerFloat) {
+                explorerFloatWidth = Math.max(220, Math.min(480, Math.round(panels.explorerFloatWidth || 260)));
+                explorerFloatHeight = Math.max(220, Math.min(window.height - 16, Math.round(panels.explorerFloatHeight || 460)));
+                const expPt = clampFloatingPosition("explorer", panels.explorerFloatX || 0, panels.explorerFloatY || 0);
+                explorerFloatX = expPt.x;
+                explorerFloatY = expPt.y;
+                explorerPosInitialized = true;
+            }
             if (panels.hasAttachmentsFloat) {
                 attachmentsFloatWidth = Math.max(250, Math.min(480, Math.round(panels.attachmentsFloatWidth || 308)));
-                attachmentsFloatHeight = Math.max(220, Math.min(window.height - tabBar.height - 24, Math.round(panels.attachmentsFloatHeight || 430)));
+                attachmentsFloatHeight = Math.max(220, Math.min(window.height - 16, Math.round(panels.attachmentsFloatHeight || 430)));
                 const attPt = clampFloatingPosition("attachments", panels.attachmentsFloatX || 0, panels.attachmentsFloatY || 0);
                 attachmentsFloatX = attPt.x;
                 attachmentsFloatY = attPt.y;
@@ -388,7 +486,7 @@ AppearanceWindow {
             }
             if (panels.hasOutlineFloat) {
                 outlineFloatWidth = Math.max(220, Math.min(440, Math.round(panels.outlineFloatWidth || 276)));
-                outlineFloatHeight = Math.max(200, Math.min(window.height - tabBar.height - 24, Math.round(panels.outlineFloatHeight || 420)));
+                outlineFloatHeight = Math.max(200, Math.min(window.height - 16, Math.round(panels.outlineFloatHeight || 420)));
                 const outPt = clampFloatingPosition("outline", panels.outlineFloatX || 0, panels.outlineFloatY || 0);
                 outlineFloatX = outPt.x;
                 outlineFloatY = outPt.y;
@@ -396,31 +494,41 @@ AppearanceWindow {
             }
             if (panels.hasGlobalSearchFloat) {
                 globalSearchFloatWidth = Math.max(260, Math.min(520, Math.round(panels.globalSearchFloatWidth || 340)));
-                globalSearchFloatHeight = Math.max(240, Math.min(window.height - tabBar.height - 24, Math.round(panels.globalSearchFloatHeight || 460)));
+                globalSearchFloatHeight = Math.max(240, Math.min(window.height - 16, Math.round(panels.globalSearchFloatHeight || 460)));
                 const gsPt = clampFloatingPosition("globalSearch", panels.globalSearchFloatX || 0, panels.globalSearchFloatY || 0);
                 globalSearchFloatX = gsPt.x;
                 globalSearchFloatY = gsPt.y;
                 globalSearchPosInitialized = true;
             }
 
-            attachmentsOpen = !!panels.attachmentsOpen;
+            explorerOpen = panels.explorerOpen !== false
+                || (explorerDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "explorer")
+                || (explorerDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "explorer");
+
+            attachmentsOpen = !!panels.attachmentsOpen
+                || (attachmentsDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "attachments")
+                || (attachmentsDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "attachments");
             if (attachmentsOpen && activeNoteView)
                 activeNoteView.refreshAttachments();
 
             outlineOpen = !!panels.outlineOpen
-                || (outlineDocked && rightSidebarShown && activeRightSidebarPanel === "outline");
+                || (outlineDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "outline")
+                || (outlineDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "outline");
             if (outlineOpen && activeNoteView)
                 activeNoteView.refreshOutline();
 
             globalSearchOpen = !!panels.globalSearchOpen
-                || (globalSearchDocked && rightSidebarShown && activeRightSidebarPanel === "globalSearch");
+                || (globalSearchDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "globalSearch")
+                || (globalSearchDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "globalSearch");
 
             const shouldOpenSearch = !!panels.searchOpen
-                || (searchDocked && rightSidebarShown && activeRightSidebarPanel === "search");
+                || (searchDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "search")
+                || (searchDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "search");
             if (shouldOpenSearch && activeNoteView && activeNoteView.canSearch)
                 activeNoteView.searchOpened = true;
         } finally {
             restoringPanels = false;
+            leftSidebarContentHost.snapToActivePanel();
             rightSidebarContentHost.snapToActivePanel();
         }
     }
@@ -574,7 +682,7 @@ AppearanceWindow {
         if (target.kind === "button-tooltip")
             return target.anchorItem.hovered;
         if (target.source === "sidebar") {
-            return window.sidebarReady && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
+            return window.explorerReady && !noteSidebar.dragActive && !noteSidebar.contextMenuOpen && !!target.anchorItem.hovered;
         }
         if (target.source === "tab") {
             return tabBar.visible && !tabBar.dragActive && !!target.anchorItem.hovered && !target.anchorItem.selected && !target.anchorItem.closing;
@@ -591,11 +699,12 @@ AppearanceWindow {
         if (!target || !target.anchorItem)
             return null;
         if (target.source === "sidebar") {
-            if (!window.sidebarReady || noteSidebar.dragActive || !noteSidebar.rowVisibleInList(target.anchorItem))
+            if (!window.explorerReady || noteSidebar.dragActive || !noteSidebar.rowVisibleInList(target.anchorItem))
                 return null;
             const mapped = target.anchorItem.mapToItem(window.contentItem, 0, 0);
+            const panelOrigin = noteSidebar.mapToItem(window.contentItem, 0, 0);
             return {
-                x: sidebarViewport.x,
+                x: panelOrigin.x,
                 y: mapped.y,
                 width: noteSidebar.width,
                 height: target.anchorItem.height
@@ -704,7 +813,7 @@ AppearanceWindow {
         const blocked = allowQuickOpenTooltip ? window.otherModalBlocked : window.modalBlocked;
         if (!window.active || blocked || sidebarResizeHandle.pressed || !anchorItem)
             return;
-        if (source === "sidebar" && (!window.sidebarReady || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
+        if (source === "sidebar" && (!window.explorerReady || noteSidebar.dragActive || noteSidebar.contextMenuOpen))
             return;
         if (source === "tab" && (!tabBar.visible || tabBar.dragActive))
             return;
@@ -991,7 +1100,8 @@ AppearanceWindow {
     function handleSidebarRowHoverEntered(entry, rowItem) {
         if (!entry)
             return;
-        handleHoverEntered("sidebar", entry.url || "", entry.url || "", entry.isDir ? "folder" : (entry.kind || ""), 0, rowItem, "right");
+        const preferredEdge = explorerDockedRight ? "left" : "right";
+        handleHoverEntered("sidebar", entry.url || "", entry.url || "", entry.isDir ? "folder" : (entry.kind || ""), 0, rowItem, preferredEdge);
     }
 
     function handleSidebarRowHoverExited(url) {
@@ -1233,7 +1343,7 @@ AppearanceWindow {
         saveDialog.currentFolder = url;
         if (windowId > 0)
             folderChanged(windowId, url);
-        if (sidebarOpen)
+        if (sidebarOpen && effectiveActiveLeftSidebarPanel === "explorer")
             noteSidebar.focusFiles();
         return true;
     }
@@ -1930,19 +2040,40 @@ AppearanceWindow {
         return idx >= 0 ? (idx + 1) : 1;
     }
 
-    function isPanelDocked(panelName) {
+    function panelDockSide(panelName) {
+        if (panelName === "explorer")
+            return explorerDockSide;
         if (panelName === "attachments")
-            return attachmentsDocked;
+            return attachmentsDockSide;
         if (panelName === "search")
-            return searchDocked;
+            return searchDockSide;
         if (panelName === "outline")
-            return outlineDocked;
+            return outlineDockSide;
         if (panelName === "globalSearch")
-            return globalSearchDocked;
-        return false;
+            return globalSearchDockSide;
+        return "none";
+    }
+
+    function setPanelDockSide(panelName, side) {
+        if (panelName === "explorer")
+            explorerDockSide = side;
+        else if (panelName === "attachments")
+            attachmentsDockSide = side;
+        else if (panelName === "search")
+            searchDockSide = side;
+        else if (panelName === "outline")
+            outlineDockSide = side;
+        else if (panelName === "globalSearch")
+            globalSearchDockSide = side;
+    }
+
+    function isPanelDockedOnSide(panelName, side) {
+        return panelDockSide(panelName) === side;
     }
 
     function isPanelOpen(panelName) {
+        if (panelName === "explorer")
+            return explorerOpen;
         if (panelName === "attachments")
             return attachmentsOpen;
         if (panelName === "search")
@@ -1954,32 +2085,43 @@ AppearanceWindow {
         return false;
     }
 
-    function firstOtherDockedOpenPanel(excludePanel) {
-        const order = effectiveRightSidebarPanelOrder || [];
+    function effectiveOrderForSide(side) {
+        return side === "left" ? (effectiveLeftSidebarPanelOrder || []) : (effectiveRightSidebarPanelOrder || []);
+    }
+
+    function fullOrderForSide(side) {
+        return side === "left" ? (leftSidebarPanelOrder || []) : (rightSidebarPanelOrder || []);
+    }
+
+    function setFullOrderForSide(side, nextOrder) {
+        if (side === "left")
+            leftSidebarPanelOrder = nextOrder;
+        else
+            rightSidebarPanelOrder = nextOrder;
+    }
+
+    function firstOtherDockedOpenPanel(side, excludePanel) {
+        const order = effectiveOrderForSide(side);
         for (let i = 0; i < order.length; ++i) {
             const name = order[i];
-            if (name !== excludePanel && isPanelDocked(name) && isPanelOpen(name))
+            if (name !== excludePanel && isPanelDockedOnSide(name, side) && isPanelOpen(name))
                 return name;
         }
         return "";
     }
 
-    function firstDockedPanel(excludePanel) {
-        const order = effectiveRightSidebarPanelOrder || [];
+    function firstDockedPanel(side, excludePanel) {
+        const order = effectiveOrderForSide(side);
         for (let i = 0; i < order.length; ++i) {
             const name = order[i];
-            if (name !== excludePanel && isPanelDocked(name))
+            if (name !== excludePanel && isPanelDockedOnSide(name, side))
                 return name;
         }
-        if (excludePanel !== "globalSearch" && globalSearchDocked)
-            return "globalSearch";
-        if (activeNoteView !== null) {
-            if (excludePanel !== "attachments" && attachmentsDocked)
-                return "attachments";
-            if (excludePanel !== "search" && searchDocked)
-                return "search";
-            if (excludePanel !== "outline" && outlineDocked)
-                return "outline";
+        const full = fullOrderForSide(side);
+        for (let i = 0; i < full.length; ++i) {
+            const name = full[i];
+            if (name !== excludePanel && isPanelDockedOnSide(name, side))
+                return name;
         }
         return "";
     }
@@ -1987,27 +2129,39 @@ AppearanceWindow {
     function clampFloatingPosition(panelName, rawX, rawY) {
         let panelW;
         let panelH;
-        if (panelName === "attachments") {
+        if (panelName === "explorer") {
+            panelW = Math.min(explorerFloatWidth, Math.max(220, window.width - 32));
+            panelH = Math.min(explorerFloatHeight, Math.max(220, window.height - 16));
+        } else if (panelName === "attachments") {
             panelW = Math.min(attachmentsFloatWidth, Math.max(240, window.width - 32));
-            panelH = Math.min(attachmentsFloatHeight, Math.max(220, window.height - tabBar.height - 24));
+            panelH = Math.min(attachmentsFloatHeight, Math.max(220, window.height - 16));
         } else if (panelName === "outline") {
             panelW = Math.min(outlineFloatWidth, Math.max(220, window.width - 32));
-            panelH = Math.min(outlineFloatHeight, Math.max(200, window.height - tabBar.height - 24));
+            panelH = Math.min(outlineFloatHeight, Math.max(200, window.height - 16));
         } else if (panelName === "globalSearch") {
             panelW = Math.min(globalSearchFloatWidth, Math.max(260, window.width - 32));
-            panelH = Math.min(globalSearchFloatHeight, Math.max(240, window.height - tabBar.height - 24));
+            panelH = Math.min(globalSearchFloatHeight, Math.max(240, window.height - 16));
         } else {
             panelW = Math.min(documentSearchPanel.floatingWidth, Math.max(280, window.width - 32));
             panelH = documentSearchPanel.floatingHeight;
         }
-        const minX = workspaceArea.x + 8;
+        const minX = 8;
         const maxX = Math.max(minX, window.width - panelW - 8);
-        const minY = tabBar.height + 6;
+        const minY = 6;
         const maxY = Math.max(minY, window.height - Math.min(panelH, 120) - 8);
         return Qt.point(
             Math.max(minX, Math.min(maxX, Math.round(rawX))),
             Math.max(minY, Math.min(maxY, Math.round(rawY)))
         );
+    }
+
+    function ensureExplorerFloatingPosition() {
+        if (explorerPosInitialized)
+            return;
+        const pt = clampFloatingPosition("explorer", 16, tabBar.height + 12);
+        explorerFloatX = pt.x;
+        explorerFloatY = pt.y;
+        explorerPosInitialized = true;
     }
 
     function ensureAttachmentsFloatingPosition() {
@@ -2061,27 +2215,163 @@ AppearanceWindow {
         globalSearchPosInitialized = true;
     }
 
+    function activateDockedPanelOnSide(panelName, side) {
+        if (side === "left") {
+            activeLeftSidebarPanel = panelName;
+            setSidebarShown(true);
+        } else if (side === "right") {
+            activeRightSidebarPanel = panelName;
+            rightSidebarShown = true;
+        }
+    }
+
+    function addPanelToSidebarOrder(side, panelName) {
+        const order = fullOrderForSide(side);
+        if (order.indexOf(panelName) >= 0)
+            return;
+        const next = order.slice();
+        next.push(panelName);
+        setFullOrderForSide(side, next);
+    }
+
+    function removePanelFromSidebarOrder(side, panelName) {
+        const order = fullOrderForSide(side);
+        const idx = order.indexOf(panelName);
+        if (idx < 0)
+            return;
+        const next = order.slice();
+        next.splice(idx, 1);
+        setFullOrderForSide(side, next);
+    }
+
+    function reorderSidebarPanels(side, visibleNextOrder) {
+        const full = fullOrderForSide(side);
+        if (!Array.isArray(visibleNextOrder) || visibleNextOrder.length === 0)
+            return;
+        const visibleSet = ({});
+        for (let i = 0; i < visibleNextOrder.length; ++i)
+            visibleSet[visibleNextOrder[i]] = true;
+        const merged = [];
+        let visIdx = 0;
+        for (let i = 0; i < full.length; ++i) {
+            if (visibleSet[full[i]]) {
+                if (visIdx < visibleNextOrder.length)
+                    merged.push(visibleNextOrder[visIdx++]);
+            } else {
+                merged.push(full[i]);
+            }
+        }
+        while (visIdx < visibleNextOrder.length)
+            merged.push(visibleNextOrder[visIdx++]);
+        setFullOrderForSide(side, merged);
+    }
+
+    function reconcileSidebarAfterRemoval(side, removedPanel) {
+        const remainingOpen = firstOtherDockedOpenPanel(side, removedPanel);
+        const remainingAny = firstDockedPanel(side, removedPanel);
+        if (side === "left") {
+            if (remainingOpen.length > 0) {
+                activeLeftSidebarPanel = remainingOpen;
+            } else if (remainingAny.length > 0) {
+                activeLeftSidebarPanel = remainingAny;
+                setSidebarShown(false);
+            } else {
+                setSidebarShown(false);
+            }
+            leftSidebarContentHost.snapToActivePanel();
+        } else {
+            if (remainingOpen.length > 0) {
+                activeRightSidebarPanel = remainingOpen;
+            } else if (remainingAny.length > 0) {
+                activeRightSidebarPanel = remainingAny;
+                rightSidebarShown = false;
+            } else {
+                rightSidebarShown = false;
+            }
+            rightSidebarContentHost.snapToActivePanel();
+        }
+    }
+
+    function closeSidebar(side) {
+        dismissHoverPreview("all", true, false);
+        const docked = fullOrderForSide(side).slice();
+        setFullOrderForSide(side, []);
+        for (let i = 0; i < docked.length; ++i) {
+            const name = docked[i];
+            setPanelDockSide(name, "none");
+            if (name === "explorer") {
+                noteSidebar.cancelDrag();
+                explorerOpen = false;
+            } else if (name === "attachments") {
+                attachmentsOpen = false;
+            } else if (name === "outline") {
+                outlineOpen = false;
+            } else if (name === "globalSearch") {
+                globalSearchOpen = false;
+            } else if (name === "search") {
+                if (activeNoteView && activeNoteView.searchOpened)
+                    activeNoteView.dismissSearch(true);
+            }
+        }
+        if (side === "left") {
+            setSidebarShown(false);
+            leftSidebarContentHost.snapToActivePanel();
+        } else {
+            rightSidebarShown = false;
+            rightSidebarContentHost.snapToActivePanel();
+        }
+        if (docked.length > 0 && activeDocumentView)
+            Qt.callLater(activeDocumentView.focusEditor);
+    }
+
+    function setExplorerPanelShown(shown) {
+        const next = !!shown;
+        dismissHoverPreview("all", true, false);
+        if (next) {
+            explorerOpen = true;
+            if (explorerDockSide === "left" || explorerDockSide === "right") {
+                activateDockedPanelOnSide("explorer", explorerDockSide);
+            } else {
+                ensureExplorerFloatingPosition();
+                raiseFloatingPanel("explorer");
+            }
+        } else {
+            if (noteSidebar.activeFocus) {
+                if (activeDocumentView)
+                    activeDocumentView.focusEditor();
+                else
+                    workspaceArea.forceActiveFocus();
+            }
+            noteSidebar.cancelDrag();
+            const side = explorerDockSide;
+            explorerOpen = false;
+            if (side === "left" || side === "right") {
+                explorerDockSide = "none";
+                removePanelFromSidebarOrder(side, "explorer");
+                reconcileSidebarAfterRemoval(side, "explorer");
+            }
+        }
+    }
+
     function setGlobalSearchPanelShown(shown) {
         const next = !!shown;
         dismissHoverPreview("all", true, false);
         if (next) {
             globalSearchOpen = true;
-            if (globalSearchDocked) {
-                activeRightSidebarPanel = "globalSearch";
-                rightSidebarShown = true;
+            if (globalSearchDockSide === "left" || globalSearchDockSide === "right") {
+                activateDockedPanelOnSide("globalSearch", globalSearchDockSide);
             } else {
                 ensureGlobalSearchFloatingPosition();
                 raiseFloatingPanel("globalSearch");
             }
             globalSearchPanel.focusSearchInput();
         } else {
+            const side = globalSearchDockSide;
             globalSearchOpen = false;
-            if (globalSearchDocked) {
-                const fallback = firstOtherDockedOpenPanel("globalSearch");
-                if (fallback.length > 0)
-                    activeRightSidebarPanel = fallback;
-                else
-                    rightSidebarShown = false;
+            if (side === "left" || side === "right") {
+                globalSearchDockSide = "none";
+                removePanelFromSidebarOrder(side, "globalSearch");
+                reconcileSidebarAfterRemoval(side, "globalSearch");
             }
             if (globalSearchPanel.activeFocus && activeDocumentView)
                 Qt.callLater(activeDocumentView.focusEditor);
@@ -2096,9 +2386,8 @@ AppearanceWindow {
         dismissHoverPreview("all", true, false);
         const prefill = activeNoteView ? activeNoteView.selectedTextForGlobalSearch() : "";
         globalSearchOpen = true;
-        if (globalSearchDocked) {
-            activeRightSidebarPanel = "globalSearch";
-            rightSidebarShown = true;
+        if (globalSearchDockSide === "left" || globalSearchDockSide === "right") {
+            activateDockedPanelOnSide("globalSearch", globalSearchDockSide);
         } else {
             ensureGlobalSearchFloatingPosition();
             raiseFloatingPanel("globalSearch");
@@ -2130,7 +2419,9 @@ AppearanceWindow {
     function openGlobalSearchMatch(entry) {
         if (!entry)
             return;
-        if (globalSearchDocked && rightSidebarShown)
+        if (globalSearchDockSide === "left" && sidebarOpen)
+            activeLeftSidebarPanel = "globalSearch";
+        else if (globalSearchDockSide === "right" && rightSidebarShown)
             activeRightSidebarPanel = "globalSearch";
         const start = entry.utf16Start !== undefined ? entry.utf16Start : 0;
         const end = entry.utf16End !== undefined ? entry.utf16End : start;
@@ -2161,7 +2452,9 @@ AppearanceWindow {
     function openGlobalSearchFile(entry) {
         if (!entry)
             return;
-        if (globalSearchDocked && rightSidebarShown)
+        if (globalSearchDockSide === "left" && sidebarOpen)
+            activeLeftSidebarPanel = "globalSearch";
+        else if (globalSearchDockSide === "right" && rightSidebarShown)
             activeRightSidebarPanel = "globalSearch";
         if ((!entry.url || entry.url.length === 0) && entry.tabId > 0) {
             selectTabById(entry.tabId);
@@ -2178,21 +2471,19 @@ AppearanceWindow {
             attachmentsOpen = true;
             if (activeNoteView)
                 activeNoteView.refreshAttachments();
-            if (attachmentsDocked) {
-                activeRightSidebarPanel = "attachments";
-                rightSidebarShown = true;
+            if (attachmentsDockSide === "left" || attachmentsDockSide === "right") {
+                activateDockedPanelOnSide("attachments", attachmentsDockSide);
             } else {
                 ensureAttachmentsFloatingPosition();
                 raiseFloatingPanel("attachments");
             }
         } else {
+            const side = attachmentsDockSide;
             attachmentsOpen = false;
-            if (attachmentsDocked) {
-                const fallback = firstOtherDockedOpenPanel("attachments");
-                if (fallback.length > 0)
-                    activeRightSidebarPanel = fallback;
-                else
-                    rightSidebarShown = false;
+            if (side === "left" || side === "right") {
+                attachmentsDockSide = "none";
+                removePanelFromSidebarOrder(side, "attachments");
+                reconcileSidebarAfterRemoval(side, "attachments");
             }
         }
     }
@@ -2204,21 +2495,19 @@ AppearanceWindow {
             outlineOpen = true;
             if (activeNoteView)
                 activeNoteView.refreshOutline();
-            if (outlineDocked) {
-                activeRightSidebarPanel = "outline";
-                rightSidebarShown = true;
+            if (outlineDockSide === "left" || outlineDockSide === "right") {
+                activateDockedPanelOnSide("outline", outlineDockSide);
             } else {
                 ensureOutlineFloatingPosition();
                 raiseFloatingPanel("outline");
             }
         } else {
+            const side = outlineDockSide;
             outlineOpen = false;
-            if (outlineDocked) {
-                const fallback = firstOtherDockedOpenPanel("outline");
-                if (fallback.length > 0)
-                    activeRightSidebarPanel = fallback;
-                else
-                    rightSidebarShown = false;
+            if (side === "left" || side === "right") {
+                outlineDockSide = "none";
+                removePanelFromSidebarOrder(side, "outline");
+                reconcileSidebarAfterRemoval(side, "outline");
             }
         }
     }
@@ -2240,21 +2529,19 @@ AppearanceWindow {
     function closeDocumentSearch(restoreFocus) {
         if (activeNoteView && activeNoteView.searchOpened)
             activeNoteView.dismissSearch(restoreFocus !== false);
-        if (searchDocked) {
-            const fallback = firstOtherDockedOpenPanel("search");
-            if (fallback.length > 0)
-                activeRightSidebarPanel = fallback;
-            else
-                rightSidebarShown = false;
+        const side = searchDockSide;
+        if (side === "left" || side === "right") {
+            searchDockSide = "none";
+            removePanelFromSidebarOrder(side, "search");
+            reconcileSidebarAfterRemoval(side, "search");
         }
     }
 
     function handleSearchFocusRequested(focusReplace) {
         if (!activeNoteView || !activeNoteView.canSearch)
             return;
-        if (searchDocked) {
-            activeRightSidebarPanel = "search";
-            rightSidebarShown = true;
+        if (searchDockSide === "left" || searchDockSide === "right") {
+            activateDockedPanelOnSide("search", searchDockSide);
         } else {
             ensureSearchFloatingPosition();
             raiseFloatingPanel("search");
@@ -2265,64 +2552,10 @@ AppearanceWindow {
             documentSearchPanel.focusSearchInput();
     }
 
-    function setRightSidebarShown(shown) {
-        if (!rightSidebarAvailable)
-            return;
-        const next = !!shown;
-        dismissHoverPreview("all", true, false);
-        rightSidebarShown = next;
-        if (next) {
-            if (effectiveRightSidebarPanelOrder.indexOf(activeRightSidebarPanel) < 0) {
-                const fallback = firstDockedPanel("");
-                if (fallback.length > 0)
-                    activeRightSidebarPanel = fallback;
-            }
-
-            if (effectiveActiveRightSidebarPanel === "attachments") {
-                attachmentsOpen = true;
-                if (activeNoteView)
-                    activeNoteView.refreshAttachments();
-            } else if (effectiveActiveRightSidebarPanel === "outline") {
-                outlineOpen = true;
-                if (activeNoteView)
-                    activeNoteView.refreshOutline();
-            } else if (effectiveActiveRightSidebarPanel === "globalSearch") {
-                globalSearchOpen = true;
-                globalSearchPanel.focusSearchInput();
-            } else if (effectiveActiveRightSidebarPanel === "search" && activeNoteView && activeNoteView.canSearch) {
-                if (!activeNoteView.searchOpened)
-                    activeNoteView.openFind();
-                else
-                    documentSearchPanel.focusSearchInput();
-            }
-        }
-    }
-
-    function addPanelToRightSidebarOrder(panelName) {
-        if (rightSidebarPanelOrder.indexOf(panelName) >= 0)
-            return;
-        const next = rightSidebarPanelOrder.slice();
-        next.push(panelName);
-        rightSidebarPanelOrder = next;
-    }
-
-    function removePanelFromRightSidebarOrder(panelName) {
-        const idx = rightSidebarPanelOrder.indexOf(panelName);
-        if (idx < 0)
-            return;
-        const next = rightSidebarPanelOrder.slice();
-        next.splice(idx, 1);
-        rightSidebarPanelOrder = next;
-    }
-
-    function selectRightSidebarPanel(panelName) {
-        dismissHoverPreview("all", true, false);
-        if (panelName !== "search" && documentSearchPanel.activeFocus)
-            documentSearchPanel.focus = false;
-        if (panelName !== "globalSearch" && globalSearchPanel.activeFocus)
-            globalSearchPanel.focus = false;
-        activeRightSidebarPanel = panelName;
-        if (panelName === "attachments") {
+    function ensureSidebarPanelActiveContent(panelName) {
+        if (panelName === "explorer") {
+            explorerOpen = true;
+        } else if (panelName === "attachments") {
             attachmentsOpen = true;
             if (activeNoteView)
                 activeNoteView.refreshAttachments();
@@ -2341,8 +2574,54 @@ AppearanceWindow {
         }
     }
 
-    function closeRightSidebarPanel(panelName) {
-        if (panelName === "attachments")
+    function setLeftSidebarVisible(shown) {
+        if (!leftSidebarAvailable)
+            return;
+        const next = !!shown;
+        setSidebarShown(next);
+        if (next) {
+            if (effectiveLeftSidebarPanelOrder.indexOf(activeLeftSidebarPanel) < 0) {
+                const fallback = firstDockedPanel("left", "");
+                if (fallback.length > 0)
+                    activeLeftSidebarPanel = fallback;
+            }
+            ensureSidebarPanelActiveContent(effectiveActiveLeftSidebarPanel);
+        }
+    }
+
+    function setRightSidebarShown(shown) {
+        if (!rightSidebarAvailable)
+            return;
+        const next = !!shown;
+        dismissHoverPreview("all", true, false);
+        rightSidebarShown = next;
+        if (next) {
+            if (effectiveRightSidebarPanelOrder.indexOf(activeRightSidebarPanel) < 0) {
+                const fallback = firstDockedPanel("right", "");
+                if (fallback.length > 0)
+                    activeRightSidebarPanel = fallback;
+            }
+            ensureSidebarPanelActiveContent(effectiveActiveRightSidebarPanel);
+        }
+    }
+
+    function selectSidebarPanel(side, panelName) {
+        dismissHoverPreview("all", true, false);
+        if (panelName !== "search" && documentSearchPanel.activeFocus)
+            documentSearchPanel.focus = false;
+        if (panelName !== "globalSearch" && globalSearchPanel.activeFocus)
+            globalSearchPanel.focus = false;
+        if (side === "left")
+            activeLeftSidebarPanel = panelName;
+        else
+            activeRightSidebarPanel = panelName;
+        ensureSidebarPanelActiveContent(panelName);
+    }
+
+    function closeSidebarPanel(panelName) {
+        if (panelName === "explorer")
+            setExplorerPanelShown(false);
+        else if (panelName === "attachments")
             setAttachmentsPanelShown(false);
         else if (panelName === "outline")
             setOutlinePanelShown(false);
@@ -2352,48 +2631,47 @@ AppearanceWindow {
             closeDocumentSearch(true);
     }
 
-    function dockPanelToRightSidebar(panelName) {
+    function dockPanelToSidebar(panelName, targetSide) {
+        if (targetSide !== "left" && targetSide !== "right")
+            return;
         dismissHoverPreview("all", true, false);
-        addPanelToRightSidebarOrder(panelName);
-        if (panelName === "attachments") {
-            attachmentsDocked = true;
-            attachmentsOpen = true;
-            activeRightSidebarPanel = "attachments";
-            rightSidebarShown = true;
-            if (activeNoteView)
-                activeNoteView.refreshAttachments();
-        } else if (panelName === "outline") {
-            outlineDocked = true;
-            outlineOpen = true;
-            activeRightSidebarPanel = "outline";
-            rightSidebarShown = true;
-            if (activeNoteView)
-                activeNoteView.refreshOutline();
-        } else if (panelName === "globalSearch") {
-            globalSearchDocked = true;
-            globalSearchOpen = true;
-            activeRightSidebarPanel = "globalSearch";
-            rightSidebarShown = true;
-            globalSearchPanel.focusSearchInput();
-        } else if (panelName === "search") {
-            searchDocked = true;
-            activeRightSidebarPanel = "search";
-            rightSidebarShown = true;
-            if (activeNoteView && activeNoteView.canSearch && !activeNoteView.searchOpened)
-                activeNoteView.openFind();
-            else
-                documentSearchPanel.focusSearchInput();
-        }
-        rightSidebarContentHost.snapToActivePanel();
+        const prevSide = panelDockSide(panelName);
+        if (prevSide !== "none" && prevSide !== targetSide)
+            removePanelFromSidebarOrder(prevSide, panelName);
+        setPanelDockSide(panelName, targetSide);
+        addPanelToSidebarOrder(targetSide, panelName);
+        activateDockedPanelOnSide(panelName, targetSide);
+        ensureSidebarPanelActiveContent(panelName);
+        if (prevSide !== "none" && prevSide !== targetSide)
+            reconcileSidebarAfterRemoval(prevSide, panelName);
+        if (targetSide === "left")
+            leftSidebarContentHost.snapToActivePanel();
+        else
+            rightSidebarContentHost.snapToActivePanel();
     }
 
-    function undockPanelFromRightSidebar(panelName, targetX, targetY) {
+    function undockPanelFromSidebar(panelName, targetX, targetY) {
         dismissHoverPreview("all", true, false);
-        removePanelFromRightSidebarOrder(panelName);
-        if (panelName === "attachments") {
-            attachmentsDocked = false;
+        const prevSide = panelDockSide(panelName);
+        if (prevSide === "left" || prevSide === "right")
+            removePanelFromSidebarOrder(prevSide, panelName);
+        setPanelDockSide(panelName, "none");
+
+        const hasTarget = targetX !== undefined && targetY !== undefined;
+        if (panelName === "explorer") {
+            explorerOpen = true;
+            if (hasTarget) {
+                const pt = clampFloatingPosition("explorer", targetX, targetY);
+                explorerFloatX = pt.x;
+                explorerFloatY = pt.y;
+                explorerPosInitialized = true;
+            } else {
+                explorerPosInitialized = false;
+                ensureExplorerFloatingPosition();
+            }
+        } else if (panelName === "attachments") {
             attachmentsOpen = true;
-            if (targetX !== undefined && targetY !== undefined) {
+            if (hasTarget) {
                 const pt = clampFloatingPosition("attachments", targetX, targetY);
                 attachmentsFloatX = pt.x;
                 attachmentsFloatY = pt.y;
@@ -2402,11 +2680,9 @@ AppearanceWindow {
                 attachmentsPosInitialized = false;
                 ensureAttachmentsFloatingPosition();
             }
-            raiseFloatingPanel("attachments");
         } else if (panelName === "outline") {
-            outlineDocked = false;
             outlineOpen = true;
-            if (targetX !== undefined && targetY !== undefined) {
+            if (hasTarget) {
                 const pt = clampFloatingPosition("outline", targetX, targetY);
                 outlineFloatX = pt.x;
                 outlineFloatY = pt.y;
@@ -2415,11 +2691,9 @@ AppearanceWindow {
                 outlinePosInitialized = false;
                 ensureOutlineFloatingPosition();
             }
-            raiseFloatingPanel("outline");
         } else if (panelName === "globalSearch") {
-            globalSearchDocked = false;
             globalSearchOpen = true;
-            if (targetX !== undefined && targetY !== undefined) {
+            if (hasTarget) {
                 const pt = clampFloatingPosition("globalSearch", targetX, targetY);
                 globalSearchFloatX = pt.x;
                 globalSearchFloatY = pt.y;
@@ -2428,11 +2702,9 @@ AppearanceWindow {
                 globalSearchPosInitialized = false;
                 ensureGlobalSearchFloatingPosition();
             }
-            raiseFloatingPanel("globalSearch");
             globalSearchPanel.focusSearchInput();
         } else if (panelName === "search") {
-            searchDocked = false;
-            if (targetX !== undefined && targetY !== undefined) {
+            if (hasTarget) {
                 const pt = clampFloatingPosition("search", targetX, targetY);
                 searchFloatX = pt.x;
                 searchFloatY = pt.y;
@@ -2441,33 +2713,31 @@ AppearanceWindow {
                 searchPosInitialized = false;
                 ensureSearchFloatingPosition();
             }
-            raiseFloatingPanel("search");
             if (activeNoteView && activeNoteView.searchOpened)
                 documentSearchPanel.focusSearchInput();
         }
-        const remainingOpen = firstOtherDockedOpenPanel(panelName);
-        const remainingAny = firstDockedPanel(panelName);
-        if (remainingOpen.length > 0) {
-            activeRightSidebarPanel = remainingOpen;
-        } else if (remainingAny.length > 0) {
-            activeRightSidebarPanel = remainingAny;
-            rightSidebarShown = false;
-        }
-        rightSidebarContentHost.snapToActivePanel();
+        raiseFloatingPanel(panelName);
+        if (prevSide === "left" || prevSide === "right")
+            reconcileSidebarAfterRemoval(prevSide, panelName);
     }
 
-    function handlePanelDragStarted(panelName, fromDocked, targetX, targetY) {
+    function handlePanelDragStarted(panelName, fromDockSide, targetX, targetY) {
         dismissHoverPreview("all", true, false);
-        if (fromDocked)
-            undockPanelFromRightSidebar(panelName, targetX, targetY);
+        if (fromDockSide === "left" || fromDockSide === "right")
+            undockPanelFromSidebar(panelName, targetX, targetY);
         raiseFloatingPanel(panelName);
         draggingPanel = panelName;
+        leftDockDropArmed = false;
         rightDockDropArmed = false;
     }
 
     function handlePanelDragMoved(panelName, targetX, targetY, sceneX, sceneY) {
         const pt = clampFloatingPosition(panelName, targetX, targetY);
-        if (panelName === "attachments") {
+        if (panelName === "explorer") {
+            explorerFloatX = pt.x;
+            explorerFloatY = pt.y;
+            explorerPosInitialized = true;
+        } else if (panelName === "attachments") {
             attachmentsFloatX = pt.x;
             attachmentsFloatY = pt.y;
             attachmentsPosInitialized = true;
@@ -2484,21 +2754,22 @@ AppearanceWindow {
             searchFloatY = pt.y;
             searchPosInitialized = true;
         }
-        const panelW = panelName === "attachments"
-            ? attachmentsPanel.width
-            : (panelName === "outline"
-                ? outlinePanel.width
-                : (panelName === "globalSearch" ? globalSearchPanel.width : documentSearchPanel.width));
-        const nearRightEdge = sceneX >= window.width - 56 || (targetX + panelW) >= window.width - 14;
-        rightDockDropArmed = nearRightEdge;
+        // Only arm edge docking when the cursor itself reaches the very edge of the window,
+        // allowing floating panels to be freely positioned over either sidebar and the tab bar.
+        leftDockDropArmed = (sceneX <= 24);
+        rightDockDropArmed = (sceneX >= window.width - 24);
     }
 
     function handlePanelDragFinished(panelName, canceled) {
-        const shouldDock = !canceled && rightDockDropArmed && draggingPanel === panelName;
+        const shouldDockLeft = !canceled && leftDockDropArmed && draggingPanel === panelName;
+        const shouldDockRight = !canceled && rightDockDropArmed && draggingPanel === panelName;
         draggingPanel = "";
+        leftDockDropArmed = false;
         rightDockDropArmed = false;
-        if (shouldDock)
-            dockPanelToRightSidebar(panelName);
+        if (shouldDockLeft)
+            dockPanelToSidebar(panelName, "left");
+        else if (shouldDockRight)
+            dockPanelToSidebar(panelName, "right");
         else
             notifyPanelsSessionChanged(true);
     }
@@ -3005,11 +3276,11 @@ AppearanceWindow {
 
             Action {
                 id: toggleSidebarAction
-                text: qsTr("Show &Files Sidebar")
+                text: qsTr("Show &Left Sidebar")
                 checkable: true
                 checked: window.sidebarOpen
-                enabled: window.active && !window.modalBlocked && window.workspace !== null
-                onTriggered: window.setSidebarShown(checked)
+                enabled: window.active && !window.modalBlocked && window.leftSidebarAvailable
+                onTriggered: window.setLeftSidebarVisible(checked)
             }
             Action {
                 id: toggleRightSidebarAction
@@ -3020,6 +3291,14 @@ AppearanceWindow {
                 onTriggered: window.setRightSidebarShown(checked)
             }
             MenuSeparator {}
+            Action {
+                id: toggleExplorerAction
+                text: qsTr("Show &Explorer")
+                checkable: true
+                checked: window.explorerShownInUi
+                enabled: window.active && !window.modalBlocked && window.workspace !== null
+                onTriggered: window.setExplorerPanelShown(checked)
+            }
             Action {
                 id: toggleDocumentSearchAction
                 text: qsTr("Show &Document Search")
@@ -3410,6 +3689,245 @@ AppearanceWindow {
         buttons: NativeDialogs.MessageDialog.Ok
     }
 
+    component SidebarPagerHost: Item {
+        id: pagerHost
+        property string side: "right"
+        property var panelOrder: []
+        property string activePanel: ""
+        property bool sidebarOpen: false
+        property bool sidebarReady: false
+        property real viewportOpenProgress: 0
+        property Item containerItem: null
+        property bool toolbarDragActive: false
+        property bool toolbarContextMenuOpen: false
+
+        signal panelSelected(string panelId)
+
+        property real pagePosition: 0
+        property bool swipeActive: false
+        property real swipeStartPage: 0
+        property real swipeTotalX: 0
+        property bool swipeThresholdArmed: false
+        property int swipeThresholdDir: 0
+        property bool pendingTrackpadSettle: false
+        property real pendingTrackpadVelocity: 0
+
+        clip: true
+
+        function currentActiveIndex() {
+            const order = panelOrder;
+            const idx = order ? order.indexOf(activePanel) : -1;
+            return idx >= 0 ? idx : 0;
+        }
+
+        function panelSlideX(panelId, order, pagePos, hostWidth) {
+            if (!order || order.length <= 1)
+                return 0;
+            const slot = order.indexOf(panelId);
+            if (slot < 0)
+                return 0;
+            return (slot - pagePos) * hostWidth;
+        }
+
+        function isPanelVisibleInPager(panelId, order, pagePos) {
+            if (!order || order.length <= 1)
+                return false;
+            const slot = order.indexOf(panelId);
+            if (slot < 0)
+                return false;
+            return Math.abs(slot - pagePos) < 0.999;
+        }
+
+        function snapToActivePanel() {
+            slideAnimation.stop();
+            swipeActive = false;
+            swipeThresholdArmed = false;
+            swipeThresholdDir = 0;
+            pendingTrackpadSettle = false;
+            pendingTrackpadVelocity = 0;
+            pagePosition = currentActiveIndex();
+        }
+
+        function animateToIndex(targetIdx, fromTrackpad, velocityX) {
+            const order = panelOrder || [];
+            const maxIdx = Math.max(0, order.length - 1);
+            const clampedTarget = Math.max(0, Math.min(maxIdx, targetIdx));
+            slideAnimation.stop();
+            const remaining = Math.abs(clampedTarget - pagePosition);
+            if (remaining < 0.0005) {
+                pagePosition = clampedTarget;
+                return;
+            }
+            let duration;
+            if (fromTrackpad) {
+                const speedFactor = Math.min(1.0, Math.abs(velocityX || 0) / 900.0);
+                duration = Math.round((150 + 90 * Math.min(1.0, remaining)) * (1.0 - 0.30 * speedFactor));
+            } else {
+                duration = Math.round(180 + 75 * Math.min(2.0, remaining));
+            }
+            slideAnimation.to = clampedTarget;
+            slideAnimation.duration = Math.max(110, duration);
+            slideAnimation.start();
+        }
+
+        function handleActivePanelChanged() {
+            const fromTrackpad = pendingTrackpadSettle;
+            const velocity = pendingTrackpadVelocity;
+            pendingTrackpadSettle = false;
+            pendingTrackpadVelocity = 0;
+
+            if (window.restoringPanels || !sidebarOpen
+                    || viewportOpenProgress <= 0.5
+                    || !panelOrder || panelOrder.length <= 1) {
+                snapToActivePanel();
+                return;
+            }
+            animateToIndex(currentActiveIndex(), fromTrackpad, velocity);
+        }
+
+        function swipeDistanceThreshold() {
+            return Math.max(44, Math.min(88, width * 0.25));
+        }
+
+        function beginSwipe() {
+            if (!panelOrder || panelOrder.length <= 1)
+                return;
+            slideAnimation.stop();
+            swipeActive = true;
+            swipeStartPage = pagePosition;
+            swipeTotalX = 0;
+            swipeThresholdArmed = false;
+            swipeThresholdDir = 0;
+        }
+
+        function updateSwipe(dx) {
+            if (!swipeActive || !panelOrder || panelOrder.length <= 1)
+                return;
+            swipeTotalX += dx;
+            const w = Math.max(1, width);
+            const maxPage = Math.max(0, panelOrder.length - 1);
+            const rawPage = swipeStartPage - swipeTotalX / w;
+            if (rawPage < 0) {
+                const overflow = -rawPage;
+                pagePosition = -(0.35 * overflow / (1.0 + 1.4 * overflow));
+            } else if (rawPage > maxPage) {
+                const overflow = rawPage - maxPage;
+                pagePosition = maxPage + (0.35 * overflow / (1.0 + 1.4 * overflow));
+            } else {
+                pagePosition = rawPage;
+            }
+
+            const step = swipeTotalX < 0 ? 1 : (swipeTotalX > 0 ? -1 : 0);
+            const neighbor = currentActiveIndex() + step;
+            const hasNeighbor = step !== 0 && neighbor >= 0 && neighbor <= maxPage;
+            const threshold = swipeDistanceThreshold();
+            const wasArmed = swipeThresholdArmed && swipeThresholdDir === step;
+            const nowArmed = hasNeighbor && Math.abs(swipeTotalX) >= (wasArmed ? threshold * 0.85 : threshold);
+            if (nowArmed && !wasArmed)
+                sidebarSwipe.thresholdHaptic();
+            swipeThresholdArmed = nowArmed;
+            swipeThresholdDir = nowArmed ? step : 0;
+        }
+
+        function finishSwipe(canceled, velocityX) {
+            if (!swipeActive)
+                return;
+            swipeActive = false;
+            swipeThresholdArmed = false;
+            swipeThresholdDir = 0;
+
+            const order = panelOrder || [];
+            const maxIdx = Math.max(0, order.length - 1);
+            const currentIdx = currentActiveIndex();
+            if (canceled || order.length <= 1) {
+                animateToIndex(currentIdx, true, 0);
+                return;
+            }
+
+            const distThreshold = swipeDistanceThreshold();
+            const flickVelThreshold = 260;
+            const opposingFlick = Math.abs(velocityX) >= flickVelThreshold
+                && swipeTotalX !== 0
+                && Math.sign(velocityX) !== Math.sign(swipeTotalX);
+            const forwardFlick = Math.abs(swipeTotalX) >= 12
+                && Math.abs(velocityX) >= flickVelThreshold
+                && Math.sign(velocityX) === Math.sign(swipeTotalX);
+
+            let targetIdx = Math.max(0, Math.min(maxIdx, Math.round(pagePosition)));
+            if (targetIdx !== currentIdx && opposingFlick) {
+                targetIdx = currentIdx;
+            } else if (targetIdx === currentIdx) {
+                const draggedEnough = Math.abs(swipeTotalX) >= distThreshold && !opposingFlick;
+                if (draggedEnough || forwardFlick) {
+                    const step = swipeTotalX < 0 ? 1 : -1;
+                    targetIdx = Math.max(0, Math.min(maxIdx, currentIdx + step));
+                }
+            }
+
+            if (targetIdx !== currentIdx && targetIdx >= 0 && targetIdx < order.length) {
+                pendingTrackpadSettle = true;
+                pendingTrackpadVelocity = velocityX;
+                pagerHost.panelSelected(order[targetIdx]);
+                pendingTrackpadSettle = false;
+                pendingTrackpadVelocity = 0;
+                const settledIdx = currentActiveIndex();
+                if (!slideAnimation.running && Math.abs(pagePosition - settledIdx) > 0.0005)
+                    animateToIndex(settledIdx, true, velocityX);
+            } else {
+                animateToIndex(currentIdx, true, velocityX);
+            }
+        }
+
+        function stepByDirection(direction) {
+            const order = panelOrder || [];
+            if (order.length <= 1 || direction === 0)
+                return;
+            const nextIdx = currentActiveIndex() + (direction > 0 ? 1 : -1);
+            if (nextIdx >= 0 && nextIdx < order.length)
+                pagerHost.panelSelected(order[nextIdx]);
+        }
+
+        NumberAnimation {
+            id: slideAnimation
+            target: pagerHost
+            property: "pagePosition"
+            easing.type: Easing.OutCubic
+        }
+
+        TrackpadHorizontalSwipe {
+            id: sidebarSwipe
+            window: pagerHost.containerItem ? pagerHost.containerItem.Window.window : null
+            area: pagerHost.containerItem
+            excludedAreas: (window.attachmentsDockSide === pagerHost.side && attachmentsPanel.horizontalScrollExcludedItem)
+                ? [attachmentsPanel.horizontalScrollExcludedItem]
+                : []
+            enabled: pagerHost.sidebarReady
+                && pagerHost.panelOrder.length > 1
+                && window.active
+                && !window.modalBlocked
+                && !noteSidebar.contextMenuOpen
+                && !noteSidebar.dragActive
+                && !attachmentsPanel.contextMenuOpen
+                && !documentSearchPanel.contextMenuOpen
+                && !outlinePanel.contextMenuOpen
+                && !globalSearchPanel.contextMenuOpen
+                && !pagerHost.toolbarDragActive
+                && !pagerHost.toolbarContextMenuOpen
+                && window.draggingPanel === ""
+            onSwipeStarted: {
+                window.dismissHoverPreview("all", true, false);
+                if (window.attachmentsDockSide === pagerHost.side && window.activeNoteView)
+                    window.activeNoteView.refreshAttachments();
+                if (window.outlineDockSide === pagerHost.side && window.activeNoteView)
+                    window.activeNoteView.refreshOutline();
+                pagerHost.beginSwipe();
+            }
+            onSwipeMoved: dx => pagerHost.updateSwipe(dx)
+            onSwipeFinished: (canceled, velocityX) => pagerHost.finishSwipe(canceled, velocityX)
+            onDiscreteSwipe: direction => pagerHost.stepByDirection(direction)
+        }
+    }
+
     // Backdrop container wrapping the main window chrome so floating glass overlays
     // (such as Open Quickly) can sample and blur the live content behind them.
     Item {
@@ -3430,17 +3948,15 @@ AppearanceWindow {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: noteSidebar.width * openProgress
+        width: window.leftSidebarWidth * openProgress
         visible: width > 0
         clip: true
 
         Behavior on openProgress {
-            enabled: window.visible && window.workspace !== null
+            enabled: window.visible
             NumberAnimation {
-                duration: 600
-                easing.type: Easing.BezierSpline
-                // Ease through the middle without lingering on the last pixel.
-                easing.bezierCurve: [0.65, 0.12, 0.35, 0.88, 1, 1]
+                duration: 260
+                easing.type: Easing.OutCubic
             }
         }
 
@@ -3453,17 +3969,104 @@ AppearanceWindow {
         }
     }
 
+    Item {
+        id: leftSidebarContainer
+        parent: sidebarViewport
+        x: sidebarViewport.width - width
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: window.leftSidebarWidth
+
+        SidebarBackground {
+            anchors.fill: parent
+            baseColor: window.palette.window
+            accentColor: window.palette.highlight
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+            opacity: sidebarViewport.openProgress
+
+            SidebarPagerHost {
+                id: leftSidebarContentHost
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                side: "left"
+                panelOrder: window.effectiveLeftSidebarPanelOrder
+                activePanel: window.effectiveActiveLeftSidebarPanel
+                sidebarOpen: window.sidebarOpen
+                sidebarReady: window.sidebarReady
+                viewportOpenProgress: sidebarViewport.openProgress
+                containerItem: leftSidebarContainer
+                toolbarDragActive: leftSidebarToolbar.dragActive
+                toolbarContextMenuOpen: leftSidebarToolbar.contextMenuOpen
+                onPanelSelected: panelId => window.selectSidebarPanel("left", panelId)
+            }
+
+            RightSidebarToolbar {
+                id: leftSidebarToolbar
+                side: "left"
+                visible: window.effectiveLeftSidebarPanelOrder.length > 1
+                    || (window.effectiveLeftSidebarPanelOrder.length === 1
+                        && window.effectiveLeftSidebarPanelOrder[0] !== "explorer")
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                editorHost: window
+                panelOrder: window.effectiveLeftSidebarPanelOrder
+                activePanel: window.effectiveActiveLeftSidebarPanel
+                activePosition: leftSidebarContentHost.pagePosition
+                missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
+                tooltipsEnabled: window.active && !window.modalBlocked && window.sidebarReady && !leftSidebarContentHost.swipeActive
+                onPanelSelected: panelId => window.selectSidebarPanel("left", panelId)
+                onPanelReorderRequested: nextOrder => window.reorderSidebarPanels("left", nextOrder)
+                onPanelFloatRequested: panelId => window.undockPanelFromSidebar(panelId)
+                onPanelMoveOtherSideRequested: panelId => window.dockPanelToSidebar(panelId, "right")
+                onPanelCloseRequested: panelId => window.closeSidebarPanel(panelId)
+                onCloseSidebarRequested: window.closeSidebar("left")
+            }
+        }
+    }
+
     NoteSidebar {
         id: noteSidebar
         editorHost: window
         dragOverlay: window.contentItem
-        // Slide the sidebar through the viewport at its full width so its contents stay laid out.
-        parent: sidebarViewport
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: sidebarDivider.boundedWidth(sidebarResizeHandle.dragWidth || sidebarDivider.resetWidth || AppearanceSettings.preferredSidebarWidth || sidebarDivider.defaultSidebarWidth)
-        contentOpacity: sidebarViewport.openProgress
+        dragCoordinateSpace: window.contentItem
+        dockSide: window.explorerDockSide
+        preferredFloatingWidth: window.explorerFloatWidth
+        parent: dockSide === "left"
+            ? leftSidebarContentHost
+            : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
+        visible: dockSide === "left"
+            ? (sidebarViewport.visible && window.workspace !== null
+               && (window.effectiveActiveLeftSidebarPanel === "explorer"
+                   || leftSidebarContentHost.isPanelVisibleInPager("explorer", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
+            : (dockSide === "right"
+                ? (rightSidebarViewport.visible && window.workspace !== null
+                   && (window.effectiveActiveRightSidebarPanel === "explorer"
+                       || rightSidebarContentHost.isPanelVisibleInPager("explorer", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
+                : window.explorerFloatingVisible)
+        x: dockSide === "left"
+            ? leftSidebarContentHost.panelSlideX("explorer", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition, leftSidebarContentHost.width)
+            : (dockSide === "right"
+                ? rightSidebarContentHost.panelSlideX("explorer", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition, rightSidebarContentHost.width)
+                : window.explorerFloatX)
+        y: dockSide !== "none" ? 0 : window.explorerFloatY
+        width: dockSide === "left"
+            ? leftSidebarContentHost.width
+            : (dockSide === "right"
+                ? rightSidebarContentHost.width
+                : Math.min(window.explorerFloatWidth, Math.max(220, window.width - 32)))
+        height: dockSide === "left"
+            ? leftSidebarContentHost.height
+            : (dockSide === "right"
+                ? rightSidebarContentHost.height
+                : Math.min(window.explorerFloatHeight, Math.max(220, window.height - 16)))
+        z: dockSide !== "none" ? 0 : window.floatingPanelZ("explorer")
+        contentOpacity: dockSide === "left"
+            ? sidebarViewport.openProgress
+            : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         localNote: workspaceNote
         activeFile: window.activeFileUrl
         activePreviewUrl: window.activeSidebarPreviewUrl
@@ -3485,6 +4088,22 @@ AppearanceWindow {
         onRowHoverEntered: (entry, rowItem) => window.handleSidebarRowHoverEntered(entry, rowItem)
         onRowHoverExited: url => window.handleSidebarRowHoverExited(url)
         onHoverPreviewDismissRequested: (immediate, recordAcceleration) => window.dismissHoverPreview("sidebar", immediate, recordAcceleration)
+        onCloseRequested: window.setExplorerPanelShown(false)
+        onRaised: window.raiseFloatingPanel("explorer")
+        onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("explorer", fromDockSide, targetX, targetY)
+        onDragMoved: (targetX, targetY, sceneX, sceneY) => window.handlePanelDragMoved("explorer", targetX, targetY, sceneX, sceneY)
+        onDragFinished: canceled => window.handlePanelDragFinished("explorer", canceled)
+        onDockLeftRequested: window.dockPanelToSidebar("explorer", "left")
+        onDockRightRequested: window.dockPanelToSidebar("explorer", "right")
+        onUndockRequested: window.undockPanelFromSidebar("explorer")
+        onFloatingResized: (nextW, nextH) => {
+            window.explorerFloatWidth = Math.max(220, Math.min(480, Math.round(nextW)));
+            window.explorerFloatHeight = Math.max(220, Math.min(window.height - 16, Math.round(nextH)));
+            const pt = window.clampFloatingPosition("explorer", window.explorerFloatX, window.explorerFloatY);
+            window.explorerFloatX = pt.x;
+            window.explorerFloatY = pt.y;
+            window.notifyPanelsSessionChanged(false);
+        }
     }
 
     Rectangle {
@@ -3536,7 +4155,13 @@ AppearanceWindow {
             anchors.leftMargin: -4
             anchors.rightMargin: -4
             visible: window.sidebarReady
-            enabled: window.active && !window.modalBlocked && !noteSidebar.contextMenuOpen && !noteSidebar.dragActive && !tabBar.dragActive
+            enabled: window.active && !window.modalBlocked
+                && !noteSidebar.contextMenuOpen && !noteSidebar.dragActive
+                && !attachmentsPanel.contextMenuOpen
+                && !documentSearchPanel.contextMenuOpen
+                && !outlinePanel.contextMenuOpen
+                && !globalSearchPanel.contextMenuOpen
+                && !tabBar.dragActive
             hoverEnabled: true
             preventStealing: true
             cursorShape: Qt.SplitHCursor
@@ -3545,7 +4170,7 @@ AppearanceWindow {
                 if (sidebarResetAnimation.running)
                     sidebarResetAnimation.pause();
                 pressX = mapToItem(window.contentItem, mouse.x, mouse.y).x;
-                pressWidth = Math.round(noteSidebar.width);
+                pressWidth = Math.round(window.leftSidebarWidth);
                 window.dismissHoverPreview("all", true, false);
             }
 
@@ -3576,7 +4201,7 @@ AppearanceWindow {
             }
 
             onDoubleClicked: {
-                const startWidth = noteSidebar.width;
+                const startWidth = window.leftSidebarWidth;
                 sidebarResetAnimation.stop();
                 sidebarDivider.resetStartWidth = startWidth;
                 sidebarDivider.resetProgress = 0;
@@ -3590,7 +4215,7 @@ AppearanceWindow {
         id: workspaceArea
         anchors.left: parent.left
         // Move the workspace once per frame using the combined sidebar and divider width.
-        anchors.leftMargin: (noteSidebar.width + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
+        anchors.leftMargin: (window.leftSidebarWidth + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
         anchors.right: parent.right
         anchors.rightMargin: (rightSidebarContainer.width + rightSidebarDivider.dividerWidth) * rightSidebarViewport.openProgress
         anchors.top: parent.top
@@ -3715,6 +4340,7 @@ AppearanceWindow {
             height: 40
             z: 10
             sidebarAction: toggleSidebarAction
+            showLeftSidebarToggle: window.leftSidebarAvailable
             rightSidebarAction: toggleRightSidebarAction
             showRightSidebarToggle: window.rightSidebarAvailable
             backAction: navigateBackAction
@@ -3890,239 +4516,25 @@ AppearanceWindow {
             spacing: 0
             opacity: rightSidebarViewport.openProgress
 
-            Item {
+            SidebarPagerHost {
                 id: rightSidebarContentHost
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                clip: true
-
-                property real pagePosition: 0
-                property bool swipeActive: false
-                property real swipeStartPage: 0
-                property real swipeTotalX: 0
-                property bool swipeThresholdArmed: false
-                property int swipeThresholdDir: 0
-                property bool pendingTrackpadSettle: false
-                property real pendingTrackpadVelocity: 0
-
-                function currentActiveIndex() {
-                    const order = window.effectiveRightSidebarPanelOrder;
-                    const idx = order ? order.indexOf(window.effectiveActiveRightSidebarPanel) : -1;
-                    return idx >= 0 ? idx : 0;
-                }
-
-                function panelSlotIndex(panelId) {
-                    const order = window.effectiveRightSidebarPanelOrder;
-                    const idx = order ? order.indexOf(panelId) : -1;
-                    return idx >= 0 ? idx : 0;
-                }
-
-                function panelSlideX(panelId) {
-                    if (window.effectiveRightSidebarPanelOrder.length <= 1)
-                        return 0;
-                    return (panelSlotIndex(panelId) - pagePosition) * width;
-                }
-
-                function isPanelVisibleInPager(panelId) {
-                    const order = window.effectiveRightSidebarPanelOrder;
-                    if (!order || order.length <= 1)
-                        return false;
-                    const slot = order.indexOf(panelId);
-                    if (slot < 0)
-                        return false;
-                    return Math.abs(slot - pagePosition) < 0.999;
-                }
-
-                function snapToActivePanel() {
-                    rightSidebarSlideAnimation.stop();
-                    swipeActive = false;
-                    swipeThresholdArmed = false;
-                    swipeThresholdDir = 0;
-                    pendingTrackpadSettle = false;
-                    pendingTrackpadVelocity = 0;
-                    pagePosition = currentActiveIndex();
-                }
-
-                function animateToIndex(targetIdx, fromTrackpad, velocityX) {
-                    const maxIdx = Math.max(0, window.effectiveRightSidebarPanelOrder.length - 1);
-                    const clampedTarget = Math.max(0, Math.min(maxIdx, targetIdx));
-                    rightSidebarSlideAnimation.stop();
-                    const remaining = Math.abs(clampedTarget - pagePosition);
-                    if (remaining < 0.0005) {
-                        pagePosition = clampedTarget;
-                        return;
-                    }
-                    let duration;
-                    if (fromTrackpad) {
-                        const speedFactor = Math.min(1.0, Math.abs(velocityX || 0) / 900.0);
-                        duration = Math.round((150 + 90 * Math.min(1.0, remaining)) * (1.0 - 0.30 * speedFactor));
-                    } else {
-                        duration = Math.round(180 + 75 * Math.min(2.0, remaining));
-                    }
-                    rightSidebarSlideAnimation.to = clampedTarget;
-                    rightSidebarSlideAnimation.duration = Math.max(110, duration);
-                    rightSidebarSlideAnimation.start();
-                }
-
-                function handleActivePanelChanged() {
-                    const fromTrackpad = pendingTrackpadSettle;
-                    const velocity = pendingTrackpadVelocity;
-                    pendingTrackpadSettle = false;
-                    pendingTrackpadVelocity = 0;
-
-                    if (window.restoringPanels || !window.rightSidebarOpen
-                            || rightSidebarViewport.openProgress <= 0.5
-                            || window.effectiveRightSidebarPanelOrder.length <= 1) {
-                        snapToActivePanel();
-                        return;
-                    }
-                    animateToIndex(currentActiveIndex(), fromTrackpad, velocity);
-                }
-
-                function swipeDistanceThreshold() {
-                    return Math.max(44, Math.min(88, width * 0.25));
-                }
-
-                function beginSwipe() {
-                    if (window.effectiveRightSidebarPanelOrder.length <= 1)
-                        return;
-                    rightSidebarSlideAnimation.stop();
-                    swipeActive = true;
-                    swipeStartPage = pagePosition;
-                    swipeTotalX = 0;
-                    swipeThresholdArmed = false;
-                    swipeThresholdDir = 0;
-                }
-
-                function updateSwipe(dx) {
-                    if (!swipeActive || window.effectiveRightSidebarPanelOrder.length <= 1)
-                        return;
-                    swipeTotalX += dx;
-                    const w = Math.max(1, width);
-                    const maxPage = Math.max(0, window.effectiveRightSidebarPanelOrder.length - 1);
-                    const rawPage = swipeStartPage - swipeTotalX / w;
-                    if (rawPage < 0) {
-                        const overflow = -rawPage;
-                        pagePosition = -(0.35 * overflow / (1.0 + 1.4 * overflow));
-                    } else if (rawPage > maxPage) {
-                        const overflow = rawPage - maxPage;
-                        pagePosition = maxPage + (0.35 * overflow / (1.0 + 1.4 * overflow));
-                    } else {
-                        pagePosition = rawPage;
-                    }
-
-                    // Gentle alignment haptic when crossing the switch threshold toward a valid neighbor.
-                    const step = swipeTotalX < 0 ? 1 : (swipeTotalX > 0 ? -1 : 0);
-                    const neighbor = currentActiveIndex() + step;
-                    const hasNeighbor = step !== 0 && neighbor >= 0 && neighbor <= maxPage;
-                    const threshold = swipeDistanceThreshold();
-                    const wasArmed = swipeThresholdArmed && swipeThresholdDir === step;
-                    const nowArmed = hasNeighbor && Math.abs(swipeTotalX) >= (wasArmed ? threshold * 0.85 : threshold);
-                    if (nowArmed && !wasArmed)
-                        rightSidebarSwipe.thresholdHaptic();
-                    swipeThresholdArmed = nowArmed;
-                    swipeThresholdDir = nowArmed ? step : 0;
-                }
-
-                function finishSwipe(canceled, velocityX) {
-                    if (!swipeActive)
-                        return;
-                    swipeActive = false;
-                    swipeThresholdArmed = false;
-                    swipeThresholdDir = 0;
-
-                    const order = window.effectiveRightSidebarPanelOrder;
-                    const maxIdx = Math.max(0, order.length - 1);
-                    const currentIdx = currentActiveIndex();
-                    if (canceled || order.length <= 1) {
-                        animateToIndex(currentIdx, true, 0);
-                        return;
-                    }
-
-                    const distThreshold = swipeDistanceThreshold();
-                    const flickVelThreshold = 260;
-                    const opposingFlick = Math.abs(velocityX) >= flickVelThreshold
-                        && swipeTotalX !== 0
-                        && Math.sign(velocityX) !== Math.sign(swipeTotalX);
-                    const forwardFlick = Math.abs(swipeTotalX) >= 12
-                        && Math.abs(velocityX) >= flickVelThreshold
-                        && Math.sign(velocityX) === Math.sign(swipeTotalX);
-
-                    let targetIdx = Math.max(0, Math.min(maxIdx, Math.round(pagePosition)));
-                    if (targetIdx !== currentIdx && opposingFlick) {
-                        targetIdx = currentIdx;
-                    } else if (targetIdx === currentIdx) {
-                        const draggedEnough = Math.abs(swipeTotalX) >= distThreshold && !opposingFlick;
-                        if (draggedEnough || forwardFlick) {
-                            const step = swipeTotalX < 0 ? 1 : -1;
-                            targetIdx = Math.max(0, Math.min(maxIdx, currentIdx + step));
-                        }
-                    }
-
-                    if (targetIdx !== currentIdx && targetIdx >= 0 && targetIdx < order.length) {
-                        pendingTrackpadSettle = true;
-                        pendingTrackpadVelocity = velocityX;
-                        window.selectRightSidebarPanel(order[targetIdx]);
-                        pendingTrackpadSettle = false;
-                        pendingTrackpadVelocity = 0;
-                        const settledIdx = currentActiveIndex();
-                        if (!rightSidebarSlideAnimation.running && Math.abs(pagePosition - settledIdx) > 0.0005)
-                            animateToIndex(settledIdx, true, velocityX);
-                    } else {
-                        animateToIndex(currentIdx, true, velocityX);
-                    }
-                }
-
-                function stepByDirection(direction) {
-                    const order = window.effectiveRightSidebarPanelOrder;
-                    if (!order || order.length <= 1 || direction === 0)
-                        return;
-                    const nextIdx = currentActiveIndex() + (direction > 0 ? 1 : -1);
-                    if (nextIdx >= 0 && nextIdx < order.length)
-                        window.selectRightSidebarPanel(order[nextIdx]);
-                }
-
-                NumberAnimation {
-                    id: rightSidebarSlideAnimation
-                    target: rightSidebarContentHost
-                    property: "pagePosition"
-                    easing.type: Easing.OutCubic
-                }
-
-                TrackpadHorizontalSwipe {
-                    id: rightSidebarSwipe
-                    window: rightSidebarContainer.Window.window
-                    area: rightSidebarContainer
-                    excludedAreas: attachmentsPanel.horizontalScrollExcludedItem
-                        ? [attachmentsPanel.horizontalScrollExcludedItem]
-                        : []
-                    enabled: window.rightSidebarReady
-                        && window.effectiveRightSidebarPanelOrder.length > 1
-                        && window.active
-                        && !window.modalBlocked
-                        && !attachmentsPanel.contextMenuOpen
-                        && !documentSearchPanel.contextMenuOpen
-                        && !outlinePanel.contextMenuOpen
-                        && !globalSearchPanel.contextMenuOpen
-                        && !rightSidebarToolbar.dragActive
-                        && !rightSidebarToolbar.contextMenuOpen
-                        && window.draggingPanel === ""
-                    onSwipeStarted: {
-                        window.dismissHoverPreview("all", true, false);
-                        if (window.attachmentsDocked && window.activeNoteView)
-                            window.activeNoteView.refreshAttachments();
-                        if (window.outlineDocked && window.activeNoteView)
-                            window.activeNoteView.refreshOutline();
-                        rightSidebarContentHost.beginSwipe();
-                    }
-                    onSwipeMoved: dx => rightSidebarContentHost.updateSwipe(dx)
-                    onSwipeFinished: (canceled, velocityX) => rightSidebarContentHost.finishSwipe(canceled, velocityX)
-                    onDiscreteSwipe: direction => rightSidebarContentHost.stepByDirection(direction)
-                }
+                side: "right"
+                panelOrder: window.effectiveRightSidebarPanelOrder
+                activePanel: window.effectiveActiveRightSidebarPanel
+                sidebarOpen: window.rightSidebarOpen
+                sidebarReady: window.rightSidebarReady
+                viewportOpenProgress: rightSidebarViewport.openProgress
+                containerItem: rightSidebarContainer
+                toolbarDragActive: rightSidebarToolbar.dragActive
+                toolbarContextMenuOpen: rightSidebarToolbar.contextMenuOpen
+                onPanelSelected: panelId => window.selectSidebarPanel("right", panelId)
             }
 
             RightSidebarToolbar {
                 id: rightSidebarToolbar
+                side: "right"
                 visible: window.effectiveRightSidebarPanelOrder.length > 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
@@ -4132,10 +4544,12 @@ AppearanceWindow {
                 activePosition: rightSidebarContentHost.pagePosition
                 missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
                 tooltipsEnabled: window.active && !window.modalBlocked && window.rightSidebarReady && !rightSidebarContentHost.swipeActive
-                onPanelSelected: panelId => window.selectRightSidebarPanel(panelId)
-                onPanelReorderRequested: nextOrder => window.rightSidebarPanelOrder = nextOrder
-                onPanelFloatRequested: panelId => window.undockPanelFromRightSidebar(panelId)
-                onPanelCloseRequested: panelId => window.closeRightSidebarPanel(panelId)
+                onPanelSelected: panelId => window.selectSidebarPanel("right", panelId)
+                onPanelReorderRequested: nextOrder => window.reorderSidebarPanels("right", nextOrder)
+                onPanelFloatRequested: panelId => window.undockPanelFromSidebar(panelId)
+                onPanelMoveOtherSideRequested: panelId => window.dockPanelToSidebar(panelId, "left")
+                onPanelCloseRequested: panelId => window.closeSidebarPanel(panelId)
+                onCloseSidebarRequested: window.closeSidebar("right")
             }
         }
     }
@@ -4146,6 +4560,58 @@ AppearanceWindow {
         anchors.fill: parent
         z: 20
         visible: !(window.activeTabView && window.activeTabView.mediaViewer && window.activeTabView.mediaViewer.opened)
+    }
+
+    // Left-edge drop zone preview when dragging any panel to dock in the left sidebar.
+    Item {
+        id: leftDockDropOverlay
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.margins: 8
+        width: Math.min(window.leftSidebarWidth, Math.max(200, parent.width * 0.28))
+        z: 25
+        visible: opacity > 0.005
+        opacity: (window.draggingPanel.length > 0 && window.leftDockDropArmed) ? 1.0 : 0.0
+        enabled: false
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 140
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 12
+            antialiasing: true
+            color: Qt.alpha(AppearanceSettings.primaryColor, AppearanceSettings.darkTheme ? 0.16 : 0.12)
+            border.width: 2
+            border.color: Qt.alpha(AppearanceSettings.primaryColor, AppearanceSettings.darkTheme ? 0.72 : 0.62)
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: leftDropLabel.implicitWidth + 24
+                height: leftDropLabel.implicitHeight + 12
+                radius: height / 2
+                color: AppearanceSettings.darkTheme
+                    ? Qt.alpha("#141418", 0.86)
+                    : Qt.alpha("#ffffff", 0.92)
+                border.width: 1
+                border.color: Qt.alpha(AppearanceSettings.primaryColor, 0.45)
+
+                Text {
+                    id: leftDropLabel
+                    anchors.centerIn: parent
+                    text: qsTr("Dock to Left Sidebar")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: window.palette.windowText
+                }
+            }
+        }
     }
 
     // Right-edge drop zone preview when dragging a floating panel to dock as a sidebar.
@@ -4205,24 +4671,40 @@ AppearanceWindow {
         id: attachmentsPanel
         editorHost: window
         dragCoordinateSpace: window.contentItem
-        docked: window.attachmentsDocked
-        parent: docked ? rightSidebarContentHost : floatingPanelsLayer
-        visible: docked
-            ? (rightSidebarViewport.visible && window.activeNoteView !== null && window.attachmentsDocked
-               && (window.effectiveActiveRightSidebarPanel === "attachments"
-                   || rightSidebarContentHost.isPanelVisibleInPager("attachments")))
-            : window.attachmentsFloatingVisible
-        x: docked ? rightSidebarContentHost.panelSlideX("attachments") : window.attachmentsFloatX
-        y: docked ? 0 : window.attachmentsFloatY
-        width: docked
-            ? rightSidebarContentHost.width
-            : Math.min(window.attachmentsFloatWidth, Math.max(240, window.width - 32))
-        height: docked
-            ? rightSidebarContentHost.height
-            : Math.min(window.attachmentsFloatHeight, Math.max(220, window.height - tabBar.height - 24))
-        z: docked ? 0 : window.floatingPanelZ("attachments")
+        dockSide: window.attachmentsDockSide
+        parent: dockSide === "left"
+            ? leftSidebarContentHost
+            : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
+        visible: dockSide === "left"
+            ? (sidebarViewport.visible && window.activeNoteView !== null
+               && (window.effectiveActiveLeftSidebarPanel === "attachments"
+                   || leftSidebarContentHost.isPanelVisibleInPager("attachments", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
+            : (dockSide === "right"
+                ? (rightSidebarViewport.visible && window.activeNoteView !== null
+                   && (window.effectiveActiveRightSidebarPanel === "attachments"
+                       || rightSidebarContentHost.isPanelVisibleInPager("attachments", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
+                : window.attachmentsFloatingVisible)
+        x: dockSide === "left"
+            ? leftSidebarContentHost.panelSlideX("attachments", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition, leftSidebarContentHost.width)
+            : (dockSide === "right"
+                ? rightSidebarContentHost.panelSlideX("attachments", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition, rightSidebarContentHost.width)
+                : window.attachmentsFloatX)
+        y: dockSide !== "none" ? 0 : window.attachmentsFloatY
+        width: dockSide === "left"
+            ? leftSidebarContentHost.width
+            : (dockSide === "right"
+                ? rightSidebarContentHost.width
+                : Math.min(window.attachmentsFloatWidth, Math.max(240, window.width - 32)))
+        height: dockSide === "left"
+            ? leftSidebarContentHost.height
+            : (dockSide === "right"
+                ? rightSidebarContentHost.height
+                : Math.min(window.attachmentsFloatHeight, Math.max(220, window.height - 16)))
+        z: dockSide !== "none" ? 0 : window.floatingPanelZ("attachments")
         preferredFloatingWidth: window.attachmentsFloatWidth
-        contentOpacity: docked ? rightSidebarViewport.openProgress : 1.0
+        contentOpacity: dockSide === "left"
+            ? sidebarViewport.openProgress
+            : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
         noteKey: window.activeNoteView ? (window.activeNoteView.tabId + "|" + window.activeNoteView.noteUrl) : ""
         attachments: window.activeNoteView ? window.activeNoteView.documentAttachments : []
@@ -4243,14 +4725,15 @@ AppearanceWindow {
         onRevealRequested: url => window.revealUrlInFileManager(url)
         onCloseRequested: window.setAttachmentsPanelShown(false)
         onRaised: window.raiseFloatingPanel("attachments")
-        onDragStarted: (fromDocked, targetX, targetY) => window.handlePanelDragStarted("attachments", fromDocked, targetX, targetY)
+        onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("attachments", fromDockSide, targetX, targetY)
         onDragMoved: (targetX, targetY, sceneX, sceneY) => window.handlePanelDragMoved("attachments", targetX, targetY, sceneX, sceneY)
         onDragFinished: canceled => window.handlePanelDragFinished("attachments", canceled)
-        onDockRequested: window.dockPanelToRightSidebar("attachments")
-        onUndockRequested: window.undockPanelFromRightSidebar("attachments")
+        onDockLeftRequested: window.dockPanelToSidebar("attachments", "left")
+        onDockRightRequested: window.dockPanelToSidebar("attachments", "right")
+        onUndockRequested: window.undockPanelFromSidebar("attachments")
         onFloatingResized: (nextW, nextH) => {
             window.attachmentsFloatWidth = Math.max(250, Math.min(480, Math.round(nextW)));
-            window.attachmentsFloatHeight = Math.max(220, Math.min(window.height - tabBar.height - 24, Math.round(nextH)));
+            window.attachmentsFloatHeight = Math.max(220, Math.min(window.height - 16, Math.round(nextH)));
             const pt = window.clampFloatingPosition("attachments", window.attachmentsFloatX, window.attachmentsFloatY);
             window.attachmentsFloatX = pt.x;
             window.attachmentsFloatY = pt.y;
@@ -4261,21 +4744,35 @@ AppearanceWindow {
     DocumentSearchBar {
         id: documentSearchPanel
         dragCoordinateSpace: window.contentItem
-        docked: window.searchDocked
-        parent: docked ? rightSidebarContentHost : floatingPanelsLayer
-        visible: docked
-            ? (rightSidebarViewport.visible && window.activeNoteView !== null && window.searchDocked
-               && (window.effectiveActiveRightSidebarPanel === "search"
-                   || rightSidebarContentHost.isPanelVisibleInPager("search")))
-            : window.searchFloatingVisible
+        dockSide: window.searchDockSide
+        parent: dockSide === "left"
+            ? leftSidebarContentHost
+            : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
+        visible: dockSide === "left"
+            ? (sidebarViewport.visible && window.activeNoteView !== null
+               && (window.effectiveActiveLeftSidebarPanel === "search"
+                   || leftSidebarContentHost.isPanelVisibleInPager("search", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
+            : (dockSide === "right"
+                ? (rightSidebarViewport.visible && window.activeNoteView !== null
+                   && (window.effectiveActiveRightSidebarPanel === "search"
+                       || rightSidebarContentHost.isPanelVisibleInPager("search", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
+                : window.searchFloatingVisible)
         opened: window.searchPanelActive
-        x: docked ? rightSidebarContentHost.panelSlideX("search") : window.searchFloatX
-        y: docked ? 0 : window.searchFloatY
-        width: docked
-            ? rightSidebarContentHost.width
-            : Math.min(floatingWidth, Math.max(280, window.width - 32))
-        height: docked ? rightSidebarContentHost.height : floatingHeight
-        z: docked ? 0 : window.floatingPanelZ("search")
+        x: dockSide === "left"
+            ? leftSidebarContentHost.panelSlideX("search", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition, leftSidebarContentHost.width)
+            : (dockSide === "right"
+                ? rightSidebarContentHost.panelSlideX("search", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition, rightSidebarContentHost.width)
+                : window.searchFloatX)
+        y: dockSide !== "none" ? 0 : window.searchFloatY
+        width: dockSide === "left"
+            ? leftSidebarContentHost.width
+            : (dockSide === "right"
+                ? rightSidebarContentHost.width
+                : Math.min(floatingWidth, Math.max(280, window.width - 32)))
+        height: dockSide === "left"
+            ? leftSidebarContentHost.height
+            : (dockSide === "right" ? rightSidebarContentHost.height : floatingHeight)
+        z: dockSide !== "none" ? 0 : window.floatingPanelZ("search")
         readOnly: window.activeNoteView ? window.activeNoteView.editorReadOnly : true
         darkMode: window.activeNoteView ? window.activeNoteView.editorDarkMode : AppearanceSettings.darkTheme
         surfaceColor: window.activeNoteView ? window.activeNoteView.editorSurfaceColor : window.palette.base
@@ -4314,35 +4811,52 @@ AppearanceWindow {
         onUndoRequested: if (window.activeNoteView) window.activeNoteView.performUndo()
         onRedoRequested: if (window.activeNoteView) window.activeNoteView.performRedo()
         onRaised: window.raiseFloatingPanel("search")
-        onDragStarted: (fromDocked, targetX, targetY) => window.handlePanelDragStarted("search", fromDocked, targetX, targetY)
+        onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("search", fromDockSide, targetX, targetY)
         onDragMoved: (targetX, targetY, sceneX, sceneY) => window.handlePanelDragMoved("search", targetX, targetY, sceneX, sceneY)
         onDragFinished: canceled => window.handlePanelDragFinished("search", canceled)
-        onDockRequested: window.dockPanelToRightSidebar("search")
-        onUndockRequested: window.undockPanelFromRightSidebar("search")
+        onDockLeftRequested: window.dockPanelToSidebar("search", "left")
+        onDockRightRequested: window.dockPanelToSidebar("search", "right")
+        onUndockRequested: window.undockPanelFromSidebar("search")
     }
 
     OutlinePanel {
         id: outlinePanel
         editorHost: window
         dragCoordinateSpace: window.contentItem
-        docked: window.outlineDocked
-        parent: docked ? rightSidebarContentHost : floatingPanelsLayer
-        visible: docked
-            ? (rightSidebarViewport.visible && window.activeNoteView !== null && window.outlineDocked
-               && (window.effectiveActiveRightSidebarPanel === "outline"
-                   || rightSidebarContentHost.isPanelVisibleInPager("outline")))
-            : window.outlineFloatingVisible
-        x: docked ? rightSidebarContentHost.panelSlideX("outline") : window.outlineFloatX
-        y: docked ? 0 : window.outlineFloatY
-        width: docked
-            ? rightSidebarContentHost.width
-            : Math.min(window.outlineFloatWidth, Math.max(220, window.width - 32))
-        height: docked
-            ? rightSidebarContentHost.height
-            : Math.min(window.outlineFloatHeight, Math.max(200, window.height - tabBar.height - 24))
-        z: docked ? 0 : window.floatingPanelZ("outline")
+        dockSide: window.outlineDockSide
+        parent: dockSide === "left"
+            ? leftSidebarContentHost
+            : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
+        visible: dockSide === "left"
+            ? (sidebarViewport.visible && window.activeNoteView !== null
+               && (window.effectiveActiveLeftSidebarPanel === "outline"
+                   || leftSidebarContentHost.isPanelVisibleInPager("outline", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
+            : (dockSide === "right"
+                ? (rightSidebarViewport.visible && window.activeNoteView !== null
+                   && (window.effectiveActiveRightSidebarPanel === "outline"
+                       || rightSidebarContentHost.isPanelVisibleInPager("outline", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
+                : window.outlineFloatingVisible)
+        x: dockSide === "left"
+            ? leftSidebarContentHost.panelSlideX("outline", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition, leftSidebarContentHost.width)
+            : (dockSide === "right"
+                ? rightSidebarContentHost.panelSlideX("outline", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition, rightSidebarContentHost.width)
+                : window.outlineFloatX)
+        y: dockSide !== "none" ? 0 : window.outlineFloatY
+        width: dockSide === "left"
+            ? leftSidebarContentHost.width
+            : (dockSide === "right"
+                ? rightSidebarContentHost.width
+                : Math.min(window.outlineFloatWidth, Math.max(220, window.width - 32)))
+        height: dockSide === "left"
+            ? leftSidebarContentHost.height
+            : (dockSide === "right"
+                ? rightSidebarContentHost.height
+                : Math.min(window.outlineFloatHeight, Math.max(200, window.height - 16)))
+        z: dockSide !== "none" ? 0 : window.floatingPanelZ("outline")
         preferredFloatingWidth: window.outlineFloatWidth
-        contentOpacity: docked ? rightSidebarViewport.openProgress : 1.0
+        contentOpacity: dockSide === "left"
+            ? sidebarViewport.openProgress
+            : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         noteKey: window.activeNoteView ? (window.activeNoteView.tabId + "|" + window.activeNoteView.noteUrl) : ""
         headings: window.activeNoteView ? window.activeNoteView.documentOutline : []
         activeHeadingKey: window.activeNoteView ? window.activeNoteView.activeOutlineKey : ""
@@ -4358,14 +4872,15 @@ AppearanceWindow {
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onCloseRequested: window.setOutlinePanelShown(false)
         onRaised: window.raiseFloatingPanel("outline")
-        onDragStarted: (fromDocked, targetX, targetY) => window.handlePanelDragStarted("outline", fromDocked, targetX, targetY)
+        onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("outline", fromDockSide, targetX, targetY)
         onDragMoved: (targetX, targetY, sceneX, sceneY) => window.handlePanelDragMoved("outline", targetX, targetY, sceneX, sceneY)
         onDragFinished: canceled => window.handlePanelDragFinished("outline", canceled)
-        onDockRequested: window.dockPanelToRightSidebar("outline")
-        onUndockRequested: window.undockPanelFromRightSidebar("outline")
+        onDockLeftRequested: window.dockPanelToSidebar("outline", "left")
+        onDockRightRequested: window.dockPanelToSidebar("outline", "right")
+        onUndockRequested: window.undockPanelFromSidebar("outline")
         onFloatingResized: (nextW, nextH) => {
             window.outlineFloatWidth = Math.max(220, Math.min(440, Math.round(nextW)));
-            window.outlineFloatHeight = Math.max(200, Math.min(window.height - tabBar.height - 24, Math.round(nextH)));
+            window.outlineFloatHeight = Math.max(200, Math.min(window.height - 16, Math.round(nextH)));
             const pt = window.clampFloatingPosition("outline", window.outlineFloatX, window.outlineFloatY);
             window.outlineFloatX = pt.x;
             window.outlineFloatY = pt.y;
@@ -4377,24 +4892,40 @@ AppearanceWindow {
         id: globalSearchPanel
         editorHost: window
         dragCoordinateSpace: window.contentItem
-        docked: window.globalSearchDocked
-        parent: docked ? rightSidebarContentHost : floatingPanelsLayer
-        visible: docked
-            ? (rightSidebarViewport.visible && window.globalSearchDocked
-               && (window.effectiveActiveRightSidebarPanel === "globalSearch"
-                   || rightSidebarContentHost.isPanelVisibleInPager("globalSearch")))
-            : window.globalSearchFloatingVisible
-        x: docked ? rightSidebarContentHost.panelSlideX("globalSearch") : window.globalSearchFloatX
-        y: docked ? 0 : window.globalSearchFloatY
-        width: docked
-            ? rightSidebarContentHost.width
-            : Math.min(window.globalSearchFloatWidth, Math.max(260, window.width - 32))
-        height: docked
-            ? rightSidebarContentHost.height
-            : Math.min(window.globalSearchFloatHeight, Math.max(240, window.height - tabBar.height - 24))
-        z: docked ? 0 : window.floatingPanelZ("globalSearch")
+        dockSide: window.globalSearchDockSide
+        parent: dockSide === "left"
+            ? leftSidebarContentHost
+            : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
+        visible: dockSide === "left"
+            ? (sidebarViewport.visible
+               && (window.effectiveActiveLeftSidebarPanel === "globalSearch"
+                   || leftSidebarContentHost.isPanelVisibleInPager("globalSearch", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
+            : (dockSide === "right"
+                ? (rightSidebarViewport.visible
+                   && (window.effectiveActiveRightSidebarPanel === "globalSearch"
+                       || rightSidebarContentHost.isPanelVisibleInPager("globalSearch", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
+                : window.globalSearchFloatingVisible)
+        x: dockSide === "left"
+            ? leftSidebarContentHost.panelSlideX("globalSearch", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition, leftSidebarContentHost.width)
+            : (dockSide === "right"
+                ? rightSidebarContentHost.panelSlideX("globalSearch", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition, rightSidebarContentHost.width)
+                : window.globalSearchFloatX)
+        y: dockSide !== "none" ? 0 : window.globalSearchFloatY
+        width: dockSide === "left"
+            ? leftSidebarContentHost.width
+            : (dockSide === "right"
+                ? rightSidebarContentHost.width
+                : Math.min(window.globalSearchFloatWidth, Math.max(260, window.width - 32)))
+        height: dockSide === "left"
+            ? leftSidebarContentHost.height
+            : (dockSide === "right"
+                ? rightSidebarContentHost.height
+                : Math.min(window.globalSearchFloatHeight, Math.max(240, window.height - 16)))
+        z: dockSide !== "none" ? 0 : window.floatingPanelZ("globalSearch")
         preferredFloatingWidth: window.globalSearchFloatWidth
-        contentOpacity: docked ? rightSidebarViewport.openProgress : 1.0
+        contentOpacity: dockSide === "left"
+            ? sidebarViewport.openProgress
+            : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         workspaceFolder: window.workspaceFolder
         workspaceName: window.workspace ? (window.workspace.name || "") : ""
         hasWorkspace: window.workspace !== null
@@ -4408,14 +4939,15 @@ AppearanceWindow {
         onCopyPathRequested: url => window.copyPathToClipboard(url)
         onCloseRequested: window.setGlobalSearchPanelShown(false)
         onRaised: window.raiseFloatingPanel("globalSearch")
-        onDragStarted: (fromDocked, targetX, targetY) => window.handlePanelDragStarted("globalSearch", fromDocked, targetX, targetY)
+        onDragStarted: (fromDockSide, targetX, targetY) => window.handlePanelDragStarted("globalSearch", fromDockSide, targetX, targetY)
         onDragMoved: (targetX, targetY, sceneX, sceneY) => window.handlePanelDragMoved("globalSearch", targetX, targetY, sceneX, sceneY)
         onDragFinished: canceled => window.handlePanelDragFinished("globalSearch", canceled)
-        onDockRequested: window.dockPanelToRightSidebar("globalSearch")
-        onUndockRequested: window.undockPanelFromRightSidebar("globalSearch")
+        onDockLeftRequested: window.dockPanelToSidebar("globalSearch", "left")
+        onDockRightRequested: window.dockPanelToSidebar("globalSearch", "right")
+        onUndockRequested: window.undockPanelFromSidebar("globalSearch")
         onFloatingResized: (nextW, nextH) => {
             window.globalSearchFloatWidth = Math.max(260, Math.min(520, Math.round(nextW)));
-            window.globalSearchFloatHeight = Math.max(240, Math.min(window.height - tabBar.height - 24, Math.round(nextH)));
+            window.globalSearchFloatHeight = Math.max(240, Math.min(window.height - 16, Math.round(nextH)));
             const pt = window.clampFloatingPosition("globalSearch", window.globalSearchFloatX, window.globalSearchFloatY);
             window.globalSearchFloatX = pt.x;
             window.globalSearchFloatY = pt.y;

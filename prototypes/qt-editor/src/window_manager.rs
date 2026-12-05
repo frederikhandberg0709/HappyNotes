@@ -1046,36 +1046,60 @@ impl ffi::WindowManager {
 
                 let mut panels_map = VariantMap::default();
                 panels_map.insert(
+                    QString::from("explorerOpen"),
+                    QVariant::from(&win.panels.explorer_open),
+                );
+                panels_map.insert(
+                    QString::from("explorerDockSide"),
+                    QVariant::from(&QString::from(win.panels.explorer_dock_side.as_str())),
+                );
+                panels_map.insert(
                     QString::from("attachmentsOpen"),
                     QVariant::from(&win.panels.attachments_open),
                 );
                 panels_map.insert(
-                    QString::from("attachmentsDocked"),
-                    QVariant::from(&win.panels.attachments_docked),
+                    QString::from("attachmentsDockSide"),
+                    QVariant::from(&QString::from(win.panels.attachments_dock_side.as_str())),
                 );
                 panels_map.insert(
                     QString::from("searchOpen"),
                     QVariant::from(&win.panels.search_open),
                 );
                 panels_map.insert(
-                    QString::from("searchDocked"),
-                    QVariant::from(&win.panels.search_docked),
+                    QString::from("searchDockSide"),
+                    QVariant::from(&QString::from(win.panels.search_dock_side.as_str())),
                 );
                 panels_map.insert(
                     QString::from("outlineOpen"),
                     QVariant::from(&win.panels.outline_open),
                 );
                 panels_map.insert(
-                    QString::from("outlineDocked"),
-                    QVariant::from(&win.panels.outline_docked),
+                    QString::from("outlineDockSide"),
+                    QVariant::from(&QString::from(win.panels.outline_dock_side.as_str())),
                 );
                 panels_map.insert(
                     QString::from("globalSearchOpen"),
                     QVariant::from(&win.panels.global_search_open),
                 );
                 panels_map.insert(
-                    QString::from("globalSearchDocked"),
-                    QVariant::from(&win.panels.global_search_docked),
+                    QString::from("globalSearchDockSide"),
+                    QVariant::from(&QString::from(win.panels.global_search_dock_side.as_str())),
+                );
+                panels_map.insert(
+                    QString::from("activeLeftSidebarPanel"),
+                    QVariant::from(&QString::from(
+                        win.panels.active_left_sidebar_panel.as_str(),
+                    )),
+                );
+                let left_order_list: QList<QVariant> = win
+                    .panels
+                    .left_sidebar_panel_order
+                    .iter()
+                    .map(|name| QVariant::from(&QString::from(name.as_str())))
+                    .collect();
+                panels_map.insert(
+                    QString::from("leftSidebarPanelOrder"),
+                    QVariant::from(&left_order_list),
                 );
                 panels_map.insert(
                     QString::from("rightSidebarShown"),
@@ -1105,6 +1129,23 @@ impl ffi::WindowManager {
                     QString::from("topFloatingPanel"),
                     QVariant::from(&QString::from(win.panels.top_floating_panel.as_str())),
                 );
+                let has_explorer_float = win.panels.explorer_float.is_some();
+                panels_map.insert(
+                    QString::from("hasExplorerFloat"),
+                    QVariant::from(&has_explorer_float),
+                );
+                if let Some(ref r) = win.panels.explorer_float {
+                    panels_map.insert(QString::from("explorerFloatX"), QVariant::from(&r.x));
+                    panels_map.insert(QString::from("explorerFloatY"), QVariant::from(&r.y));
+                    panels_map.insert(
+                        QString::from("explorerFloatWidth"),
+                        QVariant::from(&r.width),
+                    );
+                    panels_map.insert(
+                        QString::from("explorerFloatHeight"),
+                        QVariant::from(&r.height),
+                    );
+                }
                 let has_attachments_float = win.panels.attachments_float.is_some();
                 panels_map.insert(
                     QString::from("hasAttachmentsFloat"),

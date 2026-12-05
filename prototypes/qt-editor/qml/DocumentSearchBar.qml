@@ -12,7 +12,8 @@ FocusScope {
     id: bar
 
     property bool opened: false
-    property bool docked: false
+    property string dockSide: "none" // "none" | "left" | "right"
+    readonly property bool docked: dockSide !== "none"
     property bool showHeader: true
     property bool replaceExpanded: false
     property bool readOnly: false
@@ -59,10 +60,11 @@ FocusScope {
     signal undoRequested()
     signal redoRequested()
     signal raised()
-    signal dragStarted(bool fromDocked, real targetX, real targetY)
+    signal dragStarted(string fromDockSide, real targetX, real targetY)
     signal dragMoved(real targetX, real targetY, real sceneX, real sceneY)
     signal dragFinished(bool canceled)
-    signal dockRequested()
+    signal dockLeftRequested()
+    signal dockRightRequested()
     signal undockRequested()
 
     implicitWidth: docked ? 260 : floatingWidth
@@ -214,13 +216,22 @@ FocusScope {
         popupType: Popup.Native
 
         MenuItem {
-            text: bar.docked ? qsTr("Float Panel") : qsTr("Dock to Right Sidebar")
-            onTriggered: {
-                if (bar.docked)
-                    bar.undockRequested()
-                else
-                    bar.dockRequested()
-            }
+            text: qsTr("Float Panel")
+            visible: bar.docked
+            height: visible ? implicitHeight : 0
+            onTriggered: bar.undockRequested()
+        }
+        MenuItem {
+            text: qsTr("Dock to Left Sidebar")
+            visible: bar.dockSide !== "left"
+            height: visible ? implicitHeight : 0
+            onTriggered: bar.dockLeftRequested()
+        }
+        MenuItem {
+            text: qsTr("Dock to Right Sidebar")
+            visible: bar.dockSide !== "right"
+            height: visible ? implicitHeight : 0
+            onTriggered: bar.dockRightRequested()
         }
         MenuSeparator {}
         MenuItem {
@@ -986,7 +997,7 @@ FocusScope {
         property real grabOffsetX: 0
         property real grabOffsetY: 0
         property bool dragActive: false
-        property bool startedDocked: false
+        property string startedDockSide: "none"
 
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
@@ -1009,9 +1020,9 @@ FocusScope {
             if (!bar.docked)
                 bar.raised()
             pressScene = scenePoint(mouse)
-            startedDocked = bar.docked
+            startedDockSide = bar.dockSide
             dragActive = false
-            if (startedDocked) {
+            if (startedDockSide !== "none") {
                 grabOffsetX = Math.min(bar.floatingWidth - 48, Math.max(24, mouse.x))
                 grabOffsetY = 14
             } else {
@@ -1026,7 +1037,10 @@ FocusScope {
                 return
             const cur = scenePoint(mouse)
             if (!dragActive) {
-                if (startedDocked) {
+                if (startedDockSide === "left") {
+                    if (cur.x - pressScene.x < 20)
+                        return
+                } else if (startedDockSide === "right") {
                     if (pressScene.x - cur.x < 20)
                         return
                 } else {
@@ -1034,7 +1048,7 @@ FocusScope {
                         return
                 }
                 dragActive = true
-                bar.dragStarted(startedDocked, cur.x - grabOffsetX, cur.y - grabOffsetY)
+                bar.dragStarted(startedDockSide, cur.x - grabOffsetX, cur.y - grabOffsetY)
             }
             bar.dragMoved(cur.x - grabOffsetX, cur.y - grabOffsetY, cur.x, cur.y)
         }

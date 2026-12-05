@@ -20,7 +20,7 @@ ToolButton {
 
     Accessible.name: rightSide
         ? (checked ? qsTr("Hide Right Sidebar") : qsTr("Show Right Sidebar"))
-        : (checked ? qsTr("Hide Files Sidebar") : qsTr("Show Files Sidebar"))
+        : (checked ? qsTr("Hide Left Sidebar") : qsTr("Show Left Sidebar"))
 
     ButtonTooltip {
         anchorItem: sidebarToggle
