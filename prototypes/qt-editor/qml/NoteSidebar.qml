@@ -1570,6 +1570,20 @@ Pane {
             onWheel: function(wheel) { wheel.accepted = true }
         }
 
+        // Hairline at the top edge of the file list (where content clips), spanning the
+        // full panel width. Kept out of the layout so it never shifts rows; shown only
+        // once the list is scrolled.
+        ScrollEdgeHairline {
+            z: 1
+            x: -sidebar.leftPadding
+            y: sidebarLayout.y + fileList.y - 1
+            width: sidebarRoot.width + sidebar.leftPadding + sidebar.rightPadding
+            visible: fileList.visible
+            flickable: fileList
+            darkMode: sidebar.darkMode
+            baseColor: sidebar.palette.windowText
+        }
+
         ColumnLayout {
             id: sidebarLayout
             anchors.fill: parent
@@ -1753,13 +1767,6 @@ Pane {
                             }
                         }
                     }
-                }
-
-                // Hairline separator below the titlebar.
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Qt.alpha(sidebar.palette.windowText, sidebar.darkMode ? 0.09 : 0.08)
                 }
             }
 

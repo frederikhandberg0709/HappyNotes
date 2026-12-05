@@ -480,11 +480,13 @@ Pane {
                 }
             }
 
-            // Hairline separator below header / filter bar.
-            Rectangle {
+            // Hairline separator below header / filter bar; shown only once the content is scrolled.
+            ScrollEdgeHairline {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
-                color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.09 : 0.08)
+                flickable: bookmarkList
+                darkMode: panel.darkMode
+                baseColor: panel.palette.windowText
             }
 
             // Main content area: empty states or the bookmark list.

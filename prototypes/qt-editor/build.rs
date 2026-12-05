@@ -175,6 +175,7 @@ fn main() {
             .qml_file("qml/RenderedMedia.qml")
             .qml_file("qml/RenderedTable.qml")
             .qml_file("qml/RightSidebarToolbar.qml")
+            .qml_file("qml/ScrollEdgeHairline.qml")
             .qml_file("qml/SearchField.qml")
             .qml_file("qml/SearchFieldBackground.qml")
             .qml_file("qml/SelectionColors.qml")

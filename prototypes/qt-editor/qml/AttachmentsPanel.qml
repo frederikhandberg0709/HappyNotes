@@ -1175,11 +1175,13 @@ Pane {
                 }
             }
 
-            // Hairline separator below filter header.
-            Rectangle {
+            // Hairline separator below filter header; shown only once the content is scrolled.
+            ScrollEdgeHairline {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
-                color: Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.09 : 0.08)
+                flickable: panel.gridMode ? attachmentsGrid : attachmentsList
+                darkMode: panel.darkMode
+                baseColor: panel.palette.windowText
             }
 
             // Main content area: empty states or scrollable attachments.
