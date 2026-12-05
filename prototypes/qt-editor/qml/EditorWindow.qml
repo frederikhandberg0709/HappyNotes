@@ -973,14 +973,11 @@ AppearanceWindow {
         if (target.kind === "image" || target.kind === "video") {
             if (target.isMissing) {
                 pendingPreview = null;
-                presentHoverPreview(
-                    target,
-                    "failed",
-                    "",
-                    200,
-                    140,
-                    null,
-                    target.kind === "video" ? qsTr("Video not found") : qsTr("Image not found"));
+                const msg = target.kind === "video"
+                    ? qsTr("Video not found")
+                    : qsTr("Image not found");
+                const size = hoverPreviewOverlay.measureTooltipSize(msg);
+                presentHoverPreview(target, "tooltip", "", size.width, size.height, null, msg);
                 return;
             }
 
@@ -1312,8 +1309,11 @@ AppearanceWindow {
         workspace = result;
         workspaceDirectory = workspaceNote.workspaceDirectory();
         noteSidebar.setWorkspace(result, !!resetExpansion);
-        if (activeNoteView)
+        if (activeNoteView) {
             activeNoteView.refreshAttachments();
+            if (typeof activeNoteView.refreshMediaStatus === "function")
+                activeNoteView.refreshMediaStatus();
+        }
         globalSearchPanel.refreshResults();
         if (activePreview && activePreview.kind === "folder" && folderTooltipOverlay.isOpen)
             presentFolderTooltip(activePreview, false);

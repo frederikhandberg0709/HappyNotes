@@ -85,7 +85,7 @@ Item {
     property var tooltipHost: null
     property var hoveredSourceMedia: null
     readonly property bool sourceMediaHoverAllowed:
-        root.sourceMode
+        !root.readingMode
         && !root.snapshotMode
         && editor.mediaInteractionAllowed
         && !editor.inputMethodComposing
@@ -859,6 +859,13 @@ Item {
     }
 
     function refreshMarkdown() {
+        editor.refreshMarkdown()
+    }
+
+    function refreshMediaStatus() {
+        if (root.snapshotMode || root.embeddedInCanvas)
+            return
+        inspector.invalidateFormattingCache()
         editor.refreshMarkdown()
     }
 
@@ -2482,14 +2489,18 @@ Item {
                 }
 
                 function mediaLinkAt(x, y) {
-                    if (!root.sourceMode || editor.mapToItem(root, x, y).y < root.topInset)
+                    if (root.readingMode || editor.mapToItem(root, x, y).y < root.topInset)
                         return null
                     const position = positionAt(x, y)
                     const rect = positionToRectangle(position)
                     const hit = inspector.mediaLinkAt(textDocument, text, note.noteDirectory(),
                         root.workspaceDirectory, root.allowRemoteMedia,
                         position, x, y, rect.x, rect.y, rect.height)
-                    return (hit && hit.start !== undefined) ? hit : null
+                    if (!hit || hit.start === undefined)
+                        return null
+                    if (!root.sourceMode && !hit.isMissing)
+                        return null
+                    return hit
                 }
 
                 function interactiveLinkAt(x, y) {

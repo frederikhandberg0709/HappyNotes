@@ -138,6 +138,7 @@ mod ffi {
         strikethrough: &'a [i32],
         checked_tasks: &'a [i32],
         links: &'a [i32],
+        broken_links: &'a [i32],
         revealed: &'a [i32],
         hidden: &'a [i32],
         collapsed_ranges: &'a [i32],
@@ -863,6 +864,10 @@ mod ffi {
         ) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "invalidateFormattingCache"]
+        fn invalidate_formatting_cache(self: Pin<&mut SpanInspector>);
+
+        #[qinvokable]
         #[cxx_name = "copyReadingSelection"]
         fn copy_reading_selection(self: &SpanInspector, document: &QVariant, start: i32, end: i32);
 
@@ -1345,7 +1350,7 @@ impl SearchState {
 
 #[derive(Default)]
 pub struct SpanInspectorRust {
-    source_formatting: Option<(QString, MarkdownFormatting)>,
+    source_formatting: Option<((QString, QString, QString), MarkdownFormatting)>,
     reading_spans: Option<(QString, ParsedReadingSpans)>,
     math_cache: MathRenderCache,
     media_tracker: OccurrenceTracker,
@@ -3017,6 +3022,10 @@ impl ffi::SpanInspector {
         QVariant::default()
     }
 
+    fn invalidate_formatting_cache(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().source_formatting = None;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn update_markdown(
         mut self: Pin<&mut Self>,
@@ -3041,11 +3050,26 @@ impl ffi::SpanInspector {
         if source_mode {
             let mut rust = self.as_mut().rust_mut();
             // Cache syntax styles independently of focus and viewport geometry.
-            if rust.source_formatting.as_ref().is_some_and(|(cached, _)| cached != source) {
+            if rust.source_formatting.as_ref().is_some_and(|((cached_src, cached_note, cached_ws), _)| {
+                cached_src != source || cached_note != note_dir || cached_ws != workspace_dir
+            }) {
                 rust.source_formatting = None;
             }
             let (_, formatting) = rust.source_formatting.get_or_insert_with(|| {
-                (source.clone(), source_markdown_formatting(&String::from(source)))
+                let note_dir_str = String::from(note_dir);
+                let workspace_dir_str = String::from(workspace_dir);
+                let note_dir_path =
+                    (!note_dir_str.is_empty()).then(|| Path::new(note_dir_str.as_str()));
+                let workspace_dir_path = (!workspace_dir_str.is_empty())
+                    .then(|| Path::new(workspace_dir_str.as_str()));
+                (
+                    (source.clone(), note_dir.clone(), workspace_dir.clone()),
+                    source_markdown_formatting(
+                        &String::from(source),
+                        note_dir_path,
+                        workspace_dir_path,
+                    ),
+                )
             });
             ffi::apply_markdown_formatting(
                 document,
@@ -3669,6 +3693,7 @@ struct MarkdownFormatting {
     strikethrough: Vec<i32>,
     checked_tasks: Vec<i32>,
     links: Vec<i32>,
+    broken_links: Vec<i32>,
     revealed: Vec<i32>,
     hidden: Vec<i32>,
     collapsed_ranges: Vec<i32>,
@@ -3695,6 +3720,7 @@ impl MarkdownFormatting {
             strikethrough: &self.strikethrough,
             checked_tasks: &self.checked_tasks,
             links: &self.links,
+            broken_links: &self.broken_links,
             revealed: &self.revealed,
             hidden: &self.hidden,
             collapsed_ranges: &self.collapsed_ranges,
@@ -4893,7 +4919,23 @@ fn heading_vertical_padding(level: u8) -> (i32, i32) {
     (HEADING_TOP_PADDING[idx], HEADING_BOTTOM_PADDING[idx])
 }
 
-fn source_markdown_formatting(source: &str) -> MarkdownFormatting {
+fn is_missing_local_media(
+    reference: &str,
+    is_wiki: bool,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> bool {
+    matches!(
+        resolve_attachment_reference(reference, is_wiki, note_dir, workspace_dir),
+        AttachmentResolution::LocalMissing { .. }
+    )
+}
+
+fn source_markdown_formatting(
+    source: &str,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> MarkdownFormatting {
     let spans = document_spans(source);
     let mut ranges = MarkdownFormatting::default();
     let position = |byte| source[..byte].encode_utf16().count() as i32;
@@ -4948,7 +4990,12 @@ fn source_markdown_formatting(source: &str) -> MarkdownFormatting {
     for media in &spans.media {
         ranges.add_markers(true, media.delimiters().into_iter().map(qt_range));
         if let Some(target) = media.editable_target().map(qt_range) {
-            ranges.links.extend([target.start, target.end]);
+            let is_wiki = media.syntax == MediaSyntax::Wiki;
+            if is_missing_local_media(&media.reference, is_wiki, note_dir, workspace_dir) {
+                ranges.broken_links.extend([target.start, target.end]);
+            } else {
+                ranges.links.extend([target.start, target.end]);
+            }
         }
     }
 
@@ -5152,7 +5199,13 @@ fn markdown_formatting_with_collapse(
 
         if reading.is_none() && (active || resolved_path.is_none()) {
             if let Some(target) = media.editable_target().map(&qt_range) {
-                ranges.links.extend([target.start, target.end]);
+                let is_missing = resolved_path.is_none()
+                    && is_missing_local_media(&media.reference, is_wiki, note_dir, workspace_dir);
+                if is_missing {
+                    ranges.broken_links.extend([target.start, target.end]);
+                } else {
+                    ranges.links.extend([target.start, target.end]);
+                }
             }
             ranges.add_markers(true, media.delimiters().into_iter().map(&qt_range));
         }
@@ -5773,7 +5826,7 @@ mod tests {
         assert!(inline_active.math_tokens.iter().any(|token| {
             (token.start, token.end, token.kind) == (6, 7, notes_core::SyntaxTokenKind::Number as u8)
         }));
-        assert!(source_markdown_formatting(source).math_source.chunks_exact(2)
+        assert!(source_markdown_formatting(source, None, None).math_source.chunks_exact(2)
             .any(|range| range == [3, 8]));
         assert!(inline_active.media[0].active);
         assert_eq!(byte_offset(source, inline_active.media[0].end), source.find('\n'));
@@ -5813,7 +5866,7 @@ mod tests {
             "| Table | Cell |\n| --- | --- |\n| one | two |\n\n",
             "```rust\nlet value = 2;\n```\n",
         );
-        let formatting = source_markdown_formatting(source);
+        let formatting = source_markdown_formatting(source, None, None);
         let text_ranges = |ranges: &[i32]| -> Vec<&str> {
             ranges.chunks_exact(2).map(|range| {
                 let start = byte_offset(source, range[0]).unwrap();
@@ -5829,7 +5882,8 @@ mod tests {
         assert_eq!(text_ranges(&formatting.strikethrough), ["strike"]);
         assert_eq!(text_ranges(&formatting.inline_code), ["``inline ` code``"]);
         assert_eq!(text_ranges(&formatting.checked_tasks), ["done"]);
-        assert_eq!(text_ranges(&formatting.links), ["label", "https://example.com", "video.mov"]);
+        assert_eq!(text_ranges(&formatting.links), ["label", "https://example.com"]);
+        assert_eq!(text_ranges(&formatting.broken_links), ["image.png", "video.mov"]);
 
         let markers = text_ranges(&formatting.revealed);
         for marker in ["# ", "**", "_", "==", "~~", "``", "](", "- [x] ", "|", "![["] {
@@ -6757,12 +6811,14 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("my clip.mp4"), b"data").unwrap();
 
-        let source = "Intro\n![alt](my clip.mp4)\n![missing](gone.mp4)";
+        let source = "Intro\n![alt](my clip.mp4)\n![missing](gone.mp4)\n![remote](https://example.com/pic.png)";
         let clip_start = source.find("![alt](my clip.mp4)").unwrap() as i32;
         let missing_start = source.find("![missing](gone.mp4)").unwrap() as i32;
+        let remote_start = source.find("![remote](https://example.com/pic.png)").unwrap() as i32;
         let mut tracker = OccurrenceTracker::default();
 
-        // Caret on resolved Markdown media styles destination as link and `![`, `](`, `)` as revealed markers.
+        // Caret on resolved Markdown media styles destination as link, missing local media as broken link,
+        // remote media as normal link, and `![`, `](`, `)` as revealed markers.
         let (fmt_active, _, _, _) = markdown_formatting_with_overlays(
             source,
             clip_start + 3,
@@ -6779,9 +6835,13 @@ mod tests {
             [
                 clip_start + 7,
                 clip_start + 18,
-                missing_start + 11,
-                missing_start + 19,
+                remote_start + 10,
+                remote_start + 37,
             ]
+        );
+        assert_eq!(
+            fmt_active.broken_links,
+            [missing_start + 11, missing_start + 19]
         );
         assert_eq!(
             fmt_active.revealed,
@@ -6798,7 +6858,28 @@ mod tests {
                 missing_start + 11,
                 missing_start + 19,
                 missing_start + 20,
+                remote_start,
+                remote_start + 2,
+                remote_start + 8,
+                remote_start + 10,
+                remote_start + 37,
+                remote_start + 38,
             ]
+        );
+
+        let fmt_source = source_markdown_formatting(source, Some(&dir), Some(&dir));
+        assert_eq!(
+            fmt_source.links,
+            [
+                clip_start + 7,
+                clip_start + 18,
+                remote_start + 10,
+                remote_start + 37,
+            ]
+        );
+        assert_eq!(
+            fmt_source.broken_links,
+            [missing_start + 11, missing_start + 19]
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -6841,6 +6922,11 @@ mod tests {
             [
                 clip_embed_start + 3,
                 clip_embed_start + 11,
+            ]
+        );
+        assert_eq!(
+            fmt_active.broken_links,
+            [
                 missing_embed_start + 3,
                 missing_embed_start + 14,
             ]
@@ -6859,7 +6945,7 @@ mod tests {
             ]
         );
 
-        // Caret outside resolved wiki embed leaves only the unresolved wiki embed styled.
+        // Caret outside resolved wiki embed leaves only the unresolved wiki embed styled as broken.
         let (fmt_inactive, _, _, _) = markdown_formatting_with_overlays(
             source,
             0,
@@ -6871,8 +6957,9 @@ mod tests {
             Some(&dir),
             &mut tracker,
         );
+        assert!(fmt_inactive.links.is_empty());
         assert_eq!(
-            fmt_inactive.links,
+            fmt_inactive.broken_links,
             [missing_embed_start + 3, missing_embed_start + 14]
         );
         assert_eq!(

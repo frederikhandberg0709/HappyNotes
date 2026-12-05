@@ -13,7 +13,7 @@ Item {
     property string remoteImageUrl: ""
     property string previewUrl: ""
     property string previewKind: ""
-    property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed"
+    property string status: "idle" // "idle" | "loading" | "ready" | "empty" | "failed" | "tooltip"
     property string cacheKey: ""
     property int cacheRevision: 0
     property string errorMessage: ""
@@ -32,7 +32,26 @@ Item {
     readonly property real cornerRadius: 12
     readonly property real borderWidth: 1
     readonly property real contentInset: 14
+    readonly property bool isDark: palette.window.hslLightness < 0.5
     readonly property bool showsMarkdownPage: previewKind === "markdown" && status === "ready"
+    readonly property bool showsTooltip: status === "tooltip"
+
+    TextMetrics {
+        id: tooltipLabelMetrics
+        font: tooltipMessageLabel.font
+    }
+
+    function measureTooltipSize(nextText) {
+        tooltipLabelMetrics.text = nextText || ""
+        const textWidth = Math.max(
+            Math.ceil(tooltipLabelMetrics.advanceWidth),
+            Math.ceil(tooltipLabelMetrics.boundingRect.width)
+        )
+        return {
+            width: Math.max(96, textWidth + 14 + 6 + 22),
+            height: Math.max(28, Math.ceil(tooltipLabelMetrics.height) + 12)
+        }
+    }
 
     x: Math.round(cardX)
     y: Math.round(cardY)
@@ -145,8 +164,8 @@ Item {
     Rectangle {
         id: cardBackground
         anchors.fill: parent
-        radius: root.cornerRadius
-        color: root.palette.window
+        radius: root.showsTooltip ? root.height / 2 : root.cornerRadius
+        color: root.showsTooltip ? (root.isDark ? "#0e0e10" : "#1c1c1e") : root.palette.window
         antialiasing: true
         visible: root.previewKind === "canvas" || (root.previewKind === "markdown" && !root.showsMarkdownPage)
     }
@@ -385,14 +404,67 @@ Item {
         }
     }
 
+    // Compact pill tooltip for broken media links.
+    Row {
+        id: tooltipRow
+        anchors.centerIn: parent
+        spacing: 6
+        visible: root.showsTooltip
+
+        Canvas {
+            id: tooltipWarningGlyph
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14
+            height: 13
+            antialiasing: true
+            onVisibleChanged: if (visible) requestPaint()
+            Component.onCompleted: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.strokeStyle = "#fbbf24"
+                ctx.fillStyle = "#fbbf24"
+                ctx.lineWidth = 1.4
+                ctx.lineJoin = "round"
+                ctx.lineCap = "round"
+
+                ctx.beginPath()
+                ctx.moveTo(7, 1.4)
+                ctx.lineTo(12.8, 11.4)
+                ctx.lineTo(1.2, 11.4)
+                ctx.closePath()
+                ctx.stroke()
+
+                ctx.beginPath()
+                ctx.moveTo(7, 4.9)
+                ctx.lineTo(7, 7.8)
+                ctx.stroke()
+
+                ctx.beginPath()
+                ctx.arc(7, 9.6, 0.75, 0, Math.PI * 2)
+                ctx.fill()
+            }
+        }
+
+        Text {
+            id: tooltipMessageLabel
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.resolvedErrorMessage
+            textFormat: Text.PlainText
+            color: "#f5f5f7"
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
+    }
+
     // Subtle 1px border drawn on top of content (mirrors AppKit PreviewOverlay .overlay stroke).
     Rectangle {
         anchors.fill: parent
         visible: !root.showsMarkdownPage
-        radius: root.cornerRadius
+        radius: root.showsTooltip ? root.height / 2 : root.cornerRadius
         color: "transparent"
         border.width: root.borderWidth
-        border.color: Qt.alpha(root.palette.windowText, 0.10)
+        border.color: root.showsTooltip ? Qt.alpha("white", 0.12) : Qt.alpha(root.palette.windowText, 0.10)
         antialiasing: true
     }
 }

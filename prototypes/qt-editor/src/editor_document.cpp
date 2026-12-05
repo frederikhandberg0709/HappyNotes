@@ -355,6 +355,7 @@ public:
                               && matches(ranges.strikethrough, strikethrough_)
                               && matches(ranges.checked_tasks, checkedTasks_)
                               && matches(ranges.links, links_)
+                              && matches(ranges.broken_links, brokenLinks_)
                               && matches(ranges.revealed, revealed_)
                               && matches(ranges.hidden, hidden_)
                               && matches(ranges.collapsed_ranges, collapsedRanges_)
@@ -387,6 +388,7 @@ public:
         strikethrough_.assign(ranges.strikethrough.begin(), ranges.strikethrough.end());
         checkedTasks_.assign(ranges.checked_tasks.begin(), ranges.checked_tasks.end());
         links_.assign(ranges.links.begin(), ranges.links.end());
+        brokenLinks_.assign(ranges.broken_links.begin(), ranges.broken_links.end());
         revealed_.assign(ranges.revealed.begin(), ranges.revealed.end());
         hidden_.assign(ranges.hidden.begin(), ranges.hidden.end());
         collapsedRanges_.assign(ranges.collapsed_ranges.begin(), ranges.collapsed_ranges.end());
@@ -614,6 +616,16 @@ private:
         link.setForeground(linkColor_);
         link.setFontUnderline(true);
         mergeStyle(links_, length, link);
+
+        if (!brokenLinks_.empty()) {
+            const QColor brokenColor = darkMode_ ? QColor(QStringLiteral("#fbbf24"))
+                                                 : QColor(QStringLiteral("#d97706"));
+            QTextCharFormat brokenLink;
+            brokenLink.setForeground(brokenColor);
+            brokenLink.setUnderlineStyle(QTextCharFormat::DashUnderline);
+            brokenLink.setUnderlineColor(brokenColor);
+            mergeStyle(brokenLinks_, length, brokenLink);
+        }
 
         formatMathSource(blockStart, length);
 
@@ -1345,6 +1357,7 @@ private:
     std::vector<std::int32_t> strikethrough_;
     std::vector<std::int32_t> checkedTasks_;
     std::vector<std::int32_t> links_;
+    std::vector<std::int32_t> brokenLinks_;
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
     std::vector<std::int32_t> collapsedRanges_;
