@@ -1844,39 +1844,28 @@ Pane {
                 // Desktop disables click-and-drag flicking so dragging files never scrolls like a swipe;
                 // mobile keeps native touch swipe scrolling unless a long-press drag is active.
                 interactive: sidebar.isMobilePlatform && !sidebar.dragActive
+                boundsBehavior: Flickable.StopAtBounds
                 Accessible.name: qsTr("Files")
                 clip: true
                 spacing: 2
                 model: visibleItemsModel
+
+                SpanInspector { id: listOverscrollInspector }
+                Component.onCompleted: listOverscrollInspector.installOverscrollFilter(fileList)
 
                 onActiveFocusChanged: {
                     if (!activeFocus)
                         keyboardNavigationActive = false
                 }
 
-                // Desktop mouse-wheel and two-finger trackpad scrolling (works with interactive: false).
+                // Cancel collapse-rebound animation if the user starts scrolling mid-animation,
+                // without consuming the wheel event so EditorOverscrollFilter handles it.
                 WheelHandler {
-                    id: listWheelHandler
-                    enabled: !sidebar.isMobilePlatform
+                    enabled: !sidebar.isMobilePlatform && scrollBoundsAnim.running
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: function(event) {
-                        const delta = event.pixelDelta.y !== 0
-                            ? event.pixelDelta.y
-                            : event.angleDelta.y * 0.4
-                        if (delta === 0)
-                            return
-                        const minY = fileList.originY
-                        const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
-                        if (maxY <= minY)
-                            return
                         scrollBoundsAnim.stop()
-                        const nextY = Math.max(minY, Math.min(maxY, fileList.contentY - delta))
-                        if (nextY !== fileList.contentY) {
-                            fileList.contentY = nextY
-                            if (sidebar.dragActive)
-                                sidebar.updateDropTarget()
-                        }
-                        event.accepted = true
+                        event.accepted = false
                     }
                 }
 
@@ -2030,9 +2019,15 @@ Pane {
                         lastScrollY = contentY
                         sidebar.hoverPreviewDismissRequested(false, true)
                     }
+                    if (sidebar.dragActive)
+                        sidebar.updateDropTarget()
                 }
 
-                ScrollBar.vertical: OverlayScrollBar {}
+                ScrollBar.vertical: OverlayScrollBar {
+                    policy: fileList.contentHeight + fileList.topMargin + fileList.bottomMargin > fileList.height + 0.5
+                        ? ScrollBar.AsNeeded
+                        : ScrollBar.AlwaysOff
+                }
 
                 ContextMenu.onRequested: function(position) {
                     sidebar.openRootContextMenu(fileList, position)
