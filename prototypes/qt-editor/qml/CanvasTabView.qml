@@ -1208,11 +1208,19 @@ FocusScope {
                     // Retry queued preview only when this card's asset finishes decoding.
                     mediaRevision
                     const imageWidth = root.snapshotMode ? width * root.snapshotPixelScale : width
-                    const bucket = root.snapshotMode ? 64 : 128
-                    const previewWidth = videoCard ? 1200 : Math.max(bucket, Math.ceil(imageWidth / bucket) * bucket)
                     const dpr = root.snapshotMode ? 1.0 : Screen.devicePixelRatio
+                    let previewWidth = 1200
+                    if (!videoCard) {
+                        if (root.snapshotMode) {
+                            previewWidth = Math.max(64, Math.ceil(imageWidth / 64) * 64)
+                        } else {
+                            const maxLogicalWidth = Math.ceil(4096 / Math.max(1, dpr))
+                            const clamped = Math.min(maxLogicalWidth, Math.max(128, imageWidth))
+                            previewWidth = Math.min(maxLogicalWidth, Math.pow(2, Math.ceil(Math.log2(clamped))))
+                        }
+                    }
                     return root.mediaStore.requestMedia(referenceUrl, mediaFreshnessKey, 0,
-                        previewWidth, previewWidth, true, false, dpr, videoCard)
+                        previewWidth, previewWidth, true, false, dpr, videoCard, false)
                 }
                 readonly property real mediaAspect: mediaPreview?.naturalHeight > 0
                     ? mediaPreview.naturalWidth / mediaPreview.naturalHeight

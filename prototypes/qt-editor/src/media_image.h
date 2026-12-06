@@ -39,7 +39,8 @@ struct MediaLayoutMetrics {
 
 MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
                                       qreal availableWidth, qreal requestedWidth,
-                                      bool isWiki, bool hasCaption);
+                                      bool isWiki, bool hasCaption,
+                                      bool clampBlockHeight = true);
 
 QSizeF computeThumbnailPreviewSize(qreal naturalWidth, qreal naturalHeight);
 
@@ -60,7 +61,8 @@ public:
                                          bool isWiki,
                                          bool hasCaption,
                                          qreal devicePixelRatio,
-                                         bool isVideo = false);
+                                         bool isVideo = false,
+                                         bool clampBlockHeight = true);
 
     Q_INVOKABLE QVariantMap requestThumbnail(const QString &fileUrl,
                                              qreal devicePixelRatio = 1.0,
@@ -138,7 +140,8 @@ private:
                        qreal availableWidth,
                        qreal requestedWidth,
                        bool isWiki,
-                       bool hasCaption);
+                       bool hasCaption,
+                       bool clampBlockHeight);
 
     void enqueueThumbnailDecode(const QString &fileUrl,
                                 const QString &localPath,

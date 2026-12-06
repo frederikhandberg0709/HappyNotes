@@ -101,13 +101,21 @@ QString buildVideoPosterKey(const QString &freshnessKey)
     return QStringLiteral("video:") + freshnessKey;
 }
 
+constexpr int kMaxDecodeDimension = 4096;
+
 QSize computeDecodeSize(const MediaLayoutMetrics &layout, qreal dpr)
 {
     const qreal effectiveDpr = std::max<qreal>(1.0, dpr);
     const int natW = std::max(1, static_cast<int>(std::lround(layout.naturalWidth)));
     const int natH = std::max(1, static_cast<int>(std::lround(layout.naturalHeight)));
-    const int targetW = std::max(1, std::min(natW, static_cast<int>(std::ceil(layout.mediaWidth * effectiveDpr))));
-    const int targetH = std::max(1, std::min(natH, static_cast<int>(std::ceil(layout.mediaHeight * effectiveDpr))));
+    int targetW = std::max(1, std::min(natW, static_cast<int>(std::ceil(layout.mediaWidth * effectiveDpr))));
+    int targetH = std::max(1, std::min(natH, static_cast<int>(std::ceil(layout.mediaHeight * effectiveDpr))));
+    const int longest = std::max(targetW, targetH);
+    if (longest > kMaxDecodeDimension) {
+        const qreal downscale = static_cast<qreal>(kMaxDecodeDimension) / static_cast<qreal>(longest);
+        targetW = std::max(1, static_cast<int>(std::lround(targetW * downscale)));
+        targetH = std::max(1, static_cast<int>(std::lround(targetH * downscale)));
+    }
     return QSize(targetW, targetH);
 }
 
@@ -197,7 +205,8 @@ public:
                     qreal availableWidth,
                     qreal requestedWidth,
                     bool isWiki,
-                    bool hasCaption)
+                    bool hasCaption,
+                    bool clampBlockHeight)
         : store_(std::move(store))
         , alive_(std::move(alive))
         , localPath_(std::move(localPath))
@@ -211,6 +220,7 @@ public:
         , requestedWidth_(requestedWidth)
         , isWiki_(isWiki)
         , hasCaption_(hasCaption)
+        , clampBlockHeight_(clampBlockHeight)
     {
         setAutoDelete(true);
     }
@@ -244,7 +254,8 @@ public:
                 int targetH = requestedDecodeH_;
                 if (targetW <= 0 || targetH <= 0) {
                     const auto layout = computeMediaLayout(
-                        natW, natH, availableWidth_, requestedWidth_, isWiki_, hasCaption_);
+                        natW, natH, availableWidth_, requestedWidth_,
+                        isWiki_, hasCaption_, clampBlockHeight_);
                     const QSize decodeSize = computeDecodeSize(layout, dpr_);
                     targetW = decodeSize.width();
                     targetH = decodeSize.height();
@@ -272,7 +283,8 @@ public:
                     natW = image.width();
                     natH = image.height();
                     const auto layout = computeMediaLayout(
-                        natW, natH, availableWidth_, requestedWidth_, isWiki_, hasCaption_);
+                        natW, natH, availableWidth_, requestedWidth_,
+                        isWiki_, hasCaption_, clampBlockHeight_);
                     const QSize decodeSize = computeDecodeSize(layout, dpr_);
                     finalCacheKey = buildImageCacheKey(
                         freshnessKey_, decodeSize.width(), decodeSize.height());
@@ -334,6 +346,7 @@ private:
     qreal requestedWidth_;
     bool isWiki_;
     bool hasCaption_;
+    bool clampBlockHeight_;
 };
 
 #ifdef Q_OS_MACOS
@@ -560,7 +573,8 @@ private:
 
 MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
                                       qreal availableWidth, qreal requestedWidth,
-                                      bool isWiki, bool hasCaption)
+                                      bool isWiki, bool hasCaption,
+                                      bool clampBlockHeight)
 {
     MediaLayoutMetrics out;
     if (naturalWidth <= 0.0 || naturalHeight <= 0.0 || availableWidth <= 0.0)
@@ -589,7 +603,7 @@ MediaLayoutMetrics computeMediaLayout(qreal naturalWidth, qreal naturalHeight,
     }
 
     qreal scale = desiredW / baseMediaW;
-    if (baseTotalH * scale > kMaxBlockHeight)
+    if (clampBlockHeight && baseTotalH * scale > kMaxBlockHeight)
         scale = kMaxBlockHeight / baseTotalH;
 
     out.mediaWidth = baseMediaW * scale;
@@ -685,7 +699,8 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
                                           bool isWiki,
                                           bool hasCaption,
                                           qreal devicePixelRatio,
-                                          bool isVideo)
+                                          bool isVideo,
+                                          bool clampBlockHeight)
 {
     if (freshnessKey.isEmpty() || availableWidth <= 0.0)
         return makeLayoutResponse(QStringLiteral("failed"), {}, {});
@@ -702,7 +717,7 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
             && lruIndex_.find(posterKey) != lruIndex_.end()) {
             const MediaLayoutMetrics layout = computeMediaLayout(
                 metaIt->naturalWidth, metaIt->naturalHeight,
-                availableWidth, requestedWidth, isWiki, hasCaption);
+                availableWidth, requestedWidth, isWiki, hasCaption, clampBlockHeight);
             touchImage(posterKey);
             auto response = makeLayoutResponse(QStringLiteral("ready"), posterKey, layout);
             response.insert(QStringLiteral("isPlaceholder"), metaIt->isPlaceholder);
@@ -720,7 +735,7 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
 
         const MediaLayoutMetrics layout = computeMediaLayout(
             metaIt->naturalWidth, metaIt->naturalHeight,
-            availableWidth, requestedWidth, isWiki, hasCaption);
+            availableWidth, requestedWidth, isWiki, hasCaption, clampBlockHeight);
         const QSize decodeSize = computeDecodeSize(layout, devicePixelRatio);
         const QString cacheKey = buildImageCacheKey(
             freshnessKey, decodeSize.width(), decodeSize.height());
@@ -730,15 +745,28 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
             return makeLayoutResponse(QStringLiteral("ready"), cacheKey, layout);
         }
 
+        // Reuse an already-cached higher-or-equal resolution bitmap for this asset
+        // instead of redundantly decoding a smaller copy (GPU mipmaps downsample cleanly).
+        const QString fallbackKey = latestImageKey_.value(freshnessKey);
+        const auto fallbackIt = !fallbackKey.isEmpty() ? lruIndex_.find(fallbackKey) : lruIndex_.end();
+        if (fallbackIt != lruIndex_.end()) {
+            const QSize cachedSize = fallbackIt->second->image.size();
+            if (cachedSize.width() >= decodeSize.width()
+                && cachedSize.height() >= decodeSize.height()) {
+                touchImage(fallbackKey);
+                return makeLayoutResponse(QStringLiteral("ready"), fallbackKey, layout);
+            }
+        }
+
         // Metadata is known; decode the exact scaled bitmap off the GUI thread.
         enqueueDecode(localPath, freshnessKey, cacheKey, noteGeneration,
                       decodeSize.width(), decodeSize.height(), devicePixelRatio,
-                      false, availableWidth, requestedWidth, isWiki, hasCaption);
+                      false, availableWidth, requestedWidth, isWiki, hasCaption,
+                      clampBlockHeight);
 
         // Reuse the previous decoded resolution for this asset while resizing so
         // the preview scales smoothly without flashing back to raw Markdown.
-        const QString fallbackKey = latestImageKey_.value(freshnessKey);
-        if (!fallbackKey.isEmpty() && lruIndex_.find(fallbackKey) != lruIndex_.end()) {
+        if (fallbackIt != lruIndex_.end()) {
             touchImage(fallbackKey);
             return makeLayoutResponse(QStringLiteral("ready"), fallbackKey, layout);
         }
@@ -748,7 +776,8 @@ QVariantMap MediaImageStore::requestMedia(const QString &fileUrl,
     const QString probeKey = QStringLiteral("meta:") + freshnessKey;
     enqueueDecode(localPath, freshnessKey, probeKey, noteGeneration,
                   0, 0, devicePixelRatio, true,
-                  availableWidth, requestedWidth, isWiki, hasCaption);
+                  availableWidth, requestedWidth, isWiki, hasCaption,
+                  clampBlockHeight);
     return makeLayoutResponse(QStringLiteral("loading"), {}, {});
 }
 
@@ -1295,7 +1324,8 @@ void MediaImageStore::enqueueDecode(const QString &localPath,
                                     qreal availableWidth,
                                     qreal requestedWidth,
                                     bool isWiki,
-                                    bool hasCaption)
+                                    bool hasCaption,
+                                    bool clampBlockHeight)
 {
     if (inFlight_.contains(cacheKey))
         return;
@@ -1314,7 +1344,8 @@ void MediaImageStore::enqueueDecode(const QString &localPath,
         availableWidth,
         requestedWidth,
         isWiki,
-        hasCaption);
+        hasCaption,
+        clampBlockHeight);
     sharedMediaDecodePool()->start(task);
 }
 
