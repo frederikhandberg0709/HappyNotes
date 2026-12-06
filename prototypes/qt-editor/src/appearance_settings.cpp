@@ -34,7 +34,7 @@ constexpr auto canvasMarkdownSyntaxKey = "canvas/markdownSyntax";
 constexpr auto canvasCornerRadiusKey = "canvas/cornerRadius";
 constexpr int defaultCanvasCornerRadiusValue = 8;
 constexpr int minimumCanvasCornerRadiusValue = 0;
-constexpr int maximumCanvasCornerRadiusValue = 24;
+constexpr int maximumCanvasCornerRadiusValue = 100;
 constexpr QRgb defaultPrimaryColor = 0xff4275d6;
 constexpr QRgb grayscale = 0xff777777;
 struct PrimaryColorPreset {

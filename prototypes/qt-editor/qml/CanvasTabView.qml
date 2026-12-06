@@ -1311,6 +1311,8 @@ FocusScope {
                 width: Math.max(1, moveArea.geometryPreview.width * root.camera.zoom)
                 height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
                 rotation: modelData.rotation
+                // Radius in canvas units, so corners scale with the object and keep their shape at any zoom.
+                readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius * root.zoom
                 property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
                     : hovered && AppearanceSettings.canvasHoverScale ? 0.035 : 0
                 Behavior on hoverExpansion {
@@ -1349,8 +1351,7 @@ FocusScope {
                     z: -2
                     anchors.fill: parent
                     visible: !cardItem.mediaCard
-                    radius: Math.min(AppearanceSettings.canvasCornerRadius + 1,
-                        AppearanceSettings.canvasCornerRadius * root.zoom)
+                    radius: cardItem.cornerRadius
                     color: cardItem.textCard && cardItem.appearance.backgroundColor !== null
                         ? cardItem.appearance.backgroundColor : colors.base
                 }
@@ -1362,8 +1363,7 @@ FocusScope {
                     store: root.mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
-                    cornerRadius: Math.min(AppearanceSettings.canvasCornerRadius + 2,
-                        AppearanceSettings.canvasCornerRadius * root.zoom)
+                    cornerRadius: cardItem.cornerRadius
                 }
 
                 Rectangle {

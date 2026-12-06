@@ -1215,7 +1215,7 @@ AppearanceWindow {
                             SettingRow {
                                 id: canvasCornerRadiusRow
                                 title: qsTr("Corner radius")
-                                description: qsTr("Round the corners of objects on the canvas.")
+                                description: qsTr("Round the corners of objects on the canvas. The radius is measured at 100% zoom and scales with the canvas.")
                                 searchKeywords: qsTr("canvas object card corner radius rounded round square border reset default")
                                 controlWidth: window.resettableSliderWidth
 
