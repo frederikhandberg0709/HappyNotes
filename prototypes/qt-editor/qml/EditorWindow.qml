@@ -3159,13 +3159,18 @@ AppearanceWindow {
             id: fileMenu
             title: qsTr("&File")
 
-            MenuItem {
-                visible: Qt.platform.os !== "osx"
-                action: Action {
-                    text: qsTr("Settings…")
-                    shortcut: "Ctrl+,"
-                    enabled: Qt.platform.os !== "osx" && window.active && !window.modalBlocked
-                    onTriggered: AppearanceSettings.requestOpen()
+            Instantiator {
+                active: Qt.platform.os !== "osx"
+                onObjectAdded: (index, item) => fileMenu.insertItem(index, item)
+                onObjectRemoved: (index, item) => fileMenu.removeItem(item)
+
+                delegate: MenuItem {
+                    action: Action {
+                        text: qsTr("Settings…")
+                        shortcut: "Ctrl+,"
+                        enabled: window.active && !window.modalBlocked
+                        onTriggered: AppearanceSettings.requestOpen()
+                    }
                 }
             }
 

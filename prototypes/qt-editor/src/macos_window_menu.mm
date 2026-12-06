@@ -81,6 +81,22 @@ void syncNativeSettingsItem(NSMenu *mainMenu)
                                                          keyEquivalent:@","];
     settingsItem.target = target;
     settingsItem.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    if (@available(macOS 11.0, *)) {
+        if (settingsItem.image == nil) {
+            settingsItem.image = [NSImage imageWithSystemSymbolName:@"gear"
+                                           accessibilityDescription:nil];
+        }
+    }
+
+    for (NSMenuItem *item in applicationMenu.itemArray) {
+        if (item == settingsItem || item.isSeparatorItem)
+            continue;
+        NSString *title = item.title;
+        if ([title isEqualToString:@"Preferences…"]
+            || [title isEqualToString:@"Preferences..."]) {
+            item.hidden = YES;
+        }
+    }
 
     if (settingsItem.menu != applicationMenu) {
         [settingsItem.menu removeItem:settingsItem];
