@@ -7,6 +7,7 @@ namespace {
 constexpr auto autoSaveKey = "saving/autoSave";
 constexpr auto fullWidthToolbarKey = "experimental/fullWidthToolbar";
 constexpr auto floatingSidebarsKey = "experimental/floatingSidebars";
+constexpr auto sidebarBlurKey = "experimental/sidebarBlur";
 constexpr auto spaceSwitcherInSidebarKey = "experimental/spaceSwitcherInSidebar";
 
 } // namespace
@@ -23,6 +24,7 @@ GeneralSettings::GeneralSettings(QObject *parent)
       autoSave_(settings_.value(autoSaveKey, true).toBool()),
       fullWidthToolbar_(settings_.value(fullWidthToolbarKey, false).toBool()),
       floatingSidebars_(settings_.value(floatingSidebarsKey, false).toBool()),
+      sidebarBlur_(settings_.value(sidebarBlurKey, true).toBool()),
       spaceSwitcherInSidebar_(settings_.value(spaceSwitcherInSidebarKey, false).toBool())
 {
 }
@@ -52,6 +54,15 @@ void GeneralSettings::setFloatingSidebars(bool enabled)
     floatingSidebars_ = enabled;
     settings_.setValue(floatingSidebarsKey, enabled);
     emit floatingSidebarsChanged();
+}
+
+void GeneralSettings::setSidebarBlur(bool enabled)
+{
+    if (sidebarBlur_ == enabled)
+        return;
+    sidebarBlur_ = enabled;
+    settings_.setValue(sidebarBlurKey, enabled);
+    emit sidebarBlurChanged();
 }
 
 void GeneralSettings::setSpaceSwitcherInSidebar(bool enabled)

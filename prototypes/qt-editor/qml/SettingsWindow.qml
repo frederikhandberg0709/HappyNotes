@@ -1326,6 +1326,22 @@ AppearanceWindow {
                             }
 
                             SettingRow {
+                                id: sidebarBlurRow
+                                title: qsTr("Sidebar blur")
+                                description: qsTr("Blur the content behind floating sidebars.")
+                                searchKeywords: qsTr("experimental sidebar floating blur frosted glass translucent backdrop")
+                                available: GeneralSettings.floatingSidebars
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.sidebarBlur
+                                    onToggled: GeneralSettings.sidebarBlur = checked
+                                    Accessible.name: sidebarBlurRow.title
+                                }
+                            }
+
+                            SettingRow {
                                 id: spaceSwitcherInSidebarRow
                                 title: qsTr("Space switcher in sidebar")
                                 description: qsTr("Move the Space switcher to the bottom of the left sidebar, below any docked panels. It returns to the toolbar while the left sidebar is closed.")

@@ -8,6 +8,8 @@ Rectangle {
     required property color accentColor
     property real cornerRadius: 0
     property bool floatingStyle: false
+    // Lets a SidebarBlurBackdrop underneath show through the floating card.
+    property bool blurBehind: false
     readonly property color selectionBorderColor: selectionColors.border
 
     SelectionColors {
@@ -18,7 +20,9 @@ Rectangle {
     radius: cornerRadius
     antialiasing: cornerRadius > 0
     color: Qt.alpha(baseColor, floatingStyle
-        ? (AppearanceSettings.translucent
+        ? (blurBehind
+            ? (AppearanceSettings.darkTheme ? 0.70 : 0.74)
+            : AppearanceSettings.translucent
             ? (AppearanceSettings.darkTheme ? 0.84 : 0.86)
             : 0.98)
         : 0.64)

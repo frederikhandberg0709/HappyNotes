@@ -195,6 +195,7 @@ fn main() {
             .qml_file("qml/SpaceSwitcherOverlay.qml")
             .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/SidebarBackground.qml")
+            .qml_file("qml/SidebarBlurBackdrop.qml")
             .qml_file("qml/SidebarToggleButton.qml")
             .qml_file("qml/SlashCommandPopup.qml")
             .qml_file("qml/TabBarView.qml")

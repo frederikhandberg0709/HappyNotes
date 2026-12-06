@@ -32,6 +32,8 @@ AppearanceWindow {
     readonly property bool spaceSwitcherInSidebarFooter: spaceSwitcherInSidebar && sidebarOpen
     readonly property int floatingSidebarInset: floatingSidebars ? 8 : 0
     readonly property real floatingSidebarRadius: floatingSidebars ? 12 : 0
+    readonly property bool sidebarBlur: floatingSidebars && GeneralSettings.sidebarBlur
+        && GraphicsInfo.api !== GraphicsInfo.Software
     // With a full-width toolbar the toggles stay in the toolbar; otherwise an open sidebar
     // hosts its own toggle in the top corner facing the editor.
     readonly property bool sidebarTogglesInsideSidebars: !fullWidthToolbar
@@ -4370,12 +4372,23 @@ AppearanceWindow {
             shadowScale: 1.0
         }
 
+        SidebarBlurBackdrop {
+            anchors.fill: parent
+            active: window.sidebarBlur
+            sourceItem: workspaceArea
+            sourceX: sidebarViewport.x + leftSidebarContainer.x - workspaceArea.x
+            sourceY: sidebarViewport.y - workspaceArea.y
+            cornerRadius: window.floatingSidebarRadius
+            devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
+        }
+
         SidebarBackground {
             anchors.fill: parent
             baseColor: window.palette.window
             accentColor: window.palette.highlight
             cornerRadius: window.floatingSidebarRadius
             floatingStyle: window.floatingSidebars
+            blurBehind: window.sidebarBlur
         }
 
         ColumnLayout {
@@ -5047,12 +5060,23 @@ AppearanceWindow {
             shadowScale: 1.0
         }
 
+        SidebarBlurBackdrop {
+            anchors.fill: parent
+            active: window.sidebarBlur
+            sourceItem: workspaceArea
+            sourceX: rightSidebarViewport.x + rightSidebarContainer.x - workspaceArea.x
+            sourceY: rightSidebarViewport.y - workspaceArea.y
+            cornerRadius: window.floatingSidebarRadius
+            devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
+        }
+
         SidebarBackground {
             anchors.fill: parent
             baseColor: window.palette.window
             accentColor: window.palette.highlight
             cornerRadius: window.floatingSidebarRadius
             floatingStyle: window.floatingSidebars
+            blurBehind: window.sidebarBlur
         }
 
         ColumnLayout {
