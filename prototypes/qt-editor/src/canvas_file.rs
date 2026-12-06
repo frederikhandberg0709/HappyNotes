@@ -7,8 +7,9 @@ use std::{
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
-use notes_core::canvas::{
-    CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE,
+use notes_core::{
+    canvas::{CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE},
+    reading_selected_text,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -361,13 +362,18 @@ impl ffi::CanvasFile {
                 "web" => Some(MIN_WEB_CARD_SIZE),
                 _ => None,
             };
+            let text = card.markdown_source();
+            let plain_text = text
+                .as_deref()
+                .map(|source| reading_selected_text(source, 0..source.len()));
             json!({
                 "id": card.id,
                 "kind": card.kind,
                 "position": card.position,
                 "size": card.size,
                 "minimumSize": minimum_size,
-                "text": card.markdown_source(),
+                "text": text,
+                "plainText": plain_text,
                 "alignment": card.field("alignment"),
                 "fontSizePoints": card.font_size_points(),
                 "backgroundColor": card.color("backgroundColor"),

@@ -51,9 +51,14 @@ FocusScope {
         ? cards.find(card => selectedIds.has(card.id)) || null : null
     property point cardDragDelta: Qt.point(0, 0)
     readonly property bool cardMoveActive: viewport.cardMoveArea !== null
-    property real offsetX: snapshotMode ? (viewport.width - snapshotBounds.width) / 2 - snapshotBounds.x : 0
-    property real offsetY: snapshotMode ? (viewport.height - snapshotBounds.height) / 2 - snapshotBounds.y : 0
-    property real zoom: 1
+    property var camera: ({
+        offsetX: snapshotMode ? (viewport.width - snapshotBounds.width) / 2 - snapshotBounds.x : 0,
+        offsetY: snapshotMode ? (viewport.height - snapshotBounds.height) / 2 - snapshotBounds.y : 0,
+        zoom: 1
+    })
+    readonly property real offsetX: camera.offsetX
+    readonly property real offsetY: camera.offsetY
+    readonly property real zoom: camera.zoom
     property real animatedZoom: 1
     readonly property real minimumZoom: 0.02
     readonly property real maximumZoom: 8
@@ -439,13 +444,25 @@ FocusScope {
         return Math.max(minimumZoom, Math.min(maximumZoom, scale))
     }
 
-    function applyZoomAt(next, x, y) {
-        if (next === zoom)
+    function setCamera(nextOffsetX, nextOffsetY, nextZoom) {
+        camera = { offsetX: nextOffsetX, offsetY: nextOffsetY, zoom: nextZoom }
+    }
+
+    function panBy(dx, dy) {
+        if (dx === 0 && dy === 0)
             return
-        const ratio = next / zoom
-        offsetX = x - (x - offsetX) * ratio
-        offsetY = y - (y - offsetY) * ratio
-        zoom = next
+        setCamera(camera.offsetX + dx, camera.offsetY + dy, camera.zoom)
+    }
+
+    function applyZoomAt(next, x, y, dx = 0, dy = 0) {
+        if (next === camera.zoom && dx === 0 && dy === 0)
+            return
+        const ratio = next / camera.zoom
+        setCamera(
+            x - (x - camera.offsetX) * ratio + dx,
+            y - (y - camera.offsetY) * ratio + dy,
+            next
+        )
     }
 
     function zoomAt(factor, x, y) {
@@ -533,15 +550,18 @@ FocusScope {
         if (!target)
             return
         zoomAnimation.stop()
-        initialFitPending = false
         selectedIds = new Set([target.id])
         const bounds = contentBounds([target])
         const availableWidth = Math.max(1, viewport.width - 140)
         const availableHeight = Math.max(1, viewport.height - 160)
-        zoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
+        const nextZoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
             availableHeight / Math.max(1, bounds.height)))
-        offsetX = viewport.width / 2 - (bounds.x + bounds.width / 2) * zoom
-        offsetY = viewport.height / 2 - (bounds.y + bounds.height / 2) * zoom
+        setCamera(
+            viewport.width / 2 - (bounds.x + bounds.width / 2) * nextZoom,
+            viewport.height / 2 - (bounds.y + bounds.height / 2) * nextZoom,
+            nextZoom
+        )
+        initialFitPending = false
         focusEditor()
     }
 
@@ -549,20 +569,22 @@ FocusScope {
         if (viewport.width < 1 || viewport.height < 1)
             return
         zoomAnimation.stop()
-        initialFitPending = false
         if (!cards.length) {
-            zoom = 1
-            offsetX = viewport.width / 2
-            offsetY = viewport.height / 2
+            setCamera(viewport.width / 2, viewport.height / 2, 1)
+            initialFitPending = false
             return
         }
         const bounds = contentBounds(cards)
         const availableWidth = Math.max(1, viewport.width - 112)
         const availableHeight = Math.max(1, viewport.height - 148)
-        zoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
+        const nextZoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
             availableHeight / Math.max(1, bounds.height)))
-        offsetX = viewport.width / 2 - (bounds.x + bounds.width / 2) * zoom
-        offsetY = viewport.height / 2 - (bounds.y + bounds.height / 2) * zoom
+        setCamera(
+            viewport.width / 2 - (bounds.x + bounds.width / 2) * nextZoom,
+            viewport.height / 2 - (bounds.y + bounds.height / 2) * nextZoom,
+            nextZoom
+        )
+        initialFitPending = false
     }
 
     function insertCard(kind, value, loadThumbnail = false) {
@@ -885,8 +907,7 @@ FocusScope {
                     || event.device.type === PointerDevice.TouchPad)
                 if (trackpadScroll && !zoomGesture) {
                     zoomAnimation.stop()
-                    root.offsetX += event.pixelDelta.x
-                    root.offsetY += event.pixelDelta.y
+                    root.panBy(event.pixelDelta.x, event.pixelDelta.y)
                 } else {
                     root.zoomWithWheel(event, point.position)
                 }
@@ -927,9 +948,10 @@ FocusScope {
                 if (root.webInteractiveCard?.contains(root.webInteractiveCard.mapFromItem(viewport, centroid.position)))
                     return
                 const center = centroid.position
-                root.zoomAt(activeScale / previousScale, previousCenter.x, previousCenter.y)
-                root.offsetX += center.x - previousCenter.x
-                root.offsetY += center.y - previousCenter.y
+                zoomAnimation.stop()
+                root.applyZoomAt(root.boundedZoom(root.zoom * (activeScale / previousScale)),
+                    previousCenter.x, previousCenter.y,
+                    center.x - previousCenter.x, center.y - previousCenter.y)
                 previousScale = activeScale
                 previousCenter = center
             }
@@ -954,8 +976,7 @@ FocusScope {
             }
 
             onTriggered: {
-                root.offsetX += stepX
-                root.offsetY += stepY
+                root.panBy(stepX, stepY)
                 if (viewport.cardMoveArea)
                     viewport.cardMoveArea.updateDrag(pointerPosition)
                 else
@@ -1041,8 +1062,7 @@ FocusScope {
             }
             onPositionChanged: mouse => {
                 if (panning) {
-                    root.offsetX += mouse.x - previousPoint.x
-                    root.offsetY += mouse.y - previousPoint.y
+                    root.panBy(mouse.x - previousPoint.x, mouse.y - previousPoint.y)
                     previousPoint = Qt.point(mouse.x, mouse.y)
                 } else if (selecting && (marqueeActive
                         || Math.hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) >= Qt.styleHints.startDragDistance)) {
@@ -1150,21 +1170,32 @@ FocusScope {
                         return true
                     if (!root.visible || root.initialFitPending || viewport.width < 1 || viewport.height < 1)
                         return false
+                    const cam = root.camera
+                    const geom = moveArea.geometryPreview
+                    const dragX = selected ? root.cardDragDelta.x : 0
+                    const dragY = selected ? root.cardDragDelta.y : 0
+                    const cardX = cam.offsetX + geom.x * cam.zoom + dragX
+                    const cardY = cam.offsetY + geom.y * cam.zoom + dragY
+                    const cardW = Math.max(1, geom.width * cam.zoom)
+                    const cardH = Math.max(1, geom.height * cam.zoom)
                     const margin = 200
                     if (rotation === 0) {
-                        return x + width >= -margin && x <= viewport.width + margin
-                            && y + height >= -margin && y <= viewport.height + margin
+                        return cardX + cardW >= -margin && cardX <= viewport.width + margin
+                            && cardY + cardH >= -margin && cardY <= viewport.height + margin
                     }
-                    const cx = x + width / 2
-                    const cy = y + height / 2
+                    const cx = cardX + cardW / 2
+                    const cy = cardY + cardH / 2
                     const rad = rotation * Math.PI / 180
                     const c = Math.abs(Math.cos(rad))
                     const s = Math.abs(Math.sin(rad))
-                    const hw = (width * c + height * s) / 2
-                    const hh = (width * s + height * c) / 2
+                    const hw = (cardW * c + cardH * s) / 2
+                    const hh = (cardW * s + cardH * c) / 2
                     return cx + hw >= -margin && cx - hw <= viewport.width + margin
                         && cy + hh >= -margin && cy - hh <= viewport.height + margin
                 }
+                property bool hasEnteredViewport: false
+                onInViewportChanged: if (inViewport) hasEnteredViewport = true
+                Component.onCompleted: if (inViewport) hasEnteredViewport = true
                 readonly property string reference: modelData.reference || ""
                 readonly property string referenceUrl: modelData.referenceUrl !== undefined
                     ? (modelData.referenceUrl || "")
@@ -1288,10 +1319,10 @@ FocusScope {
                 }
 
                 visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
-                x: root.offsetX + moveArea.geometryPreview.x * root.zoom + (selected ? root.cardDragDelta.x : 0)
-                y: root.offsetY + moveArea.geometryPreview.y * root.zoom + (selected ? root.cardDragDelta.y : 0)
-                width: Math.max(1, moveArea.geometryPreview.width * root.zoom)
-                height: Math.max(1, moveArea.geometryPreview.height * root.zoom)
+                x: root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom + (selected ? root.cardDragDelta.x : 0)
+                y: root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom + (selected ? root.cardDragDelta.y : 0)
+                width: Math.max(1, moveArea.geometryPreview.width * root.camera.zoom)
+                height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
                 rotation: modelData.rotation
                 property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
                     : hovered && AppearanceSettings.canvasHoverScale ? 0.035 : 0
@@ -1754,9 +1785,12 @@ FocusScope {
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     clip: true
-                    active: (cardItem.markdownCard || cardItem.textCard)
-                        && (cardItem.forceLoadEditor || cardItem.editingMarkdown || cardItem.editingText
-                            || (cardItem.inViewport && readableSize))
+                    active: cardItem.textCard
+                        ? (cardItem.forceLoadEditor || cardItem.editingText
+                            || (root.snapshotMode ? readableSize : (cardItem.inViewport || cardItem.hasEnteredViewport)))
+                        : (cardItem.markdownCard
+                            && (cardItem.forceLoadEditor || cardItem.editingMarkdown
+                                || (cardItem.inViewport && readableSize)))
                     asynchronous: root.snapshotMode
                         || (!cardItem.forceLoadEditor && !cardItem.editingMarkdown && !cardItem.editingText)
                     enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
@@ -1768,10 +1802,12 @@ FocusScope {
                     }
 
                     onLoaded: {
-                        if (cardItem.textCard)
+                        if (cardItem.textCard) {
                             item.restoreCanvasText()
-                        else
+                            item.refreshMarkdown()
+                        } else {
                             loadNote(true)
+                        }
                     }
                     Connections {
                         target: cardItem
@@ -1846,7 +1882,7 @@ FocusScope {
                     anchors.fill: parent
                     anchors.margins: cardItem.textInset
                     visible: cardItem.textCard && (!inlineMarkdown.active || inlineMarkdown.status !== Loader.Ready)
-                    text: visible ? (cardItem.modelData.text || "") : ""
+                    text: visible ? (cardItem.modelData.plainText ?? cardItem.modelData.text ?? "") : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     clip: true
