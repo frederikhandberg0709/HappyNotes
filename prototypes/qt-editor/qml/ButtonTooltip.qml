@@ -14,15 +14,23 @@ Rectangle {
     property bool shown: false
     property string displayedText
 
-    // Track the anchor through the window's moving and clipped layout items.
-    readonly property point anchorPosition: {
-        let x = 0;
-        let y = 0;
+    // Track the anchor through the window's moving, scaled, and clipped layout items.
+    readonly property rect anchorRect: {
+        if (!anchorItem || !parent)
+            return Qt.rect(0, 0, 0, 0);
         for (let item = anchorItem; item && item !== parent; item = item.parent) {
-            x += item.x;
-            y += item.y;
+            void item.x;
+            void item.y;
+            void item.scale;
         }
-        return Qt.point(x, y);
+        const topLeft = anchorItem.mapToItem(parent, 0, 0);
+        const bottomRight = anchorItem.mapToItem(parent, anchorItem.width, anchorItem.height);
+        return Qt.rect(
+            Math.min(topLeft.x, bottomRight.x),
+            Math.min(topLeft.y, bottomRight.y),
+            Math.abs(bottomRight.x - topLeft.x),
+            Math.abs(bottomRight.y - topLeft.y)
+        );
     }
 
     onHoveredChanged: {
@@ -44,9 +52,9 @@ Rectangle {
 
     parent: anchorItem.Window.window ? anchorItem.Window.window.contentItem : null
     z: 1001
-    x: parent ? Math.round(Math.max(8, Math.min(anchorPosition.x + (anchorItem.width - width) / 2,
+    x: parent ? Math.round(Math.max(8, Math.min(anchorRect.x + (anchorRect.width - width) / 2,
                                                  parent.width - width - 8))) : 0
-    y: Math.round(aboveAnchor ? anchorPosition.y - height - 5 : anchorPosition.y + anchorItem.height + 5)
+    y: Math.round(aboveAnchor ? anchorRect.y - height - 5 : anchorRect.y + anchorRect.height + 5)
     width: tooltipRow.implicitWidth + 20
     height: Math.max(28, tooltipRow.implicitHeight + 8)
     radius: height / 2

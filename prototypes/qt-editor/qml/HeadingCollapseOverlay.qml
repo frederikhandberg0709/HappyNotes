@@ -72,8 +72,8 @@ Item {
             readonly property real fontScale: root.editor
                 ? Math.max(0.75, (root.editor.font.pixelSize > 0 ? root.editor.font.pixelSize : root.editor.font.pointSize) / 13.0)
                 : 1.0
-            readonly property real chevronGap: Math.round(Math.max(4, Math.min(10, 5 * fontScale)))
-            readonly property real desiredChevronSize: Math.round(Math.max(16, Math.min(44, 20 * fontScale)))
+            readonly property real chevronGap: Math.round(Math.max(4, Math.min(8, 5 * (1 + (fontScale - 1) * 0.45))))
+            readonly property real desiredChevronSize: Math.round(Math.max(16, Math.min(30, 20 * (1 + (fontScale - 1) * 0.45))))
             readonly property real chevronSize: Math.max(14, Math.min(desiredChevronSize, firstRect.x - chevronGap - 2))
             readonly property real chevronIconSize: Math.round(chevronSize * 0.6)
             readonly property real chevronX: Math.max(2, firstRect.x - chevronSize - chevronGap)
