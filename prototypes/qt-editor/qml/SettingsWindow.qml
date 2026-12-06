@@ -65,6 +65,11 @@ AppearanceWindow {
     readonly property int resettableSliderWidth: 320
     property ButtonTooltip hoveredTooltip: null
 
+    function showPage(page) {
+        searchField.clear()
+        currentPage = page
+    }
+
     onCurrentPageChanged: scroller.contentY = 0
 
     onActiveChanged: {
@@ -1385,20 +1390,103 @@ AppearanceWindow {
                             }
                         }
 
-                        SettingsGroup {
-                            page: SettingsWindow.About
-                            title: qsTr("HappyNotes")
+                        ColumnLayout {
+                            id: aboutHeroGroup
 
-                            SettingRow {
-                                title: qsTr("Version")
-                                description: ""
-                                searchKeywords: Qt.application.version
-                                controlWidth: 154
+                            readonly property string searchText: [
+                                window.pages[SettingsWindow.About].title,
+                                qsTr("HappyNotes"),
+                                qsTr("Version"),
+                                Qt.application.version,
+                                qsTr("A beautiful, free & open-source notes app to write what's on your mind and brainstorm freely.")
+                            ].join(" ").toLowerCase()
+                            readonly property bool displayed: window.searching
+                                ? window.searchTerms.every(term => searchText.includes(term))
+                                : window.currentPage === SettingsWindow.About
 
-                                Metadata {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignRight
-                                    text: Qt.application.version
+                            visible: displayed
+                            Layout.fillWidth: true
+                            spacing: 9
+
+                            Label {
+                                visible: window.searching
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 2
+                                text: qsTr("%1 · %2").arg(window.pages[SettingsWindow.About].title).arg(qsTr("HappyNotes"))
+                                color: window.ink
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.Heading
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: aboutHeroRow.implicitHeight + 40
+                                radius: 11
+                                color: Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity)
+                                border.color: window.rule
+
+                                RowLayout {
+                                    id: aboutHeroRow
+                                    anchors.fill: parent
+                                    anchors.margins: 20
+                                    spacing: 18
+
+                                    Image {
+                                        Layout.preferredWidth: 72
+                                        Layout.preferredHeight: 72
+                                        Layout.alignment: Qt.AlignVCenter
+                                        source: "qrc:/qt/qml/Notes/Editor/assets/happynotes-logo.svg"
+                                        sourceSize.width: Math.ceil(72 * Screen.devicePixelRatio)
+                                        sourceSize.height: Math.ceil(72 * Screen.devicePixelRatio)
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                        mipmap: true
+                                        Accessible.role: Accessible.Graphic
+                                        Accessible.name: qsTr("HappyNotes logo")
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 4
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Label {
+                                                text: qsTr("HappyNotes")
+                                                color: window.ink
+                                                font.pixelSize: 20
+                                                font.weight: Font.DemiBold
+                                            }
+
+                                            Rectangle {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                implicitWidth: versionBadgeLabel.implicitWidth + 14
+                                                implicitHeight: versionBadgeLabel.implicitHeight + 6
+                                                radius: height / 2
+                                                color: window.controlFill
+                                                border.color: window.rule
+
+                                                Label {
+                                                    id: versionBadgeLabel
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Version %1").arg(Qt.application.version)
+                                                    color: window.secondaryInk
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Medium
+                                                }
+                                            }
+                                        }
+
+                                        Metadata {
+                                            Layout.fillWidth: true
+                                            text: qsTr("A beautiful, free & open-source notes app to write what's on your mind and brainstorm freely.")
+                                        }
+                                    }
                                 }
                             }
                         }

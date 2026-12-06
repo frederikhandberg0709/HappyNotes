@@ -110,6 +110,7 @@ public:
     qreal backgroundOpacity() const;
 
     Q_INVOKABLE void requestOpen() { emit openRequested(); }
+    Q_INVOKABLE void requestOpenAbout() { emit openAboutRequested(); }
     Q_INVOKABLE void watchWindow(QQuickWindow *window, bool hideNativeTitle = false);
 
 signals:
@@ -132,6 +133,7 @@ signals:
     void canvasCornerRadiusChanged();
     void backdropChanged();
     void openRequested();
+    void openAboutRequested();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

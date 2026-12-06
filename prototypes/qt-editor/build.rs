@@ -205,6 +205,7 @@ fn main() {
     )
     .qrc(shaders_qrc)
     .qrc_resources([
+        "assets/happynotes-logo.svg",
         "assets/hidden-syntax.ttf",
         "assets/lucide/bookmark.svg",
         "assets/lucide/chevron-right.svg",

@@ -25,6 +25,7 @@ QtObject {
     readonly property Connections settingsRequests: Connections {
         target: AppearanceSettings
         function onOpenRequested() { app.openSettings() }
+        function onOpenAboutRequested() { app.openSettings(SettingsWindow.About) }
     }
 
     // Keep the creation context and QObject parent alive when a view moves between windows.
@@ -295,9 +296,12 @@ QtObject {
         win.requestActivate()
     }
 
-    function openSettings() {
-        if (!quitPromptActive)
-            restoreAndActivateWindow(settingsWindow)
+    function openSettings(page) {
+        if (quitPromptActive)
+            return
+        if (page !== undefined)
+            settingsWindow.showPage(page)
+        restoreAndActivateWindow(settingsWindow)
     }
 
     function activateWindow(targetWindowId, isLaunch) {

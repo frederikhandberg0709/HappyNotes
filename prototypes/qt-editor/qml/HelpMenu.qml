@@ -31,7 +31,7 @@ Menu {
     MenuSeparator {}
 
     Action {
-        text: qsTr("&About Notes")
+        text: qsTr("&About HappyNotes")
         enabled: helpMenu.windowActive
         onTriggered: helpMenu.aboutRequested()
     }

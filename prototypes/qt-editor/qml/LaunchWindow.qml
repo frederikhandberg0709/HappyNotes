@@ -213,7 +213,7 @@ AppearanceWindow {
             modalBlocked: window.modalBlocked
             onKeyboardShortcutsRequested: helpDialogs.openKeyboardShortcuts()
             onMarkdownReferenceRequested: helpDialogs.openMarkdownReference()
-            onAboutRequested: helpDialogs.openAbout()
+            onAboutRequested: AppearanceSettings.requestOpenAbout()
         }
     }
 

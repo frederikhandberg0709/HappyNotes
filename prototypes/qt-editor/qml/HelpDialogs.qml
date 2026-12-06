@@ -14,24 +14,16 @@ Item {
     readonly property string altKey: isMac ? "⌥" : "Alt+"
     readonly property string shiftKey: isMac ? "⇧" : "Shift+"
     readonly property bool anyOpened:
-        shortcutsDialog.opened || markdownDialog.opened || aboutDialog.opened
+        shortcutsDialog.opened || markdownDialog.opened
 
     function openKeyboardShortcuts() {
         markdownDialog.close()
-        aboutDialog.close()
         shortcutsDialog.open()
     }
 
     function openMarkdownReference() {
         shortcutsDialog.close()
-        aboutDialog.close()
         markdownDialog.open()
-    }
-
-    function openAbout() {
-        shortcutsDialog.close()
-        markdownDialog.close()
-        aboutDialog.open()
     }
 
     readonly property var shortcutSections: [
@@ -226,41 +218,6 @@ Item {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    Dialog {
-        id: aboutDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(360, Math.max(280, (root.parentWindow ? root.parentWindow.width : 400) - 48))
-        title: qsTr("About Notes")
-        modal: true
-        focus: true
-        standardButtons: Dialog.Close
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        ColumnLayout {
-            width: aboutDialog.availableWidth
-            spacing: 8
-
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Notes")
-                font.bold: true
-                font.pixelSize: 16
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Version 0.1.0")
-                opacity: 0.72
-                font.pixelSize: 12
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Local-first cross-platform Markdown notes editor built with Rust and Qt Quick.")
-                wrapMode: Text.WordWrap
             }
         }
     }
