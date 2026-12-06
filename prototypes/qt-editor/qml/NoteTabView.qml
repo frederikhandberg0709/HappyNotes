@@ -19,6 +19,7 @@ Item {
     property real leftInset: 0
     property real rightInset: 0
     property Item scrollBarOverlay: null
+    property Item externalMediaViewer: null
     property bool isCurrentTab: false
     property bool embeddedInCanvas: false
     property bool snapshotMode: false
@@ -79,6 +80,14 @@ Item {
     readonly property bool showsPage: !embeddedInCanvas && editorLayoutMode !== "continuous"
     readonly property bool isPaginated: showsPage && editorLayoutMode === "page"
     property real baseFontSize: 13
+    property bool customCanvasFontSize: false
+    readonly property real effectiveCanvasCornerRadius: embeddedInCanvas
+        ? Math.min(AppearanceSettings.canvasCornerRadius, width / 2, height / 2) : 0
+    readonly property real canvasMarkdownHorizontalPadding: Math.min(width / 4,
+        Math.max(Math.max(24, Math.min(64, Math.round(width * 0.065))),
+            Math.round(effectiveCanvasCornerRadius * 0.45 + 10)))
+    readonly property real canvasMarkdownVerticalPadding: Math.min(height / 4,
+        Math.max(24, Math.round(effectiveCanvasCornerRadius * 0.35 + 10)))
     property string displayMode: "live"
     readonly property bool sourceMode: displayMode === "source"
     readonly property bool readingMode: displayMode === "reading" || (canvasTextObject && canvasPreview)
@@ -165,7 +174,7 @@ Item {
     readonly property color editorSurfaceColor: editor.documentBaseColor
     readonly property color editorInkColor: editor.color
     readonly property color editorAccentColor: editor.selectionColor
-    readonly property alias mediaViewer: viewer
+    readonly property Item mediaViewer: externalMediaViewer ?? viewer
     readonly property alias scrollViewport: editorScrollView
 
     property int searchAnchorPos: 0
@@ -1482,7 +1491,7 @@ Item {
             readonly property color documentBaseColor: root.canvasTextObject ? root.canvasTextBaseColor
                 : root.embeddedInCanvas ? palette.active.base : palette.base
             color: root.canvasTextObject ? root.canvasTextColor : root.embeddedInCanvas ? palette.active.text : palette.text
-            font.pointSize: Math.max(1, root.baseFontSize * (root.canvasTextObject ? 1 : MarkdownEditorSettings.textScale))
+            font.pointSize: Math.max(1, root.baseFontSize * (root.canvasTextObject || root.customCanvasFontSize ? 1 : MarkdownEditorSettings.textScale))
             selectionColor: root.embeddedInCanvas ? palette.active.highlight : palette.highlight
             selectedTextColor: root.embeddedInCanvas ? palette.active.highlightedText : palette.highlightedText
             placeholderTextColor: root.embeddedInCanvas ? palette.active.placeholderText : palette.placeholderText
@@ -1492,11 +1501,12 @@ Item {
                 value: root.canvasTextAlignment
             }
             leftPadding: root.canvasTextObject ? Math.min(8, width / 4)
-                : root.embeddedInCanvas ? Math.min(20, width / 4) : root.showsPage ? 0 : 28
+                : root.embeddedInCanvas ? root.canvasMarkdownHorizontalPadding : root.showsPage ? 0 : 28
             rightPadding: leftPadding
-            topPadding: root.canvasTextObject ? 8 : root.embeddedInCanvas ? 20
+            topPadding: root.canvasTextObject ? 8 : root.embeddedInCanvas ? root.canvasMarkdownVerticalPadding
                 : root.showsPage ? 0 : (root.topInset + 28)
-            bottomPadding: root.showsPage || root.snapshotMode ? 0 : 20
+            bottomPadding: root.showsPage || root.snapshotMode ? 0
+                : root.embeddedInCanvas && !root.canvasTextObject ? root.canvasMarkdownVerticalPadding : 20
             textMargin: root.showsPage ? 40 : 0
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
 
@@ -3520,7 +3530,7 @@ Item {
         anchors.fill: parent
         readonly property bool opened: viewerLoader.item?.opened ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
-        visible: viewerLoader.item?.visible ?? false
+        visible: opened && root.isCurrentTab
 
         function ensureLoaded() {
             if (!viewerLoader.active)

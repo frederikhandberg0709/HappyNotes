@@ -12,6 +12,7 @@ FocusScope {
     required property var tooltipHost
     required property string tooltipKey
     readonly property bool showFormatting: card?.editingText ?? false
+    readonly property bool showColors: card?.textCard ?? false
     readonly property int activeFormats: showFormatting ? card?.textEditor?.canvasActiveFormats ?? 0 : 0
     readonly property bool colorDialogOpen: colorDialog.visible
     readonly property bool busy: alignmentMenu.visible || colorMenu.visible || colorDialogOpen
@@ -22,7 +23,8 @@ FocusScope {
     signal appearanceRequested(string key, var value)
     signal returnFocusRequested()
 
-    width: Math.min(availableWidth, fontSizeField.width + colorsRow.width + controls.spacing + 10
+    width: Math.min(availableWidth, fontSizeField.width + 10
+        + (showColors ? colorsRow.width + controls.spacing : 0)
         + (showFormatting ? stylesRow.width + alignmentButton.width + 2 * controls.spacing : 0))
     height: controls.implicitHeight + 10
 
@@ -189,6 +191,7 @@ FocusScope {
 
         Row {
             id: colorsRow
+            visible: toolbar.showColors
             spacing: 1
 
             Repeater {

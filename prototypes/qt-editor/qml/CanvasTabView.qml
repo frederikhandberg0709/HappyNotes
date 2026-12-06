@@ -383,7 +383,10 @@ FocusScope {
     }
 
     function changeTextAppearance(card, key, value) {
-        if (textEditingCard === card) {
+        if (card.markdownCard) {
+            if (file.updateMarkdownCard(card.modelData.id, JSON.stringify({ [key]: value })))
+                refreshCards()
+        } else if (textEditingCard === card) {
             const draft = Object.assign({}, textAppearanceDraft)
             if (card.storedAppearance[key] === value)
                 delete draft[key]
@@ -1101,7 +1104,9 @@ FocusScope {
                 })
                 readonly property var appearance: editingText
                     ? Object.assign({}, storedAppearance, root.textAppearanceDraft) : storedAppearance
-                readonly property real fontSizePoints: appearance.fontSizePoints ?? root.textBaseFontSize
+                readonly property real defaultMarkdownFontSize: Math.max(1, 9.75 * MarkdownEditorSettings.textScale)
+                readonly property real fontSizePoints: appearance.fontSizePoints
+                    ?? (markdownCard ? defaultMarkdownFontSize : root.textBaseFontSize)
                 readonly property real textInset: Math.min(12, 8 * root.zoom)
                 readonly property int textAlignment: appearance.alignment === "center" ? Text.AlignHCenter
                     : appearance.alignment === "right" ? Text.AlignRight : Text.AlignLeft
@@ -1394,18 +1399,24 @@ FocusScope {
                 }
 
                 Text {
-                    readonly property real inset: Math.min(20, inlineMarkdown.width / 4)
-                    x: inset * scale
-                    y: 20 * scale
-                    width: inlineMarkdown.width - 2 * inset
-                    height: Math.max(0, inlineMarkdown.height - 20)
+                    readonly property real effectiveRadius: Math.min(AppearanceSettings.canvasCornerRadius,
+                        inlineMarkdown.width / 2, inlineMarkdown.height / 2)
+                    readonly property real insetX: Math.min(inlineMarkdown.width / 4,
+                        Math.max(Math.max(24, Math.min(64, Math.round(inlineMarkdown.width * 0.065))),
+                            Math.round(effectiveRadius * 0.45 + 10)))
+                    readonly property real insetY: Math.min(inlineMarkdown.height / 4,
+                        Math.max(24, Math.round(effectiveRadius * 0.35 + 10)))
+                    x: insetX * scale
+                    y: insetY * scale
+                    width: inlineMarkdown.width - 2 * insetX
+                    height: Math.max(0, inlineMarkdown.height - insetY)
                     clip: true
                     scale: root.zoom
                     transformOrigin: Item.TopLeft
                     visible: cardItem.markdownCard && inlineMarkdown.visible && !inlineMarkdown.noteLoaded
                     text: cardItem.referenceUrl ? qsTr("Unable to load Markdown") : qsTr("Missing file")
                     color: colors.text
-                    font.pointSize: Math.max(1, 9.75 * MarkdownEditorSettings.textScale)
+                    font.pointSize: cardItem.fontSizePoints
                     elide: Text.ElideRight
                 }
 
@@ -1524,7 +1535,7 @@ FocusScope {
 
                 Rectangle {
                     anchors.fill: cardBackground
-                    z: cardItem.interactiveWeb ? 2 : 0
+                    z: cardItem.interactiveWeb || cardItem.editingMarkdown ? 2 : 0
                     visible: cardBackground.visible
                     radius: cardBackground.radius
                     color: "transparent"
@@ -1769,108 +1780,137 @@ FocusScope {
                     }
                 }
 
-                Loader {
-                    id: inlineMarkdown
-                    z: enabled ? 1 : -1
-                    property bool noteLoaded: false
-                    readonly property real snapshotScale: root.snapshotMode ? root.snapshotPixelScale : 1
-                    readonly property bool readableSize: cardItem.width * snapshotScale >= 42
-                        && cardItem.height * snapshotScale >= 22
-                    width: moveArea.geometryPreview.width
-                    height: moveArea.geometryPreview.height
-                    scale: root.zoom
-                    transformOrigin: Item.TopLeft
+                Item {
+                    id: inlineMarkdownClip
+                    anchors.fill: parent
+                    z: inlineMarkdown.enabled ? 1 : -1
+                    visible: inlineMarkdown.active && (cardItem.textCard || inlineMarkdown.enabled || inlineMarkdown.readableSize)
                     clip: true
-                    active: cardItem.textCard
-                        ? (cardItem.forceLoadEditor || cardItem.editingText
-                            || (root.snapshotMode ? readableSize : (cardItem.inViewport || cardItem.hasEnteredViewport)))
-                        : (cardItem.markdownCard
-                            && (cardItem.forceLoadEditor || cardItem.editingMarkdown
-                                || (cardItem.inViewport && readableSize)))
-                    asynchronous: root.snapshotMode
-                        || (!cardItem.forceLoadEditor && !cardItem.editingMarkdown && !cardItem.editingText)
-                    enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
-                    visible: active && (cardItem.textCard || enabled || readableSize)
-
-                    function loadNote(silent, reuseLayout) {
-                        noteLoaded = !!cardItem.referenceUrl && item.loadFile(cardItem.referenceUrl, silent, reuseLayout)
-                        return noteLoaded
+                    layer.enabled: visible && cardBackground.radius > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.textureSize: root.snapshotTextureSize(width, height)
+                    layer.effect: MultiEffect {
+                        autoPaddingEnabled: false
+                        maskEnabled: true
+                        maskSource: inlineMarkdownMask
                     }
 
-                    onLoaded: {
-                        if (cardItem.textCard) {
-                            item.restoreCanvasText()
-                            item.refreshMarkdown()
-                        } else {
-                            loadNote(true)
-                        }
-                    }
-                    Connections {
-                        target: cardItem
-                        function onReferenceUrlChanged() {
-                            if (cardItem.markdownCard && inlineMarkdown.item && !cardItem.editingMarkdown)
-                                inlineMarkdown.loadNote(true)
-                        }
-                    }
-                    Connections {
-                        target: root
-                        enabled: cardItem.markdownCard && inlineMarkdown.item !== null && !cardItem.editingMarkdown
-                        function onMarkdownSaved(url) {
-                            if (url === cardItem.referenceUrl)
-                                inlineMarkdown.loadNote(true)
-                        }
-                    }
+                    Loader {
+                        id: inlineMarkdown
+                        property bool noteLoaded: false
+                        readonly property real snapshotScale: root.snapshotMode ? root.snapshotPixelScale : 1
+                        readonly property bool readableSize: cardItem.width * snapshotScale >= 42
+                            && cardItem.height * snapshotScale >= 22
+                        width: moveArea.geometryPreview.width
+                        height: moveArea.geometryPreview.height
+                        scale: root.zoom
+                        transformOrigin: Item.TopLeft
+                        clip: true
+                        active: cardItem.textCard
+                            ? (cardItem.forceLoadEditor || cardItem.editingText
+                                || (root.snapshotMode ? readableSize : (cardItem.inViewport || cardItem.hasEnteredViewport)))
+                            : (cardItem.markdownCard
+                                && (cardItem.forceLoadEditor || cardItem.editingMarkdown
+                                    || (cardItem.inViewport && readableSize)))
+                        asynchronous: root.snapshotMode
+                            || (!cardItem.forceLoadEditor && !cardItem.editingMarkdown && !cardItem.editingText)
+                        enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
 
-                    sourceComponent: NoteTabView {
-                        id: inlineEditor
-                        embeddedInCanvas: true
-                        canvasTextObject: cardItem.textCard
-                        canvasTextSource: cardItem.textCard ? cardItem.modelData.text || "" : ""
-                        canvasTextAlignment: cardItem.textAlignment
-                        canvasTextColor: cardItem.textColor
-                        canvasTextBaseColor: cardItem.textBaseColor
-                        baseFontSize: !cardItem.textCard ? 9.75 : cardItem.fontSizePoints
-                        canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
-                        allowRemoteMedia: !root.snapshotMode
-                        visible: cardItem.textCard || inlineMarkdown.noteLoaded
-                        devicePixelRatio: root.snapshotMode
-                            ? Math.min(Screen.devicePixelRatio, Math.max(0.25, root.snapshotPixelScale))
-                            : Screen.devicePixelRatio
-                        workspaceDirectory: root.workspaceDirectory
-                        isCurrentTab: root.isCurrentTab && !canvasPreview
-                        windowActive: root.Window.window?.active === true
-                        modalBlocked: root.modalBlocked
-                        linkModifierHeld: root.linkModifierHeld
-                        tooltipHost: root.tooltipHost
-                        onFileError: (heading, message) => root.fileError(heading, message)
-                        onInlineNoteSaved: url => root.markdownSaved(url)
-                        onNoteLinkRequested: url => {
-                            if (cardItem.editingText)
-                                root.finishTextEditing()
-                            if (root.finishMarkdownEditing())
-                                root.fileRequested(url)
-                        }
-                        onModifiedChanged: root.updateModified()
-                        onCanvasTextHasFocusChanged: {
-                            if (cardItem.editingText && !canvasTextHasFocus)
-                                Qt.callLater(root.finishUnfocusedTextEditing)
-                        }
-                        onEditingFinished: discard => {
-                            if (cardItem.editingText)
-                                root.finishTextEditing(discard)
-                            if (root.finishMarkdownEditing())
-                                root.focusEditor()
+                        function loadNote(silent, reuseLayout) {
+                            noteLoaded = !!cardItem.referenceUrl && item.loadFile(cardItem.referenceUrl, silent, reuseLayout)
+                            return noteLoaded
                         }
 
-                        CanvasZoomWheel {
-                            parent: inlineEditor.scrollViewport
-                            acceptedModifiers: Qt.ControlModifier
+                        onLoaded: {
+                            if (cardItem.textCard) {
+                                item.restoreCanvasText()
+                                item.refreshMarkdown()
+                            } else {
+                                loadNote(true)
+                            }
+                        }
+                        Connections {
+                            target: cardItem
+                            function onReferenceUrlChanged() {
+                                if (cardItem.markdownCard && inlineMarkdown.item && !cardItem.editingMarkdown)
+                                    inlineMarkdown.loadNote(true)
+                            }
+                        }
+                        Connections {
+                            target: root
+                            enabled: cardItem.markdownCard && inlineMarkdown.item !== null && !cardItem.editingMarkdown
+                            function onMarkdownSaved(url) {
+                                if (url === cardItem.referenceUrl)
+                                    inlineMarkdown.loadNote(true)
+                            }
                         }
 
-                        CanvasZoomWheel {
-                            parent: inlineEditor.scrollViewport
-                            acceptedModifiers: Qt.MetaModifier
+                        sourceComponent: NoteTabView {
+                            id: inlineEditor
+                            embeddedInCanvas: true
+                            canvasTextObject: cardItem.textCard
+                            canvasTextSource: cardItem.textCard ? cardItem.modelData.text || "" : ""
+                            canvasTextAlignment: cardItem.textAlignment
+                            canvasTextColor: cardItem.textColor
+                            canvasTextBaseColor: cardItem.textBaseColor
+                            baseFontSize: !cardItem.textCard ? (cardItem.appearance.fontSizePoints ?? 9.75) : cardItem.fontSizePoints
+                            customCanvasFontSize: cardItem.markdownCard && cardItem.appearance.fontSizePoints !== null
+                            canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
+                            allowRemoteMedia: !root.snapshotMode
+                            visible: cardItem.textCard || inlineMarkdown.noteLoaded
+                            devicePixelRatio: root.snapshotMode
+                                ? Math.min(Screen.devicePixelRatio, Math.max(0.25, root.snapshotPixelScale))
+                                : Screen.devicePixelRatio
+                            workspaceDirectory: root.workspaceDirectory
+                            isCurrentTab: root.isCurrentTab && !canvasPreview
+                            windowActive: root.Window.window?.active === true
+                            modalBlocked: root.modalBlocked
+                            linkModifierHeld: root.linkModifierHeld
+                            tooltipHost: root.tooltipHost
+                            externalMediaViewer: viewer
+                            onFileError: (heading, message) => root.fileError(heading, message)
+                            onInlineNoteSaved: url => root.markdownSaved(url)
+                            onNoteLinkRequested: url => {
+                                if (cardItem.editingText)
+                                    root.finishTextEditing()
+                                if (root.finishMarkdownEditing())
+                                    root.fileRequested(url)
+                            }
+                            onModifiedChanged: root.updateModified()
+                            onCanvasTextHasFocusChanged: {
+                                if (cardItem.editingText && !canvasTextHasFocus)
+                                    Qt.callLater(root.finishUnfocusedTextEditing)
+                            }
+                            onEditingFinished: discard => {
+                                if (cardItem.editingText)
+                                    root.finishTextEditing(discard)
+                                if (root.finishMarkdownEditing())
+                                    root.focusEditor()
+                            }
+
+                            CanvasZoomWheel {
+                                parent: inlineEditor.scrollViewport
+                                acceptedModifiers: Qt.ControlModifier
+                            }
+
+                            CanvasZoomWheel {
+                                parent: inlineEditor.scrollViewport
+                                acceptedModifiers: Qt.MetaModifier
+                            }
                         }
+                    }
+                }
+
+                Item {
+                    id: inlineMarkdownMask
+                    anchors.fill: inlineMarkdownClip
+                    visible: false
+                    layer.enabled: inlineMarkdownClip.layer.enabled
+                    layer.textureSize: root.snapshotTextureSize(width, height)
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: cardBackground.radius
+                        antialiasing: true
                     }
                 }
 
@@ -1943,19 +1983,22 @@ FocusScope {
         CanvasTextToolbar {
             id: textToolbar
             z: 2
-            card: root.selectedCard?.kind === "text"
+            card: (root.selectedCard?.kind === "text" || root.selectedCard?.kind === "markdown")
                 ? cardItems.itemAt(root.cards.indexOf(root.selectedCard)) : null
             readonly property real cardTop: card ? card.y - card.height * (card.presentationScaleY - 1) / 2 : 0
             readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScaleY) / 2 : 0
 
-            visible: !!card && (root.inputEnabled || colorDialogOpen) && !root.markdownEditingId
+            visible: !!card && (root.inputEnabled || colorDialogOpen)
+                && (!root.markdownEditingId || card.editingMarkdown)
                 && !root.editingPointer && !panArea.selecting && !panArea.panning
-                && cardBottom > 0 && cardTop < viewport.height
+                && cardBottom > (card.markdownCard ? height + 16 : 0) && cardTop < viewport.height
                 && card.x + card.width > 0 && card.x < viewport.width
             availableWidth: Math.max(0, viewport.width - 16)
             x: card ? Math.max(8, Math.min(card.x + (card.width - width) / 2, viewport.width - width - 8)) : 8
-            y: cardTop >= height + 16 ? cardTop - height - 8
-                : Math.max(8, Math.min(cardBottom + 8, viewport.height - height - 8))
+            y: card?.markdownCard
+                ? Math.max(8, Math.min(cardTop - height - 8, viewport.height - height - 8))
+                : (cardTop >= height + 16 ? cardTop - height - 8
+                    : Math.max(8, Math.min(cardBottom + 8, viewport.height - height - 8)))
             tooltipHost: root.tooltipHost
             tooltipKey: "button:canvas-text:" + root.tabId
             onFormatRequested: action => root.formatTextCard(card, action)
@@ -2204,11 +2247,11 @@ FocusScope {
 
     Item {
         id: viewer
-        z: 1
+        z: 20
         anchors.fill: parent
         readonly property bool opened: viewerLoader.item?.opened ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
-        visible: viewerLoader.item?.visible ?? false
+        visible: opened && root.isCurrentTab
 
         function ensureLoaded() {
             if (!viewerLoader.active)

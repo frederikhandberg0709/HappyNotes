@@ -443,6 +443,27 @@ impl CanvasDocument {
         })
     }
 
+    pub fn update_markdown_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
+        if !changes.iter().all(|(key, value)| match key.as_str() {
+            "fontSizePoints" => value.is_null() || text_font_size(value).is_some(),
+            _ => false,
+        }) {
+            return false;
+        }
+        self.edit_card(id, |card| {
+            if card.kind != "markdown" {
+                return;
+            }
+            for (key, value) in changes {
+                if value.is_null() {
+                    card.fields.remove(&key);
+                } else {
+                    card.fields.insert(key, value);
+                }
+            }
+        })
+    }
+
     pub fn move_cards(&mut self, ids: &HashSet<Uuid>, delta: Position) -> bool {
         let moves: Vec<_> = self
             .cards()
@@ -817,6 +838,40 @@ mod tests {
             ]),
         ));
         assert!(!reopened.cards()[0].fields.contains_key("borderColor"));
+        assert_eq!(reopened.cards()[0].font_size_points(), None);
+    }
+
+    #[test]
+    fn updates_markdown_card_font_size_with_undo_and_reset() {
+        let mut document = CanvasDocument::default();
+        let id = document
+            .add(
+                Position { x: 10.0, y: 20.0 },
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "notes/demo.md",
+                },
+            )
+            .unwrap();
+        assert_eq!(document.cards()[0].font_size_points(), None);
+        assert!(!document.update_markdown_card(
+            id,
+            Map::from_iter([("backgroundColor".into(), json!("#112233"))]),
+        ));
+        assert!(document.update_markdown_card(
+            id,
+            Map::from_iter([("fontSizePoints".into(), json!(16))]),
+        ));
+        assert_eq!(document.cards()[0].font_size_points(), Some(16.0));
+        assert!(document.undo());
+        assert_eq!(document.cards()[0].font_size_points(), None);
+        assert!(document.redo());
+        let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        assert_eq!(reopened.cards()[0].font_size_points(), Some(16.0));
+        assert!(reopened.update_markdown_card(
+            id,
+            Map::from_iter([("fontSizePoints".into(), Value::Null)]),
+        ));
         assert_eq!(reopened.cards()[0].font_size_points(), None);
     }
 

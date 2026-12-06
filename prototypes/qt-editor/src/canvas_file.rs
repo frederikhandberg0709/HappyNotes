@@ -158,6 +158,10 @@ mod ffi {
         fn update_text_card(self: Pin<&mut CanvasFile>, id: &QString, changes: &QString) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "updateMarkdownCard"]
+        fn update_markdown_card(self: Pin<&mut CanvasFile>, id: &QString, changes: &QString) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "updateWebCard"]
         fn update_web_card(self: Pin<&mut CanvasFile>, id: &QString, changes: &QString) -> bool;
 
@@ -614,6 +618,17 @@ impl ffi::CanvasFile {
             return false;
         };
         self.as_mut().rust_mut().document.update_text_card(id, changes)
+    }
+
+    fn update_markdown_card(mut self: Pin<&mut Self>, id: &QString, changes: &QString) -> bool {
+        let (Some(id), Ok(changes)) = (parse_id(id), serde_json::from_str(&String::from(changes)))
+        else {
+            return false;
+        };
+        self.as_mut()
+            .rust_mut()
+            .document
+            .update_markdown_card(id, changes)
     }
 
     fn update_web_card(mut self: Pin<&mut Self>, id: &QString, changes: &QString) -> bool {
