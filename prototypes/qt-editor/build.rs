@@ -209,6 +209,9 @@ fn main() {
         "assets/lucide/search.svg",
         "assets/lucide/settings.svg",
         "assets/lucide/table-of-contents.svg",
+        "assets/lucide/text-align-center.svg",
+        "assets/lucide/text-align-end.svg",
+        "assets/lucide/text-align-start.svg",
         "assets/lucide/video.svg",
     ])
     .qt_module("Multimedia")

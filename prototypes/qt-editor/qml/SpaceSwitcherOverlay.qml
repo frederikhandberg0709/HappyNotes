@@ -40,6 +40,11 @@ FocusScope {
     // Mapped anchor coordinates in overlay space.
     property real anchorLeftX: 10
     property real anchorTopY: 42
+    // When the anchor sits near the bottom of the window (Space switcher in the sidebar footer),
+    // the card opens upward with its bottom edge resting just above the anchor.
+    property bool openUpward: false
+    property real anchorBottomY: 0
+    readonly property real availableCardSpace: openUpward ? anchorBottomY : height - anchorTopY
 
     readonly property bool darkMode: AppearanceSettings.darkTheme
     readonly property bool useGlassBlur:
@@ -49,7 +54,7 @@ FocusScope {
     readonly property int spaceRowHeight: 36
     readonly property int actionRowHeight: 31
     readonly property int listPadY: 5
-    readonly property int listMaxHeight: Math.min(264, Math.max(72, height - anchorTopY - 170))
+    readonly property int listMaxHeight: Math.min(264, Math.max(72, availableCardSpace - 170))
     readonly property bool hasAssignedSpace: currentSpaceUrl.length > 0
     readonly property int footerActionCount: hasAssignedSpace ? 3 : 2
 
@@ -69,14 +74,16 @@ FocusScope {
     readonly property real iconPickerHeight: Math.max(120, iconPickerView.implicitHeight)
     readonly property real targetCardHeight:
         Math.min(
-            Math.max(96, height - anchorTopY - 16),
+            Math.max(96, availableCardSpace - 16),
             mode === "iconPicker" ? iconPickerHeight : spacesViewHeight
         )
     property real animatedCardHeight: targetCardHeight
 
     readonly property real cardX: Math.max(10, Math.min(anchorLeftX, width - cardWidth - 10))
-    readonly property real cardRestY: Math.max(10, Math.min(anchorTopY, height - animatedCardHeight - 10))
-    readonly property real cardY: cardRestY - 7 * (1.0 - openProgress)
+    readonly property real cardRestY: openUpward
+        ? Math.max(10, anchorBottomY - animatedCardHeight)
+        : Math.max(10, Math.min(anchorTopY, height - animatedCardHeight - 10))
+    readonly property real cardY: cardRestY + (openUpward ? 7 : -7) * (1.0 - openProgress)
 
     signal spaceChosen(string url)
     signal openFolderRequested()
@@ -105,6 +112,7 @@ FocusScope {
         const pt = anchorItem.mapToItem(root, 0, anchorItem.height + 6)
         anchorLeftX = Math.round(pt.x)
         anchorTopY = Math.round(pt.y)
+        anchorBottomY = Math.round(anchorItem.mapToItem(root, 0, -6).y)
     }
 
     function totalSelectableCount() {
@@ -277,6 +285,7 @@ FocusScope {
     }
 
     onWidthChanged: if (openRequested) syncAnchorPosition()
+    onAnchorItemChanged: if (openRequested) close(false)
     onHeightChanged: if (openRequested) syncAnchorPosition()
 
     NumberAnimation {
@@ -358,7 +367,7 @@ FocusScope {
         height: root.animatedCardHeight
         opacity: Math.min(1.0, root.openProgress * 1.45)
         scale: 0.94 + 0.06 * root.openProgress
-        transformOrigin: Item.TopLeft
+        transformOrigin: root.openUpward ? Item.BottomLeft : Item.TopLeft
 
         // Prevent clicks inside the card from dismissing the menu.
         MouseArea {

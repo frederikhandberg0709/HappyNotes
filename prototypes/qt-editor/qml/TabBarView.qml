@@ -26,6 +26,8 @@ Item {
     property string spaceIconKind: ""
     property string spaceIconValue: ""
     property bool spaceSwitcherOpen: false
+    // False while the Space switcher lives elsewhere (experimental sidebar footer placement).
+    property bool showSpaceSwitcher: true
     readonly property Item spaceSwitcherAnchor: spaceSwitcherButton
     readonly property bool hasNavigationHistory:
         (backHistory && backHistory.length > 0) || (forwardHistory && forwardHistory.length > 0)
@@ -724,19 +726,46 @@ Item {
             }
         }
 
-        SpaceSwitcherButton {
-            id: spaceSwitcherButton
-            tooltipHost: root.editorHost
-            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
-            menuOpen: root.spaceSwitcherOpen
-            compact: root.width < 460
-            maxLabelWidth: Math.max(72, Math.min(148, root.width * 0.22))
-            spaceName: root.spaceName
-            iconKind: root.spaceIconKind
-            iconValue: root.spaceIconValue
-            onToggleRequested: {
-                root.hoverPreviewDismissRequested(true, false)
-                root.spaceSwitcherToggleRequested()
+        // Collapses (width + fade) when the Space switcher moves into the left sidebar footer,
+        // timed to match the sidebar's open/close animation.
+        Item {
+            id: spaceSwitcherContainer
+            property bool animateReveal: false
+            property real revealProgress: root.showSpaceSwitcher ? 1.0 : 0.0
+
+            width: Math.round(spaceSwitcherButton.implicitWidth * revealProgress)
+            height: spaceSwitcherButton.implicitHeight
+            visible: revealProgress > 0.005
+            clip: revealProgress < 0.995
+
+            Component.onCompleted: Qt.callLater(function() { animateReveal = true })
+
+            Behavior on revealProgress {
+                enabled: spaceSwitcherContainer.animateReveal
+                NumberAnimation {
+                    duration: 260
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            SpaceSwitcherButton {
+                id: spaceSwitcherButton
+                x: Math.round(-(1.0 - spaceSwitcherContainer.revealProgress) * 10)
+                width: implicitWidth
+                opacity: Math.max(0.0, Math.min(1.0, (spaceSwitcherContainer.revealProgress - 0.12) / 0.88))
+                tooltipHost: root.editorHost
+                tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+                    && root.showSpaceSwitcher && spaceSwitcherContainer.revealProgress > 0.95
+                menuOpen: root.spaceSwitcherOpen
+                compact: root.width < 460
+                maxLabelWidth: Math.max(72, Math.min(148, root.width * 0.22))
+                spaceName: root.spaceName
+                iconKind: root.spaceIconKind
+                iconValue: root.spaceIconValue
+                onToggleRequested: {
+                    root.hoverPreviewDismissRequested(true, false)
+                    root.spaceSwitcherToggleRequested()
+                }
             }
         }
 

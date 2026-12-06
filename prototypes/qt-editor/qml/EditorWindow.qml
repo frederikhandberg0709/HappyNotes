@@ -26,6 +26,10 @@ AppearanceWindow {
     readonly property bool showsPageOutline: editorLayoutMode !== "continuous"
     readonly property bool fullWidthToolbar: GeneralSettings.fullWidthToolbar
     readonly property bool floatingSidebars: GeneralSettings.floatingSidebars
+    // Experimental: Space switcher pinned to the bottom of the left sidebar (below any docked
+    // panels) whenever that sidebar has panels; it falls back to the tab bar while the sidebar is closed.
+    readonly property bool spaceSwitcherInSidebar: GeneralSettings.spaceSwitcherInSidebar && leftSidebarAvailable
+    readonly property bool spaceSwitcherInSidebarFooter: spaceSwitcherInSidebar && sidebarOpen
     readonly property int floatingSidebarInset: floatingSidebars ? 8 : 0
     readonly property real floatingSidebarRadius: floatingSidebars ? 12 : 0
     // With a full-width toolbar the toggles stay in the toolbar; otherwise an open sidebar
@@ -4386,6 +4390,44 @@ AppearanceWindow {
                 onPanelCloseRequested: panelId => window.closeSidebarPanel(panelId)
                 onCloseSidebarRequested: window.closeSidebar("left")
             }
+
+            Item {
+                id: leftSidebarSpaceFooter
+                visible: window.spaceSwitcherInSidebar
+                Layout.fillWidth: true
+                Layout.preferredHeight: 44
+
+                Rectangle {
+                    visible: !leftSidebarToolbar.visible
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: Qt.alpha(window.palette.windowText, AppearanceSettings.darkTheme ? 0.09 : 0.08)
+                }
+
+                SpaceSwitcherButton {
+                    id: sidebarSpaceSwitcherButton
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    stretch: true
+                    tooltipAbove: true
+                    tooltipHost: window
+                    tooltipAllowed: window.sidebarReady && !leftSidebarContentHost.swipeActive
+                        && !leftSidebarToolbar.dragActive && !leftSidebarToolbar.contextMenuOpen
+                    menuOpen: spaceSwitcherOverlay.isOpen && window.spaceSwitcherInSidebarFooter
+                    spaceName: window.currentSpaceName
+                    iconKind: window.currentSpaceIconKind
+                    iconValue: window.currentSpaceIconValue
+                    onToggleRequested: {
+                        window.dismissHoverPreview("tab", true, false)
+                        spaceSwitcherOverlay.toggle()
+                    }
+                }
+            }
         }
 
         // Hide toggle in the top-right corner, aligned with the docked panel titlebar.
@@ -4775,6 +4817,7 @@ AppearanceWindow {
         spaceIconKind: window.currentSpaceIconKind
         spaceIconValue: window.currentSpaceIconValue
         spaceSwitcherOpen: spaceSwitcherOverlay.isOpen
+        showSpaceSwitcher: !window.spaceSwitcherInSidebarFooter
         onSpaceSwitcherToggleRequested: spaceSwitcherOverlay.toggle()
         backAction: navigateBackAction
         forwardAction: navigateForwardAction
@@ -5577,7 +5620,8 @@ AppearanceWindow {
         id: spaceSwitcherOverlay
         anchors.fill: parent
         z: 1150
-        anchorItem: tabBar.spaceSwitcherAnchor
+        anchorItem: window.spaceSwitcherInSidebarFooter ? sidebarSpaceSwitcherButton : tabBar.spaceSwitcherAnchor
+        openUpward: window.spaceSwitcherInSidebarFooter
         backdropSource: windowBackdropTarget
         devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
         spaceRegistry: window.spaceRegistry

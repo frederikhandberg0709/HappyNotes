@@ -6,7 +6,8 @@ import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Layouts
 import Notes.Editor
 
-// Rounded-rectangle Space badge placed at the top-left of the tab bar. Shows the assigned Space's
+// Rounded-rectangle Space badge placed at the top-left of the tab bar (or, with the experimental
+// "Space switcher in sidebar" setting, at the bottom of the left sidebar). Shows the assigned Space's
 // logo (emoji or dedicated image) and name at all times; clicking opens the animated Space switcher.
 AbstractButton {
     id: button
@@ -19,6 +20,9 @@ AbstractButton {
     property string iconKind: ""
     property string iconValue: ""
     property real maxLabelWidth: 148
+    // Fill the given width (name elides, chevron pinned to the trailing edge) instead of hugging content.
+    property bool stretch: false
+    property bool tooltipAbove: false
 
     readonly property bool assigned: spaceName.length > 0
     readonly property bool darkMode: AppearanceSettings.darkTheme
@@ -47,6 +51,7 @@ AbstractButton {
 
     ButtonTooltip {
         anchorItem: button
+        aboveAnchor: button.tooltipAbove
         hoverHost: button.tooltipHost
         hoverSource: "tab"
         hoverKey: "button:space-switcher"
@@ -142,7 +147,8 @@ AbstractButton {
                 id: nameLabel
                 visible: !button.compact
                 Layout.alignment: Qt.AlignVCenter
-                Layout.maximumWidth: button.maxLabelWidth
+                Layout.fillWidth: button.stretch
+                Layout.maximumWidth: button.stretch ? -1 : button.maxLabelWidth
                 text: button.assigned ? button.spaceName : qsTr("No Space")
                 textFormat: Text.PlainText
                 font.pixelSize: 13

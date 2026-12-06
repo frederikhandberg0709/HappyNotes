@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Layouts
 
@@ -33,6 +34,15 @@ FocusScope {
             appearanceRequested(key, value)
         if (!fontSizePopup.visible)
             Qt.callLater(returnFocusRequested)
+    }
+
+    function alignmentIcon(alignment) {
+        const base = "qrc:/qt/qml/Notes/Editor/assets/lucide/"
+        switch (alignment) {
+        case "center": return base + "text-align-center.svg"
+        case "right": return base + "text-align-end.svg"
+        default: return base + "text-align-start.svg"
+        }
     }
 
     SystemPalette { id: colors }
@@ -81,16 +91,21 @@ FocusScope {
         FormatButton {
             id: alignmentButton
             visible: toolbar.showFormatting
-            text: {
-                switch (toolbar.card?.appearance.alignment) {
-                case "center": return qsTr("Center")
-                case "right": return qsTr("Right")
-                default: return qsTr("Left")
-                }
-            }
             Accessible.name: qsTr("Text alignment")
             tooltipId: "alignment"
-            implicitWidth: 60
+            implicitWidth: 29
+            highlighted: alignmentMenu.visible
+
+            contentItem: Item {
+                ControlsImpl.ColorImage {
+                    anchors.centerIn: parent
+                    width: 16
+                    height: 16
+                    color: colors.windowText
+                    source: toolbar.alignmentIcon(toolbar.card?.appearance.alignment)
+                }
+            }
+
             onClicked: alignmentMenu.popup(alignmentButton, 0, height + 5)
         }
 
@@ -230,6 +245,8 @@ FocusScope {
             delegate: MenuItem {
                 required property var modelData
                 text: modelData.label
+                icon.source: toolbar.alignmentIcon(modelData.value)
+                icon.color: colors.windowText
                 checkable: true
                 checked: toolbar.card?.appearance.alignment === modelData.value
                 onTriggered: toolbar.requestAppearance("alignment", modelData.value)

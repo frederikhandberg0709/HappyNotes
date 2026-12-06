@@ -1176,6 +1176,21 @@ AppearanceWindow {
                                     Accessible.name: floatingSidebarsRow.title
                                 }
                             }
+
+                            SettingRow {
+                                id: spaceSwitcherInSidebarRow
+                                title: qsTr("Space switcher in sidebar")
+                                description: qsTr("Move the Space switcher to the bottom of the left sidebar, below any docked panels. It returns to the toolbar while the left sidebar is closed.")
+                                searchKeywords: qsTr("experimental space switcher workspace vault sidebar bottom left explorer layout")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.spaceSwitcherInSidebar
+                                    onToggled: GeneralSettings.spaceSwitcherInSidebar = checked
+                                    Accessible.name: spaceSwitcherInSidebarRow.title
+                                }
+                            }
                         }
 
                         SettingsGroup {
