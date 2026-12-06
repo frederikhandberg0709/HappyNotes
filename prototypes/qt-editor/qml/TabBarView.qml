@@ -1011,9 +1011,15 @@ Item {
                     }
                 }
 
-                ToolTip.visible: !root.dragActive && homeMouse.containsMouse
-                ToolTip.delay: 450
-                ToolTip.text: qsTr("Home")
+                ButtonTooltip {
+                    anchorItem: homeMouse
+                    hoverHost: root.editorHost
+                    hoverSource: "tab"
+                    hoverKey: "button:home"
+                    hovered: homeMouse.visible && homeMouse.containsMouse && !homeMouse.pressed
+                             && !root.dragActive && !root.anyContextMenuOpen && !tabFlickable.moving
+                    text: qsTr("Home")
+                }
             }
 
             Repeater {
