@@ -42,6 +42,11 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(bool canvasHoverScale READ canvasHoverScale WRITE setCanvasHoverScale NOTIFY canvasHoverScaleChanged)
     // When off, canvas text objects keep Markdown markers hidden even at the caret.
     Q_PROPERTY(bool canvasMarkdownSyntax READ canvasMarkdownSyntax WRITE setCanvasMarkdownSyntax NOTIFY canvasMarkdownSyntaxChanged)
+    // Corner radius of canvas objects at 100% zoom, in pixels.
+    Q_PROPERTY(int canvasCornerRadius READ canvasCornerRadius WRITE setCanvasCornerRadius NOTIFY canvasCornerRadiusChanged)
+    Q_PROPERTY(int defaultCanvasCornerRadius READ defaultCanvasCornerRadius CONSTANT)
+    Q_PROPERTY(int minimumCanvasCornerRadius READ minimumCanvasCornerRadius CONSTANT)
+    Q_PROPERTY(int maximumCanvasCornerRadius READ maximumCanvasCornerRadius CONSTANT)
     Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
     Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY backdropChanged)
 
@@ -96,6 +101,11 @@ public:
     void setCanvasHoverScale(bool enabled);
     bool canvasMarkdownSyntax() const { return canvasMarkdownSyntax_; }
     void setCanvasMarkdownSyntax(bool enabled);
+    int canvasCornerRadius() const { return canvasCornerRadius_; }
+    void setCanvasCornerRadius(int radius);
+    int defaultCanvasCornerRadius() const;
+    int minimumCanvasCornerRadius() const;
+    int maximumCanvasCornerRadius() const;
     bool translucent() const { return windowStyle_ != Solid; }
     qreal backgroundOpacity() const;
 
@@ -119,6 +129,7 @@ signals:
     void canvasHoverLabelsChanged();
     void canvasHoverScaleChanged();
     void canvasMarkdownSyntaxChanged();
+    void canvasCornerRadiusChanged();
     void backdropChanged();
     void openRequested();
 
@@ -158,6 +169,7 @@ private:
     bool canvasHoverLabels_;
     bool canvasHoverScale_;
     bool canvasMarkdownSyntax_;
+    int canvasCornerRadius_;
     bool nativeBlurAvailable_;
 };
 

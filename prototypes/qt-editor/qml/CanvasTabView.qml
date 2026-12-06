@@ -1349,7 +1349,8 @@ FocusScope {
                     z: -2
                     anchors.fill: parent
                     visible: !cardItem.mediaCard
-                    radius: Math.min(9, 8 * root.zoom)
+                    radius: Math.min(AppearanceSettings.canvasCornerRadius + 1,
+                        AppearanceSettings.canvasCornerRadius * root.zoom)
                     color: cardItem.textCard && cardItem.appearance.backgroundColor !== null
                         ? cardItem.appearance.backgroundColor : colors.base
                 }
@@ -1361,7 +1362,8 @@ FocusScope {
                     store: root.mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
-                    cornerRadius: Math.min(10, 8 * root.zoom)
+                    cornerRadius: Math.min(AppearanceSettings.canvasCornerRadius + 2,
+                        AppearanceSettings.canvasCornerRadius * root.zoom)
                 }
 
                 Rectangle {

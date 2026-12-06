@@ -31,6 +31,10 @@ constexpr auto sidebarShownKey = "appearance/sidebarShown";
 constexpr auto canvasHoverLabelsKey = "canvas/hoverLabels";
 constexpr auto canvasHoverScaleKey = "canvas/hoverScale";
 constexpr auto canvasMarkdownSyntaxKey = "canvas/markdownSyntax";
+constexpr auto canvasCornerRadiusKey = "canvas/cornerRadius";
+constexpr int defaultCanvasCornerRadiusValue = 8;
+constexpr int minimumCanvasCornerRadiusValue = 0;
+constexpr int maximumCanvasCornerRadiusValue = 24;
 constexpr QRgb defaultPrimaryColor = 0xff4275d6;
 constexpr QRgb grayscale = 0xff777777;
 struct PrimaryColorPreset {
@@ -261,6 +265,9 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       canvasHoverLabels_(settings_.value(canvasHoverLabelsKey, true).toBool()),
       canvasHoverScale_(settings_.value(canvasHoverScaleKey, true).toBool()),
       canvasMarkdownSyntax_(settings_.value(canvasMarkdownSyntaxKey, true).toBool()),
+      canvasCornerRadius_(qBound(minimumCanvasCornerRadiusValue,
+          settings_.value(canvasCornerRadiusKey, defaultCanvasCornerRadiusValue).toInt(),
+          maximumCanvasCornerRadiusValue)),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);
@@ -340,6 +347,21 @@ void AppearanceSettings::setCanvasHoverScale(bool enabled)
     settings_.setValue(canvasHoverScaleKey, enabled);
     emit canvasHoverScaleChanged();
 }
+
+void AppearanceSettings::setCanvasCornerRadius(int radius)
+{
+    radius = qBound(minimumCanvasCornerRadiusValue, radius, maximumCanvasCornerRadiusValue);
+    if (canvasCornerRadius_ == radius)
+        return;
+
+    canvasCornerRadius_ = radius;
+    settings_.setValue(canvasCornerRadiusKey, radius);
+    emit canvasCornerRadiusChanged();
+}
+
+int AppearanceSettings::defaultCanvasCornerRadius() const { return defaultCanvasCornerRadiusValue; }
+int AppearanceSettings::minimumCanvasCornerRadius() const { return minimumCanvasCornerRadiusValue; }
+int AppearanceSettings::maximumCanvasCornerRadius() const { return maximumCanvasCornerRadiusValue; }
 
 void AppearanceSettings::setCanvasMarkdownSyntax(bool enabled)
 {

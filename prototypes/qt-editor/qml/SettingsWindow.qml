@@ -396,6 +396,67 @@ AppearanceWindow {
             onMoved: sliderRow.moved()
         }
 
+        // Value bubble above the handle while hovering or dragging. Parented to
+        // the window so the settings scroller doesn't clip it.
+        Rectangle {
+            id: valueTooltip
+
+            readonly property Item anchorItem: slider.handle ? slider.handle : slider
+            readonly property bool shown: sliderRow.visible && slider.enabled
+                                          && (slider.hovered || slider.pressed)
+            // Walk the parent chain so the bubble follows scrolling and dragging.
+            readonly property point anchorPosition: {
+                let x = 0;
+                let y = 0;
+                for (let item = anchorItem; item && item !== parent; item = item.parent) {
+                    x += item.x;
+                    y += item.y;
+                }
+                return Qt.point(x, y);
+            }
+
+            parent: slider.Window.window ? slider.Window.window.contentItem : null
+            z: 1001
+            x: parent ? Math.round(Math.max(8, Math.min(anchorPosition.x + (anchorItem.width - width) / 2,
+                                                         parent.width - width - 8))) : 0
+            y: Math.round(anchorPosition.y - height - 6)
+            width: valueTooltipText.implicitWidth + 16
+            height: Math.max(24, valueTooltipText.implicitHeight + 8)
+            radius: height / 2
+            color: palette.window.hslLightness < 0.5 ? "#0e0e10" : "#1c1c1e"
+            border.color: Qt.alpha("white", 0.12)
+            enabled: false
+            visible: shown || opacity > 0
+            transformOrigin: Item.Bottom
+            opacity: shown ? 1 : 0
+            scale: shown ? 1 : 0.96
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: valueTooltip.shown ? 130 : 100
+                    easing.type: valueTooltip.shown ? Easing.OutCubic : Easing.InQuad
+                }
+            }
+
+            Behavior on scale {
+                NumberAnimation {
+                    duration: valueTooltip.shown ? 130 : 100
+                    easing.type: valueTooltip.shown ? Easing.OutCubic : Easing.InQuad
+                }
+            }
+
+            Text {
+                id: valueTooltipText
+                anchors.centerIn: parent
+                text: sliderRow.valueText
+                textFormat: Text.PlainText
+                color: "#f5f5f7"
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                font.features: { "tnum": 1 }
+            }
+        }
+
         Metadata {
             visible: sliderRow.showPercentage
             Layout.minimumWidth: sliderRow.valueTextWidth
@@ -1143,6 +1204,34 @@ AppearanceWindow {
                                     labels: [qsTr("Live Preview"), qsTr("Source Mode")]
                                     currentIndex: MarkdownEditorSettings.defaultSourceMode ? 1 : 0
                                     onActivated: index => MarkdownEditorSettings.defaultSourceMode = index === 1
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Canvas
+                            title: qsTr("Objects")
+
+                            SettingRow {
+                                id: canvasCornerRadiusRow
+                                title: qsTr("Corner radius")
+                                description: qsTr("Round the corners of objects on the canvas.")
+                                searchKeywords: qsTr("canvas object card corner radius rounded round square border reset default")
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: canvasCornerRadiusRow.title
+                                    from: AppearanceSettings.minimumCanvasCornerRadius
+                                    to: AppearanceSettings.maximumCanvasCornerRadius
+                                    stepSize: 1
+                                    snapMode: Slider.SnapAlways
+                                    value: AppearanceSettings.canvasCornerRadius
+                                    valueText: qsTr("%1 px").arg(Math.round(value))
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultCanvasCornerRadius
+                                    onMoved: AppearanceSettings.canvasCornerRadius = Math.round(value)
+                                    onResetRequested: AppearanceSettings.canvasCornerRadius = defaultValue
                                 }
                             }
                         }
