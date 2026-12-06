@@ -645,15 +645,24 @@ FocusScope {
         } else if (card.webUrl) {
             Qt.openUrlExternally(card.webUrl)
         } else if (card.reference) {
-            openReference(card)
+            if (card.kind === "image" || card.kind === "video")
+                openMediaViewer(card)
+            else
+                openReference(card)
         }
+    }
+
+    function openMediaViewer(card) {
+        const url = file.referenceUrl(card.reference)
+        if (url)
+            viewer.openMedia(url, "", card.reference.split("/").pop(), card.kind === "video")
+        else
+            fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
     }
 
     function openReference(card) {
         const url = file.referenceUrl(card.reference)
-        if (url && card.kind === "video")
-            viewer.openMedia(url, "", card.reference.split("/").pop(), true)
-        else if (url)
+        if (url)
             fileRequested(url)
         else
             fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
@@ -1717,7 +1726,7 @@ FocusScope {
                             return
                         if (mouse.button === Qt.RightButton) {
                             if (!resizing)
-                                cardMenu.popup()
+                                cardMenu.openForSelection()
                             return
                         }
                         if (!root.editingPointer)
@@ -2335,11 +2344,52 @@ FocusScope {
         }
     }
 
+    QtObject {
+        id: cardMenuItems
+
+        readonly property MenuItem openInNewTab: MenuItem {
+            text: qsTr("Open in New Tab")
+            enabled: !!root.selectedCard?.reference
+            onTriggered: {
+                if (root.selectedCard)
+                    root.openReference(root.selectedCard)
+            }
+        }
+
+        readonly property MenuItem linkPreview: MenuItem {
+            enabled: !cardMenu.linkThumbnail?.loading
+            text: cardMenu.linkThumbnail?.failed ? qsTr("Retry Link Preview")
+                : cardMenu.linkThumbnail?.source.toString() ? qsTr("Load Link Details") : qsTr("Load Link Preview")
+            onTriggered: {
+                if (root.selectedCard?.webUrl)
+                    linkThumbnails.requestThumbnail(root.selectedCard.webUrl)
+            }
+        }
+    }
+
     Menu {
         id: cardMenu
         popupType: Popup.Native
         readonly property var linkThumbnail: root.selectedCard?.kind === "link"
             ? cardItems.itemAt(root.cards.indexOf(root.selectedCard))?.linkThumbnail : null
+
+        function syncOptionalItems() {
+            for (let i = count - 1; i >= 0; --i) {
+                const item = itemAt(i)
+                if (item === cardMenuItems.openInNewTab || item === cardMenuItems.linkPreview)
+                    takeItem(i)
+            }
+            const card = root.selectedCard
+            if (card && (card.kind === "image" || card.kind === "video"))
+                insertItem(1, cardMenuItems.openInNewTab)
+            else if (cardMenu.linkThumbnail?.supported === true && !cardMenu.linkThumbnail.complete)
+                insertItem(1, cardMenuItems.linkPreview)
+        }
+
+        function openForSelection() {
+            syncOptionalItems()
+            popup()
+        }
 
         MenuItem {
             text: root.selectedCard?.kind === "text" ? qsTr("Edit text")
@@ -2358,13 +2408,6 @@ FocusScope {
                 else
                     root.activateCard(card)
             }
-        }
-        MenuItem {
-            visible: cardMenu.linkThumbnail?.supported === true && !cardMenu.linkThumbnail.complete
-            enabled: !cardMenu.linkThumbnail?.loading
-            text: cardMenu.linkThumbnail?.failed ? qsTr("Retry Link Preview")
-                : cardMenu.linkThumbnail?.source.toString() ? qsTr("Load Link Details") : qsTr("Load Link Preview")
-            onTriggered: linkThumbnails.requestThumbnail(root.selectedCard.webUrl)
         }
         MenuItem {
             text: qsTr("Duplicate")
