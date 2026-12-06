@@ -40,6 +40,8 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(bool sidebarShown READ sidebarShown WRITE setSidebarShown NOTIFY sidebarShownChanged)
     Q_PROPERTY(bool canvasHoverLabels READ canvasHoverLabels WRITE setCanvasHoverLabels NOTIFY canvasHoverLabelsChanged)
     Q_PROPERTY(bool canvasHoverScale READ canvasHoverScale WRITE setCanvasHoverScale NOTIFY canvasHoverScaleChanged)
+    // When off, canvas text objects keep Markdown markers hidden even at the caret.
+    Q_PROPERTY(bool canvasMarkdownSyntax READ canvasMarkdownSyntax WRITE setCanvasMarkdownSyntax NOTIFY canvasMarkdownSyntaxChanged)
     Q_PROPERTY(bool translucent READ translucent NOTIFY windowStyleChanged)
     Q_PROPERTY(qreal backgroundOpacity READ backgroundOpacity NOTIFY backdropChanged)
 
@@ -92,6 +94,8 @@ public:
     void setCanvasHoverLabels(bool enabled);
     bool canvasHoverScale() const { return canvasHoverScale_; }
     void setCanvasHoverScale(bool enabled);
+    bool canvasMarkdownSyntax() const { return canvasMarkdownSyntax_; }
+    void setCanvasMarkdownSyntax(bool enabled);
     bool translucent() const { return windowStyle_ != Solid; }
     qreal backgroundOpacity() const;
 
@@ -114,6 +118,7 @@ signals:
     void sidebarShownChanged();
     void canvasHoverLabelsChanged();
     void canvasHoverScaleChanged();
+    void canvasMarkdownSyntaxChanged();
     void backdropChanged();
     void openRequested();
 
@@ -152,6 +157,7 @@ private:
     bool sidebarShown_;
     bool canvasHoverLabels_;
     bool canvasHoverScale_;
+    bool canvasMarkdownSyntax_;
     bool nativeBlurAvailable_;
 };
 

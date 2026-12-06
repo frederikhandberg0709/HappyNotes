@@ -30,6 +30,7 @@ constexpr auto preferredSidebarWidthKey = "appearance/preferredSidebarWidth";
 constexpr auto sidebarShownKey = "appearance/sidebarShown";
 constexpr auto canvasHoverLabelsKey = "canvas/hoverLabels";
 constexpr auto canvasHoverScaleKey = "canvas/hoverScale";
+constexpr auto canvasMarkdownSyntaxKey = "canvas/markdownSyntax";
 constexpr QRgb defaultPrimaryColor = 0xff4275d6;
 constexpr QRgb grayscale = 0xff777777;
 struct PrimaryColorPreset {
@@ -259,6 +260,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       sidebarShown_(settings_.value(sidebarShownKey, true).toBool()),
       canvasHoverLabels_(settings_.value(canvasHoverLabelsKey, true).toBool()),
       canvasHoverScale_(settings_.value(canvasHoverScaleKey, true).toBool()),
+      canvasMarkdownSyntax_(settings_.value(canvasMarkdownSyntaxKey, true).toBool()),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);
@@ -337,6 +339,16 @@ void AppearanceSettings::setCanvasHoverScale(bool enabled)
     canvasHoverScale_ = enabled;
     settings_.setValue(canvasHoverScaleKey, enabled);
     emit canvasHoverScaleChanged();
+}
+
+void AppearanceSettings::setCanvasMarkdownSyntax(bool enabled)
+{
+    if (canvasMarkdownSyntax_ == enabled)
+        return;
+
+    canvasMarkdownSyntax_ = enabled;
+    settings_.setValue(canvasMarkdownSyntaxKey, enabled);
+    emit canvasMarkdownSyntaxChanged();
 }
 
 void AppearanceSettings::setWindowStyle(WindowStyle style)

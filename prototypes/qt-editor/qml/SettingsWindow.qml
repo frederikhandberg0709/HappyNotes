@@ -19,7 +19,7 @@ AppearanceWindow {
     required property string editorLayoutMode
     signal editorLayoutModeRequested(string mode)
 
-    enum Page { General, Appearance, MarkdownEditor, Experimental, About }
+    enum Page { General, Appearance, MarkdownEditor, Canvas, Experimental, About }
     property int currentPage: SettingsWindow.General
     readonly property var pages: [
         {
@@ -33,6 +33,10 @@ AppearanceWindow {
         {
             title: qsTr("Markdown Editor"),
             icon: "M4 1.75H9.5L12.5 4.75V14.25H3.5V1.75Z M9.5 1.75V4.75H12.5 M5.75 8H10.25 M5.75 10.75H10.25"
+        },
+        {
+            title: qsTr("Canvas"),
+            icon: "M2.5 2.5H7V7H2.5Z M9 2.5H13.5V5.5H9Z M9 7.5H13.5V13.5H9Z M2.5 9H7V13.5H2.5Z"
         },
         {
             title: qsTr("Experimental"),
@@ -1139,6 +1143,61 @@ AppearanceWindow {
                                     labels: [qsTr("Live Preview"), qsTr("Source Mode")]
                                     currentIndex: MarkdownEditorSettings.defaultSourceMode ? 1 : 0
                                     onActivated: index => MarkdownEditorSettings.defaultSourceMode = index === 1
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Canvas
+                            title: qsTr("Text objects")
+
+                            SettingRow {
+                                id: canvasMarkdownSyntaxRow
+                                title: qsTr("Show Markdown syntax")
+                                description: qsTr("Reveal Markdown markers such as ** and # around the caret while editing text objects. When off, formatting stays rendered and the markers stay hidden.")
+                                searchKeywords: qsTr("canvas text markdown syntax markers hide asterisks rich text")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: AppearanceSettings.canvasMarkdownSyntax
+                                    onToggled: AppearanceSettings.canvasMarkdownSyntax = checked
+                                    Accessible.name: canvasMarkdownSyntaxRow.title
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Canvas
+                            title: qsTr("Hover")
+
+                            SettingRow {
+                                id: canvasHoverLabelsRow
+                                title: qsTr("Show file details on hover")
+                                description: qsTr("Show the file name and details when hovering an object.")
+                                searchKeywords: qsTr("canvas hover label file name details")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: AppearanceSettings.canvasHoverLabels
+                                    onToggled: AppearanceSettings.canvasHoverLabels = checked
+                                    Accessible.name: canvasHoverLabelsRow.title
+                                }
+                            }
+
+                            SettingRow {
+                                id: canvasHoverScaleRow
+                                title: qsTr("Enlarge objects on hover")
+                                description: qsTr("Slightly scale up objects under the pointer.")
+                                searchKeywords: qsTr("canvas hover scale enlarge zoom")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: AppearanceSettings.canvasHoverScale
+                                    onToggled: AppearanceSettings.canvasHoverScale = checked
+                                    Accessible.name: canvasHoverScaleRow.title
                                 }
                             }
                         }

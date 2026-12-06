@@ -3171,6 +3171,12 @@ impl ffi::SpanInspector {
         let mut response = VariantMap::default();
         response.insert(QString::from("math"), QVariant::from(&rendered_math));
         response.insert(QString::from("readingDecorations"), QVariant::from(&ranges.reading_decorations));
+        // Flat [start, end, ...] UTF-16 ranges of markers rendered invisible, for caret stepping.
+        let mut hidden_syntax = QList::<QVariant>::default();
+        for position in &ranges.hidden {
+            hidden_syntax.append(QVariant::from(position));
+        }
+        response.insert(QString::from("hiddenSyntax"), QVariant::from(&hidden_syntax));
         response.insert(
             QString::from("tables"),
             rendered_tables_variant(&rendered_tables),

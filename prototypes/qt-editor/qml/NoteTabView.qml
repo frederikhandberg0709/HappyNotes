@@ -50,6 +50,9 @@ Item {
         return false
     }
     onCanvasTextSourceChanged: if (canvasTextObject) restoreCanvasText()
+    // Canvas text can keep Markdown markers hidden even at the caret, like a rich text box.
+    readonly property bool hidesMarkdownSyntax: canvasTextObject && !AppearanceSettings.canvasMarkdownSyntax
+    onHidesMarkdownSyntaxChanged: Qt.callLater(editor.refreshMarkdown)
     Component.onDestruction: {
         dismissSourceMediaHover(true, false)
         if (embeddedInCanvas)
@@ -1549,6 +1552,9 @@ Item {
                 property var renderedMedia: []
                 property var renderedMath: []
                 property var readingDecorations: []
+                // Flat [start, end, ...] marker ranges hidden while root.hidesMarkdownSyntax, valid for hiddenSyntaxText.
+                property var hiddenSyntax: []
+                property string hiddenSyntaxText: ""
                 property var mediaHeights: ({})
                 property var mediaMetrics: ({})
                 property int mediaCacheRevision: 0
@@ -3011,6 +3017,12 @@ Item {
 
                     const hasSelection = selectionStart !== selectionEnd
 
+                    if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Delete)
+                            && skipHiddenSyntaxForKey(event, modifiers, hasSelection)) {
+                        event.accepted = true
+                        return
+                    }
+
                     // Allow arrow keys to skip collapsed heading sections and enter tables seamlessly.
                     if (!root.sourceMode && modifiers === Qt.NoModifier && !hasSelection) {
                         let dir = ""
@@ -3138,6 +3150,11 @@ Item {
                         }
                     }
 
+                    if (event.key === Qt.Key_Backspace && skipHiddenSyntaxForKey(event, modifiers, hasSelection)) {
+                        event.accepted = true
+                        return
+                    }
+
                     if (Qt.platform.os !== "osx" || event.key !== Qt.Key_Backspace
                             || event.modifiers !== Qt.ControlModifier)
                         return
@@ -3194,13 +3211,79 @@ Item {
                         Qt.callLater(updateOverlayPositions)
                 }
 
+                // Moves position past invisible Markdown markers so the caret never stalls inside them.
+                function hiddenSyntaxEdge(position, forward) {
+                    if (!root.hidesMarkdownSyntax || hiddenSyntaxText !== text)
+                        return position
+                    let moved = true
+                    while (moved) {
+                        moved = false
+                        for (let i = 0; i + 1 < hiddenSyntax.length; i += 2) {
+                            const start = hiddenSyntax[i]
+                            const end = hiddenSyntax[i + 1]
+                            if (forward ? (start <= position && position < end) : (start < position && position <= end)) {
+                                position = forward ? end : start
+                                moved = true
+                            }
+                        }
+                    }
+                    return position
+                }
+
+                // True when the caret sits inside a hidden marker, or before a hidden line prefix
+                // such as `# `, where typing would land outside the formatted text.
+                function caretInHiddenSyntax(position) {
+                    if (!root.hidesMarkdownSyntax || hiddenSyntaxText !== text)
+                        return false
+                    const lineStart = position === 0 || text.charAt(position - 1) === "\n"
+                    for (let i = 0; i + 1 < hiddenSyntax.length; i += 2) {
+                        const start = hiddenSyntax[i]
+                        if ((start < position || (lineStart && start === position)) && position < hiddenSyntax[i + 1])
+                            return true
+                    }
+                    return false
+                }
+
+                // Steps over hidden markers before the text area applies the key, so one press
+                // moves or deletes one visible character. Returns true when it handled the key itself.
+                function skipHiddenSyntaxForKey(event, modifiers, hasSelection) {
+                    if (!root.hidesMarkdownSyntax || activeTableIndex >= 0)
+                        return false
+                    let forward
+                    if (event.key === Qt.Key_Right || event.key === Qt.Key_Delete)
+                        forward = true
+                    else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)
+                        forward = false
+                    else
+                        return false
+                    const extending = modifiers === Qt.ShiftModifier
+                        && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)
+                    if (!extending && (modifiers !== Qt.NoModifier || hasSelection))
+                        return false
+                    const edge = hiddenSyntaxEdge(cursorPosition, forward)
+                    if (edge === cursorPosition)
+                        return false
+                    // Backspace after a hidden line prefix (`# `, `> `) removes the prefix,
+                    // turning the line back into a paragraph instead of joining it to the previous one.
+                    if (event.key === Qt.Key_Backspace && (edge === 0 || text.charAt(edge - 1) === "\n")) {
+                        remove(edge, cursorPosition)
+                        return true
+                    }
+                    if (extending)
+                        moveCursorSelection(edge, TextEdit.SelectCharacters)
+                    else
+                        cursorPosition = edge
+                    return false
+                }
+
                 function refreshMarkdown() {
                     // Keep the layout used for hit testing until the tap finishes.
                     if (root.finishingCanvasEdit || editorTap.pressed || inputMethodComposing)
                         return
 
-                    formattedSelectionStart = activeFocus && !readOnly ? selectionStart : -1
-                    formattedSelectionEnd = activeFocus && !readOnly ? selectionEnd : -1
+                    const revealsSyntax = activeFocus && !readOnly && !root.hidesMarkdownSyntax
+                    formattedSelectionStart = revealsSyntax ? selectionStart : -1
+                    formattedSelectionEnd = revealsSyntax ? selectionEnd : -1
                     const pixelSize = font.pixelSize > 0 ? font.pixelSize : font.pointSize * 96 / 72
                     const overlayResult = inspector.updateMarkdown(
                         textDocument, text, formattedSelectionStart, formattedSelectionEnd,
@@ -3211,6 +3294,9 @@ Item {
                         root.workspaceDirectory, pixelSize, color, editor.textWidth, root.devicePixelRatio)
                     updateDocumentLayout()
                     readingDecorations = (overlayResult && overlayResult.readingDecorations) || []
+                    hiddenSyntax = root.hidesMarkdownSyntax && overlayResult && overlayResult.hiddenSyntax
+                        ? overlayResult.hiddenSyntax : []
+                    hiddenSyntaxText = text
                     renderedMath = (overlayResult && overlayResult.math) || []
                     renderedTables = (overlayResult && overlayResult.tables) ? overlayResult.tables : []
                     renderedListMarkers = (overlayResult && overlayResult.listMarkers) ? overlayResult.listMarkers : []
@@ -3359,6 +3445,16 @@ Item {
                         const cell = inspector.cellAtPosition(text, cursorPosition)
                         if (cell && cell.tableIndex !== undefined) {
                             enterTableCell(cell.tableIndex, cell.row, cell.col, "end", 0, 0)
+                            return
+                        }
+                    }
+                    // A click or line move can leave the caret in a hidden marker; typing there would split it.
+                    if (selectionStart === selectionEnd && caretInHiddenSyntax(cursorPosition)) {
+                        let target = hiddenSyntaxEdge(cursorPosition, cursorPosition >= previousCursorPosition)
+                        if (target === cursorPosition)
+                            target = hiddenSyntaxEdge(cursorPosition, true)
+                        if (target !== cursorPosition) {
+                            cursorPosition = target
                             return
                         }
                     }

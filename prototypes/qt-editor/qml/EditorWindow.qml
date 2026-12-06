@@ -3569,6 +3569,14 @@ AppearanceWindow {
                 checked: AppearanceSettings.canvasHoverScale
                 onTriggered: AppearanceSettings.canvasHoverScale = checked
             }
+            MenuSeparator {}
+            Action {
+                text: qsTr("Show Markdown Syntax in Text")
+                enabled: window.active && !window.modalBlocked
+                checkable: true
+                checked: AppearanceSettings.canvasMarkdownSyntax
+                onTriggered: AppearanceSettings.canvasMarkdownSyntax = checked
+            }
         }
         Menu {
             title: qsTr("&View")
