@@ -687,18 +687,41 @@ Item {
         y: tabRow.y
         z: 1
 
-        SidebarToggleButton {
-            visible: root.showLeftSidebarToggle
-            action: root.sidebarAction
-            tooltipHost: root.editorHost
-            tooltipSource: "tab"
-            tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
-        }
-
+        // Collapses (width + fade) while the left sidebar is open and hosts its own toggle;
+        // timed to match the sidebar's open/close animation so the two crossfade.
         Item {
-            visible: root.showLeftSidebarToggle
-            width: 6
-            height: 1
+            id: leftSidebarToggleContainer
+            property bool animateReveal: false
+            property real revealProgress: root.showLeftSidebarToggle ? 1.0 : 0.0
+            readonly property real fullWidth: leftSidebarToggle.implicitWidth + 6
+
+            width: Math.round(fullWidth * revealProgress)
+            height: leftSidebarToggle.implicitHeight
+            visible: revealProgress > 0.005
+            clip: revealProgress < 0.995
+
+            Component.onCompleted: Qt.callLater(function() { animateReveal = true })
+
+            Behavior on revealProgress {
+                enabled: leftSidebarToggleContainer.animateReveal
+                NumberAnimation {
+                    duration: 260
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            SidebarToggleButton {
+                id: leftSidebarToggle
+                x: Math.round(-(1.0 - leftSidebarToggleContainer.revealProgress) * 10)
+                opacity: Math.max(0.0, Math.min(1.0, (leftSidebarToggleContainer.revealProgress - 0.12) / 0.88))
+                scale: 0.92 + 0.08 * leftSidebarToggleContainer.revealProgress
+                transformOrigin: Item.Left
+                action: root.sidebarAction
+                tooltipHost: root.editorHost
+                tooltipSource: "tab"
+                tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+                    && root.showLeftSidebarToggle && leftSidebarToggleContainer.revealProgress > 0.95
+            }
         }
 
         SpaceSwitcherButton {
@@ -773,20 +796,45 @@ Item {
         }
     }
 
-    Row {
+    // Mirrors leftSidebarToggleContainer for the right sidebar; its width includes the
+    // gap to the tabs so the tab strip eases over as it collapses.
+    Item {
         id: trailingControls
-        visible: root.showRightSidebarToggle
+        property bool animateReveal: false
+        property real revealProgress: root.showRightSidebarToggle ? 1.0 : 0.0
+        readonly property real fullWidth: rightSidebarToggle.implicitWidth + 4
+
         anchors.right: parent.right
         anchors.rightMargin: 10
         y: tabRow.y
         z: 1
+        width: Math.round(fullWidth * revealProgress)
+        height: rightSidebarToggle.implicitHeight
+        visible: revealProgress > 0.005
+        clip: revealProgress < 0.995
+
+        Component.onCompleted: Qt.callLater(function() { animateReveal = true })
+
+        Behavior on revealProgress {
+            enabled: trailingControls.animateReveal
+            NumberAnimation {
+                duration: 260
+                easing.type: Easing.OutCubic
+            }
+        }
 
         SidebarToggleButton {
+            id: rightSidebarToggle
             rightSide: true
+            x: trailingControls.width - width + Math.round((1.0 - trailingControls.revealProgress) * 10)
+            opacity: Math.max(0.0, Math.min(1.0, (trailingControls.revealProgress - 0.12) / 0.88))
+            scale: 0.92 + 0.08 * trailingControls.revealProgress
+            transformOrigin: Item.Right
             action: root.rightSidebarAction
             tooltipHost: root.editorHost
             tooltipSource: "tab"
             tooltipAllowed: !root.dragActive && !root.anyContextMenuOpen
+                && root.showRightSidebarToggle && trailingControls.revealProgress > 0.95
         }
     }
 
@@ -798,7 +846,7 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.leftMargin: 16 + navigationControls.width
-        anchors.rightMargin: root.showRightSidebarToggle ? (14 + trailingControls.width) : 10
+        anchors.rightMargin: 10 + trailingControls.width
         anchors.topMargin: 0
         anchors.bottomMargin: 0
         clip: true
