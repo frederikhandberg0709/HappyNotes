@@ -5,7 +5,7 @@
 #include <QImage>
 #include <QObject>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
 #include <QSet>
 #include <QSize>
 #include <QSizeF>
@@ -21,6 +21,7 @@
 #include <unordered_map>
 
 class QMediaPlayer;
+class QQuickWindow;
 class QVideoFrame;
 class QVideoSink;
 
@@ -196,7 +197,7 @@ private:
     qsizetype cachedBytes_ = 0;
 };
 
-class RoundedMediaImage : public QQuickPaintedItem {
+class RoundedMediaImage : public QQuickItem {
     Q_OBJECT
 
     Q_PROPERTY(QObject *store READ store WRITE setStore NOTIFY storeChanged)
@@ -223,8 +224,6 @@ public:
     bool preserveAspectFit() const { return preserveAspectFit_; }
     void setPreserveAspectFit(bool fit);
 
-    void paint(QPainter *painter) override;
-
 signals:
     void storeChanged();
     void cacheKeyChanged();
@@ -232,12 +231,19 @@ signals:
     void revisionChanged();
     void preserveAspectFitChanged();
 
+protected:
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
+
 private:
+    QSGNode *updateSoftwarePaintNode(QSGNode *oldNode, QQuickWindow *window, const QRectF &bounds);
+
     QPointer<MediaImageStore> store_;
     QString cacheKey_;
     qreal cornerRadius_ = 10.0;
     int revision_ = 0;
     bool preserveAspectFit_ = false;
+    bool imageDirty_ = true;
 };
 
 #endif // NOTES_QT_EDITOR_MEDIA_IMAGE_H

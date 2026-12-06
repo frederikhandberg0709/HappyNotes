@@ -264,19 +264,6 @@ FocusScope {
             : Qt.size(0, 0)
     }
 
-    function mediaImageTextureSize(width, height) {
-        if (snapshotMode)
-            return snapshotTextureSize(width, height)
-        const dpr = Math.max(1, Screen.devicePixelRatio)
-        const maxDim = 1024
-        const pw = Math.max(1, Math.ceil(width * dpr))
-        const ph = Math.max(1, Math.ceil(height * dpr))
-        if (pw <= maxDim && ph <= maxDim)
-            return Qt.size(pw, ph)
-        const scale = maxDim / Math.max(pw, ph)
-        return Qt.size(Math.max(1, Math.round(pw * scale)), Math.max(1, Math.round(ph * scale)))
-    }
-
     function saveDestination(url) {
         return file.saveDestination(url)
     }
@@ -1375,7 +1362,6 @@ FocusScope {
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
-                    textureSize: root.mediaImageTextureSize(width, height)
                 }
 
                 Rectangle {

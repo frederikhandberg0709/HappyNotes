@@ -17,7 +17,15 @@
 #include <QMetaObject>
 #include <QPainter>
 #include <QPainterPath>
+#include <QQuickWindow>
 #include <QRunnable>
+#include <QSGGeometry>
+#include <QSGGeometryNode>
+#include <QSGMaterial>
+#include <QSGMaterialShader>
+#include <QSGRendererInterface>
+#include <QSGSimpleTextureNode>
+#include <QSGTexture>
 #include <QThread>
 #include <QThreadPool>
 #include <QTransform>
@@ -27,6 +35,7 @@
 #include <QtQml/qqml.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 void registerMediaQmlTypes()
 {
@@ -1382,11 +1391,234 @@ void MediaImageStore::evictIfNeeded()
     }
 }
 
-RoundedMediaImage::RoundedMediaImage(QQuickItem *parent)
-    : QQuickPaintedItem(parent)
+namespace {
+
+QRectF computeRoundedMediaTargetRect(const QRectF &bounds,
+                                     const QSize &imageSize,
+                                     bool preserveAspectFit)
 {
-    setAntialiasing(true);
-    setRenderTarget(QQuickPaintedItem::FramebufferObject);
+    QRectF targetRect = bounds;
+    if (preserveAspectFit && imageSize.width() > 0 && imageSize.height() > 0
+        && bounds.width() > 0.0 && bounds.height() > 0.0) {
+        const qreal imgAspect = static_cast<qreal>(imageSize.width())
+                                / static_cast<qreal>(imageSize.height());
+        const qreal boxAspect = bounds.width() / bounds.height();
+        if (imgAspect > boxAspect) {
+            const qreal h = bounds.width() / imgAspect;
+            targetRect = QRectF(bounds.x(), bounds.y() + (bounds.height() - h) * 0.5,
+                                bounds.width(), h);
+        } else {
+            const qreal w = bounds.height() * imgAspect;
+            targetRect = QRectF(bounds.x() + (bounds.width() - w) * 0.5, bounds.y(),
+                                w, bounds.height());
+        }
+    }
+    return targetRect;
+}
+
+class RoundedMediaMaterial;
+
+class RoundedMediaShader final : public QSGMaterialShader {
+public:
+    RoundedMediaShader()
+    {
+        setShaderFileName(
+            VertexStage,
+            QStringLiteral(":/qt/qml/Notes/Editor/shaders/rounded_media_image.vert.qsb"));
+        setShaderFileName(
+            FragmentStage,
+            QStringLiteral(":/qt/qml/Notes/Editor/shaders/rounded_media_image.frag.qsb"));
+    }
+
+    bool updateUniformData(RenderState &state,
+                           QSGMaterial *newMaterial,
+                           QSGMaterial *oldMaterial) override;
+
+    void updateSampledImage(RenderState &state,
+                            int binding,
+                            QSGTexture **texture,
+                            QSGMaterial *newMaterial,
+                            QSGMaterial *oldMaterial) override;
+};
+
+class RoundedMediaMaterial final : public QSGMaterial {
+public:
+    RoundedMediaMaterial()
+    {
+        setFlag(QSGMaterial::Blending, true);
+    }
+
+    QSGMaterialType *type() const override
+    {
+        static QSGMaterialType materialType;
+        return &materialType;
+    }
+
+    QSGMaterialShader *createShader(QSGRendererInterface::RenderMode) const override
+    {
+        return new RoundedMediaShader();
+    }
+
+    int compare(const QSGMaterial *other) const override
+    {
+        const auto *rhs = static_cast<const RoundedMediaMaterial *>(other);
+        const qint64 lhsKey = texture_ ? texture_->comparisonKey() : 0;
+        const qint64 rhsKey = rhs->texture_ ? rhs->texture_->comparisonKey() : 0;
+        if (lhsKey != rhsKey)
+            return lhsKey < rhsKey ? -1 : 1;
+        if (cornerRadius_ != rhs->cornerRadius_)
+            return cornerRadius_ < rhs->cornerRadius_ ? -1 : 1;
+        if (rectSize_.width() != rhs->rectSize_.width())
+            return rectSize_.width() < rhs->rectSize_.width() ? -1 : 1;
+        if (rectSize_.height() != rhs->rectSize_.height())
+            return rectSize_.height() < rhs->rectSize_.height() ? -1 : 1;
+        return 0;
+    }
+
+    QSGTexture *texture() const { return texture_; }
+    void setTexture(QSGTexture *texture) { texture_ = texture; }
+
+    float cornerRadius() const { return cornerRadius_; }
+    void setCornerRadius(float radius) { cornerRadius_ = radius; }
+
+    QSizeF rectSize() const { return rectSize_; }
+    void setRectSize(const QSizeF &size) { rectSize_ = size; }
+
+private:
+    QSGTexture *texture_ = nullptr;
+    float cornerRadius_ = 0.0f;
+    QSizeF rectSize_;
+};
+
+bool RoundedMediaShader::updateUniformData(RenderState &state,
+                                           QSGMaterial *newMaterial,
+                                           QSGMaterial *oldMaterial)
+{
+    bool changed = false;
+    QByteArray *buf = state.uniformData();
+    Q_ASSERT(buf->size() >= 80);
+
+    if (state.isMatrixDirty()) {
+        const QMatrix4x4 m = state.combinedMatrix();
+        std::memcpy(buf->data(), m.constData(), 64);
+        changed = true;
+    }
+
+    if (state.isOpacityDirty()) {
+        const float opacity = state.opacity();
+        std::memcpy(buf->data() + 64, &opacity, 4);
+        changed = true;
+    }
+
+    const auto *mat = static_cast<const RoundedMediaMaterial *>(newMaterial);
+    const float params[3] = {
+        mat->cornerRadius(),
+        static_cast<float>(mat->rectSize().width()),
+        static_cast<float>(mat->rectSize().height()),
+    };
+    static_assert(sizeof(params) == 12);
+    if (!oldMaterial || std::memcmp(buf->constData() + 68, params, sizeof(params)) != 0) {
+        std::memcpy(buf->data() + 68, params, sizeof(params));
+        changed = true;
+    }
+
+    return changed;
+}
+
+void RoundedMediaShader::updateSampledImage(RenderState &state,
+                                            int binding,
+                                            QSGTexture **texture,
+                                            QSGMaterial *newMaterial,
+                                            QSGMaterial *oldMaterial)
+{
+    Q_UNUSED(oldMaterial);
+    if (binding == 1) {
+        const auto *mat = static_cast<const RoundedMediaMaterial *>(newMaterial);
+        QSGTexture *tex = mat->texture();
+        if (tex)
+            tex->commitTextureOperations(state.rhi(), state.resourceUpdateBatch());
+        *texture = tex;
+    }
+}
+
+class RoundedMediaGpuNode final : public QSGGeometryNode {
+public:
+    RoundedMediaGpuNode()
+        : geometry_(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
+    {
+        geometry_.setDrawingMode(QSGGeometry::DrawTriangleStrip);
+        setGeometry(&geometry_);
+        setMaterial(&material_);
+    }
+
+    ~RoundedMediaGpuNode() override
+    {
+        material_.setTexture(nullptr);
+        texture_.reset();
+    }
+
+    bool hasTexture() const { return texture_ != nullptr; }
+    qint64 uploadedImageCacheKey() const { return uploadedImageCacheKey_; }
+    QSize uploadedImageSize() const { return uploadedImageSize_; }
+
+    void setTexture(QSGTexture *tex, qint64 imageCacheKey, const QSize &imageSize)
+    {
+        material_.setTexture(tex);
+        texture_.reset(tex);
+        uploadedImageCacheKey_ = imageCacheKey;
+        uploadedImageSize_ = imageSize;
+        markDirty(QSGNode::DirtyMaterial);
+    }
+
+    void updateGeometryAndMaterial(const QRectF &targetRect, qreal cornerRadius)
+    {
+        if (targetRect != lastTargetRect_) {
+            QSGGeometry::updateTexturedRectGeometry(
+                &geometry_, targetRect, QRectF(0.0, 0.0, 1.0, 1.0));
+            markDirty(QSGNode::DirtyGeometry);
+        }
+
+        const float radius = static_cast<float>(std::max<qreal>(0.0, cornerRadius));
+        if (targetRect.size() != lastTargetRect_.size() || radius != lastCornerRadius_) {
+            material_.setRectSize(targetRect.size());
+            material_.setCornerRadius(radius);
+            lastCornerRadius_ = radius;
+            markDirty(QSGNode::DirtyMaterial);
+        }
+
+        lastTargetRect_ = targetRect;
+    }
+
+private:
+    QSGGeometry geometry_;
+    RoundedMediaMaterial material_;
+    std::unique_ptr<QSGTexture> texture_;
+    qint64 uploadedImageCacheKey_ = 0;
+    QSize uploadedImageSize_;
+    QRectF lastTargetRect_;
+    float lastCornerRadius_ = -1.0f;
+};
+
+class RoundedMediaSoftwareNode final : public QSGSimpleTextureNode {
+public:
+    RoundedMediaSoftwareNode()
+    {
+        setOwnsTexture(true);
+        setFiltering(QSGTexture::Linear);
+    }
+
+    qint64 sourceImageCacheKey = 0;
+    QSize sourceImageSize;
+    QSize renderedPixelSize;
+    qreal renderedCornerRadius = -1.0;
+};
+
+} // namespace
+
+RoundedMediaImage::RoundedMediaImage(QQuickItem *parent)
+    : QQuickItem(parent)
+{
+    setFlag(ItemHasContents, true);
 }
 
 void RoundedMediaImage::setStore(QObject *store)
@@ -1394,7 +1626,16 @@ void RoundedMediaImage::setStore(QObject *store)
     auto *typed = qobject_cast<MediaImageStore *>(store);
     if (store_.data() == typed)
         return;
+    if (store_)
+        disconnect(store_, &QObject::destroyed, this, nullptr);
     store_ = typed;
+    if (store_) {
+        connect(store_, &QObject::destroyed, this, [this]() {
+            imageDirty_ = true;
+            update();
+        });
+    }
+    imageDirty_ = true;
     emit storeChanged();
     update();
 }
@@ -1404,6 +1645,7 @@ void RoundedMediaImage::setCacheKey(const QString &key)
     if (cacheKey_ == key)
         return;
     cacheKey_ = key;
+    imageDirty_ = true;
     emit cacheKeyChanged();
     update();
 }
@@ -1411,7 +1653,7 @@ void RoundedMediaImage::setCacheKey(const QString &key)
 void RoundedMediaImage::setCornerRadius(qreal radius)
 {
     const qreal clamped = std::max<qreal>(0.0, radius);
-    if (std::abs(cornerRadius_ - clamped) < 0.1)
+    if (qFuzzyCompare(cornerRadius_ + 1.0, clamped + 1.0))
         return;
     cornerRadius_ = clamped;
     emit cornerRadiusChanged();
@@ -1423,6 +1665,7 @@ void RoundedMediaImage::setRevision(int rev)
     if (revision_ == rev)
         return;
     revision_ = rev;
+    imageDirty_ = true;
     emit revisionChanged();
     update();
 }
@@ -1436,38 +1679,154 @@ void RoundedMediaImage::setPreserveAspectFit(bool fit)
     update();
 }
 
-void RoundedMediaImage::paint(QPainter *painter)
+void RoundedMediaImage::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
 {
-    if (!store_ || cacheKey_.isEmpty())
-        return;
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size())
+        update();
+}
+
+QSGNode *RoundedMediaImage::updateSoftwarePaintNode(QSGNode *oldNode,
+                                                    QQuickWindow *win,
+                                                    const QRectF &bounds)
+{
+    auto *node = static_cast<RoundedMediaSoftwareNode *>(oldNode);
     const QImage image = store_->cachedImage(cacheKey_);
-    if (image.isNull())
-        return;
+    if (image.isNull()) {
+        delete node;
+        return nullptr;
+    }
+
+    if (!node)
+        node = new RoundedMediaSoftwareNode();
+
+    const QRectF targetRect = computeRoundedMediaTargetRect(
+        bounds, image.size(), preserveAspectFit_);
+    if (targetRect.isEmpty()) {
+        delete node;
+        return nullptr;
+    }
+
+    const qreal clampedRadius = std::max<qreal>(0.0, cornerRadius_);
+    if (clampedRadius <= 0.0) {
+        if (!node->texture() || node->sourceImageCacheKey != image.cacheKey()
+            || node->renderedCornerRadius > 0.0) {
+            QSGTexture *tex = win->createTextureFromImage(
+                image, QQuickWindow::TextureHasAlphaChannel);
+            if (!tex) {
+                delete node;
+                return nullptr;
+            }
+            node->setTexture(tex);
+            node->sourceImageCacheKey = image.cacheKey();
+            node->sourceImageSize = image.size();
+            node->renderedPixelSize = image.size();
+            node->renderedCornerRadius = 0.0;
+        }
+        node->setRect(targetRect);
+        return node;
+    }
+
+    const qreal dpr = std::max<qreal>(1.0, win->effectiveDevicePixelRatio());
+    constexpr int kMaxSoftwareDim = 1024;
+    int pw = std::max(1, static_cast<int>(std::ceil(targetRect.width() * dpr)));
+    int ph = std::max(1, static_cast<int>(std::ceil(targetRect.height() * dpr)));
+    if (pw > kMaxSoftwareDim || ph > kMaxSoftwareDim) {
+        const qreal scale = static_cast<qreal>(kMaxSoftwareDim) / static_cast<qreal>(std::max(pw, ph));
+        pw = std::max(1, static_cast<int>(std::lround(pw * scale)));
+        ph = std::max(1, static_cast<int>(std::lround(ph * scale)));
+    }
+    const QSize pixelSize(pw, ph);
+
+    if (!node->texture() || node->sourceImageCacheKey != image.cacheKey()
+        || node->renderedPixelSize != pixelSize
+        || !qFuzzyCompare(node->renderedCornerRadius + 1.0, clampedRadius + 1.0)) {
+        QImage rounded(pixelSize, QImage::Format_ARGB32_Premultiplied);
+        rounded.fill(Qt::transparent);
+        QPainter painter(&rounded);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const qreal rx = clampedRadius * (static_cast<qreal>(pw) / targetRect.width());
+        const qreal ry = clampedRadius * (static_cast<qreal>(ph) / targetRect.height());
+        QPainterPath clipPath;
+        clipPath.addRoundedRect(QRectF(0.0, 0.0, pw, ph), rx, ry);
+        painter.setClipPath(clipPath);
+        painter.drawImage(QRectF(0.0, 0.0, pw, ph), image);
+        painter.end();
+
+        QSGTexture *tex = win->createTextureFromImage(
+            rounded, QQuickWindow::TextureHasAlphaChannel);
+        if (!tex) {
+            delete node;
+            return nullptr;
+        }
+        node->setTexture(tex);
+        node->sourceImageCacheKey = image.cacheKey();
+        node->sourceImageSize = image.size();
+        node->renderedPixelSize = pixelSize;
+        node->renderedCornerRadius = clampedRadius;
+    }
+
+    node->setRect(targetRect);
+    return node;
+}
+
+QSGNode *RoundedMediaImage::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
+{
+    QQuickWindow *win = window();
+    if (!win || !store_ || cacheKey_.isEmpty()) {
+        delete oldNode;
+        return nullptr;
+    }
 
     const QRectF bounds = boundingRect();
-    if (bounds.isEmpty())
-        return;
+    if (bounds.isEmpty()) {
+        delete oldNode;
+        return nullptr;
+    }
 
-    QRectF targetRect = bounds;
-    if (preserveAspectFit_ && image.width() > 0 && image.height() > 0) {
-        const qreal imgAspect = static_cast<qreal>(image.width()) / static_cast<qreal>(image.height());
-        const qreal boxAspect = bounds.width() / bounds.height();
-        if (imgAspect > boxAspect) {
-            const qreal h = bounds.width() / imgAspect;
-            targetRect = QRectF(bounds.x(), bounds.y() + (bounds.height() - h) * 0.5, bounds.width(), h);
-        } else {
-            const qreal w = bounds.height() * imgAspect;
-            targetRect = QRectF(bounds.x() + (bounds.width() - w) * 0.5, bounds.y(), w, bounds.height());
+    const auto *ri = win->rendererInterface();
+    if (ri && ri->graphicsApi() == QSGRendererInterface::Software) {
+        imageDirty_ = false;
+        return updateSoftwarePaintNode(oldNode, win, bounds);
+    }
+
+    auto *node = static_cast<RoundedMediaGpuNode *>(oldNode);
+    const bool needsImageCheck = !node || !node->hasTexture() || imageDirty_;
+    imageDirty_ = false;
+
+    if (needsImageCheck) {
+        const QImage image = store_->cachedImage(cacheKey_);
+        if (image.isNull()) {
+            delete node;
+            return nullptr;
+        }
+        if (!node)
+            node = new RoundedMediaGpuNode();
+        if (!node->hasTexture() || node->uploadedImageCacheKey() != image.cacheKey()) {
+            const QQuickWindow::CreateTextureOptions options =
+                QQuickWindow::CreateTextureOptions(QQuickWindow::TextureHasAlphaChannel)
+                | QQuickWindow::TextureHasMipmaps;
+            QSGTexture *tex = win->createTextureFromImage(image, options);
+            if (!tex) {
+                delete node;
+                return nullptr;
+            }
+            tex->setFiltering(QSGTexture::Linear);
+            tex->setMipmapFiltering(QSGTexture::Linear);
+            tex->setHorizontalWrapMode(QSGTexture::ClampToEdge);
+            tex->setVerticalWrapMode(QSGTexture::ClampToEdge);
+            node->setTexture(tex, image.cacheKey(), image.size());
         }
     }
 
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+    const QRectF targetRect = computeRoundedMediaTargetRect(
+        bounds, node->uploadedImageSize(), preserveAspectFit_);
+    if (targetRect.isEmpty()) {
+        delete node;
+        return nullptr;
+    }
 
-    QPainterPath clipPath;
-    clipPath.addRoundedRect(targetRect, cornerRadius_, cornerRadius_);
-    painter->setClipPath(clipPath);
-    painter->drawImage(targetRect, image);
-    painter->restore();
+    node->updateGeometryAndMaterial(targetRect, cornerRadius_);
+    return node;
 }

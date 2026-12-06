@@ -45,7 +45,12 @@ fn compile_shaders(out_dir: &Path) -> PathBuf {
     let shader_out_dir = out_dir.join("shaders");
     fs::create_dir_all(&shader_out_dir).expect("failed to create shader output directory");
 
-    let shaders = ["shaders/kawase_blur.frag", "shaders/progressive_blur.frag"];
+    let shaders = [
+        "shaders/kawase_blur.frag",
+        "shaders/progressive_blur.frag",
+        "shaders/rounded_media_image.vert",
+        "shaders/rounded_media_image.frag",
+    ];
     let mut qrc_entries = String::new();
 
     for shader_rel in shaders {
@@ -58,8 +63,13 @@ fn compile_shaders(out_dir: &Path) -> PathBuf {
         let qsb_name = format!("{file_name}.qsb");
         let out_path = shader_out_dir.join(&qsb_name);
 
-        let status = Command::new(&qsb)
-            .args(["--qt6", "-o"])
+        let mut qsb_cmd = Command::new(&qsb);
+        qsb_cmd.arg("--qt6");
+        if src_path.extension().and_then(|ext| ext.to_str()) == Some("vert") {
+            qsb_cmd.arg("--batchable");
+        }
+        let status = qsb_cmd
+            .arg("-o")
             .arg(&out_path)
             .arg(src_path)
             .status()
