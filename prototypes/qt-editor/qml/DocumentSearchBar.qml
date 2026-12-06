@@ -14,6 +14,9 @@ FocusScope {
     property bool opened: false
     property string dockSide: "none" // "none" | "left" | "right"
     readonly property bool docked: dockSide !== "none"
+    // Room the docked titlebar leaves for the host sidebar's toggle button.
+    property real titleBarLeadingInset: 0
+    property real titleBarTrailingInset: 0
     property bool showHeader: true
     property bool replaceExpanded: false
     property bool readOnly: false
@@ -654,8 +657,8 @@ FocusScope {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+                anchors.leftMargin: 12 + bar.titleBarLeadingInset
+                anchors.rightMargin: 12 + bar.titleBarTrailingInset
                 spacing: 6
 
                 Text {

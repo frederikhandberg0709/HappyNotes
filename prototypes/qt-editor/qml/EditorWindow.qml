@@ -28,6 +28,10 @@ AppearanceWindow {
     readonly property bool floatingSidebars: GeneralSettings.floatingSidebars
     readonly property int floatingSidebarInset: floatingSidebars ? 8 : 0
     readonly property real floatingSidebarRadius: floatingSidebars ? 12 : 0
+    // With a full-width toolbar the toggles stay in the toolbar; otherwise an open sidebar
+    // hosts its own toggle in the top corner facing the editor.
+    readonly property bool sidebarTogglesInsideSidebars: !fullWidthToolbar
+    readonly property real sidebarToggleTitleReserve: 34
     readonly property real leftSidebarOccupiedWidth:
         (window.leftSidebarWidth + window.floatingSidebarInset + sidebarDivider.dividerWidth) * sidebarViewport.openProgress
     readonly property real rightSidebarOccupiedWidth:
@@ -2493,6 +2497,18 @@ AppearanceWindow {
         }
     }
 
+    // A left sidebar's toggle sits at its trailing (right) edge, a right sidebar's at its
+    // leading (left) edge, so docked panel titlebars leave room on that side.
+    function sidebarToggleTitleInset(dockSide, edge) {
+        if (!sidebarTogglesInsideSidebars)
+            return 0;
+        if (edge === "trailing" && dockSide === "left")
+            return sidebarToggleTitleReserve;
+        if (edge === "leading" && dockSide === "right")
+            return sidebarToggleTitleReserve;
+        return 0;
+    }
+
     function closeSidebar(side) {
         dismissHoverPreview("all", true, false);
         const docked = fullOrderForSide(side).slice();
@@ -4371,6 +4387,21 @@ AppearanceWindow {
                 onCloseSidebarRequested: window.closeSidebar("left")
             }
         }
+
+        // Hide toggle in the top-right corner, aligned with the docked panel titlebar.
+        SidebarToggleButton {
+            id: leftSidebarInnerToggle
+            visible: window.sidebarTogglesInsideSidebars && window.leftSidebarAvailable
+                && sidebarViewport.openProgress > 0.05
+            opacity: sidebarViewport.openProgress
+            x: parent.width - width - 4
+            y: Math.round((40 - height) / 2)
+            z: 2
+            action: toggleSidebarAction
+            tooltipHost: window
+            tooltipSource: "tab"
+            tooltipAllowed: window.sidebarReady && !leftSidebarContentHost.swipeActive
+        }
     }
 
     NoteSidebar {
@@ -4379,6 +4410,8 @@ AppearanceWindow {
         dragOverlay: window.contentItem
         dragCoordinateSpace: window.contentItem
         dockSide: window.explorerDockSide
+        titleBarLeadingInset: window.sidebarToggleTitleInset(dockSide, "leading")
+        titleBarTrailingInset: window.sidebarToggleTitleInset(dockSide, "trailing")
         preferredFloatingWidth: window.explorerFloatWidth
         parent: dockSide === "left"
             ? leftSidebarContentHost
@@ -4734,8 +4767,10 @@ AppearanceWindow {
         z: 10
         sidebarAction: toggleSidebarAction
         showLeftSidebarToggle: window.leftSidebarAvailable
+            && (!window.sidebarTogglesInsideSidebars || !window.sidebarOpen)
         rightSidebarAction: toggleRightSidebarAction
         showRightSidebarToggle: window.rightSidebarAvailable
+            && (!window.sidebarTogglesInsideSidebars || !window.rightSidebarOpen)
         spaceName: window.currentSpaceName
         spaceIconKind: window.currentSpaceIconKind
         spaceIconValue: window.currentSpaceIconValue
@@ -4988,6 +5023,22 @@ AppearanceWindow {
                 onCloseSidebarRequested: window.closeSidebar("right")
             }
         }
+
+        // Hide toggle in the top-left corner, aligned with the docked panel titlebar.
+        SidebarToggleButton {
+            id: rightSidebarInnerToggle
+            rightSide: true
+            visible: window.sidebarTogglesInsideSidebars && window.rightSidebarAvailable
+                && rightSidebarViewport.openProgress > 0.05
+            opacity: rightSidebarViewport.openProgress
+            x: 4
+            y: Math.round((40 - height) / 2)
+            z: 2
+            action: toggleRightSidebarAction
+            tooltipHost: window
+            tooltipSource: "tab"
+            tooltipAllowed: window.rightSidebarReady && !rightSidebarContentHost.swipeActive
+        }
     }
 
     // Floating layer for undocked Attachments, Document Search, and Outline panels.
@@ -5110,6 +5161,8 @@ AppearanceWindow {
         editorHost: window
         dragCoordinateSpace: window.contentItem
         dockSide: window.attachmentsDockSide
+        titleBarLeadingInset: window.sidebarToggleTitleInset(dockSide, "leading")
+        titleBarTrailingInset: window.sidebarToggleTitleInset(dockSide, "trailing")
         parent: dockSide === "left"
             ? leftSidebarContentHost
             : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
@@ -5187,6 +5240,8 @@ AppearanceWindow {
         id: documentSearchPanel
         dragCoordinateSpace: window.contentItem
         dockSide: window.searchDockSide
+        titleBarLeadingInset: window.sidebarToggleTitleInset(dockSide, "leading")
+        titleBarTrailingInset: window.sidebarToggleTitleInset(dockSide, "trailing")
         parent: dockSide === "left"
             ? leftSidebarContentHost
             : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
@@ -5266,6 +5321,8 @@ AppearanceWindow {
         editorHost: window
         dragCoordinateSpace: window.contentItem
         dockSide: window.outlineDockSide
+        titleBarLeadingInset: window.sidebarToggleTitleInset(dockSide, "leading")
+        titleBarTrailingInset: window.sidebarToggleTitleInset(dockSide, "trailing")
         parent: dockSide === "left"
             ? leftSidebarContentHost
             : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
@@ -5335,6 +5392,8 @@ AppearanceWindow {
         editorHost: window
         dragCoordinateSpace: window.contentItem
         dockSide: window.globalSearchDockSide
+        titleBarLeadingInset: window.sidebarToggleTitleInset(dockSide, "leading")
+        titleBarTrailingInset: window.sidebarToggleTitleInset(dockSide, "trailing")
         parent: dockSide === "left"
             ? leftSidebarContentHost
             : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
@@ -5415,6 +5474,8 @@ AppearanceWindow {
         editorHost: window
         dragCoordinateSpace: window.contentItem
         dockSide: window.bookmarksDockSide
+        titleBarLeadingInset: window.sidebarToggleTitleInset(dockSide, "leading")
+        titleBarTrailingInset: window.sidebarToggleTitleInset(dockSide, "trailing")
         parent: dockSide === "left"
             ? leftSidebarContentHost
             : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)

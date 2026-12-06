@@ -16,6 +16,9 @@ Pane {
     property Item dragCoordinateSpace: null
     property string dockSide: "left" // "left" | "right" | "none"
     readonly property bool docked: dockSide !== "none"
+    // Room the docked titlebar leaves for the host sidebar's toggle button.
+    property real titleBarLeadingInset: 0
+    property real titleBarTrailingInset: 0
     readonly property bool darkMode: AppearanceSettings.darkTheme
     property real preferredFloatingWidth: 260
     property real contentOpacity: 1
@@ -1687,8 +1690,8 @@ Pane {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 8
+                        anchors.leftMargin: 12 + sidebar.titleBarLeadingInset
+                        anchors.rightMargin: 8 + sidebar.titleBarTrailingInset
                         spacing: 6
 
                         Label {
