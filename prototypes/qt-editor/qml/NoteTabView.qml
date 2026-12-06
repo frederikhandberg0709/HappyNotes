@@ -34,6 +34,10 @@ Item {
     property string loadedCanvasText: ""
     readonly property alias canvasText: editor.text
     readonly property bool canvasTextModified: canvasTextObject && canvasText !== loadedCanvasText
+    // Bitmask from SpanInspector.activeFormats for the canvas text toolbar; tracks the caret.
+    readonly property int canvasActiveFormats: canvasTextObject && !canvasPreview && editor.activeTableIndex < 0
+        ? (editor.text, inspector.activeFormats(editor.textDocument, editor.selectionStart, editor.selectionEnd))
+        : 0
     readonly property bool canvasTextHasFocus: {
         if (!canvasTextObject)
             return false

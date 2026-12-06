@@ -12,6 +12,7 @@ FocusScope {
     required property var tooltipHost
     required property string tooltipKey
     readonly property bool showFormatting: card?.editingText ?? false
+    readonly property int activeFormats: showFormatting ? card?.textEditor?.canvasActiveFormats ?? 0 : 0
     readonly property bool colorDialogOpen: colorDialog.visible
     readonly property bool busy: alignmentMenu.visible || colorMenu.visible || colorDialogOpen
     readonly property int minFontSize: 1
@@ -86,11 +87,11 @@ FocusScope {
 
             Repeater {
                 model: [
-                    { action: "toggleBold", glyph: "B", label: qsTr("Bold"), shortcut: "Ctrl+B" },
-                    { action: "toggleItalic", glyph: "I", label: qsTr("Italic"), shortcut: "Ctrl+I" },
-                    { action: "toggleBulletList", glyph: "•", label: qsTr("Bullet list") },
-                    { action: "toggleNumberedList", glyph: "1.", label: qsTr("Numbered list") },
-                    { action: "toggleChecklist", glyph: "☐", label: qsTr("Checklist") }
+                    { action: "toggleBold", glyph: "B", label: qsTr("Bold"), shortcut: "Ctrl+B", flag: 1 },
+                    { action: "toggleItalic", glyph: "I", label: qsTr("Italic"), shortcut: "Ctrl+I", flag: 2 },
+                    { action: "toggleBulletList", glyph: "•", label: qsTr("Bullet list"), flag: 4 },
+                    { action: "toggleNumberedList", glyph: "1.", label: qsTr("Numbered list"), flag: 8 },
+                    { action: "toggleChecklist", glyph: "☐", label: qsTr("Checklist"), flag: 16 }
                 ]
                 delegate: FormatButton {
                     required property var modelData
@@ -99,6 +100,9 @@ FocusScope {
                     tooltipId: modelData.action
                     tooltipShortcut: modelData.shortcut || ""
                     implicitWidth: 29
+                    highlighted: (toolbar.activeFormats & modelData.flag) !== 0
+                    Accessible.checkable: true
+                    Accessible.checked: highlighted
                     font.bold: modelData.action === "toggleBold"
                     font.italic: modelData.action === "toggleItalic"
                     onClicked: toolbar.formatRequested(modelData.action)

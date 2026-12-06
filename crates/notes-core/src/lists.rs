@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::{document_spans, range_is_active, LineInsertPosition, TextEdit};
+use crate::{document_spans, range_is_active, DocumentSpans, LineInsertPosition, TextEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BulletMarker {
@@ -1175,36 +1175,66 @@ fn outdent_items(
     Some(text_edit_from_diff(source, draft, sel))
 }
 
+/// Lines a list toggle acts on: the current line, or every non-blank selected line.
+fn list_toggle_target_lines(source: &str, selection: &Range<usize>) -> Option<Vec<(usize, usize)>> {
+    if !valid_selection(source, selection) {
+        return None;
+    }
+
+    let all_lines = selected_line_ranges(source, selection);
+    if all_lines.is_empty() {
+        return None;
+    }
+
+    // For multi-line selections, skip completely blank lines; for a single empty line, toggle it.
+    if all_lines.len() == 1 {
+        return Some(all_lines);
+    }
+    let non_blank: Vec<_> = all_lines
+        .iter()
+        .copied()
+        .filter(|&(s, e)| !source[s..e].trim().is_empty())
+        .collect();
+    Some(if non_blank.is_empty() { all_lines } else { non_blank })
+}
+
+fn all_lines_match_list_kind(
+    spans: &DocumentSpans,
+    target_lines: &[(usize, usize)],
+    target: ListToggleKind,
+) -> bool {
+    target_lines.iter().all(|&(l_start, _)| {
+        spans
+            .list_items
+            .iter()
+            .find(|item| item.line.start == l_start)
+            .is_some_and(|item| match target {
+                ListToggleKind::Bullet => matches!(item.kind, ListKind::Bullet { .. }),
+                ListToggleKind::Ordered => item.is_ordered(),
+                ListToggleKind::Task => item.is_task(),
+            })
+    })
+}
+
+/// Whether every line `toggle_list` would act on already has the `target` list kind,
+/// i.e. whether toggling would remove the list formatting.
+pub fn list_kind_active(
+    source: &str,
+    spans: &DocumentSpans,
+    selection: &Range<usize>,
+    target: ListToggleKind,
+) -> bool {
+    list_toggle_target_lines(source, selection)
+        .is_some_and(|lines| all_lines_match_list_kind(spans, &lines, target))
+}
+
 /// Toggle bulleted or numbered list formatting on the current line or all selected lines.
 pub fn toggle_list(
     source: &str,
     selection: Range<usize>,
     target: ListToggleKind,
 ) -> Option<TextEdit> {
-    if !valid_selection(source, &selection) {
-        return None;
-    }
-
-    let all_lines = selected_line_ranges(source, &selection);
-    if all_lines.is_empty() {
-        return None;
-    }
-
-    // For multi-line selections, skip completely blank lines; for a single empty line, toggle it.
-    let target_lines: Vec<(usize, usize)> = if all_lines.len() == 1 {
-        all_lines
-    } else {
-        let non_blank: Vec<_> = all_lines
-            .iter()
-            .copied()
-            .filter(|&(s, e)| !source[s..e].trim().is_empty())
-            .collect();
-        if non_blank.is_empty() {
-            all_lines
-        } else {
-            non_blank
-        }
-    };
+    let target_lines = list_toggle_target_lines(source, &selection)?;
 
     let spans = document_spans(source);
     let item_for_line = |l_start: usize| {
@@ -1214,15 +1244,7 @@ pub fn toggle_list(
             .find(|item| item.line.start == l_start)
     };
 
-    let all_match_target = target_lines.iter().all(|&(l_start, _)| {
-        item_for_line(l_start).is_some_and(|item| match target {
-            ListToggleKind::Bullet => matches!(item.kind, ListKind::Bullet { .. }),
-            ListToggleKind::Ordered => item.is_ordered(),
-            ListToggleKind::Task => item.is_task(),
-        })
-    });
-
-    if all_match_target {
+    if all_lines_match_list_kind(&spans, &target_lines, target) {
         // Remove list markers from all target lines.
         let removals: Vec<Range<usize>> = target_lines
             .iter()

@@ -8,7 +8,7 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QColor, QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
 use notes_core::{
-    apply_slash_command, code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
+    active_formats, apply_slash_command, code_block_enter, code_block_tab, collapsed_arrow_target, collapsed_body_ranges,
     context_menu_selection, cut_paragraph, delete_table, document_attachments, document_outline,
     document_spans, duplicate_paragraph, find_matches, find_reading_matches, format_table,
     heading_sections, highlight_code, highlight_math, insert_code_block, insert_new_line,
@@ -299,6 +299,12 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "isInTable"]
         fn is_in_table(self: &SpanInspector, source: &QString, start: i32, end: i32) -> bool;
+
+        /// Bitmask of formatting active at the selection: 1 bold, 2 italic,
+        /// 4 bullet list, 8 numbered list, 16 checklist.
+        #[qinvokable]
+        #[cxx_name = "activeFormats"]
+        fn active_formats(self: &SpanInspector, document: &QVariant, start: i32, end: i32) -> i32;
 
         #[qinvokable]
         #[cxx_name = "toggleBold"]
@@ -1817,6 +1823,32 @@ impl ffi::SpanInspector {
             .tables
             .iter()
             .any(|table| table.is_active(&selection))
+    }
+
+    fn active_formats(&self, document: &QVariant, start: i32, end: i32) -> i32 {
+        let source = String::from(&ffi::note_text(document));
+        let (start, end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let Some(selection) = byte_offset(&source, start)
+            .zip(byte_offset(&source, end))
+            .map(|(s, e)| s..e)
+        else {
+            return 0;
+        };
+        let formats = active_formats(&source, selection);
+        [
+            formats.bold,
+            formats.italic,
+            formats.bullet_list,
+            formats.numbered_list,
+            formats.checklist,
+        ]
+        .into_iter()
+        .enumerate()
+        .fold(0, |mask, (bit, active)| if active { mask | 1 << bit } else { mask })
     }
 
     fn toggle_bold(&self, document: &QVariant, start: i32, end: i32) -> QVariant {

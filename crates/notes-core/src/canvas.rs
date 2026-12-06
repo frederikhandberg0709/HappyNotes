@@ -135,8 +135,13 @@ impl Card {
     }
 }
 
+pub const TEXT_FONT_SIZE_MIN: f64 = 1.0;
+pub const TEXT_FONT_SIZE_MAX: f64 = 1000.0;
+
 fn text_font_size(value: &Value) -> Option<f64> {
-    value.as_f64().filter(|size| (8.0..=72.0).contains(size))
+    value
+        .as_f64()
+        .filter(|size| (TEXT_FONT_SIZE_MIN..=TEXT_FONT_SIZE_MAX).contains(size))
 }
 
 fn web_magnification(value: &Value) -> Option<f64> {

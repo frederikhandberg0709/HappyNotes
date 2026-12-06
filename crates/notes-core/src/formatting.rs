@@ -1,6 +1,9 @@
 use std::ops::Range;
 
-use crate::{document_spans, DocumentSpans, HeadingSpan, InlineKind, InlineSpan, ListItemSpan};
+use crate::{
+    document_spans, list_kind_active, DocumentSpans, HeadingSpan, InlineKind, InlineSpan,
+    ListItemSpan, ListToggleKind,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineFormat {
@@ -72,6 +75,52 @@ pub fn toggle_inline_format(
         toggle_at_caret(source, selection.start, format, &spans)
     } else {
         toggle_selection(source, selection, format, &spans)
+    }
+}
+
+/// Formatting that applies at the caret or across the selection: each flag is set when the
+/// matching toggle would remove that formatting rather than add it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActiveFormats {
+    pub bold: bool,
+    pub italic: bool,
+    pub bullet_list: bool,
+    pub numbered_list: bool,
+    pub checklist: bool,
+}
+
+pub fn active_formats(source: &str, selection: Range<usize>) -> ActiveFormats {
+    if selection.start > selection.end
+        || selection.end > source.len()
+        || !source.is_char_boundary(selection.start)
+        || !source.is_char_boundary(selection.end)
+    {
+        return ActiveFormats::default();
+    }
+
+    let spans = document_spans(source);
+    let inline_active = |format: InlineFormat| {
+        if selection.is_empty() {
+            return innermost_matching_span(&spans.inlines, format.kind(), |span| {
+                span.is_active(&selection)
+            })
+            .is_some();
+        }
+        trim_whitespace_range(source, selection.clone())
+            .and_then(|range| trim_list_markers(range, &spans.list_items))
+            .and_then(|range| trim_heading_markers(range, &spans.headings))
+            .and_then(|range| trim_whitespace_range(source, range))
+            .is_some_and(|range| {
+                find_enclosing_matching_span(&spans.inlines, format.kind(), &range).is_some()
+            })
+    };
+
+    ActiveFormats {
+        bold: inline_active(InlineFormat::Bold),
+        italic: inline_active(InlineFormat::Italic),
+        bullet_list: list_kind_active(source, &spans, &selection, ListToggleKind::Bullet),
+        numbered_list: list_kind_active(source, &spans, &selection, ListToggleKind::Ordered),
+        checklist: list_kind_active(source, &spans, &selection, ListToggleKind::Task),
     }
 }
 
@@ -670,6 +719,36 @@ mod tests {
     fn apply(source: &str, selection: Range<usize>, format: InlineFormat) -> (String, Range<usize>) {
         let edit = toggle_inline_format(source, selection, format).expect("expected edit");
         (edit.apply(source), edit.selection)
+    }
+
+    #[test]
+    fn active_formats_at_caret() {
+        let source = "plain **bold *both*** text";
+        assert_eq!(active_formats(source, 2..2), ActiveFormats::default());
+        let bold = active_formats(source, 9..9);
+        assert!(bold.bold && !bold.italic);
+        let both = active_formats(source, 15..15);
+        assert!(both.bold && both.italic);
+    }
+
+    #[test]
+    fn active_formats_for_selection() {
+        let source = "**bold words** plain";
+        assert!(active_formats(source, 2..12).bold);
+        assert!(!active_formats(source, 2..18).bold);
+    }
+
+    #[test]
+    fn active_formats_for_lists() {
+        let source = "- one\n- two\n1. three\n- [ ] task\nplain";
+        let bullet = active_formats(source, 2..2);
+        assert!(bullet.bullet_list && !bullet.numbered_list && !bullet.checklist);
+        assert!(active_formats(source, 0..9).bullet_list);
+        assert!(!active_formats(source, 0..14).bullet_list);
+        assert!(active_formats(source, 14..14).numbered_list);
+        let task = active_formats(source, 27..27);
+        assert!(task.checklist && !task.bullet_list);
+        assert_eq!(active_formats(source, source.len()..source.len()), ActiveFormats::default());
     }
 
     #[test]

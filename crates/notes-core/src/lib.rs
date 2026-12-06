@@ -30,7 +30,7 @@ pub use editing::{
     source_context_menu_selection, ContextMenuTarget, CutEdit, LineInsertPosition,
     ParagraphDuplicateDirection, ParagraphMoveDirection,
 };
-pub use formatting::{toggle_inline_format, InlineFormat, TextEdit};
+pub use formatting::{active_formats, toggle_inline_format, ActiveFormats, InlineFormat, TextEdit};
 pub use global_search::{
     normalize_line_endings, CompiledGlobalSearch, GlobalSearchDocumentResult, GlobalSearchLineMatch,
 };
@@ -41,7 +41,7 @@ pub use headings::{
     HeadingSection, OutlineHeading,
 };
 pub use lists::{
-    list_backspace, list_enter, list_line_content_start, list_shift_enter, list_tab,
+    list_backspace, list_enter, list_kind_active, list_line_content_start, list_shift_enter, list_tab,
     toggle_checkbox_at_line, toggle_list, toggle_task_completion, BulletMarker,
     ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
