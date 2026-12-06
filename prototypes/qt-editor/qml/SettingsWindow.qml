@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Notes.Editor
@@ -24,27 +25,27 @@ AppearanceWindow {
     readonly property var pages: [
         {
             title: qsTr("General"),
-            icon: "M3 4H13 M3 8H13 M3 12H13 M6 2.5V5.5 M10 6.5V9.5 M6 10.5V13.5"
+            icon: "sliders-horizontal.svg"
         },
         {
             title: qsTr("Appearance"),
-            icon: "M11 8A3 3 0 1 1 5 8A3 3 0 1 1 11 8 M8 1.5V2.5 M8 13.5V14.5 M1.5 8H2.5 M13.5 8H14.5 M3.4 3.4L4.1 4.1 M11.9 11.9L12.6 12.6 M3.4 12.6L4.1 11.9 M11.9 4.1L12.6 3.4"
+            icon: "sun.svg"
         },
         {
             title: qsTr("Markdown Editor"),
-            icon: "M4 1.75H9.5L12.5 4.75V14.25H3.5V1.75Z M9.5 1.75V4.75H12.5 M5.75 8H10.25 M5.75 10.75H10.25"
+            icon: "file-text.svg"
         },
         {
             title: qsTr("Canvas"),
-            icon: "M2.5 2.5H7V7H2.5Z M9 2.5H13.5V5.5H9Z M9 7.5H13.5V13.5H9Z M2.5 9H7V13.5H2.5Z"
+            icon: "layout-dashboard.svg"
         },
         {
             title: qsTr("Experimental"),
-            icon: "M6 2H10 M7 2V6L3.25 12.25A1.5 1.5 0 0 0 4.55 14.5H11.45A1.5 1.5 0 0 0 12.75 12.25L9 6V2 M5 10.5H11"
+            icon: "flask-conical.svg"
         },
         {
             title: qsTr("About"),
-            icon: "M14.25 8A6.25 6.25 0 1 1 1.75 8A6.25 6.25 0 1 1 14.25 8 M8 7.5V11 M8 5V5.25"
+            icon: "info.svg"
         }
     ]
 
@@ -759,9 +760,12 @@ AppearanceWindow {
                                     anchors.rightMargin: 8
                                     spacing: 9
 
-                                    Glyph {
-                                        path: pageButton.modelData.icon
-                                        tint: pageButton.highlighted ? window.selectedPageInk : window.secondaryInk
+                                    ControlsImpl.ColorImage {
+                                        Layout.preferredWidth: 16
+                                        Layout.preferredHeight: 16
+                                        Layout.alignment: Qt.AlignVCenter
+                                        source: "qrc:/qt/qml/Notes/Editor/assets/lucide/" + pageButton.modelData.icon
+                                        color: pageButton.highlighted ? window.selectedPageInk : window.secondaryInk
                                     }
 
                                     Label {
