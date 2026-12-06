@@ -568,38 +568,18 @@ AppearanceWindow {
 
                 Item { Layout.fillHeight: true }
 
-                // Minimal document mark.
-                Rectangle {
+                Image {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 44
-                    Layout.preferredHeight: 52
-                    radius: 8
-                    color: Qt.alpha(window.palette.windowText, 0.06)
-                    border.width: 1.5
-                    border.color: Qt.alpha(window.palette.windowText, 0.35)
-
-                    Column {
-                        anchors.fill: parent
-                        anchors.margins: 9
-                        spacing: 5
-
-                        Rectangle {
-                            width: parent.width * 0.65
-                            height: 3
-                            radius: 1.5
-                            color: Qt.alpha(window.palette.windowText, 0.55)
-                        }
-                        Repeater {
-                            model: [1.0, 0.88, 0.72]
-                            delegate: Rectangle {
-                                required property real modelData
-                                width: parent.width * modelData
-                                height: 2
-                                radius: 1
-                                color: Qt.alpha(window.palette.windowText, 0.32)
-                            }
-                        }
-                    }
+                    Layout.preferredWidth: 64
+                    Layout.preferredHeight: 64
+                    source: "qrc:/qt/qml/Notes/Editor/assets/happynotes-logo.svg"
+                    sourceSize.width: Math.ceil(64 * Screen.devicePixelRatio)
+                    sourceSize.height: Math.ceil(64 * Screen.devicePixelRatio)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("HappyNotes logo")
                 }
 
                 Label {
