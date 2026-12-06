@@ -1733,8 +1733,7 @@ FocusScope {
                         canvasTextAlignment: cardItem.textAlignment
                         canvasTextColor: cardItem.textColor
                         canvasTextBaseColor: cardItem.textBaseColor
-                        baseFontSize: !cardItem.textCard ? 9.75
-                            : (textToolbar.card === cardItem ? textToolbar.draggedFontSize : null) ?? cardItem.fontSizePoints
+                        baseFontSize: !cardItem.textCard ? 9.75 : cardItem.fontSizePoints
                         canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
                         allowRemoteMedia: !root.snapshotMode
                         visible: cardItem.textCard || inlineMarkdown.noteLoaded

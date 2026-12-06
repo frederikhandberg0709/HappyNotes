@@ -13,27 +13,45 @@ FocusScope {
     required property string tooltipKey
     readonly property bool showFormatting: card?.editingText ?? false
     readonly property bool colorDialogOpen: colorDialog.visible
-    readonly property bool busy: fontSizePopup.visible || alignmentMenu.visible || colorMenu.visible || colorDialogOpen
-    property var draggedFontSize: null
-    onCardChanged: {
-        draggedFontSize = null
-        fontSizePopup.close()
-    }
-    onVisibleChanged: if (!visible) fontSizePopup.close()
+    readonly property bool busy: alignmentMenu.visible || colorMenu.visible || colorDialogOpen
+    readonly property int minFontSize: 1
+    readonly property int maxFontSize: 1000
 
     signal formatRequested(string action)
     signal appearanceRequested(string key, var value)
     signal returnFocusRequested()
 
-    width: Math.min(availableWidth, fontSizeButton.width + colorsRow.width + controls.spacing + 10
+    width: Math.min(availableWidth, fontSizeField.width + colorsRow.width + controls.spacing + 10
         + (showFormatting ? stylesRow.width + alignmentButton.width + 2 * controls.spacing : 0))
     height: controls.implicitHeight + 10
 
     function requestAppearance(key, value) {
         if (card && card.appearance[key] !== value)
             appearanceRequested(key, value)
-        if (!fontSizePopup.visible)
+        if (!fontSizeField.activeFocus)
             Qt.callLater(returnFocusRequested)
+    }
+
+    function commitFontSize() {
+        const text = fontSizeField.text.trim()
+        if (text === fontSizeField.displayedSize) {
+            // Unchanged.
+        } else if (text === "") {
+            requestAppearance("fontSizePoints", null)
+        } else {
+            const size = Number(text)
+            if (Number.isFinite(size))
+                requestAppearance("fontSizePoints",
+                    Math.round(Math.max(minFontSize, Math.min(maxFontSize, size))))
+        }
+        fontSizeField.text = Qt.binding(() => fontSizeField.displayedSize)
+    }
+
+    function stepFontSize(delta) {
+        const current = Number(fontSizeField.text) || (card?.fontSizePoints ?? 12)
+        requestAppearance("fontSizePoints", Math.round(Math.max(minFontSize, Math.min(maxFontSize, current + delta))))
+        fontSizeField.text = Qt.binding(() => fontSizeField.displayedSize)
+        fontSizeField.selectAll()
     }
 
     function alignmentIcon(alignment) {
@@ -109,13 +127,60 @@ FocusScope {
             onClicked: alignmentMenu.popup(alignmentButton, 0, height + 5)
         }
 
-        FormatButton {
-            id: fontSizeButton
-            text: qsTr("Font size")
-            Accessible.name: text
-            tooltipId: "fontSize"
-            highlighted: fontSizePopup.visible
-            onClicked: fontSizePopup.open()
+        TextField {
+            id: fontSizeField
+            readonly property string displayedSize: {
+                const size = toolbar.card?.fontSizePoints
+                return size == null ? "" : String(Math.round(size * 10) / 10)
+            }
+            implicitWidth: 52
+            implicitHeight: 28
+            leftPadding: 6
+            rightPadding: 6
+            topPadding: 0
+            bottomPadding: 0
+            text: displayedSize
+            horizontalAlignment: TextInput.AlignHCenter
+            verticalAlignment: TextInput.AlignVCenter
+            selectByMouse: true
+            inputMethodHints: Qt.ImhDigitsOnly
+            // Empty input is accepted and resets the card to the default size.
+            validator: RegularExpressionValidator { regularExpression: /^\d{0,4}$/ }
+            Accessible.name: qsTr("Font size")
+            color: colors.windowText
+            selectionColor: colors.highlight
+            selectedTextColor: colors.highlightedText
+
+            background: Rectangle {
+                radius: 5
+                color: fontSizeField.activeFocus ? colors.base
+                    : fontSizeHover.hovered ? Qt.alpha(colors.windowText, 0.10) : "transparent"
+                border.width: fontSizeField.activeFocus ? 1 : 0
+                border.color: colors.highlight
+            }
+
+            HoverHandler { id: fontSizeHover }
+
+            ButtonTooltip {
+                anchorItem: fontSizeField
+                hoverHost: toolbar.tooltipHost
+                hoverSource: "tab"
+                hoverKey: toolbar.tooltipKey + ":fontSize"
+                hovered: !!hoverHost?.active && fontSizeField.visible && fontSizeHover.hovered
+                    && !fontSizeField.activeFocus && !toolbar.busy
+                text: fontSizeField.Accessible.name
+                aboveAnchor: true
+            }
+
+            onActiveFocusChanged: if (activeFocus) selectAll()
+            onEditingFinished: toolbar.commitFontSize()
+            onAccepted: toolbar.returnFocusRequested()
+            Keys.onUpPressed: toolbar.stepFontSize(1)
+            Keys.onDownPressed: toolbar.stepFontSize(-1)
+            Keys.onEscapePressed: {
+                text = Qt.binding(() => displayedSize)
+                toolbar.returnFocusRequested()
+            }
         }
 
         Row {
@@ -168,69 +233,6 @@ FocusScope {
         anchors.fill: parent
         z: -1
         acceptedButtons: Qt.AllButtons
-    }
-
-    Popup {
-        id: fontSizePopup
-        parent: fontSizeButton
-        x: (fontSizeButton.width - width) / 2
-        y: fontSizeButton.height + 5
-        width: Math.min(232, toolbar.availableWidth)
-        padding: 10
-        margins: 8
-        modal: true
-        dim: false
-        focus: true
-
-        onOpened: fontSizeSlider.forceActiveFocus()
-        onClosed: {
-            toolbar.draggedFontSize = null
-            Qt.callLater(toolbar.returnFocusRequested)
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 6
-
-            RowLayout {
-                Layout.fillWidth: true
-
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("%1 pt").arg(toolbar.draggedFontSize ?? toolbar.card?.fontSizePoints ?? fontSizeSlider.value)
-                }
-
-                Button {
-                    text: qsTr("Reset")
-                    Accessible.name: qsTr("Reset font size")
-                    enabled: toolbar.card?.appearance.fontSizePoints != null
-                    focusPolicy: Qt.TabFocus
-                    onClicked: toolbar.requestAppearance("fontSizePoints", null)
-                }
-            }
-
-            Slider {
-                id: fontSizeSlider
-                Layout.fillWidth: true
-                from: 8
-                to: 72
-                stepSize: 1
-                snapMode: Slider.SnapAlways
-                value: toolbar.card?.fontSizePoints ?? from
-                Accessible.name: qsTr("Font size")
-                onMoved: {
-                    if (pressed && !toolbar.showFormatting)
-                        toolbar.draggedFontSize = value
-                    else
-                        toolbar.requestAppearance("fontSizePoints", value)
-                }
-                onPressedChanged: {
-                    if (!pressed && toolbar.draggedFontSize !== null) {
-                        toolbar.requestAppearance("fontSizePoints", toolbar.draggedFontSize)
-                        toolbar.draggedFontSize = null
-                    }
-                }
-            }
-        }
     }
 
     Menu {
