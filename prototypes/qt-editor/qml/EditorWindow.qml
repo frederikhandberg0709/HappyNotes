@@ -93,6 +93,8 @@ AppearanceWindow {
 
     // Floating & symmetric left/right dockable panels (Explorer + Attachments + Document Search + Global Search + Outline + Bookmarks).
     property bool restoringPanels: false
+    property bool restoringSessionTabs: false
+    property double lastFolderRefreshMs: 0
     property string activeLeftSidebarPanel: "explorer"
     property var leftSidebarPanelOrder: ["explorer"]
     property bool rightSidebarShown: true
@@ -728,7 +730,8 @@ AppearanceWindow {
         if (active) {
             if (windowId > 0)
                 windowActivated(windowId);
-            if (workspace !== null && workspaceFolder.toString().length > 0)
+            if (workspace !== null && workspaceFolder.toString().length > 0
+                    && Date.now() - lastFolderRefreshMs >= 500)
                 refreshFolder(workspaceFolder, false, true);
         } else {
             if (spaceSwitcherOverlay.isOpen && !spaceSwitcherOverlay.dialogOpen)
@@ -1325,6 +1328,28 @@ AppearanceWindow {
         activeTabInfo = tabManager.isHomeSelected ? null : (tabManager.selectedTab() || null);
 
         const selectedId = tabManager.isHomeSelected ? 0 : tabManager.selectedTabId;
+        if (!restoringSessionTabs && selectedId > 0 && !tabViews[selectedId]
+                && activeTabInfo && activeTabInfo.fileUrl && activeTabInfo.fileUrl.length > 0) {
+            const kind = fileTabKind(activeTabInfo.fileUrl, activeTabInfo.kind);
+            const view = prepareFileTabView(activeTabInfo.fileUrl, activeTabInfo.title || "", kind, false);
+            if (view) {
+                view.tabId = selectedId;
+                if (!view.isEditableDocument) {
+                    view.fileUrl = activeTabInfo.fileUrl;
+                    view.fileName = activeTabInfo.title || "";
+                }
+                tabViews[selectedId] = view;
+                if (view.isEditableDocument) {
+                    if (view.fileName !== activeTabInfo.title || (view.fileUrl && view.fileUrl !== activeTabInfo.fileUrl))
+                        tabManager.updateTab(selectedId, view.fileName, view.fileUrl || activeTabInfo.fileUrl, view.modified);
+                    Qt.callLater(view.focusEditor);
+                }
+            } else {
+                tabManager.closeTab(selectedId);
+                return;
+            }
+        }
+
         const keys = Object.keys(tabViews);
         for (let i = 0; i < keys.length; ++i) {
             const key = keys[i];
@@ -1465,6 +1490,7 @@ AppearanceWindow {
             return false;
         }
         workspace = result;
+        lastFolderRefreshMs = Date.now();
         workspaceDirectory = workspaceNote.workspaceDirectory();
         noteSidebar.setWorkspace(result, !!resetExpansion);
         if (activeNoteView) {
@@ -1574,49 +1600,44 @@ AppearanceWindow {
         const list = savedTabs || [];
         const restoredEntries = [];
 
-        for (let i = 0; i < list.length; ++i) {
-            const item = list[i];
-            if (!item || !item.kind)
-                continue;
-            if (item.kind === "empty") {
-                const tabId = tabManager.openEmptyTab();
-                if (tabId > 0)
+        restoringSessionTabs = true;
+        try {
+            for (let i = 0; i < list.length; ++i) {
+                const item = list[i];
+                if (!item || !item.kind)
+                    continue;
+                if (item.kind === "empty") {
+                    const tabId = tabManager.openEmptyTab();
+                    if (tabId > 0)
+                        restoredEntries.push({
+                            origIndex: i,
+                            tabId: tabId
+                        });
+                } else if (item.kind === "untitled") {
+                    const tabId = tabManager.openUntitledTab(item.title || qsTr("Untitled"));
+                    const view = tabId > 0 ? createNoteTabView(tabId) : null;
+                    if (view) {
+                        tabViews[tabId] = view;
+                        restoredEntries.push({
+                            origIndex: i,
+                            tabId: tabId
+                        });
+                    } else if (tabId > 0) {
+                        tabManager.closeTab(tabId);
+                    }
+                } else if (item.fileUrl && item.fileUrl.length > 0) {
+                    const kind = fileTabKind(item.fileUrl, item.kind);
+                    const res = tabManager.appendFileTab(item.fileUrl, item.title || "", kind);
+                    if (!res || !res.tabId)
+                        continue;
                     restoredEntries.push({
                         origIndex: i,
-                        tabId: tabId
+                        tabId: res.tabId
                     });
-            } else if (item.kind === "untitled") {
-                const tabId = tabManager.openUntitledTab(item.title || qsTr("Untitled"));
-                const view = tabId > 0 ? createNoteTabView(tabId) : null;
-                if (view) {
-                    tabViews[tabId] = view;
-                    restoredEntries.push({
-                        origIndex: i,
-                        tabId: tabId
-                    });
-                } else if (tabId > 0) {
-                    tabManager.closeTab(tabId);
                 }
-            } else if (item.fileUrl && item.fileUrl.length > 0) {
-                const kind = fileTabKind(item.fileUrl, item.kind);
-                const view = prepareFileTabView(item.fileUrl, item.title || "", kind, true);
-                if (!view)
-                    continue;
-                const res = tabManager.appendFileTab(view.isEditableDocument ? view.fileUrl : item.fileUrl,
-                    view.isEditableDocument ? view.fileName : (item.title || ""), kind);
-                if (!res || !res.tabId) {
-                    view.destroy();
-                    continue;
-                }
-                if (res.reusedExisting && tabViews[res.tabId])
-                    view.destroy();
-                else
-                    installFileTabView(res.tabId, view);
-                restoredEntries.push({
-                    origIndex: i,
-                    tabId: res.tabId
-                });
             }
+        } finally {
+            restoringSessionTabs = false;
         }
 
         if (selectedTabIndex >= 0 && restoredEntries.length > 0) {
@@ -1638,6 +1659,7 @@ AppearanceWindow {
             if (targetTabId <= 0)
                 targetTabId = restoredEntries[0].tabId;
             selectTabById(targetTabId);
+            syncTabState();
         } else {
             selectHomeTab();
         }

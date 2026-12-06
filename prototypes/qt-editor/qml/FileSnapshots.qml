@@ -87,12 +87,22 @@ Item {
         return { status: "loading" }
     }
 
+    function delayFor(request, afterJob = false) {
+        if (!request || request.priority)
+            return 0
+        if (request.source === "quick-open")
+            return afterJob ? 60 : 40
+        return afterJob ? 150 : 1500
+    }
+
     function scheduleNext(delayMs) {
         if (paused || job || !queue.length)
             return
         if (delayMs > 0) {
-            nextJobTimer.interval = delayMs
-            nextJobTimer.restart()
+            if (!nextJobTimer.running || delayMs < nextJobTimer.interval) {
+                nextJobTimer.interval = delayMs
+                nextJobTimer.restart()
+            }
         } else {
             nextJobTimer.stop()
             Qt.callLater(startNext)
@@ -111,12 +121,12 @@ Item {
         const index = queue.findIndex(request => request.fileUrl === fileUrl && request.kind === kind)
         if (index >= 0)
             queue.splice(index, 1)
-        const request = { fileUrl, kind, source: source || "" }
+        const request = { fileUrl, kind, priority: !!priority, source: source || "" }
         if (priority)
             queue.unshift(request)
         else
             queue.push(request)
-        scheduleNext(source === "quick-open" ? 40 : 0)
+        scheduleNext(delayFor(queue[0], false))
     }
 
     function startNext() {
@@ -126,7 +136,8 @@ Item {
         const snapshot = cached(fileUrl, kind)
         if (snapshot) {
             snapshotReady(fileUrl, kind, snapshot)
-            scheduleNext(0)
+            if (queue.length)
+                scheduleNext(delayFor(queue[0], true))
             return
         }
         job = {
@@ -141,12 +152,13 @@ Item {
     }
 
     function finish(snapshot) {
-        const { fileUrl, kind, source } = job
+        const { fileUrl, kind } = job
         renderer.active = false
         job = null
         if (snapshot)
             snapshotReady(fileUrl, kind, snapshot)
-        scheduleNext(source === "quick-open" ? 60 : 0)
+        if (queue.length)
+            scheduleNext(delayFor(queue[0], true))
     }
 
     function capture() {

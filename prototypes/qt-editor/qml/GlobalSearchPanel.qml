@@ -473,7 +473,7 @@ Pane {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             font.pixelSize: optBtn.mono ? 10 : 11
-            font.family: optBtn.mono ? (Qt.platform.os === "osx" ? "SF Mono" : "monospace") : panel.font.family
+            font.family: optBtn.mono ? (Qt.platform.os === "osx" ? "Menlo" : "monospace") : panel.font.family
             font.weight: optBtn.active ? Font.DemiBold : Font.Medium
             color: optBtn.active
                 ? panel.palette.windowText
@@ -1486,7 +1486,7 @@ Pane {
                                 text: String(resultRow.row.lineNumber)
                                 textFormat: Text.PlainText
                                 font.pixelSize: 10
-                                font.family: Qt.platform.os === "osx" ? "SF Mono" : "monospace"
+                                font.family: Qt.platform.os === "osx" ? "Menlo" : "monospace"
                                 color: Qt.alpha(panel.palette.windowText,
                                     resultRow.isActiveMatch ? 0.68 : 0.38)
                             }

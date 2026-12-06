@@ -225,8 +225,10 @@ FocusScope {
             fileUrl = file.fileUrl()
             snapshotDirty = false
         }
-        refreshCards(true)
         initialFitPending = !snapshotMode
+        refreshCards(true)
+        if (!snapshotMode && isCurrentTab && viewport.width >= 1 && viewport.height >= 1)
+            fitContent()
         if (!snapshotMode)
             snapshotRequested(fileUrl)
         return true
@@ -255,6 +257,19 @@ FocusScope {
             ? Qt.size(Math.max(1, Math.ceil(width * snapshotPixelScale)),
                 Math.max(1, Math.ceil(height * snapshotPixelScale)))
             : Qt.size(0, 0)
+    }
+
+    function mediaImageTextureSize(width, height) {
+        if (snapshotMode)
+            return snapshotTextureSize(width, height)
+        const dpr = Math.max(1, Screen.devicePixelRatio)
+        const maxDim = 1024
+        const pw = Math.max(1, Math.ceil(width * dpr))
+        const ph = Math.max(1, Math.ceil(height * dpr))
+        if (pw <= maxDim && ph <= maxDim)
+            return Qt.size(pw, ph)
+        const scale = maxDim / Math.max(pw, ph)
+        return Qt.size(Math.max(1, Math.round(pw * scale)), Math.max(1, Math.round(ph * scale)))
     }
 
     function saveDestination(url) {
@@ -779,6 +794,7 @@ FocusScope {
         // Keep the camera inset while allowing cards to extend under the tab bar.
         anchors.topMargin: root.topInset
         property MouseArea cardMoveArea: null
+        property Item hoveredCard: null
         onWidthChanged: {
             if (!root.isCurrentTab)
                 return
@@ -1116,8 +1132,43 @@ FocusScope {
                 }
                 readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
                     && !panArea.pressed && !editingMarkdown && !editingText && !interactiveWeb
+                readonly property bool showsHoverLabel: hovered && !root.editingPointer && !cardMenu.visible
+                    && AppearanceSettings.canvasHoverLabels && referenceName.length > 0
+                onShowsHoverLabelChanged: {
+                    if (showsHoverLabel)
+                        viewport.hoveredCard = cardItem
+                    else if (viewport.hoveredCard === cardItem)
+                        viewport.hoveredCard = null
+                }
+                readonly property real hoverRotationAngle: moveArea.rotationAngle
+                readonly property size hoverAreaSize: Qt.size(moveArea.width, moveArea.height)
+                property bool forceLoadEditor: false
+                onEditingTextChanged: if (!editingText) forceLoadEditor = false
+                onEditingMarkdownChanged: if (!editingMarkdown) forceLoadEditor = false
+                readonly property bool inViewport: {
+                    if (root.snapshotMode)
+                        return true
+                    if (!root.visible || root.initialFitPending || viewport.width < 1 || viewport.height < 1)
+                        return false
+                    const margin = 200
+                    if (rotation === 0) {
+                        return x + width >= -margin && x <= viewport.width + margin
+                            && y + height >= -margin && y <= viewport.height + margin
+                    }
+                    const cx = x + width / 2
+                    const cy = y + height / 2
+                    const rad = rotation * Math.PI / 180
+                    const c = Math.abs(Math.cos(rad))
+                    const s = Math.abs(Math.sin(rad))
+                    const hw = (width * c + height * s) / 2
+                    const hh = (width * s + height * c) / 2
+                    return cx + hw >= -margin && cx - hw <= viewport.width + margin
+                        && cy + hh >= -margin && cy - hh <= viewport.height + margin
+                }
                 readonly property string reference: modelData.reference || ""
-                readonly property string referenceUrl: reference ? file.referenceUrl(reference) : ""
+                readonly property string referenceUrl: modelData.referenceUrl !== undefined
+                    ? (modelData.referenceUrl || "")
+                    : (reference ? file.referenceUrl(reference) : "")
                 readonly property string referenceName: reference.split("/").pop() || ""
                 readonly property string heading: linkCard
                     ? (linkThumbnail?.title || (modelData.title !== modelData.url ? modelData.title : "") || qsTr("Link"))
@@ -1134,7 +1185,7 @@ FocusScope {
                 }
                 property int mediaRevision: 0
                 readonly property var mediaPreview: {
-                    if (!mediaCard || !referenceUrl)
+                    if (!mediaCard || !referenceUrl || !inViewport)
                         return null
                     // Retry queued preview only when this card's asset finishes decoding.
                     mediaRevision
@@ -1153,7 +1204,7 @@ FocusScope {
                     : Qt.size(width, height)
 
                 Connections {
-                    target: cardItem.mediaCard ? root.mediaStore : null
+                    target: cardItem.mediaCard && cardItem.inViewport ? root.mediaStore : null
                     function onMediaUpdated(noteGen, freshnessKey) {
                         if (freshnessKey === cardItem.mediaFreshnessKey)
                             cardItem.mediaRevision += 1
@@ -1189,7 +1240,12 @@ FocusScope {
                     root.editingPointer = false
                     root.spaceHeld = false
                     root.selectedIds = new Set([modelData.id])
+                    forceLoadEditor = true
                     root.textEditingCard = cardItem
+                    if (!textEditor) {
+                        forceLoadEditor = false
+                        return
+                    }
                     if (point)
                         textEditor.focusAt(textEditor.mapFromItem(moveArea, point))
                     else
@@ -1203,8 +1259,11 @@ FocusScope {
                         root.fileError(qsTr("Could not open Markdown"), qsTr("The referenced file could not be found in this workspace."))
                         return
                     }
-                    if (!inlineMarkdown.loadNote(false, true))
+                    forceLoadEditor = true
+                    if (!inlineMarkdown.item || !inlineMarkdown.loadNote(false, true)) {
+                        forceLoadEditor = false
                         return
+                    }
                     root.finishTextEditing()
                     root.finishWebEditing()
                     const editor = inlineMarkdown.item
@@ -1228,6 +1287,7 @@ FocusScope {
                     inlineWeb.item.focusWebView()
                 }
 
+                visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
                 x: root.offsetX + moveArea.geometryPreview.x * root.zoom + (selected ? root.cardDragDelta.x : 0)
                 y: root.offsetY + moveArea.geometryPreview.y * root.zoom + (selected ? root.cardDragDelta.y : 0)
                 width: Math.max(1, moveArea.geometryPreview.width * root.zoom)
@@ -1250,6 +1310,8 @@ FocusScope {
                     yScale: cardItem.presentationScaleY
                 }
                 Component.onDestruction: {
+                    if (viewport.hoveredCard === cardItem)
+                        viewport.hoveredCard = null
                     if (root.webInteractiveCard === cardItem)
                         root.webInteractiveCard = null
                     if (moveArea.pressed || moveArea.dragging || moveArea.resizing)
@@ -1282,7 +1344,7 @@ FocusScope {
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
                     cornerRadius: Math.min(10, 8 * root.zoom)
-                    textureSize: root.snapshotTextureSize(width, height)
+                    textureSize: root.mediaImageTextureSize(width, height)
                 }
 
                 Rectangle {
@@ -1693,8 +1755,10 @@ FocusScope {
                     transformOrigin: Item.TopLeft
                     clip: true
                     active: (cardItem.markdownCard || cardItem.textCard)
-                        && (!root.snapshotMode || readableSize)
+                        && (cardItem.forceLoadEditor || cardItem.editingMarkdown || cardItem.editingText
+                            || (cardItem.inViewport && readableSize))
                     asynchronous: root.snapshotMode
+                        || (!cardItem.forceLoadEditor && !cardItem.editingMarkdown && !cardItem.editingText)
                     enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
                     visible: active && (cardItem.textCard || enabled || readableSize)
 
@@ -1781,69 +1845,65 @@ FocusScope {
                 Text {
                     anchors.fill: parent
                     anchors.margins: cardItem.textInset
-                    visible: root.snapshotMode && cardItem.textCard && !inlineMarkdown.active
+                    visible: cardItem.textCard && (!inlineMarkdown.active || inlineMarkdown.status !== Loader.Ready)
                     text: visible ? (cardItem.modelData.text || "") : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     clip: true
                     color: cardItem.textColor
                     horizontalAlignment: cardItem.textAlignment
-                    font.pointSize: Math.max(1, cardItem.fontSizePoints)
+                    font.pointSize: Math.max(1, cardItem.fontSizePoints * root.zoom)
+                }
+            }
+        }
+
+        Rectangle {
+            id: hoverFileDetails
+            readonly property Item card: viewport.hoveredCard
+            readonly property int horizontalPadding: 6
+            readonly property int verticalPadding: 4
+            z: 1
+            visible: !root.snapshotMode && card !== null && card.showsHoverLabel
+            x: card ? Math.max(0, Math.min(viewport.width - width, card.x + (card.width - width) / 2)) : 0
+            y: card ? card.y + card.height / 2 + 8
+                + (Math.abs(Math.sin(card.hoverRotationAngle)) * card.hoverAreaSize.width * card.presentationScaleX
+                    + Math.abs(Math.cos(card.hoverRotationAngle)) * card.hoverAreaSize.height * card.presentationScaleY) / 2
+                : 0
+            width: Math.min(viewport.width, 160,
+                Math.max(hoverFilename.implicitWidth, hoverFolder.implicitWidth) + 2 * horizontalPadding)
+            height: hoverDetailsColumn.implicitHeight + 2 * verticalPadding
+            radius: 5
+            color: Qt.darker(colors.window, 1.16)
+            border.color: Qt.tint(color, Qt.alpha("white", 0.19))
+            border.width: 1
+
+            Column {
+                id: hoverDetailsColumn
+                anchors.centerIn: parent
+                width: Math.max(0, hoverFileDetails.width - 2 * hoverFileDetails.horizontalPadding)
+                spacing: 1
+
+                FileDisplayNameLabel {
+                    id: hoverFilename
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width, implicitWidth)
+                    baseName: hoverFileDetails.card?.modelData.referenceBaseName ?? ""
+                    visibleExtension: hoverFileDetails.card?.modelData.referenceExtension ?? ""
+                    font.pixelSize: 10
+                    elideMode: Text.ElideMiddle
+                    horizontalAlignment: Text.AlignHCenter
                 }
 
-                Loader {
-                    parent: viewport
-                    z: 1
-                    active: cardItem.parent === viewport && cardItem.hovered && !root.editingPointer && !cardMenu.visible
-                        && AppearanceSettings.canvasHoverLabels && cardItem.referenceName.length > 0
-                    visible: active
-                    x: Math.max(0, Math.min(viewport.width - width, cardItem.x + (cardItem.width - width) / 2))
-                    y: cardItem.y + cardItem.height / 2 + 8
-                        + (Math.abs(Math.sin(moveArea.rotationAngle)) * moveArea.width * cardItem.presentationScaleX
-                            + Math.abs(Math.cos(moveArea.rotationAngle)) * moveArea.height * cardItem.presentationScaleY) / 2
-
-                    sourceComponent: Rectangle {
-                        id: fileDetails
-                        readonly property int horizontalPadding: 6
-                        readonly property int verticalPadding: 4
-                        width: Math.min(viewport.width, 160,
-                            Math.max(filename.implicitWidth, folder.implicitWidth) + 2 * horizontalPadding)
-                        height: detailsColumn.implicitHeight + 2 * verticalPadding
-                        radius: 5
-                        color: Qt.darker(colors.window, 1.16)
-                        border.color: Qt.tint(color, Qt.alpha("white", 0.19))
-                        border.width: 1
-
-                        Column {
-                            id: detailsColumn
-                            anchors.centerIn: parent
-                            width: Math.max(0, fileDetails.width - 2 * fileDetails.horizontalPadding)
-                            spacing: 1
-
-                            FileDisplayNameLabel {
-                                id: filename
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: Math.min(parent.width, implicitWidth)
-                                baseName: cardItem.modelData.referenceBaseName
-                                visibleExtension: cardItem.modelData.referenceExtension
-                                font.pixelSize: 10
-                                elideMode: Text.ElideMiddle
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-
-                            Label {
-                                id: folder
-                                width: parent.width
-                                visible: text.length > 0
-                                text: cardItem.modelData.referenceFolder
-                                textFormat: Text.PlainText
-                                color: Qt.alpha(colors.windowText, 0.6)
-                                font.pixelSize: 9
-                                elide: Text.ElideMiddle
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-                        }
-                    }
+                Label {
+                    id: hoverFolder
+                    width: parent.width
+                    visible: text.length > 0
+                    text: hoverFileDetails.card?.modelData.referenceFolder ?? ""
+                    textFormat: Text.PlainText
+                    color: Qt.alpha(colors.windowText, 0.6)
+                    font.pixelSize: 9
+                    elide: Text.ElideMiddle
+                    horizontalAlignment: Text.AlignHCenter
                 }
             }
         }
@@ -2110,13 +2170,44 @@ FocusScope {
         }
     }
 
-    MediaViewer {
+    Item {
         id: viewer
+        z: 1
         anchors.fill: parent
-        topInset: root.topInset
-        activeTab: root.isCurrentTab
-        inputBlocked: root.modalBlocked
-        onViewerClosed: root.focusEditor()
+        readonly property bool opened: viewerLoader.item?.opened ?? false
+        readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
+        visible: viewerLoader.item?.visible ?? false
+
+        function ensureLoaded() {
+            if (!viewerLoader.active)
+                viewerLoader.active = true
+            return viewerLoader.item
+        }
+        function openMedia(url, alt, name, isVideo) {
+            ensureLoaded()?.openMedia(url, alt, name, isVideo)
+        }
+        function openMediaSequence(items, index) {
+            ensureLoaded()?.openMediaSequence(items, index)
+        }
+        function close() {
+            viewerLoader.item?.close()
+        }
+        function focusViewer() {
+            viewerLoader.item?.focusViewer()
+        }
+
+        Loader {
+            id: viewerLoader
+            anchors.fill: parent
+            active: false
+            sourceComponent: MediaViewer {
+                anchors.fill: parent
+                topInset: root.topInset
+                activeTab: root.isCurrentTab
+                inputBlocked: root.modalBlocked
+                onViewerClosed: root.focusEditor()
+            }
+        }
     }
 
     Menu {

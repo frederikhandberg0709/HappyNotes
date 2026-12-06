@@ -3514,13 +3514,43 @@ Item {
         }
     }
 
-    MediaViewer {
+    Item {
         id: viewer
         z: 20
         anchors.fill: parent
-        topInset: root.topInset
-        activeTab: root.isCurrentTab
-        inputBlocked: root.modalBlocked
-        onViewerClosed: editor.restoreSelectionAfterViewer()
+        readonly property bool opened: viewerLoader.item?.opened ?? false
+        readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
+        visible: viewerLoader.item?.visible ?? false
+
+        function ensureLoaded() {
+            if (!viewerLoader.active)
+                viewerLoader.active = true
+            return viewerLoader.item
+        }
+        function openMedia(url, alt, name, isVideo) {
+            ensureLoaded()?.openMedia(url, alt, name, isVideo)
+        }
+        function openMediaSequence(items, index) {
+            ensureLoaded()?.openMediaSequence(items, index)
+        }
+        function close() {
+            viewerLoader.item?.close()
+        }
+        function focusViewer() {
+            viewerLoader.item?.focusViewer()
+        }
+
+        Loader {
+            id: viewerLoader
+            anchors.fill: parent
+            active: false
+            sourceComponent: MediaViewer {
+                anchors.fill: parent
+                topInset: root.topInset
+                activeTab: root.isCurrentTab
+                inputBlocked: root.modalBlocked
+                onViewerClosed: editor.restoreSelectionAfterViewer()
+            }
+        }
     }
 }

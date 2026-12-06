@@ -1104,7 +1104,7 @@ FocusScope {
             text: optBtn.label
             textFormat: Text.PlainText
             font.pixelSize: optBtn.mono ? 10 : 11
-            font.family: optBtn.mono ? (Qt.platform.os === "osx" ? "SF Mono" : "monospace") : optBtn.font.family
+            font.family: optBtn.mono ? (Qt.platform.os === "osx" ? "Menlo" : "monospace") : optBtn.font.family
             font.weight: optBtn.active ? Font.DemiBold : Font.Medium
             color: optBtn.active
                 ? bar.inkColor

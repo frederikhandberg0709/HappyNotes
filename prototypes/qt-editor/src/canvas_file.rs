@@ -203,6 +203,19 @@ struct DiskCanvas {
     path: PathBuf,
     bytes: Vec<u8>,
     reference_root: PathBuf,
+    canonical_root: Option<PathBuf>,
+}
+
+impl DiskCanvas {
+    fn new(path: PathBuf, bytes: Vec<u8>, reference_root: PathBuf) -> Self {
+        let canonical_root = fs::canonicalize(&reference_root).ok();
+        Self {
+            path,
+            bytes,
+            reference_root,
+            canonical_root,
+        }
+    }
 }
 
 impl CanvasFileRust {
@@ -226,11 +239,7 @@ impl CanvasFileRust {
             original.bytes.clone()
         };
         write_file_atomically(&path, &bytes)?;
-        self.disk = Some(DiskCanvas {
-            path,
-            bytes,
-            reference_root,
-        });
+        self.disk = Some(DiskCanvas::new(path, bytes, reference_root));
         self.document.mark_saved();
         Ok(())
     }
@@ -244,11 +253,7 @@ impl ffi::CanvasFile {
             let document = CanvasDocument::read(&bytes)?;
             let reference_root = snapshot_root(&path, workspace)?;
             let mut state = self.as_mut().rust_mut();
-            state.disk = Some(DiskCanvas {
-                path,
-                bytes,
-                reference_root,
-            });
+            state.disk = Some(DiskCanvas::new(path, bytes, reference_root));
             state.document = document;
             Ok(())
         })();
@@ -297,6 +302,7 @@ impl ffi::CanvasFile {
             return false;
         };
         disk.path = path;
+        disk.canonical_root = fs::canonicalize(&reference_root).ok();
         disk.reference_root = reference_root;
         true
     }
@@ -317,7 +323,8 @@ impl ffi::CanvasFile {
     }
 
     fn cards(&self) -> QString {
-        let reference_root_name = self.disk.as_ref()
+        let disk = self.disk.as_ref();
+        let reference_root_name = disk
             .and_then(|disk| disk.reference_root.file_name())
             .and_then(|name| name.to_str())
             .unwrap_or_default();
@@ -332,6 +339,15 @@ impl ffi::CanvasFile {
                 "image" | "video" | "note" | "markdown" => card.field("relativePath"),
                 _ => None,
             };
+            let reference_url = reference
+                .and_then(|rel| {
+                    let disk = disk?;
+                    let canonical_root = disk.canonical_root.as_deref()?;
+                    resolve_reference_with_canonical(&disk.reference_root, canonical_root, rel)
+                        .and_then(|path| path_url(&path))
+                        .map(|u| String::from(&u))
+                })
+                .unwrap_or_default();
             let relative_path = reference.unwrap_or_default();
             let (folder, filename) = relative_path.rsplit_once('/')
                 .unwrap_or((reference_root_name, relative_path));
@@ -362,6 +378,7 @@ impl ffi::CanvasFile {
                 "scrollOffset": card.scroll_offset(),
                 "magnification": card.magnification(),
                 "reference": reference,
+                "referenceUrl": reference_url,
                 "referenceBaseName": display_name.base_name,
                 "referenceExtension": display_name.visible_extension,
                 "referenceFolder": folder,
@@ -392,6 +409,10 @@ impl ffi::CanvasFile {
         let revision = || {
             let disk = self.disk.as_ref()?;
             let board = snapshot_file_version(&disk.path)?;
+            let canonical_root = disk
+                .canonical_root
+                .clone()
+                .or_else(|| fs::canonicalize(&disk.reference_root).ok());
             let references: Map<String, Value> = self
                 .document
                 .cards()
@@ -401,7 +422,9 @@ impl ffi::CanvasFile {
                 })
                 .filter_map(|card| card.field("relativePath"))
                 .map(|reference| {
-                    let version = reference_version(&disk.reference_root, reference);
+                    let version = canonical_root.as_deref().and_then(|canon| {
+                        reference_version_with_canonical(&disk.reference_root, canon, reference)
+                    });
                     (reference.to_owned(), json!(version))
                 })
                 .collect();
@@ -453,8 +476,9 @@ impl ffi::CanvasFile {
     }
 
     fn resolve_reference(&self, reference: &QString) -> Option<PathBuf> {
-        let root = &self.disk.as_ref()?.reference_root;
-        resolve_reference(root, &String::from(reference))
+        let disk = self.disk.as_ref()?;
+        let canonical_root = disk.canonical_root.as_deref()?;
+        resolve_reference_with_canonical(&disk.reference_root, canonical_root, &String::from(reference))
     }
 
     fn is_modified(&self) -> bool {
@@ -693,13 +717,23 @@ fn normalize_web_url(value: &str) -> Option<String> {
     http_url(&format!("{scheme}://{trimmed}"))
 }
 
-fn reference_version(root: &Path, reference: &str) -> Option<String> {
-    let path = resolve_reference(root, reference)?;
+fn reference_version_with_canonical(
+    root: &Path,
+    canonical_root: &Path,
+    reference: &str,
+) -> Option<String> {
+    let path = resolve_reference_with_canonical(root, canonical_root, reference)?;
     let version = snapshot_file_version(&path)?;
     Some(format!(
         "{}|{version}",
         path.strip_prefix(root).ok()?.to_str()?
     ))
+}
+
+#[cfg(test)]
+fn reference_version(root: &Path, reference: &str) -> Option<String> {
+    let canonical_root = fs::canonicalize(root).ok()?;
+    reference_version_with_canonical(root, &canonical_root, reference)
 }
 
 fn snapshot_file_version(path: &Path) -> Option<String> {
@@ -711,17 +745,26 @@ fn snapshot_is_current(path: &Path, root: &Path, revision: &Value) -> bool {
     let Some(board) = snapshot_file_version(path) else {
         return false;
     };
-    revision["board"].as_str() == Some(&board)
-        && revision["references"]
-            .as_object()
-            .is_some_and(|references| {
-                references.iter().all(|(reference, value)| {
-                    value.as_str() == reference_version(root, reference).as_deref()
-                })
-            })
+    if revision["board"].as_str() != Some(&board) {
+        return false;
+    }
+    let Some(references) = revision["references"].as_object() else {
+        return false;
+    };
+    let canonical_root = fs::canonicalize(root).ok();
+    references.iter().all(|(reference, value)| {
+        let current = canonical_root
+            .as_deref()
+            .and_then(|canon| reference_version_with_canonical(root, canon, reference));
+        value.as_str() == current.as_deref()
+    })
 }
 
-fn resolve_reference(root: &Path, reference: &str) -> Option<PathBuf> {
+fn resolve_reference_with_canonical(
+    root: &Path,
+    canonical_root: &Path,
+    reference: &str,
+) -> Option<PathBuf> {
     let relative = Path::new(reference);
     if relative
         .components()
@@ -729,7 +772,6 @@ fn resolve_reference(root: &Path, reference: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let canonical_root = fs::canonicalize(root).ok()?;
     let canonical_path = fs::canonicalize(canonical_root.join(relative)).ok()?;
     let relative = canonical_path.strip_prefix(canonical_root).ok()?;
     // Use the ordinary path through the workspace for Qt file URLs on Windows.
@@ -786,11 +828,7 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         let mut canvas = CanvasFileRust {
             document: CanvasDocument::read(&bytes).unwrap(),
-            disk: Some(DiskCanvas {
-                path: path.clone(),
-                bytes: bytes.clone(),
-                reference_root: root.clone(),
-            }),
+            disk: Some(DiskCanvas::new(path.clone(), bytes.clone(), root.clone())),
         };
 
         canvas.save_to(path.clone(), root.clone()).unwrap();

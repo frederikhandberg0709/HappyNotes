@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRunnable>
+#include <QThread>
 #include <QThreadPool>
 #include <QTransform>
 #include <QUrl>
@@ -159,7 +160,8 @@ QThreadPool *sharedMediaDecodePool()
     static QThreadPool *pool = nullptr;
     if (!pool) {
         pool = new QThreadPool();
-        pool->setMaxThreadCount(2);
+        const int workers = std::clamp(QThread::idealThreadCount() / 2, 2, 6);
+        pool->setMaxThreadCount(workers);
         qAddPostRoutine([]() {
             if (pool) {
                 pool->clear();
@@ -1408,9 +1410,10 @@ void RoundedMediaImage::setCacheKey(const QString &key)
 
 void RoundedMediaImage::setCornerRadius(qreal radius)
 {
-    if (qFuzzyCompare(cornerRadius_, radius))
+    const qreal clamped = std::max<qreal>(0.0, radius);
+    if (std::abs(cornerRadius_ - clamped) < 0.1)
         return;
-    cornerRadius_ = std::max<qreal>(0.0, radius);
+    cornerRadius_ = clamped;
     emit cornerRadiusChanged();
     update();
 }

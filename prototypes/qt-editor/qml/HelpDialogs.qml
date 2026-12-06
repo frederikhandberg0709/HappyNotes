@@ -160,7 +160,7 @@ Item {
 
                                 Label {
                                     text: shortcutRow.modelData.keys
-                                    font.family: Qt.platform.os === "osx" ? "SF Mono" : "monospace"
+                                    font.family: Qt.platform.os === "osx" ? "Menlo" : "monospace"
                                     font.pixelSize: 12
                                     opacity: 0.78
                                 }
@@ -213,7 +213,7 @@ Item {
                         Label {
                             Layout.preferredWidth: 165
                             text: markdownRow.modelData.syntax
-                            font.family: Qt.platform.os === "osx" ? "SF Mono" : "monospace"
+                            font.family: Qt.platform.os === "osx" ? "Menlo" : "monospace"
                             font.pixelSize: 12
                             elide: Text.ElideRight
                         }
