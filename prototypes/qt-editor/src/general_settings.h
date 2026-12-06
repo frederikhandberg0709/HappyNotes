@@ -13,6 +13,11 @@ class GeneralSettings : public QObject {
     Q_PROPERTY(bool floatingSidebars READ floatingSidebars WRITE setFloatingSidebars NOTIFY floatingSidebarsChanged)
     // Blurs the content behind floating sidebars.
     Q_PROPERTY(bool sidebarBlur READ sidebarBlur WRITE setSidebarBlur NOTIFY sidebarBlurChanged)
+    // Blur radius behind floating sidebars, in pixels.
+    Q_PROPERTY(int sidebarBlurRadius READ sidebarBlurRadius WRITE setSidebarBlurRadius NOTIFY sidebarBlurRadiusChanged)
+    Q_PROPERTY(int defaultSidebarBlurRadius READ defaultSidebarBlurRadius CONSTANT)
+    Q_PROPERTY(int minimumSidebarBlurRadius READ minimumSidebarBlurRadius CONSTANT)
+    Q_PROPERTY(int maximumSidebarBlurRadius READ maximumSidebarBlurRadius CONSTANT)
     Q_PROPERTY(bool spaceSwitcherInSidebar READ spaceSwitcherInSidebar WRITE setSpaceSwitcherInSidebar NOTIFY spaceSwitcherInSidebarChanged)
 
 public:
@@ -30,6 +35,12 @@ public:
     bool sidebarBlur() const { return sidebarBlur_; }
     void setSidebarBlur(bool enabled);
 
+    int sidebarBlurRadius() const { return sidebarBlurRadius_; }
+    void setSidebarBlurRadius(int radius);
+    int defaultSidebarBlurRadius() const;
+    int minimumSidebarBlurRadius() const;
+    int maximumSidebarBlurRadius() const;
+
     bool spaceSwitcherInSidebar() const { return spaceSwitcherInSidebar_; }
     void setSpaceSwitcherInSidebar(bool enabled);
 
@@ -38,6 +49,7 @@ signals:
     void fullWidthToolbarChanged();
     void floatingSidebarsChanged();
     void sidebarBlurChanged();
+    void sidebarBlurRadiusChanged();
     void spaceSwitcherInSidebarChanged();
 
 private:
@@ -46,6 +58,7 @@ private:
     bool fullWidthToolbar_;
     bool floatingSidebars_;
     bool sidebarBlur_;
+    int sidebarBlurRadius_;
     bool spaceSwitcherInSidebar_;
 };
 

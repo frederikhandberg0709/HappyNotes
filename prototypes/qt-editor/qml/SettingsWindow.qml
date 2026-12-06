@@ -1342,6 +1342,30 @@ AppearanceWindow {
                             }
 
                             SettingRow {
+                                id: sidebarBlurRadiusRow
+                                title: qsTr("Sidebar blur radius")
+                                description: qsTr("How strongly content behind floating sidebars is blurred.")
+                                searchKeywords: qsTr("experimental sidebar floating blur radius strength amount frosted glass reset default")
+                                available: GeneralSettings.floatingSidebars && GeneralSettings.sidebarBlur
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: sidebarBlurRadiusRow.title
+                                    from: GeneralSettings.minimumSidebarBlurRadius
+                                    to: GeneralSettings.maximumSidebarBlurRadius
+                                    stepSize: 1
+                                    snapMode: Slider.SnapAlways
+                                    value: GeneralSettings.sidebarBlurRadius
+                                    valueText: qsTr("%1 px").arg(Math.round(value))
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: GeneralSettings.defaultSidebarBlurRadius
+                                    onMoved: GeneralSettings.sidebarBlurRadius = Math.round(value)
+                                    onResetRequested: GeneralSettings.sidebarBlurRadius = defaultValue
+                                }
+                            }
+
+                            SettingRow {
                                 id: spaceSwitcherInSidebarRow
                                 title: qsTr("Space switcher in sidebar")
                                 description: qsTr("Move the Space switcher to the bottom of the left sidebar, below any docked panels. It returns to the toolbar while the left sidebar is closed.")

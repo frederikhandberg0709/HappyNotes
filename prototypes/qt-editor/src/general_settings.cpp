@@ -8,6 +8,11 @@ constexpr auto autoSaveKey = "saving/autoSave";
 constexpr auto fullWidthToolbarKey = "experimental/fullWidthToolbar";
 constexpr auto floatingSidebarsKey = "experimental/floatingSidebars";
 constexpr auto sidebarBlurKey = "experimental/sidebarBlur";
+constexpr auto sidebarBlurRadiusKey = "experimental/sidebarBlurRadius";
+// MultiEffect blurs up to 64 px.
+constexpr int defaultSidebarBlurRadiusValue = 48;
+constexpr int minimumSidebarBlurRadiusValue = 4;
+constexpr int maximumSidebarBlurRadiusValue = 64;
 constexpr auto spaceSwitcherInSidebarKey = "experimental/spaceSwitcherInSidebar";
 
 } // namespace
@@ -25,6 +30,9 @@ GeneralSettings::GeneralSettings(QObject *parent)
       fullWidthToolbar_(settings_.value(fullWidthToolbarKey, false).toBool()),
       floatingSidebars_(settings_.value(floatingSidebarsKey, false).toBool()),
       sidebarBlur_(settings_.value(sidebarBlurKey, true).toBool()),
+      sidebarBlurRadius_(qBound(minimumSidebarBlurRadiusValue,
+          settings_.value(sidebarBlurRadiusKey, defaultSidebarBlurRadiusValue).toInt(),
+          maximumSidebarBlurRadiusValue)),
       spaceSwitcherInSidebar_(settings_.value(spaceSwitcherInSidebarKey, false).toBool())
 {
 }
@@ -64,6 +72,20 @@ void GeneralSettings::setSidebarBlur(bool enabled)
     settings_.setValue(sidebarBlurKey, enabled);
     emit sidebarBlurChanged();
 }
+
+void GeneralSettings::setSidebarBlurRadius(int radius)
+{
+    radius = qBound(minimumSidebarBlurRadiusValue, radius, maximumSidebarBlurRadiusValue);
+    if (sidebarBlurRadius_ == radius)
+        return;
+    sidebarBlurRadius_ = radius;
+    settings_.setValue(sidebarBlurRadiusKey, radius);
+    emit sidebarBlurRadiusChanged();
+}
+
+int GeneralSettings::defaultSidebarBlurRadius() const { return defaultSidebarBlurRadiusValue; }
+int GeneralSettings::minimumSidebarBlurRadius() const { return minimumSidebarBlurRadiusValue; }
+int GeneralSettings::maximumSidebarBlurRadius() const { return maximumSidebarBlurRadiusValue; }
 
 void GeneralSettings::setSpaceSwitcherInSidebar(bool enabled)
 {

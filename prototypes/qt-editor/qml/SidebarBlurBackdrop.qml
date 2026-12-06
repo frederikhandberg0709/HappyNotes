@@ -11,11 +11,12 @@ Item {
     property real sourceX: 0
     property real sourceY: 0
     property real cornerRadius: 0
+    property int blurRadius: 48
     property real devicePixelRatio: 1.0
     property bool active: true
 
     // Sample beyond the card so the blur doesn't fade in at its edges.
-    readonly property real samplePadding: 32
+    readonly property real samplePadding: blurRadius
     readonly property bool blurring: active && visible && sourceItem !== null
         && GraphicsInfo.api !== GraphicsInfo.Software && width > 0 && height > 0
     readonly property real paddedWidth: width + samplePadding * 2
@@ -77,7 +78,7 @@ Item {
         autoPaddingEnabled: false
         blurEnabled: true
         blur: 1.0
-        blurMax: 48
+        blurMax: root.blurRadius
         saturation: AppearanceSettings.darkTheme ? 0.14 : 0.08
         maskEnabled: true
         maskSource: maskTexture

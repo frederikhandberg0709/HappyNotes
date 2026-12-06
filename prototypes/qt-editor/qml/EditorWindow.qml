@@ -4378,6 +4378,7 @@ AppearanceWindow {
             sourceItem: workspaceArea
             sourceX: sidebarViewport.x + leftSidebarContainer.x - workspaceArea.x
             sourceY: sidebarViewport.y - workspaceArea.y
+            blurRadius: GeneralSettings.sidebarBlurRadius
             cornerRadius: window.floatingSidebarRadius
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
         }
@@ -5066,6 +5067,7 @@ AppearanceWindow {
             sourceItem: workspaceArea
             sourceX: rightSidebarViewport.x + rightSidebarContainer.x - workspaceArea.x
             sourceY: rightSidebarViewport.y - workspaceArea.y
+            blurRadius: GeneralSettings.sidebarBlurRadius
             cornerRadius: window.floatingSidebarRadius
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
         }
