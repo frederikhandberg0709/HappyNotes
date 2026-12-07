@@ -146,8 +146,8 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         enabled: !viewer.opened
-        anchors.leftMargin: 20
-        anchors.rightMargin: 20
+        anchors.leftMargin: root.leftInset + 20
+        anchors.rightMargin: root.rightInset + 20
         anchors.topMargin: root.topInset + 28
         anchors.bottomMargin: 20
         spacing: 12
@@ -198,7 +198,7 @@ Item {
                     : root.posterAspectRatio > 0 ? root.posterAspectRatio : 16.0 / 9.0
 
                 anchors.centerIn: parent
-                width: Math.min(videoStage.width, videoStage.height * aspect)
+                width: Math.max(0, Math.min(videoStage.width, videoStage.height * aspect))
                 height: width / aspect
 
                 MouseArea {

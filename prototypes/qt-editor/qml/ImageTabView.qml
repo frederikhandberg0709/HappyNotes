@@ -7,6 +7,9 @@ Item {
     readonly property bool isNoteTab: false
     property int tabId: 0
     property real topInset: 0
+    // Space covered by floating sidebars.
+    property real leftInset: 0
+    property real rightInset: 0
     property string fileUrl: ""
     property string fileName: ""
     property bool isCurrentTab: false
@@ -18,6 +21,8 @@ Item {
         id: gestureArea
         anchors.fill: parent
         anchors.topMargin: root.topInset
+        anchors.leftMargin: root.leftInset
+        anchors.rightMargin: root.rightInset
         enabled: imageStage.canZoom
 
         onPinchStarted: imageStage.interruptClickZoom()
@@ -57,14 +62,18 @@ Item {
             readonly property point displayedOffset: Qt.point(
                 clickStartOffset.x + (offset.x - clickStartOffset.x) * clickProgress,
                 clickStartOffset.y + (offset.y - clickStartOffset.y) * clickProgress)
+            readonly property real fitWidth: Math.max(0, width - root.leftInset - root.rightInset)
+            readonly property real fitCenterX: root.leftInset + fitWidth / 2
             readonly property real fitTop: root.topInset + 28
             readonly property real fitHeight: Math.max(0, height - fitTop - edgePadding
                 - (nameLabel.visible ? nameLabel.height + 12 : 0))
             readonly property real fitCenterY: fitTop + fitHeight / 2
 
             anchors.fill: parent
-            // The image can pan behind the tabs while the gesture area stays below them.
+            // The image can pan behind the tabs and floating sidebars while the gesture area stays clear of them.
             anchors.topMargin: -root.topInset
+            anchors.leftMargin: -root.leftInset
+            anchors.rightMargin: -root.rightInset
             clip: true
 
             function resetZoom() {
@@ -93,7 +102,7 @@ Item {
                     return
 
                 const ratio = nextZoom / zoom
-                const fromCenterX = focusPoint.x - width / 2
+                const fromCenterX = focusPoint.x - fitCenterX
                 const fromCenterY = focusPoint.y - fitCenterY
                 offset = boundedOffset(fromCenterX + (offset.x - fromCenterX) * ratio,
                                        fromCenterY + (offset.y - fromCenterY) * ratio, nextZoom)
@@ -135,7 +144,8 @@ Item {
             function panBy(dx, dy) {
                 if (!zoomed)
                     return
-                offset = Qt.point(panAxis(offset.x, dx, previewImage.paintedWidth, width, width / 2),
+                offset = Qt.point(panAxis(offset.x, dx, previewImage.paintedWidth, width - root.rightInset,
+                                          fitCenterX, root.leftInset),
                                   panAxis(offset.y, dy, previewImage.paintedHeight, height, fitCenterY, root.topInset))
             }
 
@@ -152,9 +162,9 @@ Item {
 
             Image {
                 id: previewImage
-                x: (imageStage.width - width) / 2 + imageStage.displayedOffset.x
+                x: imageStage.fitCenterX - width / 2 + imageStage.displayedOffset.x
                 y: imageStage.fitCenterY - height / 2 + imageStage.displayedOffset.y
-                width: Math.max(0, imageStage.width - 2 * imageStage.edgePadding)
+                width: Math.max(0, imageStage.fitWidth - 2 * imageStage.edgePadding)
                 height: imageStage.fitHeight
                 scale: imageStage.displayedZoom
                 source: root.fileUrl
@@ -185,9 +195,11 @@ Item {
                     enabled: imageStage.canZoom
                     containmentMask: QtObject {
                         function contains(point: point): bool {
-                            return point.x >= 0 && point.x < imageMouse.width
-                                && point.y >= 0 && point.y < imageMouse.height
-                                && imageMouse.mapToItem(gestureArea, point).y >= 0
+                            if (point.x < 0 || point.x >= imageMouse.width
+                                    || point.y < 0 || point.y >= imageMouse.height)
+                                return false
+                            const mapped = imageMouse.mapToItem(gestureArea, point)
+                            return mapped.x >= 0 && mapped.x < gestureArea.width && mapped.y >= 0
                         }
                     }
                     cursorShape: pressed && dragging && imageStage.zoomed ? Qt.ClosedHandCursor
@@ -218,14 +230,14 @@ Item {
             }
 
             BusyIndicator {
-                anchors.horizontalCenter: parent.horizontalCenter
+                x: imageStage.fitCenterX - width / 2
                 y: imageStage.fitCenterY - height / 2
                 running: previewImage.status === Image.Loading
                 visible: running
             }
 
             Label {
-                anchors.horizontalCenter: parent.horizontalCenter
+                x: imageStage.fitCenterX - width / 2
                 y: imageStage.fitCenterY - height / 2
                 visible: previewImage.status === Image.Error
                 text: qsTr("Unable to display image.")
@@ -239,7 +251,9 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.margins: 20
+        anchors.leftMargin: root.leftInset + 20
+        anchors.rightMargin: root.rightInset + 20
+        anchors.bottomMargin: 20
         visible: root.fileName.length > 0
         // A zoomed image extends behind the name.
         opacity: imageStage.zoomed ? 0 : 1
