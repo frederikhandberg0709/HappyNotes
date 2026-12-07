@@ -31,10 +31,24 @@ constexpr auto sidebarShownKey = "appearance/sidebarShown";
 constexpr auto canvasHoverLabelsKey = "canvas/hoverLabels";
 constexpr auto canvasHoverScaleKey = "canvas/hoverScale";
 constexpr auto canvasMarkdownSyntaxKey = "canvas/markdownSyntax";
-constexpr auto canvasCornerRadiusKey = "canvas/cornerRadius";
-constexpr int defaultCanvasCornerRadiusValue = 8;
+// Percentage of an object's shorter side; 50 rounds that side completely.
+constexpr auto canvasCornerRadiusKey = "canvas/cornerRadiusPercent";
+constexpr int defaultCanvasCornerRadiusValue = 5;
 constexpr int minimumCanvasCornerRadiusValue = 0;
-constexpr int maximumCanvasCornerRadiusValue = 100;
+constexpr int maximumCanvasCornerRadiusValue = 50;
+
+int savedCanvasCornerRadius(const QSettings &settings)
+{
+    int radius = defaultCanvasCornerRadiusValue;
+    if (settings.contains(canvasCornerRadiusKey)) {
+        radius = settings.value(canvasCornerRadiusKey).toInt();
+    } else if (settings.contains("canvas/cornerRadius")) {
+        // Older versions saved pixels. Keep the look of a default 280 x 170 object.
+        radius = qRound(settings.value("canvas/cornerRadius").toInt() * 100 / 170.0);
+    }
+    return qBound(minimumCanvasCornerRadiusValue, radius, maximumCanvasCornerRadiusValue);
+}
+
 constexpr QRgb defaultPrimaryColor = 0xff4275d6;
 constexpr QRgb grayscale = 0xff777777;
 struct PrimaryColorPreset {
@@ -265,9 +279,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       canvasHoverLabels_(settings_.value(canvasHoverLabelsKey, true).toBool()),
       canvasHoverScale_(settings_.value(canvasHoverScaleKey, true).toBool()),
       canvasMarkdownSyntax_(settings_.value(canvasMarkdownSyntaxKey, true).toBool()),
-      canvasCornerRadius_(qBound(minimumCanvasCornerRadiusValue,
-          settings_.value(canvasCornerRadiusKey, defaultCanvasCornerRadiusValue).toInt(),
-          maximumCanvasCornerRadiusValue)),
+      canvasCornerRadius_(savedCanvasCornerRadius(settings_)),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
 {
     const int legacyDark = legacyShade(settings_, legacyDarkBackgroundKey, true);

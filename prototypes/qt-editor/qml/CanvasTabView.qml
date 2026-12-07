@@ -1578,8 +1578,9 @@ FocusScope {
                 width: Math.max(1, moveArea.geometryPreview.width * root.camera.zoom)
                 height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
                 rotation: modelData.rotation
-                // Radius in canvas units, so corners scale with the object and keep their shape at any zoom.
-                readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius * root.zoom
+                // A share of the shorter visible side, so corners keep their roundness at any size and zoom.
+                readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100
+                    * Math.min(visibleSize.width, visibleSize.height)
                 property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
                     : hovered && AppearanceSettings.canvasHoverScale ? 0.035 : 0
                 Behavior on hoverExpansion {
@@ -1653,8 +1654,8 @@ FocusScope {
                 }
 
                 Text {
-                    readonly property real effectiveRadius: Math.min(AppearanceSettings.canvasCornerRadius,
-                        inlineMarkdown.width / 2, inlineMarkdown.height / 2)
+                    readonly property real effectiveRadius: AppearanceSettings.canvasCornerRadius / 100
+                        * Math.min(inlineMarkdown.width, inlineMarkdown.height)
                     readonly property real insetX: Math.min(inlineMarkdown.width / 4,
                         Math.max(Math.max(24, Math.min(64, Math.round(inlineMarkdown.width * 0.065))),
                             Math.round(effectiveRadius * 0.45 + 10)))
@@ -1707,8 +1708,9 @@ FocusScope {
                     layer.textureSize: root.snapshotTextureSize(width, height)
 
                     Rectangle {
-                        anchors.fill: parent
-                        anchors.bottomMargin: -radius
+                        // Match the whole card so its top corners line up; the mask clips the rest.
+                        width: cardBackground.width
+                        height: cardBackground.height
                         radius: cardBackground.radius
                         antialiasing: true
                     }
@@ -2244,7 +2246,7 @@ FocusScope {
             y: canvasWebMediaDropArea.dragPosition.y
             width: Math.max(48, 280 * root.zoom)
             height: Math.max(36, 170 * root.zoom)
-            radius: AppearanceSettings.canvasCornerRadius * root.zoom
+            radius: AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height)
             antialiasing: true
             color: Qt.alpha(colors.highlight, 0.12)
             border.width: 2
@@ -2295,7 +2297,7 @@ FocusScope {
                 y: job ? root.camera.offsetY + job.canvasY * root.camera.zoom : 0
                 width: Math.max(24, 280 * root.camera.zoom)
                 height: Math.max(18, 170 * root.camera.zoom)
-                radius: AppearanceSettings.canvasCornerRadius * root.camera.zoom
+                radius: AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height)
                 antialiasing: true
                 color: isDark
                     ? Qt.rgba(0.15, 0.16, 0.18, 0.90)

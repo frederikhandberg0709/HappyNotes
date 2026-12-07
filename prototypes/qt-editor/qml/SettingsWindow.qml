@@ -1224,7 +1224,7 @@ AppearanceWindow {
                             SettingRow {
                                 id: canvasCornerRadiusRow
                                 title: qsTr("Corner radius")
-                                description: qsTr("Round the corners of objects on the canvas. The radius is measured at 100% zoom and scales with the canvas.")
+                                description: qsTr("Round the corners of objects on the canvas. The radius is a percentage of the object's shorter side, so corners look the same at any size.")
                                 searchKeywords: qsTr("canvas object card corner radius rounded round square border reset default")
                                 controlWidth: window.resettableSliderWidth
 
@@ -1235,7 +1235,7 @@ AppearanceWindow {
                                     stepSize: 1
                                     snapMode: Slider.SnapAlways
                                     value: AppearanceSettings.canvasCornerRadius
-                                    valueText: qsTr("%1 px").arg(Math.round(value))
+                                    valueText: qsTr("%1%").arg(Math.round(value))
                                     valueTextWidth: window.resettableValueWidth
                                     resettable: true
                                     defaultValue: AppearanceSettings.defaultCanvasCornerRadius

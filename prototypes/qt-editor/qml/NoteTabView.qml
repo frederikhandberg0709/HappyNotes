@@ -83,7 +83,7 @@ Item {
     property real baseFontSize: 13
     property bool customCanvasFontSize: false
     readonly property real effectiveCanvasCornerRadius: embeddedInCanvas
-        ? Math.min(AppearanceSettings.canvasCornerRadius, width / 2, height / 2) : 0
+        ? AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height) : 0
     readonly property real canvasMarkdownHorizontalPadding: Math.min(width / 4,
         Math.max(Math.max(24, Math.min(64, Math.round(width * 0.065))),
             Math.round(effectiveCanvasCornerRadius * 0.45 + 10)))
