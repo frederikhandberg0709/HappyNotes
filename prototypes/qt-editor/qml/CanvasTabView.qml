@@ -58,6 +58,13 @@ FocusScope {
     property string renamingFolderId: ""
     property string dropFolderId: ""
     property bool folderArrivals: false
+    // Cards flying between the canvas and a folder. See CanvasFolderCard.flights.
+    property var cardFlights: ({})
+    property var flightItems: []
+    // How far the cards were dragged before they were dropped into a folder.
+    property point flightOffset: Qt.point(0, 0)
+    // This card is already in its new place.
+    property string draggedOutId: ""
     property var documentAttachments: []
     readonly property int missingAttachmentCount: documentAttachments.filter(item => item.isMissing).length
     property var selectedIds: new Set()
@@ -171,11 +178,16 @@ FocusScope {
     function cardModelEntry(card) {
         const data = Object.assign({}, card)
         delete data.members
-        return { cardId: card.id, cardData: data }
+        return { cardId: card.id, cardData: data, departing: false }
     }
 
-    function updateFolderMembers(nextCards) {
+    function updateFolderMembers(nextCards, departures) {
         const next = {}
+        // A folder that is being emptied keeps its cards until they have left.
+        for (const id in folderMembers) {
+            if (departures.has(id) || cardItemById(id)?.departing)
+                next[id] = folderMembers[id]
+        }
         for (const card of nextCards) {
             if (card.kind !== "folder")
                 continue
@@ -199,7 +211,12 @@ FocusScope {
         // Every load, save and move refreshes the cards, so keep previews in this vault.
         linkThumbnails.folder = file.referenceFolder()
         const nextCards = JSON.parse(file.cards())
-        updateFolderMembers(nextCards)
+        const departures = new Set()
+        const flights = reset || snapshotMode ? [] : planFlights(nextCards, departures)
+        if (reset || flights.length)
+            finishFlights()
+        updateFolderMembers(nextCards, departures)
+        folderArrivals = flights.some(flight => flight.entering)
         if (snapshotMode && reset) {
             snapshotBounds = contentBounds(nextCards)
             snapshotBatchTimer.stop()
@@ -222,8 +239,16 @@ FocusScope {
             for (const card of cards)
                 previous.set(card.id, card)
             for (let i = cardModel.count - 1; i >= 0; --i) {
-                if (!nextIds.has(cardModel.get(i).cardId))
+                const entry = cardModel.get(i)
+                if (nextIds.has(entry.cardId) || entry.departing)
+                    continue
+                if (departures.has(entry.cardId)) {
+                    // Stay behind the current cards until the animation is done.
+                    cardModel.setProperty(i, "departing", true)
+                    cardModel.move(i, cardModel.count - 1, 1)
+                } else {
                     cardModel.remove(i)
+                }
             }
         }
 
@@ -241,7 +266,7 @@ FocusScope {
                     ++from
                 let count = 1
                 while (from + count < cardModel.count
-                       && cardModel.get(from + count).cardId === nextCards[i + count].id)
+                       && cardModel.get(from + count).cardId === nextCards[i + count]?.id)
                     ++count
                 cardModel.move(from, i, count)
             }
@@ -250,6 +275,8 @@ FocusScope {
         }
 
         cards = nextCards
+        folderArrivals = false
+        startFlights(flights)
         const remainingSelection = new Set(Array.from(selectedIds).filter(id => nextIds.has(id)))
         if (remainingSelection.size !== selectedIds.size)
             selectedIds = remainingSelection
@@ -261,6 +288,114 @@ FocusScope {
             Qt.callLater(refreshAttachments)
         else if (!snapshotMode)
             attachmentsRefreshTimer.restart()
+    }
+
+    // Finds the cards that moved between the canvas and a folder since the last refresh.
+    // Adds the items that have to outlive the change to `departures`.
+    function planFlights(nextCards, departures) {
+        if (!isCurrentTab || !visible)
+            return []
+        const flights = []
+        const onCanvas = new Map(cards.map(card => [card.id, card]))
+        const inFolder = new Map()
+        for (const folder of cards)
+            (folder.members ?? []).forEach((member, index) => inFolder.set(member.id, { folder: folder, index: index }))
+        const nextIds = new Set(nextCards.map(card => card.id))
+        for (const next of nextCards) {
+            (next.members ?? []).forEach((member, index) => {
+                const card = onCanvas.get(member.id)
+                if (!card)
+                    return
+                flights.push({ card: card, entering: true, folderId: next.id, index: index })
+                // Media looks the same in a folder. Other cards blend into their folder look.
+                if (card.kind !== "image" && card.kind !== "video")
+                    departures.add(card.id)
+            })
+            const source = inFolder.get(next.id)
+            const item = source ? folderItem(source.folder.id) : null
+            if (!item || draggedOutId === next.id)
+                continue
+            const folderLeaves = !nextIds.has(source.folder.id)
+            if (folderLeaves)
+                departures.add(source.folder.id)
+            flights.push({ card: next, entering: false, waits: folderLeaves && !item.open,
+                door: folderDoor(source.folder, source.index) })
+        }
+        return flights
+    }
+
+    // The place where a card enters or leaves the folder, in canvas coordinates.
+    function folderDoor(folder, index) {
+        const door = folderItem(folder.id).doorGeometry(index)
+        return {
+            x: folder.position.x + door.x / zoom,
+            y: folder.position.y + door.y / zoom,
+            width: door.width / zoom,
+            height: door.height / zoom,
+            rotation: door.rotation
+        }
+    }
+
+    function startFlights(flights) {
+        if (!flights.length)
+            return
+        const phases = {}
+        const items = []
+        for (const flight of flights) {
+            const card = flight.card
+            const media = card.kind === "image" || card.kind === "video"
+            const folder = flight.entering ? cards.find(item => item.id === flight.folderId) : null
+            const offset = flight.entering ? flightOffset : Qt.point(0, 0)
+            phases[card.id] = flight.entering ? "entering" : flight.waits ? "waiting" : "leaving"
+            items.push(flightComponent.createObject(folderFlightLayer, {
+                card: card,
+                entering: flight.entering,
+                door: folder ? folderDoor(folder, flight.index) : flight.door,
+                home: Qt.point(card.position.x + card.size.width / 2 + offset.x,
+                    card.position.y + card.size.height / 2 + offset.y),
+                cardItem: media ? null : cardItemById(card.id),
+                waits: !!flight.waits,
+                delay: Math.min(items.length, 10) * 24 + (flight.waits ? 180 : 0)
+            }))
+        }
+        cardFlights = phases
+        flightItems = items
+    }
+
+    function setFlightPhase(id, phase) {
+        const phases = Object.assign({}, cardFlights)
+        if (phase)
+            phases[id] = phase
+        else
+            delete phases[id]
+        cardFlights = phases
+    }
+
+    function finishFlight(flight) {
+        setFlightPhase(flight.card.id, "")
+        flightItems = flightItems.filter(item => item !== flight)
+        flight.destroy()
+        if (!flightItems.length)
+            finishFlights()
+    }
+
+    // Puts every card where it belongs.
+    function finishFlights() {
+        for (const flight of flightItems)
+            flight.destroy()
+        flightItems = []
+        cardFlights = ({})
+        for (let i = cardModel.count - 1; i >= 0 && cardModel.get(i).departing; --i)
+            cardModel.remove(i)
+    }
+
+    function cardItemById(id) {
+        for (let i = 0; i < cardItems.count; ++i) {
+            const item = cardItems.itemAt(i)
+            if (item?.modelData.id === id)
+                return item
+        }
+        return null
     }
 
     function refreshAttachments() {
@@ -678,12 +813,7 @@ FocusScope {
     }
 
     function folderItem(id) {
-        for (let i = 0; i < cardItems.count; ++i) {
-            const item = cardItems.itemAt(i)
-            if (item?.modelData.id === id)
-                return item.folderItem
-        }
-        return null
+        return cardItemById(id)?.folderItem ?? null
     }
 
     function toggleFolder(id) {
@@ -714,15 +844,12 @@ FocusScope {
     }
 
     function groupSelected() {
-        folderArrivals = true
         const id = file.group(Array.from(selectedIds))
-        if (id)
-            refreshCards()
-        folderArrivals = false
-        if (id) {
-            selectedIds = new Set([id])
-            renameFolder(id)
-        }
+        if (!id)
+            return
+        refreshCards()
+        selectedIds = new Set([id])
+        renameFolder(id)
     }
 
     function ungroupSelected() {
@@ -736,11 +863,11 @@ FocusScope {
         focusEditor()
     }
 
-    function addToFolder(folderId, ids) {
-        folderArrivals = true
+    function addToFolder(folderId, ids, draggedX = 0, draggedY = 0) {
+        flightOffset = Qt.point(draggedX, draggedY)
         if (file.addToFolder(folderId, ids))
             refreshCards()
-        folderArrivals = false
+        flightOffset = Qt.point(0, 0)
     }
 
     function takeOutOfFolder(id, x, y) {
@@ -787,7 +914,7 @@ FocusScope {
     function folderAt(point) {
         for (let i = cardItems.count - 1; i >= 0; --i) {
             const item = cardItems.itemAt(i)
-            if (item?.folderCard && item.selectionArea.contains(item.selectionArea.mapFromItem(viewport, point)))
+            if (item?.folderCard && !item.departing && item.selectionArea.contains(item.selectionArea.mapFromItem(viewport, point)))
                 return item.modelData.id
         }
         return ""
@@ -1225,7 +1352,7 @@ FocusScope {
         dropFolderId = ""
         editingPointer = false
         if (folderId)
-            addToFolder(folderId, Array.from(selectedIds))
+            addToFolder(folderId, Array.from(selectedIds), x, y)
         else
             moveSelected(x, y)
     }
@@ -1280,6 +1407,7 @@ FocusScope {
         } else {
             finishTextEditing()
             finishWebEditing()
+            finishFlights()
             spaceHeld = false
             if (snapshotDirty && fileUrl.length > 0 && !canvasModified) {
                 snapshotDirty = false
@@ -1625,7 +1753,7 @@ FocusScope {
                 const hits = new Set()
                 for (let i = 0; i < cardItems.count; i++) {
                     const card = cardItems.itemAt(i)
-                    if (!card)
+                    if (!card || card.departing)
                         continue
                     const area = card.selectionArea
                     const bounds = Qt.rect(0, 0, area.width, area.height)
@@ -1703,6 +1831,10 @@ FocusScope {
             delegate: Item {
                 id: cardItem
                 required property var cardData
+                // Removed from the canvas, but still part of a folder animation.
+                required property bool departing
+                // Media is drawn by its flight in the meantime.
+                readonly property bool mediaFlight: mediaCard && !!root.cardFlights[modelData.id]
                 readonly property var modelData: cardData
                 readonly property alias selectionArea: moveArea
                 readonly property bool selected: root.selectedIds.has(modelData.id)
@@ -1937,7 +2069,7 @@ FocusScope {
                 }
 
                 // The open fan covers the cards around the folder.
-                z: folder.item?.expanded && !folder.item.dropTarget ? 1 : 0
+                z: folder.item?.expanded ? 1 : 0
                 visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
                 x: root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom + (selected ? root.cardDragDelta.x : 0)
                 y: root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom + (selected ? root.cardDragDelta.y : 0)
@@ -1945,10 +2077,12 @@ FocusScope {
                 height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
                 rotation: modelData.rotation
                 // Show the folder behind cards that are about to drop into it.
-                opacity: selected && root.dropFolderId ? 0.6 : 1
+                // A folder that is ungrouped fades once its cards are out.
+                opacity: departing && !folder.item?.launching ? 0
+                    : selected && root.dropFolderId ? 0.6 : 1
                 Behavior on opacity {
                     enabled: !root.snapshotMode
-                    NumberAnimation { duration: 120 }
+                    NumberAnimation { duration: cardItem.departing ? 260 : 120 }
                 }
                 // A share of the shorter visible side, so corners keep their roundness at any size and zoom.
                 // Dividing by the hover scale keeps the drawn radius unchanged on hover.
@@ -1999,7 +2133,7 @@ FocusScope {
                 RoundedMediaImage {
                     id: mediaImage
                     anchors.fill: moveArea
-                    visible: cacheKey.length > 0
+                    visible: cacheKey.length > 0 && !cardItem.mediaFlight
                     store: root.mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
@@ -2008,7 +2142,7 @@ FocusScope {
 
                 Rectangle {
                     anchors.fill: moveArea
-                    visible: cardItem.mediaCard && cardItem.selected
+                    visible: cardItem.mediaCard && cardItem.selected && !cardItem.mediaFlight
                     radius: mediaImage.cornerRadius
                     color: "transparent"
                     border.width: 2
@@ -2019,7 +2153,7 @@ FocusScope {
                     id: playGlyph
                     anchors.centerIn: parent
                     active: cardItem.videoCard && !!cardItem.referenceUrl
-                    visible: active
+                    visible: active && !cardItem.mediaFlight
                     sourceComponent: VideoPlayGlyph {}
                     width: Math.min(72, Math.min(cardItem.visibleSize.width, cardItem.visibleSize.height) * 0.30)
                     height: width
@@ -2209,6 +2343,8 @@ FocusScope {
                         canvasX: cardItem.x
                         canvasY: cardItem.y
                         arriving: root.folderArrivals
+                        flights: root.cardFlights
+                        hovered: cardItem.hovered && !root.editingPointer
                         hiddenMemberId: cardItem.folderOpen ? folderFocus.shownMemberId : ""
                         onDraggingChanged: root.editingPointer = dragging
                         onRenameFinished: title => {
@@ -2220,9 +2356,11 @@ FocusScope {
                         onMemberTakenOut: (id, center) => {
                             const member = members.find(card => card.id === id)
                             const point = mapToItem(viewport, center)
+                            root.draggedOutId = id
                             root.takeOutOfFolder(id,
                                 (point.x - root.offsetX) / root.zoom - member.size.width / 2,
                                 (point.y - root.offsetY) / root.zoom - member.size.height / 2)
+                            root.draggedOutId = ""
                         }
                     }
                 }
@@ -2233,7 +2371,7 @@ FocusScope {
                     anchors.alignWhenCentered: false
                     width: cardItem.visibleSize.width
                     height: cardItem.visibleSize.height
-                    enabled: root.inputEnabled && !root.spaceHeld && !cardItem.interactiveWeb
+                    enabled: root.inputEnabled && !root.spaceHeld && !cardItem.interactiveWeb && !cardItem.departing
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     preventStealing: true
                     hoverEnabled: true
@@ -2618,6 +2756,28 @@ FocusScope {
                     horizontalAlignment: cardItem.textAlignment
                     font.pointSize: Math.max(1, cardItem.fontSizePoints * root.zoom)
                 }
+            }
+        }
+
+        Item {
+            id: folderFlightLayer
+            anchors.fill: parent
+            z: 1
+        }
+
+        Component {
+            id: flightComponent
+
+            CanvasFolderFlight {
+                id: flight
+                offset: Qt.point(root.offsetX, root.offsetY)
+                zoom: root.zoom
+                mediaStore: root.mediaStore
+                linkThumbnails: root.linkThumbnailStore
+                mediaFreshnessKey: card => root.mediaFreshnessKey(card)
+                noteExcerpt: reference => file.noteExcerpt(reference)
+                onLaunch: if (!entering) root.setFlightPhase(card.id, "leaving")
+                onFinished: root.finishFlight(flight)
             }
         }
 

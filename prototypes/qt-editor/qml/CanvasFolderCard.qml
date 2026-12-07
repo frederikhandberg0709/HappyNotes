@@ -22,8 +22,15 @@ Item {
     property bool snapshotMode: false
     property real snapshotPixelScale: 1
     property real canvasZoom: 1
-    // Cards that are added while this is set drop into the folder.
+    // Set while a folder is created for cards that fly into it.
     property bool arriving: false
+    // Cards between the canvas and a folder, by ID: "entering", "waiting" to leave, or "leaving".
+    property var flights: ({})
+    property bool hovered: false
+    readonly property int launchDuration: 200
+    readonly property bool peeking: hovered && !renaming && members.length > 0
+    readonly property bool exchanging: members.some(card => !!flights[card.id])
+    readonly property bool launching: members.some(card => flights[card.id] === "waiting")
     // This card is shown elsewhere, so leave its place in the fan empty.
     property string hiddenMemberId: ""
     property color canvasColor: colors.window
@@ -33,7 +40,13 @@ Item {
     property real canvasY: 0
 
     readonly property real unit: width / 196
-    readonly property bool expanded: open || fold > 0.001 || dragIndex >= 0
+    // Covers the cards around it until every card is back inside.
+    readonly property bool expanded: open || openness > 0.001 || dragIndex >= 0 || exchanging
+    property real openness: open ? 1 : 0
+    Behavior on openness {
+        enabled: !root.snapshotMode
+        NumberAnimation { duration: 600 }
+    }
     // A card on its way back to the fan is no longer held.
     readonly property bool dragging: dragIndex >= 0 && !dragReturn.running
     readonly property bool highlighted: dropTarget || (selected && !open)
@@ -64,7 +77,7 @@ Item {
     // Whether letting go now would take the dragged card out of the folder.
     property bool dragOutside: false
 
-    property real fold: open ? 1 : dropTarget ? 0.4 : 0
+    property real fold: open ? 1 : dropTarget || exchanging ? 0.45 : peeking ? 0.3 : 0
     Behavior on fold {
         enabled: !root.snapshotMode
         NumberAnimation { duration: 460; easing.type: Easing.OutCubic }
@@ -127,6 +140,19 @@ Item {
         return item ? { x: item.centerX, y: item.centerY, width: item.width * item.scale,
                 height: item.height * item.scale, rotation: item.rotation }
             : { x: width / 2, y: height / 2, width: 89 * unit, height: 120 * unit, rotation: 0 }
+    }
+
+    // Cards at this height just clear the folder's front.
+    function doorY(slot) {
+        return -22 + 4 * Math.abs(slot)
+    }
+
+    // Where a card enters or leaves the folder: above the front, or at its place in the open fan.
+    function doorGeometry(index) {
+        const slot = Math.max(-fanReach, Math.min(fanReach, index - center))
+        const place = open ? fanPlace(slot, 0, 0) : { x: 98 + 15 * slot, y: doorY(slot), angle: 3 * slot }
+        const scale = (open ? 1 : 0.93) * unit
+        return { x: place.x * unit, y: place.y * unit, width: 89 * scale, height: 120 * scale, rotation: place.angle }
     }
 
     function contentReady() {
@@ -228,13 +254,16 @@ Item {
                 id: member
                 required property int index
                 readonly property var card: root.members[index] ?? null
-                readonly property real slot: index - root.shownCenter
+                // Cards beyond the fan wait at its ends in the closed folder.
+                readonly property real fanSlot: index - root.shownCenter
+                readonly property real slot: root.open ? fanSlot
+                    : Math.max(-root.fanReach, Math.min(root.fanReach, fanSlot))
                 readonly property bool dragged: root.dragIndex === index
                 readonly property bool pulled: dragged && root.dragOutside
                 readonly property bool ready: thumbnail.item?.ready ?? true
 
                 // Cards leave the folder from the middle outwards.
-                property real rise: root.open ? 1 : root.dropTarget ? 0.06 : 0
+                property real rise: root.open ? 1 : root.dropTarget ? 0.06 : root.peeking && !root.exchanging ? 0.1 : 0
                 Behavior on rise {
                     enabled: !root.snapshotMode
                     SequentialAnimation {
@@ -268,25 +297,35 @@ Item {
                     return aspect > 0 ? Qt.size(Math.min(w, h * aspect), Math.min(h, w / aspect)) : Qt.size(w, h)
                 }
 
-                property real arrival: 0
-                NumberAnimation on arrival {
-                    id: arrivalAnimation
-                    running: false
-                    from: 1
-                    to: 0
-                    duration: 420
-                    easing.type: Easing.OutCubic
+                // 1 while the card hovers above the front, on its way into or out of the folder.
+                property real lift: 0
+                readonly property string flight: root.flights[card?.id] ?? ""
+                readonly property bool away: flight === "entering" || flight === "leaving"
+                onFlightChanged: {
+                    if (flight === "waiting") {
+                        liftAnimation.to = 1
+                        liftAnimation.restart()
+                    } else if (flight) {
+                        liftAnimation.stop()
+                        lift = 1
+                    } else if (lift > 0) {
+                        liftAnimation.to = 0
+                        liftAnimation.restart()
+                    }
                 }
-                Component.onCompleted: {
-                    if (root.arriving)
-                        arrivalAnimation.start()
+                NumberAnimation {
+                    id: liftAnimation
+                    target: member
+                    property: "lift"
+                    duration: member.flight === "waiting" ? root.launchDuration : 300
+                    easing.type: member.flight === "waiting" ? Easing.OutCubic : Easing.InOutQuad
                 }
 
                 readonly property var place: root.fanPlace(slot, push, 10 * raised)
                 readonly property real centerX: root.unit * root.mix(98 + 15 * slot, place.x, spread)
                     + (dragged ? root.dragX : 0)
                 readonly property real centerY: root.unit
-                    * (root.mix(78 + 4 * Math.abs(slot), place.y, rise) - 70 * arrival)
+                    * root.mix(root.mix(78 + 4 * Math.abs(slot), place.y, rise), root.open ? place.y : root.doorY(slot), lift)
                     + (dragged ? root.dragY : 0)
 
                 x: centerX - width / 2
@@ -296,14 +335,14 @@ Item {
                 height: root.mix(120 * root.unit, canvasSize.height, pull)
                 rotation: root.mix(root.mix(3 * slot, place.angle, spread), card?.rotation ?? 0, pull)
                 scale: root.mix(root.mix(0.93, 1, rise) * (1 + 0.08 * raised), 1, pull)
-                opacity: card?.id === root.hiddenMemberId && root.hiddenMemberId ? 0
-                    : root.slotOpacity(slot) * (1 - arrival)
+                opacity: away || (root.hiddenMemberId && card?.id === root.hiddenMemberId) ? 0
+                    : Math.max(root.slotOpacity(fanSlot), Math.min(1, 3 * lift))
                 visible: opacity > 0
 
                 Loader {
                     id: thumbnail
                     anchors.fill: parent
-                    active: !!member.card && Math.abs(member.slot) < root.fanReach + 2
+                    active: !!member.card && (Math.abs(member.fanSlot) < root.fanReach + 2 || member.lift > 0)
                     sourceComponent: CanvasFolderThumbnail {
                         card: member.card
                         mediaStore: root.mediaStore

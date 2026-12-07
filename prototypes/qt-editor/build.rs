@@ -153,6 +153,7 @@ fn main() {
             .qml_file("qml/BookmarksPanel.qml")
             .qml_file("qml/ButtonTooltip.qml")
             .qml_file("qml/CanvasFolderCard.qml")
+            .qml_file("qml/CanvasFolderFlight.qml")
             .qml_file("qml/CanvasFolderFocus.qml")
             .qml_file("qml/CanvasFolderThumbnail.qml")
             .qml_file("qml/CanvasTabView.qml")
