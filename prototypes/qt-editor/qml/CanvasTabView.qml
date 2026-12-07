@@ -40,6 +40,8 @@ FocusScope {
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
+    signal toastRequested(string heading, string message, bool isError)
+    signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss)
     signal fileSavedAs(string fileUrl)
     signal fileRequested(string fileUrl)
     signal markdownSaved(string fileUrl)
@@ -88,9 +90,14 @@ FocusScope {
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
+    readonly property bool acceptsWebMediaDrop: !snapshotMode && commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
+    property var pendingWebMediaJobs: []
+    property int nextWebMediaJobSeq: 1
+    Component.onDestruction: canvasWebMediaDropArea.cancelAll()
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    WebMediaStore { id: webMediaStore }
     DocumentDiskMonitor {
         id: diskMonitor
         fileUrl: root.fileUrl
@@ -626,6 +633,238 @@ FocusScope {
             fileError(qsTr("Could not add card"), error)
     }
 
+    function findCanvasWebMediaJob(jobId) {
+        for (let i = 0; i < pendingWebMediaJobs.length; ++i) {
+            if (pendingWebMediaJobs[i].id === jobId)
+                return pendingWebMediaJobs[i]
+        }
+        return null
+    }
+
+    function removeCanvasWebMediaJob(jobId, releasePayload = true) {
+        const next = []
+        let removed = null
+        for (let i = 0; i < pendingWebMediaJobs.length; ++i) {
+            if (pendingWebMediaJobs[i].id === jobId)
+                removed = pendingWebMediaJobs[i]
+            else
+                next.push(pendingWebMediaJobs[i])
+        }
+        if (removed && releasePayload && removed.directPayloadId)
+            canvasWebMediaDropArea.releaseDirectPayload(removed.directPayloadId)
+        pendingWebMediaJobs = next
+        return removed
+    }
+
+    function updateCanvasWebMediaProgress(jobId, received, total) {
+        let changed = false
+        const next = pendingWebMediaJobs.map(job => {
+            if (job.id !== jobId)
+                return job
+            changed = true
+            return Object.assign({}, job, { received: received, total: total })
+        })
+        if (changed)
+            pendingWebMediaJobs = next
+    }
+
+    function commitCanvasWebMediaCard(job, fileUrl) {
+        const insertResult = file.insert("file", fileUrl, job.canvasX, job.canvasY)
+        if (insertResult && insertResult.id) {
+            refreshCards()
+            selectedIds = new Set([insertResult.id])
+            focusEditor()
+            return true
+        }
+        toastRequested(
+            qsTr("Could not add media card"),
+            (insertResult && insertResult.error) || qsTr("The downloaded media could not be added to the canvas."),
+            true)
+        return false
+    }
+
+    function tryCanvasDirectFallback(job) {
+        if (!job || !job.directPayloadId || job.isVideo)
+            return false
+        const tempPath = canvasWebMediaDropArea.writeDirectPayloadToTempFile(job.directPayloadId)
+        canvasWebMediaDropArea.releaseDirectPayload(job.directPayloadId)
+        if (!tempPath || !tempPath.length)
+            return false
+        const result = webMediaStore.finalizeDownloadedFile(
+            tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
+            job.alt || "", "", root.workspaceDirectory)
+        if (result && result.ok)
+            return commitCanvasWebMediaCard(job, result.fileUrl)
+        return false
+    }
+
+    function finishCanvasWebMediaResult(jobId, result, allowDirectFallback = false) {
+        const job = removeCanvasWebMediaJob(jobId, !allowDirectFallback)
+        if (!job)
+            return
+        if (result && result.ok) {
+            if (allowDirectFallback && job.directPayloadId)
+                canvasWebMediaDropArea.releaseDirectPayload(job.directPayloadId)
+            commitCanvasWebMediaCard(job, result.fileUrl)
+            return
+        }
+        if (allowDirectFallback && tryCanvasDirectFallback(job))
+            return
+        if (allowDirectFallback && job.directPayloadId)
+            canvasWebMediaDropArea.releaseDirectPayload(job.directPayloadId)
+        toastRequested(
+            qsTr("Could not import media"),
+            (result && result.error) || qsTr("The dropped media could not be saved."),
+            true)
+    }
+
+    function finishCanvasDirectJob(jobId) {
+        const job = findCanvasWebMediaJob(jobId)
+        if (!job)
+            return
+        const tempPath = canvasWebMediaDropArea.writeDirectPayloadToTempFile(job.directPayloadId)
+        if (!tempPath || !tempPath.length) {
+            finishCanvasWebMediaResult(jobId, { ok: false, error: qsTr("Could not read dropped image data.") }, false)
+            return
+        }
+        const result = webMediaStore.finalizeDownloadedFile(
+            tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
+            job.alt || "", "", root.workspaceDirectory)
+        finishCanvasWebMediaResult(jobId, result, false)
+    }
+
+    function handleCanvasWebMediaDropped(x, y, html, urls, text, directPayloadId, directMimeType) {
+        let candidates = []
+        try {
+            candidates = JSON.parse(webMediaStore.extractCandidates(
+                html, urls, text, directPayloadId.length > 0, directMimeType) || "[]")
+        } catch (e) {
+            candidates = []
+        }
+        if (!candidates.length) {
+            if (directPayloadId)
+                canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
+            return
+        }
+        startCanvasWebMediaCandidates(x, y, candidates, directPayloadId, directMimeType)
+    }
+
+    function startCanvasWebMediaCandidates(x, y, candidates, directPayloadId, directMimeType) {
+        const targetRoot = file.referenceFolder()
+        if (!targetRoot || !targetRoot.length) {
+            if (directPayloadId)
+                canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
+            toastRequested(
+                qsTr("Cannot save web media"),
+                qsTr("Open or save this canvas before dropping web media."),
+                true)
+            return
+        }
+
+        const assignDirectToFirst = directPayloadId.length > 0 && candidates.length === 1
+        if (directPayloadId.length > 0 && !assignDirectToFirst)
+            canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
+
+        const added = []
+        for (let i = 0; i < candidates.length; ++i) {
+            const cand = candidates[i]
+            const offset = i * 20
+            const canvasX = (x + offset - offsetX) / zoom
+            const canvasY = (y + offset - offsetY) / zoom
+            const jobId = "canvas-media-" + (nextWebMediaJobSeq++)
+            added.push({
+                id: jobId,
+                canvasX: canvasX,
+                canvasY: canvasY,
+                label: cand.label || (cand.isVideo ? qsTr("video") : qsTr("image")),
+                alt: cand.alt || "",
+                isVideo: !!cand.isVideo,
+                received: 0,
+                total: -1,
+                targetRoot: targetRoot,
+                directPayloadId: (assignDirectToFirst && i === 0) ? directPayloadId : "",
+                directMimeType: (assignDirectToFirst && i === 0) ? directMimeType : "",
+                candidate: cand
+            })
+        }
+        pendingWebMediaJobs = pendingWebMediaJobs.concat(added)
+
+        for (let i = 0; i < added.length; ++i) {
+            const job = added[i]
+            const cand = job.candidate
+            if (cand.kind === "remote") {
+                canvasWebMediaDropArea.startDownload(job.id, cand.url, cand.referer || "", !!cand.isVideo)
+            } else if (cand.kind === "data_uri") {
+                Qt.callLater(() => {
+                    const res = webMediaStore.saveDataUri(
+                        cand.url, job.targetRoot, cand.alt || "", "", root.workspaceDirectory)
+                    root.finishCanvasWebMediaResult(job.id, res, false)
+                })
+            } else if (cand.kind === "local_file") {
+                Qt.callLater(() => {
+                    const res = webMediaStore.importLocalFile(
+                        cand.url, job.targetRoot, cand.alt || "", "", root.workspaceDirectory)
+                    root.finishCanvasWebMediaResult(job.id, res, false)
+                })
+            } else if (cand.kind === "direct") {
+                Qt.callLater(() => root.finishCanvasDirectJob(job.id))
+            }
+        }
+    }
+
+    function promptPasteWebMedia() {
+        const clip = canvasWebMediaDropArea.readClipboard()
+        const html = clip.html || ""
+        const urls = clip.urls || []
+        const text = clip.text || ""
+        const directPayloadId = clip.directPayloadId || ""
+        const directMimeType = clip.directMimeType || ""
+
+        let candidates = []
+        try {
+            candidates = JSON.parse(webMediaStore.extractCandidates(
+                html, urls, text, directPayloadId.length > 0, directMimeType) || "[]")
+        } catch (e) {
+            candidates = []
+        }
+        if (!candidates.length) {
+            if (directPayloadId)
+                canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
+            return
+        }
+
+        const first = candidates[0]
+        const isDirect = first.kind === "direct" || first.kind === "local_file"
+        const heading = candidates.length > 1
+            ? qsTr("Download and insert %1 media items?").arg(candidates.length)
+            : first.isVideo
+                ? qsTr("Download and insert video?")
+                : (isDirect ? qsTr("Save and insert image?") : qsTr("Download and insert image?"))
+        const message = candidates.length > 1
+            ? candidates.slice(0, 3).map(c => c.label).join(", ")
+            : (first.url && first.url.length > 0 ? first.url : first.label)
+        const actionLabel = (candidates.length === 1 && isDirect)
+            ? qsTr("Insert")
+            : qsTr("Download")
+
+        const insertX = viewportPointerHover.hovered
+            ? viewportPointerHover.point.position.x
+            : Math.max(24, (viewport.width - 280 * root.zoom) / 2)
+        const insertY = viewportPointerHover.hovered
+            ? viewportPointerHover.point.position.y
+            : Math.max(24, (viewport.height - 170 * root.zoom) / 2)
+
+        actionToastRequested(
+            heading,
+            message,
+            actionLabel,
+            () => root.startCanvasWebMediaCandidates(insertX, insertY, candidates, directPayloadId, directMimeType),
+            () => {
+                if (directPayloadId)
+                    canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
+            })
+    }
+
     function activateCard(card, point, doubleClicked = false) {
         if (card.kind === "markdown" || card.kind === "text" || (card.kind === "web" && doubleClicked)) {
             for (let i = 0; i < cardItems.count; i++) {
@@ -807,6 +1046,12 @@ FocusScope {
         sequences: [StandardKey.Redo]
         enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.canRedo
         onActivated: root.redo()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Paste]
+        enabled: root.acceptsWebMediaDrop && !panArea.selecting && root.activeFocus
+        onActivated: root.promptPasteWebMedia()
     }
 
     Item {
@@ -1877,6 +2122,7 @@ FocusScope {
                             tooltipHost: root.tooltipHost
                             externalMediaViewer: viewer
                             onFileError: (heading, message) => root.fileError(heading, message)
+                            onToastRequested: (heading, message, isError) => root.toastRequested(heading, message, isError)
                             onInlineNoteSaved: url => root.markdownSaved(url)
                             onNoteLinkRequested: url => {
                                 if (cardItem.editingText)
@@ -1986,6 +2232,178 @@ FocusScope {
                     elide: Text.ElideMiddle
                     horizontalAlignment: Text.AlignHCenter
                 }
+            }
+        }
+
+        // Subtle drop preview card while dragging web media over the canvas.
+        Rectangle {
+            id: canvasDropPreview
+            visible: canvasWebMediaDropArea.dragActive && root.acceptsWebMediaDrop
+            z: 3
+            x: canvasWebMediaDropArea.dragPosition.x
+            y: canvasWebMediaDropArea.dragPosition.y
+            width: Math.max(48, 280 * root.zoom)
+            height: Math.max(36, 170 * root.zoom)
+            radius: AppearanceSettings.canvasCornerRadius * root.zoom
+            antialiasing: true
+            color: Qt.alpha(colors.highlight, 0.12)
+            border.width: 2
+            border.color: Qt.alpha(colors.highlight, 0.72)
+
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: Math.max(0, parent.width - 20)
+                visible: parent.width >= 96 && parent.height >= 56
+                spacing: 6
+
+                FileKindIcon {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
+                    kind: "image"
+                    foreground: colors.windowText
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("Drop to add media")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 12
+                    color: Qt.alpha(colors.windowText, 0.8)
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        // Loading placeholder cards pinned at exact drop coordinates on the canvas.
+        Repeater {
+            id: canvasPendingMediaRepeater
+            model: root.pendingWebMediaJobs.length
+
+            Rectangle {
+                id: pendingCard
+                required property int index
+                readonly property var job: root.pendingWebMediaJobs[index] || null
+                readonly property bool isDark: colors.base.hslLightness < 0.5
+                readonly property real progressFraction: (job && job.total > 0)
+                    ? Math.max(0, Math.min(1, job.received / job.total)) : -1
+
+                visible: job !== null
+                z: 4
+                x: job ? root.camera.offsetX + job.canvasX * root.camera.zoom : 0
+                y: job ? root.camera.offsetY + job.canvasY * root.camera.zoom : 0
+                width: Math.max(24, 280 * root.camera.zoom)
+                height: Math.max(18, 170 * root.camera.zoom)
+                radius: AppearanceSettings.canvasCornerRadius * root.camera.zoom
+                antialiasing: true
+                color: isDark
+                    ? Qt.rgba(0.15, 0.16, 0.18, 0.90)
+                    : Qt.rgba(0.975, 0.98, 0.99, 0.94)
+                border.width: 1
+                border.color: Qt.alpha(colors.windowText, isDark ? 0.20 : 0.14)
+                clip: true
+
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - 28)
+                    visible: parent.width >= 90 && parent.height >= 56
+                    spacing: 8
+
+                    FileKindIcon {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        kind: (pendingCard.job && pendingCard.job.isVideo) ? "video" : "image"
+                        foreground: colors.windowText
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: pendingCard.job
+                            ? qsTr("Downloading %1…").arg(pendingCard.job.label)
+                            : qsTr("Downloading media…")
+                        textFormat: Text.PlainText
+                        font.pixelSize: 12
+                        color: colors.windowText
+                        elide: Text.ElideMiddle
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 180
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredHeight: 4
+                        radius: 2
+                        clip: true
+                        color: Qt.alpha(colors.windowText, pendingCard.isDark ? 0.16 : 0.10)
+
+                        Rectangle {
+                            id: canvasProgressFill
+                            height: parent.height
+                            radius: parent.radius
+                            color: colors.highlight
+                            width: pendingCard.progressFraction >= 0
+                                ? Math.max(6, parent.width * pendingCard.progressFraction)
+                                : parent.width * 0.36
+                            x: pendingCard.progressFraction >= 0 ? 0 : indeterminatePos
+
+                            property real indeterminatePos: 0
+                            SequentialAnimation on indeterminatePos {
+                                running: pendingCard.visible && pendingCard.progressFraction < 0
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    from: -canvasProgressFill.width
+                                    to: canvasProgressFill.parent ? canvasProgressFill.parent.width : 180
+                                    duration: 1100
+                                    easing.type: Easing.InOutQuad
+                                }
+                            }
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: pendingCard.progressFraction >= 0
+                        horizontalAlignment: Text.AlignHCenter
+                        text: Math.round(Math.max(0, pendingCard.progressFraction) * 100) + "%"
+                        textFormat: Text.PlainText
+                        font.pixelSize: 11
+                        color: Qt.alpha(colors.windowText, 0.62)
+                    }
+                }
+            }
+        }
+
+        HoverHandler {
+            id: viewportPointerHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        }
+
+        WebMediaDropArea {
+            id: canvasWebMediaDropArea
+            anchors.fill: parent
+            z: 5
+            active: root.acceptsWebMediaDrop && root.visible
+            onMediaDropped: function(x, y, html, urls, text, directPayloadId, directMimeType) {
+                root.handleCanvasWebMediaDropped(x, y, html, urls, text, directPayloadId, directMimeType)
+            }
+            onDownloadProgress: function(jobId, received, total) {
+                root.updateCanvasWebMediaProgress(jobId, received, total)
+            }
+            onDownloadFinished: function(jobId, tempPath, finalUrl, contentDisposition, contentType) {
+                const job = root.findCanvasWebMediaJob(jobId)
+                if (!job)
+                    return
+                const result = webMediaStore.finalizeDownloadedFile(
+                    tempPath, job.targetRoot, finalUrl, contentDisposition, contentType,
+                    job.alt || "", "", root.workspaceDirectory)
+                root.finishCanvasWebMediaResult(jobId, result, true)
+            }
+            onDownloadFailed: function(jobId, errorMessage, httpStatus) {
+                const allowFallback = (httpStatus === 401 || httpStatus === 403 || httpStatus === 404 || httpStatus === 0)
+                root.finishCanvasWebMediaResult(jobId, { ok: false, error: errorMessage }, allowFallback)
             }
         }
 
@@ -2322,7 +2740,7 @@ FocusScope {
             MenuItem {
                 text: qsTr("Image/Video")
                 onTriggered: root.chooseReference(qsTr("Choose an image or video"),
-                    qsTr("Images and videos (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif *.mp4 *.mov *.avi *.mkv *.m4v *.webm)"))
+                    qsTr("Images and videos (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif *.mp4 *.mov *.avi *.mkv *.m4v *.webm)"))
             }
         }
 

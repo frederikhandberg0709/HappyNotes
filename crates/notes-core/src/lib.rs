@@ -18,6 +18,7 @@ mod search;
 mod slash_commands;
 mod syntax;
 mod tables;
+pub mod web_media;
 
 pub use attachments::{document_attachments, AttachmentOccurrence, AttachmentSyntax};
 

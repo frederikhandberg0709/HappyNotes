@@ -10,6 +10,7 @@ mod quick_open;
 mod session;
 mod spaces;
 mod tab_manager;
+mod web_media;
 mod window_manager;
 
 use std::{

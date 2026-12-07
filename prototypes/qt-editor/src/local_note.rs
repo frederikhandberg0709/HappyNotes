@@ -1375,6 +1375,7 @@ pub(crate) fn is_image_extension(extension: &str) -> bool {
             | "jpeg"
             | "gif"
             | "webp"
+            | "svg"
             | "bmp"
             | "ico"
             | "tif"

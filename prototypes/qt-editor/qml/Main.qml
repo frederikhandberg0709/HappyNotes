@@ -51,6 +51,9 @@ QtObject {
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
+            onToastRequested: (heading, message, isError) => tabHost.showToast(heading, message, isError)
+            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss) =>
+                tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onSnapshotRequested: url => tabHost.queueMarkdownSnapshot(url)
             onNoteLinkRequested: url => tabHost.openFileInTab(url, "", "note")
@@ -70,6 +73,9 @@ QtObject {
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url, modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
+            onToastRequested: (heading, message, isError) => tabHost.showToast(heading, message, isError)
+            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss) =>
+                tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss)
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onFileRequested: url => tabHost.openFileInTab(url, "", "")
             onMarkdownSaved: url => tabHost.refreshNoteFromCanvas(url)

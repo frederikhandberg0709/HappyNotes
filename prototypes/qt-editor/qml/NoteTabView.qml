@@ -55,6 +55,7 @@ Item {
     readonly property bool hidesMarkdownSyntax: canvasTextObject && !AppearanceSettings.canvasMarkdownSyntax
     onHidesMarkdownSyntaxChanged: Qt.callLater(editor.refreshMarkdown)
     Component.onDestruction: {
+        webMediaDropArea.cancelAll()
         dismissSourceMediaHover(true, false)
         if (embeddedInCanvas)
             finishingCanvasEdit = true
@@ -153,7 +154,11 @@ Item {
     readonly property bool inTable: editor.inTable
     readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
     readonly property bool acceptsSidebarFileDrop: canFormat && !editor.activeTableIsComposing()
+    readonly property bool acceptsWebMediaDrop: !snapshotMode && !canvasPreview && !canvasTextObject
+        && !readingMode && !modalBlocked && canFormat && !editor.activeTableIsComposing()
     readonly property var sidebarDropKinds: ["image", "video"]
+    property var pendingWebMediaJobs: []
+    property int nextWebMediaJobSeq: 1
     readonly property bool canZoom: !embeddedInCanvas && isCurrentTab && windowActive && !modalBlocked && !mediaViewer.opened
     readonly property bool canSearch: !embeddedInCanvas && !snapshotMode && !mediaViewer.opened
     property bool searchOpened: false
@@ -194,6 +199,8 @@ Item {
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
+    signal toastRequested(string heading, string message, bool isError)
+    signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss)
     signal fileSavedAs(string fileUrl)
     signal inlineNoteSaved(string fileUrl)
     signal snapshotRequested(string fileUrl)
@@ -203,6 +210,7 @@ Item {
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
+    WebMediaStore { id: webMediaStore }
     DocumentDiskMonitor {
         id: diskMonitor
         fileUrl: root.canvasPreview || root.snapshotMode ? "" : root.fileUrl
@@ -906,6 +914,234 @@ Item {
         editor.insert(position, insertion)
         editor.cursorPosition = position + insertion.length + (hasBlankLineAfter ? 1 : 0)
         editor.forceActiveFocus()
+    }
+
+    function resolveWebMediaRoot() {
+        if (root.workspaceDirectory && root.workspaceDirectory.length > 0)
+            return root.workspaceDirectory
+        const noteDir = note.noteDirectory()
+        if (noteDir && noteDir.length > 0)
+            return noteDir
+        return ""
+    }
+
+    function adjustPendingWebMediaPositions(oldText, newText) {
+        if (!pendingWebMediaJobs.length)
+            return
+        let prefix = 0
+        const minLen = Math.min(oldText.length, newText.length)
+        while (prefix < minLen && oldText.charCodeAt(prefix) === newText.charCodeAt(prefix))
+            prefix += 1
+        let suffix = 0
+        while (suffix < (minLen - prefix)
+               && oldText.charCodeAt(oldText.length - 1 - suffix)
+                  === newText.charCodeAt(newText.length - 1 - suffix)) {
+            suffix += 1
+        }
+        const oldEnd = oldText.length - suffix
+        const newEnd = newText.length - suffix
+        const delta = newText.length - oldText.length
+        const updated = []
+        for (let i = 0; i < pendingWebMediaJobs.length; ++i) {
+            const job = pendingWebMediaJobs[i]
+            let pos = job.position
+            if (pos >= oldEnd)
+                pos += delta
+            else if (pos > prefix)
+                pos = newEnd
+            pos = Math.max(0, Math.min(newText.length, pos))
+            updated.push(Object.assign({}, job, { position: pos }))
+        }
+        pendingWebMediaJobs = updated
+    }
+
+    function findWebMediaJob(jobId) {
+        for (let i = 0; i < pendingWebMediaJobs.length; ++i) {
+            if (pendingWebMediaJobs[i].id === jobId)
+                return pendingWebMediaJobs[i]
+        }
+        return null
+    }
+
+    function removeWebMediaJob(jobId, releasePayload = true) {
+        const next = []
+        let removed = null
+        for (let i = 0; i < pendingWebMediaJobs.length; ++i) {
+            if (pendingWebMediaJobs[i].id === jobId)
+                removed = pendingWebMediaJobs[i]
+            else
+                next.push(pendingWebMediaJobs[i])
+        }
+        if (removed && releasePayload && removed.directPayloadId)
+            webMediaDropArea.releaseDirectPayload(removed.directPayloadId)
+        pendingWebMediaJobs = next
+        return removed
+    }
+
+    function updateWebMediaJobProgress(jobId, received, total) {
+        let changed = false
+        const next = pendingWebMediaJobs.map(job => {
+            if (job.id !== jobId)
+                return job
+            changed = true
+            return Object.assign({}, job, { received: received, total: total })
+        })
+        if (changed)
+            pendingWebMediaJobs = next
+    }
+
+    function insertWebMediaEmbedAt(pos, embed) {
+        if (!embed || !embed.length)
+            return
+        const source = editor.text
+        const clampedPos = Math.max(0, Math.min(source.length, pos))
+        editor.clearActiveTableCell()
+        editor.deselect()
+
+        let insertion = embed
+        let nextCursor = clampedPos + embed.length
+        if (!root.sourceMode) {
+            const before = clampedPos > 0 ? source.charAt(clampedPos - 1) : "\n"
+            const after = clampedPos < source.length ? source.charAt(clampedPos) : "\n"
+            const needLeading = before !== "\n"
+            const needTrailing = after !== "\n"
+            insertion = (needLeading ? "\n" : "") + embed + (needTrailing ? "\n" : "")
+            nextCursor = clampedPos + insertion.length
+            if (!needTrailing && clampedPos < source.length && source.charAt(clampedPos) === "\n")
+                nextCursor = Math.min(source.length + insertion.length, clampedPos + insertion.length + 1)
+        }
+        editor.insert(clampedPos, insertion)
+        editor.cursorPosition = Math.max(0, Math.min(editor.length, nextCursor))
+        editor.previousCursorPosition = editor.cursorPosition
+        editor.forceActiveFocus()
+        Qt.callLater(editor.refreshMarkdown)
+        root.scheduleAttachmentsRefresh()
+    }
+
+    function tryDirectFallbackForJob(job, fallbackError) {
+        if (!job || !job.directPayloadId || job.isVideo)
+            return false
+        const tempPath = webMediaDropArea.writeDirectPayloadToTempFile(job.directPayloadId)
+        webMediaDropArea.releaseDirectPayload(job.directPayloadId)
+        if (!tempPath || !tempPath.length)
+            return false
+        const result = webMediaStore.finalizeDownloadedFile(
+            tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
+            job.alt || "", note.noteDirectory(), root.workspaceDirectory)
+        if (result && result.ok) {
+            insertWebMediaEmbedAt(job.position, result.markdownEmbed)
+            return true
+        }
+        return false
+    }
+
+    function finishWebMediaResult(jobId, result, allowDirectFallback = false) {
+        const job = removeWebMediaJob(jobId, !allowDirectFallback)
+        if (!job)
+            return
+        if (result && result.ok) {
+            if (allowDirectFallback && job.directPayloadId)
+                webMediaDropArea.releaseDirectPayload(job.directPayloadId)
+            insertWebMediaEmbedAt(job.position, result.markdownEmbed)
+            return
+        }
+        if (allowDirectFallback && tryDirectFallbackForJob(job, result?.error))
+            return
+        if (allowDirectFallback && job.directPayloadId)
+            webMediaDropArea.releaseDirectPayload(job.directPayloadId)
+        toastRequested(
+            qsTr("Could not import media"),
+            (result && result.error) || qsTr("The dropped media could not be saved."),
+            true)
+    }
+
+    function finishDirectWebMediaJob(jobId) {
+        const job = findWebMediaJob(jobId)
+        if (!job)
+            return
+        const tempPath = webMediaDropArea.writeDirectPayloadToTempFile(job.directPayloadId)
+        if (!tempPath || !tempPath.length) {
+            finishWebMediaResult(jobId, { ok: false, error: qsTr("Could not read dropped image data.") }, false)
+            return
+        }
+        const result = webMediaStore.finalizeDownloadedFile(
+            tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
+            job.alt || "", note.noteDirectory(), root.workspaceDirectory)
+        finishWebMediaResult(jobId, result, false)
+    }
+
+    function handleWebMediaDropped(x, y, html, urls, text, directPayloadId, directMimeType) {
+        let candidates = []
+        try {
+            candidates = JSON.parse(webMediaStore.extractCandidates(
+                html, urls, text, directPayloadId.length > 0, directMimeType) || "[]")
+        } catch (e) {
+            candidates = []
+        }
+        if (!candidates.length) {
+            if (directPayloadId)
+                webMediaDropArea.releaseDirectPayload(directPayloadId)
+            return
+        }
+
+        const targetRoot = resolveWebMediaRoot()
+        if (!targetRoot.length) {
+            if (directPayloadId)
+                webMediaDropArea.releaseDirectPayload(directPayloadId)
+            toastRequested(
+                qsTr("Cannot save web media"),
+                qsTr("Save this note or open a workspace so dropped media can be saved to /Media."),
+                true)
+            return
+        }
+
+        const dropPoint = editor.mapFromItem(webMediaDropArea, x, y)
+        const dropPos = Math.max(0, Math.min(editor.length, editor.positionAt(dropPoint.x, dropPoint.y)))
+        const assignDirectToFirst = directPayloadId.length > 0 && candidates.length === 1
+        if (directPayloadId.length > 0 && !assignDirectToFirst)
+            webMediaDropArea.releaseDirectPayload(directPayloadId)
+
+        const added = []
+        for (let i = 0; i < candidates.length; ++i) {
+            const cand = candidates[i]
+            const jobId = "note-media-" + (nextWebMediaJobSeq++)
+            added.push({
+                id: jobId,
+                position: dropPos,
+                label: cand.label || (cand.isVideo ? qsTr("video") : qsTr("image")),
+                alt: cand.alt || "",
+                isVideo: !!cand.isVideo,
+                received: 0,
+                total: -1,
+                targetRoot: targetRoot,
+                directPayloadId: (assignDirectToFirst && i === 0) ? directPayloadId : "",
+                directMimeType: (assignDirectToFirst && i === 0) ? directMimeType : "",
+                candidate: cand
+            })
+        }
+        pendingWebMediaJobs = pendingWebMediaJobs.concat(added)
+
+        for (let i = 0; i < added.length; ++i) {
+            const job = added[i]
+            const cand = job.candidate
+            if (cand.kind === "remote") {
+                webMediaDropArea.startDownload(job.id, cand.url, cand.referer || "", !!cand.isVideo)
+            } else if (cand.kind === "data_uri") {
+                Qt.callLater(() => {
+                    const res = webMediaStore.saveDataUri(
+                        cand.url, job.targetRoot, cand.alt || "", note.noteDirectory(), root.workspaceDirectory)
+                    root.finishWebMediaResult(job.id, res, false)
+                })
+            } else if (cand.kind === "local_file") {
+                Qt.callLater(() => {
+                    const res = webMediaStore.importLocalFile(
+                        cand.url, job.targetRoot, cand.alt || "", note.noteDirectory(), root.workspaceDirectory)
+                    root.finishWebMediaResult(job.id, res, false)
+                })
+            } else if (cand.kind === "direct") {
+                Qt.callLater(() => root.finishDirectWebMediaJob(job.id))
+            }
+        }
     }
 
     function captureScrollAnchor() {
@@ -2454,6 +2690,158 @@ Item {
                             onActivateRequested: editor.openMediaViewer(media.currentMedia)
                         }
                     }
+
+                    // Drop caret indicator while dragging web media over the editor.
+                    Item {
+                        id: webMediaDropCaret
+                        visible: webMediaDropArea.dragActive && root.acceptsWebMediaDrop
+                        z: 5
+                        readonly property point editorPoint: visible
+                            ? editor.mapFromItem(webMediaDropArea, webMediaDropArea.dragPosition.x, webMediaDropArea.dragPosition.y)
+                            : Qt.point(0, 0)
+                        readonly property int dropPos: visible
+                            ? Math.max(0, Math.min(editor.length, editor.positionAt(editorPoint.x, editorPoint.y)))
+                            : 0
+                        readonly property rect caretRect: (visible && editor.mediaLayoutVersion >= 0)
+                            ? editor.positionToRectangle(dropPos)
+                            : Qt.rect(editor.textLeft, editor.topPadding, 2, 20)
+                        x: caretRect.x - 1
+                        y: caretRect.y - 2
+                        width: 2
+                        height: Math.max(18, caretRect.height + 4)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 1
+                            color: editor.selectionColor
+                        }
+
+                        Rectangle {
+                            width: 8
+                            height: 8
+                            radius: 4
+                            x: -3
+                            y: -4
+                            color: editor.selectionColor
+                        }
+                    }
+
+                    // Subtle translucent loading placeholders anchored at each drop position.
+                    Repeater {
+                        id: webMediaPendingRepeater
+                        model: root.pendingWebMediaJobs.length
+
+                        Rectangle {
+                            id: pendingPill
+                            required property int index
+                            readonly property var job: root.pendingWebMediaJobs[index] || null
+                            readonly property int clampedPos: job
+                                ? Math.max(0, Math.min(editor.length, job.position)) : 0
+                            readonly property rect anchorRect:
+                                (job && editor.mediaLayoutVersion >= 0 && editor.width > 0)
+                                ? editor.positionToRectangle(clampedPos)
+                                : Qt.rect(editor.textLeft, editor.topPadding, 0, 20)
+                            readonly property real progressFraction: (job && job.total > 0)
+                                ? Math.max(0, Math.min(1, job.received / job.total)) : -1
+                            readonly property int stackIndex: {
+                                if (!job)
+                                    return 0
+                                let count = 0
+                                for (let i = 0; i < index; ++i) {
+                                    const other = root.pendingWebMediaJobs[i]
+                                    if (other && Math.abs(other.position - job.position) <= 2)
+                                        count += 1
+                                }
+                                return count
+                            }
+
+                            visible: job !== null
+                            z: 4
+                            width: Math.min(260, Math.max(170, editor.textWidth * 0.55))
+                            height: 44
+                            x: Math.max(editor.textLeft,
+                                Math.min(anchorRect.x, editor.textLeft + Math.max(0, editor.textWidth - width)))
+                            y: anchorRect.y + Math.max(20, anchorRect.height) + 6 + stackIndex * (height + 6)
+                            radius: 10
+                            antialiasing: true
+                            color: editor.isDarkMode
+                                ? Qt.rgba(0.16, 0.17, 0.19, 0.90)
+                                : Qt.rgba(0.98, 0.985, 0.995, 0.94)
+                            border.width: 1
+                            border.color: Qt.alpha(editor.color, editor.isDarkMode ? 0.18 : 0.14)
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                anchors.topMargin: 7
+                                anchors.bottomMargin: 7
+                                spacing: 5
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 7
+
+                                    FileKindIcon {
+                                        Layout.preferredWidth: 14
+                                        Layout.preferredHeight: 14
+                                        kind: (pendingPill.job && pendingPill.job.isVideo) ? "video" : "image"
+                                        foreground: editor.color
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: pendingPill.job
+                                            ? qsTr("Downloading %1…").arg(pendingPill.job.label)
+                                            : qsTr("Downloading media…")
+                                        color: editor.color
+                                        font.pixelSize: 12
+                                        elide: Text.ElideMiddle
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        visible: pendingPill.progressFraction >= 0
+                                        text: Math.round(Math.max(0, pendingPill.progressFraction) * 100) + "%"
+                                        color: Qt.alpha(editor.color, 0.62)
+                                        font.pixelSize: 11
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 3
+                                    radius: 1.5
+                                    clip: true
+                                    color: Qt.alpha(editor.color, editor.isDarkMode ? 0.14 : 0.10)
+
+                                    Rectangle {
+                                        id: progressBarFill
+                                        height: parent.height
+                                        radius: parent.radius
+                                        color: editor.selectionColor
+                                        width: pendingPill.progressFraction >= 0
+                                            ? Math.max(6, parent.width * pendingPill.progressFraction)
+                                            : parent.width * 0.36
+                                        x: pendingPill.progressFraction >= 0 ? 0 : indeterminateOffset
+
+                                        property real indeterminateOffset: 0
+                                        SequentialAnimation on indeterminateOffset {
+                                            running: pendingPill.visible && pendingPill.progressFraction < 0
+                                            loops: Animation.Infinite
+                                            NumberAnimation {
+                                                from: -progressBarFill.width
+                                                to: progressBarFill.parent ? progressBarFill.parent.width : 200
+                                                duration: 1100
+                                                easing.type: Easing.InOutQuad
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Repeater {
@@ -3411,6 +3799,7 @@ Item {
                     // Ignore format-only QTextDocument notifications (e.g. block bottomMargin updates).
                     if (text === lastSyncedText)
                         return
+                    root.adjustPendingWebMediaPositions(lastSyncedText, text)
                     lastSyncedText = text
                     if (root.hoveredSourceMedia !== null)
                         root.dismissSourceMediaHover(true, false)
@@ -3521,6 +3910,33 @@ Item {
             anchors.bottom: parent.bottom
             anchors.right: parent.right
             anchors.rightMargin: root.rightInset
+        }
+    }
+
+    WebMediaDropArea {
+        id: webMediaDropArea
+        anchors.fill: parent
+        anchors.topMargin: root.topInset
+        z: 15
+        active: root.acceptsWebMediaDrop && root.visible
+        onMediaDropped: function(x, y, html, urls, text, directPayloadId, directMimeType) {
+            root.handleWebMediaDropped(x, y, html, urls, text, directPayloadId, directMimeType)
+        }
+        onDownloadProgress: function(jobId, received, total) {
+            root.updateWebMediaJobProgress(jobId, received, total)
+        }
+        onDownloadFinished: function(jobId, tempPath, finalUrl, contentDisposition, contentType) {
+            const job = root.findWebMediaJob(jobId)
+            if (!job)
+                return
+            const result = webMediaStore.finalizeDownloadedFile(
+                tempPath, job.targetRoot, finalUrl, contentDisposition, contentType,
+                job.alt || "", note.noteDirectory(), root.workspaceDirectory)
+            root.finishWebMediaResult(jobId, result, true)
+        }
+        onDownloadFailed: function(jobId, errorMessage, httpStatus) {
+            const allowFallback = (httpStatus === 401 || httpStatus === 403 || httpStatus === 404 || httpStatus === 0)
+            root.finishWebMediaResult(jobId, { ok: false, error: errorMessage }, allowFallback)
         }
     }
 

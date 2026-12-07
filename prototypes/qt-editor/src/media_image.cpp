@@ -5,6 +5,7 @@
 #endif
 #include "media_viewer_scroll.h"
 #include "trackpad_horizontal_swipe.h"
+#include "web_media_drop.h"
 
 #include <QBuffer>
 #include <QColor>
@@ -44,6 +45,7 @@ void registerMediaQmlTypes()
     qmlRegisterType<RoundedMediaImage>("Notes.Editor", 1, 0, "RoundedMediaImage");
     qmlRegisterType<MediaViewerScroll>("Notes.Editor", 1, 0, "MediaViewerScroll");
     qmlRegisterType<TrackpadHorizontalSwipe>("Notes.Editor", 1, 0, "TrackpadHorizontalSwipe");
+    qmlRegisterType<WebMediaDropArea>("Notes.Editor", 1, 0, "WebMediaDropArea");
 }
 
 namespace {

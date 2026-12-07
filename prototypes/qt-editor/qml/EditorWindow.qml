@@ -2180,6 +2180,14 @@ AppearanceWindow {
         errorDialog.open();
     }
 
+    function showToast(heading, message, isError) {
+        toastOverlay.show(heading, message, isError !== false);
+    }
+
+    function showActionToast(heading, message, actionLabel, onConfirm, onDismiss) {
+        toastOverlay.showAction(heading, message, actionLabel, onConfirm, onDismiss);
+    }
+
     function toggleOpenQuickly() {
         if (otherModalBlocked)
             return;
@@ -5723,5 +5731,10 @@ AppearanceWindow {
         onDuplicateItemRequested: entry => window.duplicateSidebarItem(entry)
         onTrashItemRequested: entry => window.openTrashConfirmDialog(entry)
         onDismissed: window.restoreFocusAfterOpenQuickly()
+    }
+
+    ToastOverlay {
+        id: toastOverlay
+        z: 1300
     }
 }

@@ -136,6 +136,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/window_backdrop.cpp");
     println!("cargo:rerun-if-changed=src/web_engine.h");
     println!("cargo:rerun-if-changed=src/web_engine.cpp");
+    println!("cargo:rerun-if-changed=src/web_media_drop.h");
+    println!("cargo:rerun-if-changed=src/web_media_drop.cpp");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let shaders_qrc = compile_shaders(&out_dir);
@@ -199,6 +201,7 @@ fn main() {
             .qml_file("qml/SidebarToggleButton.qml")
             .qml_file("qml/SlashCommandPopup.qml")
             .qml_file("qml/TabBarView.qml")
+            .qml_file("qml/ToastOverlay.qml")
             .qml_file("qml/VideoPlayGlyph.qml")
             .qml_file("qml/VideoTabView.qml")
             .qml_file("qml/WindowMenu.qml"),
@@ -254,6 +257,8 @@ fn main() {
         "src/trackpad_horizontal_swipe.cpp",
         "src/web_engine.h",
         "src/web_engine.cpp",
+        "src/web_media_drop.h",
+        "src/web_media_drop.cpp",
         "src/workspace_watcher.h",
         "src/workspace_watcher.cpp",
     ])
@@ -268,6 +273,7 @@ fn main() {
         "src/quick_open.rs",
         "src/spaces.rs",
         "src/tab_manager.rs",
+        "src/web_media.rs",
         "src/window_manager.rs",
     ]);
     match target_os.as_str() {
