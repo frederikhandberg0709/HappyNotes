@@ -110,6 +110,44 @@ QString copyFileUrlToClipboard(const QString &localPath)
     return {};
 }
 
+static const QString canvasCardsMimeType = QStringLiteral("application/x-happynotes-canvas-cards");
+
+// Keeps the cards for other canvases, plus plain text or files for everything else.
+bool setCanvasClipboard(const QString &cards, const QString &text, const QStringList &files)
+{
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return false;
+
+    auto *mimeData = new QMimeData;
+    mimeData->setData(canvasCardsMimeType, cards.toUtf8());
+    if (!text.isEmpty()) {
+        mimeData->setText(text);
+    } else if (!files.isEmpty()) {
+        QList<QUrl> urls;
+        for (const QString &file : files)
+            urls.append(QUrl(file));
+        mimeData->setUrls(urls);
+    }
+    clipboard->setMimeData(mimeData);
+    return true;
+}
+
+QString canvasClipboard()
+{
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QMimeData *mimeData = clipboard ? clipboard->mimeData() : nullptr;
+    return mimeData ? QString::fromUtf8(mimeData->data(canvasCardsMimeType)) : QString{};
+}
+
+bool clipboardHasContent()
+{
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QMimeData *mimeData = clipboard ? clipboard->mimeData() : nullptr;
+    return mimeData && (mimeData->hasFormat(canvasCardsMimeType) || mimeData->hasText()
+        || mimeData->hasUrls() || mimeData->hasHtml() || mimeData->hasImage());
+}
+
 WorkspaceWatcher::WorkspaceWatcher(QObject *parent)
     : QObject(parent)
 {

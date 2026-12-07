@@ -13,6 +13,9 @@ FocusScope {
     property bool activeTab: true
     property bool inputBlocked: false
     property real topInset: 0
+    // Space covered by floating sidebars.
+    property real leftInset: 0
+    property real rightInset: 0
     property bool resumePlayback: false
     property real closeProgress: 0
     property string mediaUrl: ""
@@ -614,6 +617,8 @@ FocusScope {
         id: viewerContent
         anchors.fill: parent
         anchors.topMargin: root.topInset
+        anchors.leftMargin: root.leftInset
+        anchors.rightMargin: root.rightInset
         clip: root.isVideo || root.dismissGesture !== "" || root.slideProgress !== 0
         focus: true
 
@@ -749,6 +754,8 @@ FocusScope {
             readonly property point displayedOffset: Qt.point(
                 clickStartOffset.x + (offset.x - clickStartOffset.x) * clickProgress,
                 clickStartOffset.y + (offset.y - clickStartOffset.y) * clickProgress)
+            readonly property real fitWidth: Math.max(0, width - root.leftInset - root.rightInset)
+            readonly property real fitCenterX: root.leftInset + fitWidth / 2
             readonly property real fitHeight: Math.max(0, height - root.topInset
                 - (captionFooter.hasCaption ? 32 : 0) - positionDots.reservedHeight)
             readonly property real fitCenterY: root.topInset + fitHeight / 2
@@ -756,8 +763,10 @@ FocusScope {
             visible: !root.isVideo
             opacity: root.slideArrivalSide !== 0 ? 0 : 1
             anchors.fill: parent
-            // The image can pan behind the tabs while the gesture area stays below them.
+            // The image can pan behind the tabs and floating sidebars while the gesture area stays clear of them.
             anchors.topMargin: -root.topInset
+            anchors.leftMargin: -root.leftInset
+            anchors.rightMargin: -root.rightInset
             clip: true
 
             function resetZoom() {
@@ -786,7 +795,7 @@ FocusScope {
                     return
 
                 const ratio = nextZoom / zoom
-                const fromCenterX = focusPoint.x - width / 2
+                const fromCenterX = focusPoint.x - fitCenterX
                 const fromCenterY = focusPoint.y - fitCenterY
                 offset = boundedOffset(fromCenterX + (offset.x - fromCenterX) * ratio,
                                        fromCenterY + (offset.y - fromCenterY) * ratio, nextZoom)
@@ -828,7 +837,8 @@ FocusScope {
             function panBy(dx, dy) {
                 if (!zoomed)
                     return
-                offset = Qt.point(panAxis(offset.x, dx, fullImage.paintedWidth, width, width / 2),
+                offset = Qt.point(panAxis(offset.x, dx, fullImage.paintedWidth, width - root.rightInset,
+                                          fitCenterX, root.leftInset),
                                   panAxis(offset.y, dy, fullImage.paintedHeight, height, fitCenterY, root.topInset))
             }
 
@@ -845,11 +855,11 @@ FocusScope {
 
             Image {
                 id: fullImage
-                x: (imageStage.width - width) / 2 + imageStage.displayedOffset.x
-                   + (imageStage.displayedOffset.x + imageStage.width / 2 - root.pinchFocus.x) * root.pinchStretch
+                x: imageStage.fitCenterX - width / 2 + imageStage.displayedOffset.x
+                   + (imageStage.displayedOffset.x + imageStage.fitCenterX - root.pinchFocus.x) * root.pinchStretch
                 y: imageStage.fitCenterY - height / 2 + imageStage.displayedOffset.y
                    + (imageStage.displayedOffset.y + imageStage.fitCenterY - root.pinchFocus.y) * root.pinchStretch
-                width: Math.max(0, imageStage.width - 2 * imageStage.edgePadding)
+                width: Math.max(0, imageStage.fitWidth - 2 * imageStage.edgePadding)
                 height: Math.max(0, imageStage.fitHeight - 2 * imageStage.edgePadding)
                 scale: imageStage.displayedZoom * (1 + root.pinchStretch)
                 source: (root.opened && !root.isVideo) ? root.mediaUrl : ""
@@ -915,14 +925,14 @@ FocusScope {
             }
 
             BusyIndicator {
-                anchors.horizontalCenter: parent.horizontalCenter
+                x: imageStage.fitCenterX - width / 2
                 y: imageStage.fitCenterY - height / 2
                 running: root.opened && fullImage.status === Image.Loading
                 visible: running
             }
 
             Label {
-                anchors.horizontalCenter: parent.horizontalCenter
+                x: imageStage.fitCenterX - width / 2
                 y: imageStage.fitCenterY - height / 2
                 visible: root.opened && fullImage.status === Image.Error
                 text: qsTr("Unable to display image.")

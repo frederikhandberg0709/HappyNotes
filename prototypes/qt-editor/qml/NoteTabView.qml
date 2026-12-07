@@ -3973,6 +3973,8 @@ Item {
             sourceComponent: MediaViewer {
                 anchors.fill: parent
                 topInset: root.topInset
+                leftInset: root.leftInset
+                rightInset: root.rightInset
                 activeTab: root.isCurrentTab
                 inputBlocked: root.modalBlocked
                 onViewerClosed: editor.restoreSelectionAfterViewer()

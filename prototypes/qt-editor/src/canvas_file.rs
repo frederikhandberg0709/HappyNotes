@@ -8,7 +8,7 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::{
-    canvas::{CanvasDocument, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE},
+    canvas::{CanvasDocument, Card, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE},
     reading_selected_text,
 };
 use serde_json::{json, Map, Value};
@@ -44,6 +44,14 @@ mod ffi {
         fn initialize_web_engine();
         #[cxx_name = "registerWebEngineQmlTypes"]
         fn register_web_engine_qml_types();
+
+        include!("workspace_watcher.h");
+        #[cxx_name = "setCanvasClipboard"]
+        fn set_canvas_clipboard(cards: &QString, text: &QString, files: &QStringList) -> bool;
+        #[cxx_name = "canvasClipboard"]
+        fn canvas_clipboard() -> QString;
+        #[cxx_name = "clipboardHasContent"]
+        fn clipboard_has_content() -> bool;
     }
 
     extern "RustQt" {
@@ -178,6 +186,19 @@ mod ffi {
         fn remove_cards(self: Pin<&mut CanvasFile>, ids: &QStringList) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "copyCards"]
+        fn copy_cards(self: &CanvasFile, ids: &QStringList) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "canPaste"]
+        fn can_paste(self: &CanvasFile) -> bool;
+
+        /// Returns `{ ids, skipped }` as JSON, or an empty string when the clipboard has no cards.
+        #[qinvokable]
+        #[cxx_name = "pasteCards"]
+        fn paste_cards(self: Pin<&mut CanvasFile>, x: f64, y: f64) -> QString;
+
+        #[qinvokable]
         fn duplicate(self: Pin<&mut CanvasFile>, id: &QString) -> QString;
 
         #[qinvokable]
@@ -203,6 +224,9 @@ pub struct CanvasFileRust {
     document: CanvasDocument,
     disk: Option<DiskCanvas>,
 }
+
+/// Copied cards with the canonical folder that their relative paths start from.
+type CopiedCards = (Option<PathBuf>, Vec<Card>);
 
 struct DiskCanvas {
     path: PathBuf,
@@ -528,11 +552,14 @@ impl ffi::CanvasFile {
         let kind = String::from(kind);
         let result: Result<String, String> = (|| {
             let id = match kind.as_str() {
-                "text" => self
-                    .as_mut()
-                    .rust_mut()
-                    .document
-                    .add(position, NewCard::Text),
+                "text" => {
+                    let text = String::from(value);
+                    let text = if text.is_empty() { "Text" } else { &text };
+                    self.as_mut()
+                        .rust_mut()
+                        .document
+                        .add(position, NewCard::Text(text))
+                }
                 "link" => {
                     let url = http_url(String::from(value).trim())
                         .ok_or("Enter an HTTP or HTTPS URL.")?;
@@ -560,13 +587,8 @@ impl ffi::CanvasFile {
                         .reference_root;
                     let canonical_root =
                         fs::canonicalize(root).map_err(|error| error.to_string())?;
-                    let relative = path
-                        .strip_prefix(canonical_root)
-                        .map_err(|_| "Choose a file inside the canvas workspace or folder.")?;
-                    let relative = relative
-                        .to_str()
-                        .ok_or("The file path is not valid Unicode.")?
-                        .replace(std::path::MAIN_SEPARATOR, "/");
+                    let relative = relative_reference(&path, &canonical_root)
+                        .ok_or("Choose a file inside the canvas workspace or folder.")?;
                     let kind = classify_file_kind(&path);
                     if !path.is_file()
                         || !matches!(
@@ -664,6 +686,76 @@ impl ffi::CanvasFile {
     fn remove_cards(mut self: Pin<&mut Self>, ids: &QStringList) -> bool {
         let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
         self.as_mut().rust_mut().document.remove_cards(&ids)
+    }
+
+    fn copy_cards(&self, ids: &QStringList) -> bool {
+        let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        let mut cards: Vec<_> = self
+            .document
+            .cards()
+            .iter()
+            .filter(|card| ids.contains(&card.id))
+            .cloned()
+            .collect();
+        if cards.is_empty() {
+            return false;
+        }
+        cards.sort_by_key(|card| card.z_index);
+        let text: Vec<_> = cards
+            .iter()
+            .filter_map(|card| match card.kind.as_str() {
+                "link" | "web" => card.field("url").map(str::to_owned),
+                _ => card.markdown_source(),
+            })
+            .filter(|text| !text.is_empty())
+            .collect();
+        let mut files = QStringList::default();
+        for card in &cards {
+            if let Some(url) = card
+                .field("relativePath")
+                .and_then(|reference| self.resolve_reference(&QString::from(reference)))
+                .and_then(|path| path_url(&path))
+            {
+                files.append(url);
+            }
+        }
+        let root = self
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.canonical_root.clone());
+        let copied: CopiedCards = (root, cards);
+        serde_json::to_string(&copied).is_ok_and(|copied| {
+            ffi::set_canvas_clipboard(
+                &QString::from(copied),
+                &QString::from(text.join("\n\n")),
+                &files,
+            )
+        })
+    }
+
+    fn can_paste(&self) -> bool {
+        ffi::clipboard_has_content()
+    }
+
+    fn paste_cards(mut self: Pin<&mut Self>, x: f64, y: f64) -> QString {
+        let clipboard = String::from(&ffi::canvas_clipboard());
+        let Ok(copied) = serde_json::from_str::<CopiedCards>(&clipboard) else {
+            return QString::default();
+        };
+        let total = copied.1.len();
+        let cards = rebase_cards(
+            copied,
+            self.disk
+                .as_ref()
+                .and_then(|disk| disk.canonical_root.as_deref()),
+        );
+        let ids = self
+            .as_mut()
+            .rust_mut()
+            .document
+            .paste(cards, Position { x, y })
+            .unwrap_or_default();
+        QString::from(json!({ "skipped": total - ids.len(), "ids": ids }).to_string())
     }
 
     fn duplicate(mut self: Pin<&mut Self>, id: &QString) -> QString {
@@ -799,6 +891,30 @@ fn resolve_reference_with_canonical(
     canonical_path.is_file().then(|| root.join(relative))
 }
 
+/// Points file references at `root`, dropping cards whose file is outside it.
+fn rebase_cards((source, cards): CopiedCards, root: Option<&Path>) -> Vec<Card> {
+    if source.as_deref() == root {
+        return cards;
+    }
+    cards
+        .into_iter()
+        .filter_map(|mut card| {
+            if let Some(reference) = card.field("relativePath") {
+                let source = source.as_deref()?;
+                let path = resolve_reference_with_canonical(source, source, reference)?;
+                let relative = relative_reference(&path, root?)?;
+                card.fields.insert("relativePath".into(), json!(relative));
+            }
+            Some(card)
+        })
+        .collect()
+}
+
+fn relative_reference(path: &Path, root: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?.to_str()?;
+    Some(relative.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
 fn parse_id(id: &QString) -> Option<Uuid> {
     Uuid::parse_str(&String::from(id)).ok()
 }
@@ -859,7 +975,7 @@ mod tests {
 
         canvas
             .document
-            .add(Position { x: -34.0, y: 80.0 }, NewCard::Text);
+            .add(Position { x: -34.0, y: 80.0 }, NewCard::Text("Text"));
         fs::write(&copy, b"external revision").unwrap();
         assert!(canvas.save_to(copy.clone(), root.clone()).is_err());
         assert_eq!(fs::read(&copy).unwrap(), b"external revision");
@@ -875,6 +991,39 @@ mod tests {
                 .len(),
             1
         );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pasted_cards_keep_pointing_at_their_files() {
+        let root = std::env::temp_dir().join(format!("happynotes-paste-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("Sub")).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let sub = root.join("Sub");
+        fs::write(root.join("Outside.png"), "").unwrap();
+        fs::write(sub.join("Inside.png"), "").unwrap();
+
+        let mut document = CanvasDocument::default();
+        let position = Position { x: 0.0, y: 0.0 };
+        document.add(position, NewCard::Text("Text"));
+        for relative_path in ["Outside.png", "Sub/Inside.png", "Missing.png"] {
+            document.add(
+                position,
+                NewCard::File {
+                    kind: "image",
+                    relative_path,
+                },
+            );
+        }
+        let rebase = |target: &Path| -> Vec<_> {
+            let copied = (Some(root.clone()), document.cards().to_vec());
+            rebase_cards(copied, Some(target))
+                .iter()
+                .map(|card| card.field("relativePath").map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(rebase(&root).len(), 4);
+        assert_eq!(rebase(&sub), [None, Some("Inside.png".into())]);
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -426,7 +426,7 @@ mod tests {
         let id = doc
             .add(
                 crate::canvas::Position { x: 10.0, y: 20.0 },
-                crate::canvas::NewCard::Text,
+                crate::canvas::NewCard::Text("Text"),
             )
             .unwrap();
         let mut changes = serde_json::Map::new();

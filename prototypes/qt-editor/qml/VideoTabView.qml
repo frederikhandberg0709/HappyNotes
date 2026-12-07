@@ -10,6 +10,8 @@ Item {
     readonly property bool isNoteTab: false
     property int tabId: 0
     property real topInset: 0
+    property real leftInset: 0
+    property real rightInset: 0
     property string fileUrl: ""
     property string fileName: ""
     property bool isCurrentTab: false
@@ -856,6 +858,8 @@ Item {
             sourceComponent: MediaViewer {
                 anchors.fill: parent
                 topInset: root.topInset
+                leftInset: root.leftInset
+                rightInset: root.rightInset
                 activeTab: root.isCurrentTab
                 inputBlocked: root.windowModalBlocked
             }

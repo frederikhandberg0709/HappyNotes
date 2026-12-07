@@ -16,6 +16,9 @@ QString watchedLocalPathFromUrl(const QString &urlOrPath);
 QString trashLocalPath(const QString &localPath);
 QString revealLocalPath(const QString &localPath);
 QString copyFileUrlToClipboard(const QString &localPath);
+bool setCanvasClipboard(const QString &cards, const QString &text, const QStringList &files);
+QString canvasClipboard();
+bool clipboardHasContent();
 
 class WorkspaceWatcher : public QObject {
     Q_OBJECT

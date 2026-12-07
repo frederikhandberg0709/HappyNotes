@@ -211,7 +211,7 @@ pub struct CanvasDocument {
 }
 
 pub enum NewCard<'a> {
-    Text,
+    Text(&'a str),
     Link(&'a str),
     Web(&'a str),
     File {
@@ -307,10 +307,10 @@ impl CanvasDocument {
 
     pub fn add(&mut self, position: Position, content: NewCard<'_>) -> Option<Uuid> {
         let (kind, fields) = match content {
-            NewCard::Text => (
+            NewCard::Text(markdown) => (
                 "text",
                 json!({
-                    "markdown": "Text", "isFixedWidth": true, "alignment": "left"
+                    "markdown": markdown, "isFixedWidth": true, "alignment": "left"
                 }),
             ),
             NewCard::Link(url) => ("link", json!({ "url": url, "style": "compact" })),
@@ -509,6 +509,43 @@ impl CanvasDocument {
             cards.push(copy);
         });
         Some(new_id)
+    }
+
+    /// Adds copies of `cards` above the existing ones as a single edit. The top-left
+    /// corner of the group lands on `origin`, or just beside it when a previous paste
+    /// is already there.
+    pub fn paste(&mut self, mut cards: Vec<Card>, mut origin: Position) -> Option<Vec<Uuid>> {
+        cards.sort_by_key(|card| card.z_index);
+        let left = cards.iter().map(|card| card.position.x).reduce(f64::min)?;
+        let top = cards.iter().map(|card| card.position.y).reduce(f64::min)?;
+        let first = cards[0].position;
+        for _ in 0..self.cards().len() {
+            let occupied = self.cards().iter().any(|card| {
+                (card.position.x - (first.x - left + origin.x)).abs() < 1.0
+                    && (card.position.y - (first.y - top + origin.y)).abs() < 1.0
+            });
+            if !occupied {
+                break;
+            }
+            origin.x += 24.0;
+            origin.y += 24.0;
+        }
+        for card in &mut cards {
+            card.id = Uuid::new_v4();
+            card.position.x += origin.x - left;
+            card.position.y += origin.y - top;
+            if !valid_geometry(card.position, card.size) {
+                return None;
+            }
+        }
+        let ids = cards.iter().map(|card| card.id).collect();
+        self.edit(|existing| {
+            for mut card in cards {
+                card.z_index = next_z_index(existing);
+                existing.push(card);
+            }
+        });
+        Some(ids)
     }
 
     pub fn reorder(&mut self, id: Uuid, to_front: bool) -> bool {
@@ -738,7 +775,7 @@ mod tests {
     fn reorders_cards_one_layer_at_a_time() {
         let mut document = CanvasDocument::read(APPKIT_BOARD).unwrap();
         let last = document
-            .add(Position { x: 0.0, y: 0.0 }, NewCard::Text)
+            .add(Position { x: 0.0, y: 0.0 }, NewCard::Text("Text"))
             .unwrap();
         let middle = document.cards()[0].id;
         let first = document.cards()[1].id;
@@ -758,6 +795,39 @@ mod tests {
         assert_eq!(layer_order(&document), [middle, first, last]);
         assert!(document.reorder_step(last, false));
         assert_eq!(layer_order(&document), [middle, last, first]);
+    }
+
+    #[test]
+    fn pastes_cards_as_one_edit_and_keeps_their_layout() {
+        let mut document = CanvasDocument::default();
+        let back = document
+            .add(Position { x: 100.0, y: 50.0 }, NewCard::Text("Back"))
+            .unwrap();
+        document
+            .add(Position { x: 40.0, y: 80.0 }, NewCard::Text("Front"))
+            .unwrap();
+        document.reorder(back, false);
+        let copied = document.cards().to_vec();
+
+        let origin = Position { x: 1000.0, y: 1000.0 };
+        let ids = document.paste(copied.clone(), origin).unwrap();
+        let pasted = &document.cards()[2..];
+        assert_eq!(ids, [pasted[0].id, pasted[1].id]);
+        assert_eq!(pasted[0].field("markdown"), Some("Back"));
+        assert_eq!(pasted[0].position, Position { x: 1060.0, y: 1000.0 });
+        assert_eq!(pasted[1].position, Position { x: 1000.0, y: 1030.0 });
+        assert!(copied.iter().all(|card| !ids.contains(&card.id)));
+        assert!(copied.iter().all(|card| card.z_index < pasted[0].z_index));
+        assert!(pasted[0].z_index < pasted[1].z_index);
+
+        document.paste(copied.clone(), origin).unwrap();
+        assert_eq!(
+            document.cards()[4].position,
+            Position { x: 1084.0, y: 1024.0 }
+        );
+        assert!(document.undo() && document.undo());
+        assert_eq!(document.cards(), copied);
+        assert!(document.paste(Vec::new(), origin).is_none());
     }
 
     #[test]
@@ -785,7 +855,7 @@ mod tests {
     fn undo_and_redo_follow_the_saved_revision() {
         let mut document = CanvasDocument::default();
         let id = document
-            .add(Position { x: -10.0, y: -20.0 }, NewCard::Text)
+            .add(Position { x: -10.0, y: -20.0 }, NewCard::Text("Text"))
             .unwrap();
         document.update_text_card(
             id,

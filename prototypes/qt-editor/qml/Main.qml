@@ -64,6 +64,8 @@ QtObject {
             required property var tabHost
             anchors.fill: parent
             topInset: tabHost.tabBarHeight
+            leftInset: tabHost.editorLeftInset
+            rightInset: tabHost.editorRightInset
             workspaceFolder: tabHost.workspaceFolder
             workspaceDirectory: tabHost.workspaceDirectory
             textBaseFontSize: tabHost.font.pointSize
@@ -95,6 +97,8 @@ QtObject {
             required property var tabHost
             anchors.fill: parent
             topInset: tabHost.tabBarHeight
+            leftInset: tabHost.editorLeftInset
+            rightInset: tabHost.editorRightInset
             windowModalBlocked: tabHost.modalBlocked
         }
     }

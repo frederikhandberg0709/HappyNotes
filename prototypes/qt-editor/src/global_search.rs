@@ -748,7 +748,7 @@ mod tests {
         let card_id = canvas_doc
             .add(
                 notes_core::canvas::Position { x: 0.0, y: 0.0 },
-                notes_core::canvas::NewCard::Text,
+                notes_core::canvas::NewCard::Text("Text"),
             )
             .unwrap();
         let mut changes = serde_json::Map::new();

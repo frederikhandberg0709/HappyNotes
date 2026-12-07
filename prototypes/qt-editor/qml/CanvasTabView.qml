@@ -24,6 +24,8 @@ FocusScope {
     readonly property int snapshotBatchSize: 16
     property int tabId: 0
     property real topInset: 0
+    property real leftInset: 0
+    property real rightInset: 0
     property bool isCurrentTab: false
     property bool modalBlocked: false
     property var tooltipHost: null
@@ -812,8 +814,73 @@ FocusScope {
         }
     }
 
-    function promptPasteWebMedia() {
+    function copySelected() {
+        return file.copyCards(Array.from(selectedIds))
+    }
+
+    function cutSelected() {
+        if (copySelected())
+            deleteSelected()
+    }
+
+    function pasteAtPointer() {
+        paste(viewportPointerHover.hovered
+            ? viewportPointerHover.point.position
+            : Qt.point(Math.max(24, (viewport.width - 280 * zoom) / 2),
+                Math.max(24, (viewport.height - 170 * zoom) / 2)))
+    }
+
+    // Pastes with the top-left corner at a point in the viewport.
+    function paste(point) {
+        const x = (point.x - offsetX) / zoom
+        const y = (point.y - offsetY) / zoom
+        const response = file.pasteCards(x, y)
+        if (!response) {
+            pasteExternal(point)
+            return
+        }
+        const result = JSON.parse(response)
+        if (result.ids.length) {
+            refreshCards()
+            selectedIds = new Set(result.ids)
+            focusEditor()
+        } else if (promptPasteWebMedia(point, canvasWebMediaDropArea.readClipboard())) {
+            // Media from another workspace can still be imported as files.
+            return
+        }
+        if (result.skipped)
+            fileError(qsTr("Could not paste every card"),
+                qsTr("Some cards use files that are missing or outside this canvas's workspace."))
+    }
+
+    function pasteExternal(point) {
         const clip = canvasWebMediaDropArea.readClipboard()
+        if (promptPasteWebMedia(point, clip))
+            return
+        const localFiles = (clip.urls || []).filter(url => url.startsWith("file:"))
+        if (localFiles.length) {
+            dropSidebarFiles(localFiles, viewport.mapToItem(root, point.x, point.y))
+            return
+        }
+        const text = (clip.text || "").trim()
+        if (!text)
+            return
+        const x = (point.x - offsetX) / zoom
+        const y = (point.y - offsetY) / zoom
+        let result = /^https?:\/\/\S+$/i.test(text) ? file.insert("link", text, x, y) : null
+        if (!result?.id)
+            result = file.insert("text", text, x, y)
+        if (result.error) {
+            fileError(qsTr("Could not add card"), result.error)
+            return
+        }
+        refreshCards()
+        selectedIds = new Set([result.id])
+        focusEditor()
+    }
+
+    // Returns whether the clipboard had media to offer.
+    function promptPasteWebMedia(point, clip) {
         const html = clip.html || ""
         const urls = clip.urls || []
         const text = clip.text || ""
@@ -830,7 +897,7 @@ FocusScope {
         if (!candidates.length) {
             if (directPayloadId)
                 canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
-            return
+            return false
         }
 
         const first = candidates[0]
@@ -847,13 +914,8 @@ FocusScope {
             ? qsTr("Insert")
             : qsTr("Download")
 
-        const insertX = viewportPointerHover.hovered
-            ? viewportPointerHover.point.position.x
-            : Math.max(24, (viewport.width - 280 * root.zoom) / 2)
-        const insertY = viewportPointerHover.hovered
-            ? viewportPointerHover.point.position.y
-            : Math.max(24, (viewport.height - 170 * root.zoom) / 2)
-
+        const insertX = point.x
+        const insertY = point.y
         actionToastRequested(
             heading,
             message,
@@ -863,6 +925,7 @@ FocusScope {
                 if (directPayloadId)
                     canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
             })
+        return true
     }
 
     function activateCard(card, point, doubleClicked = false) {
@@ -1049,9 +1112,21 @@ FocusScope {
     }
 
     Shortcut {
+        sequences: [StandardKey.Cut]
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.selectedIds.size > 0
+        onActivated: root.cutSelected()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Copy]
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.selectedIds.size > 0
+        onActivated: root.copySelected()
+    }
+
+    Shortcut {
         sequences: [StandardKey.Paste]
         enabled: root.acceptsWebMediaDrop && !panArea.selecting && root.activeFocus
-        onActivated: root.promptPasteWebMedia()
+        onActivated: root.pasteAtPointer()
     }
 
     Item {
@@ -1333,6 +1408,8 @@ FocusScope {
                 if (mouse.button === Qt.RightButton && !root.markdownEditor) {
                     canvasMenu.insertionPoint = Qt.point((mouse.x - root.offsetX) / root.zoom,
                         (mouse.y - root.offsetY) / root.zoom)
+                    canvasMenu.pastePoint = Qt.point(mouse.x, mouse.y)
+                    canvasMenu.canPaste = file.canPaste()
                     canvasMenu.popup(panArea, mouse.x, mouse.y)
                 }
             }
@@ -1579,23 +1656,23 @@ FocusScope {
                 height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
                 rotation: modelData.rotation
                 // A share of the shorter visible side, so corners keep their roundness at any size and zoom.
+                // Dividing by the hover scale keeps the drawn radius unchanged on hover.
                 readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100
-                    * Math.min(visibleSize.width, visibleSize.height)
+                    * Math.min(visibleSize.width, visibleSize.height) / presentationScale
                 property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
                     : hovered && AppearanceSettings.canvasHoverScale ? 0.035 : 0
                 Behavior on hoverExpansion {
                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
-                // Keep the hover outsets fixed during resize so the opposite edge stays anchored.
-                readonly property real presentationScaleX: 1 + hoverExpansion
-                    * Math.max(1, modelData.size.width * root.zoom) / width
-                readonly property real presentationScaleY: 1 + hoverExpansion
-                    * Math.max(1, modelData.size.height * root.zoom) / height
+                readonly property real presentationScale: 1 + hoverExpansion
                 transform: Scale {
-                    origin.x: cardItem.width / 2
-                    origin.y: cardItem.height / 2
-                    xScale: cardItem.presentationScaleX
-                    yScale: cardItem.presentationScaleY
+                    // Scale around the saved center, so the opposite edge stays anchored during resize.
+                    origin.x: (cardItem.modelData.position.x + cardItem.modelData.size.width / 2
+                        - moveArea.geometryPreview.x) * root.zoom
+                    origin.y: (cardItem.modelData.position.y + cardItem.modelData.size.height / 2
+                        - moveArea.geometryPreview.y) * root.zoom
+                    xScale: cardItem.presentationScale
+                    yScale: cardItem.presentationScale
                 }
                 Component.onDestruction: {
                     if (viewport.hoveredCard === cardItem)
@@ -1842,8 +1919,10 @@ FocusScope {
                         if (!resizing)
                             return Qt.rect(card.position.x, card.position.y, card.size.width, card.size.height)
 
-                        const dx = (resizePoint.x - pressPoint.x) / root.zoom
-                        const dy = (resizePoint.y - pressPoint.y) / root.zoom
+                        // Include the hover scale so the dragged edge stays under the pointer.
+                        const pointerScale = root.zoom * (1 + resizeHoverExpansion)
+                        const dx = (resizePoint.x - pressPoint.x) / pointerScale
+                        const dy = (resizePoint.y - pressPoint.y) / pointerScale
                         const minimumSize = card.minimumSize ?? Qt.size(48, 36)
                         // Let existing undersized cards grow without a jump to the minimum.
                         const minWidth = Math.min(card.size.width, minimumSize.width)
@@ -1973,7 +2052,7 @@ FocusScope {
                             return
                         if (mouse.button === Qt.RightButton) {
                             if (!resizing)
-                                cardMenu.openForSelection()
+                                cardMenu.openForSelection(mapToItem(viewport, mouse.x, mouse.y))
                             return
                         }
                         if (!root.editingPointer)
@@ -2195,8 +2274,8 @@ FocusScope {
             visible: !root.snapshotMode && card !== null && card.showsHoverLabel
             x: card ? Math.max(0, Math.min(viewport.width - width, card.x + (card.width - width) / 2)) : 0
             y: card ? card.y + card.height / 2 + 8
-                + (Math.abs(Math.sin(card.hoverRotationAngle)) * card.hoverAreaSize.width * card.presentationScaleX
-                    + Math.abs(Math.cos(card.hoverRotationAngle)) * card.hoverAreaSize.height * card.presentationScaleY) / 2
+                + (Math.abs(Math.sin(card.hoverRotationAngle)) * card.hoverAreaSize.width * card.presentationScale
+                    + Math.abs(Math.cos(card.hoverRotationAngle)) * card.hoverAreaSize.height * card.presentationScale) / 2
                 : 0
             width: Math.min(viewport.width, 160,
                 Math.max(hoverFilename.implicitWidth, hoverFolder.implicitWidth) + 2 * horizontalPadding)
@@ -2414,8 +2493,8 @@ FocusScope {
             z: 2
             card: (root.selectedCard?.kind === "text" || root.selectedCard?.kind === "markdown")
                 ? cardItems.itemAt(root.cards.indexOf(root.selectedCard)) : null
-            readonly property real cardTop: card ? card.y - card.height * (card.presentationScaleY - 1) / 2 : 0
-            readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScaleY) / 2 : 0
+            readonly property real cardTop: card ? card.y - card.height * (card.presentationScale - 1) / 2 : 0
+            readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScale) / 2 : 0
 
             visible: !!card && (root.inputEnabled || colorDialogOpen)
                 && (!root.markdownEditingId || card.editingMarkdown)
@@ -2440,8 +2519,8 @@ FocusScope {
             id: webToolbar
             z: 2
             card: root.webInteractiveCard
-            readonly property real cardTop: card ? card.y - card.height * (card.presentationScaleY - 1) / 2 : 0
-            readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScaleY) / 2 : 0
+            readonly property real cardTop: card ? card.y - card.height * (card.presentationScale - 1) / 2 : 0
+            readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScale) / 2 : 0
 
             visible: !!card && root.inputEnabled && !root.editingPointer && !panArea.selecting && !panArea.panning
                 && cardBottom > 0 && cardTop < viewport.height
@@ -2707,6 +2786,8 @@ FocusScope {
             sourceComponent: MediaViewer {
                 anchors.fill: parent
                 topInset: root.topInset
+                leftInset: root.leftInset
+                rightInset: root.rightInset
                 activeTab: root.isCurrentTab
                 inputBlocked: root.modalBlocked
                 onViewerClosed: root.focusEditor()
@@ -2718,6 +2799,8 @@ FocusScope {
         id: canvasMenu
         popupType: Popup.Native
         property point insertionPoint
+        property point pastePoint
+        property bool canPaste: false
 
         Menu {
             title: qsTr("Insert")
@@ -2744,6 +2827,24 @@ FocusScope {
                 onTriggered: root.chooseReference(qsTr("Choose an image or video"),
                     qsTr("Images and videos (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif *.mp4 *.mov *.avi *.mkv *.m4v *.webm)"))
             }
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            text: qsTr("Cut")
+            enabled: root.selectedIds.size > 0
+            onTriggered: root.cutSelected()
+        }
+        MenuItem {
+            text: qsTr("Copy")
+            enabled: root.selectedIds.size > 0
+            onTriggered: root.copySelected()
+        }
+        MenuItem {
+            text: qsTr("Paste")
+            enabled: canvasMenu.canPaste
+            onTriggered: root.paste(canvasMenu.pastePoint)
         }
 
         MenuSeparator {}
@@ -2790,6 +2891,8 @@ FocusScope {
     Menu {
         id: cardMenu
         popupType: Popup.Native
+        property point pastePoint
+        property bool canPaste: false
         readonly property var linkThumbnail: root.selectedCard?.kind === "link"
             ? cardItems.itemAt(root.cards.indexOf(root.selectedCard))?.linkThumbnail : null
 
@@ -2806,7 +2909,9 @@ FocusScope {
                 insertItem(1, cardMenuItems.linkPreview)
         }
 
-        function openForSelection() {
+        function openForSelection(point) {
+            pastePoint = point
+            canPaste = file.canPaste()
             syncOptionalItems()
             popup()
         }
@@ -2828,6 +2933,22 @@ FocusScope {
                 else
                     root.activateCard(card)
             }
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Cut")
+            enabled: root.selectedIds.size > 0
+            onTriggered: root.cutSelected()
+        }
+        MenuItem {
+            text: qsTr("Copy")
+            enabled: root.selectedIds.size > 0
+            onTriggered: root.copySelected()
+        }
+        MenuItem {
+            text: qsTr("Paste")
+            enabled: cardMenu.canPaste
+            onTriggered: root.paste(cardMenu.pastePoint)
         }
         MenuItem {
             text: qsTr("Duplicate")
