@@ -110,6 +110,8 @@ AppearanceWindow {
                 return true;
             if (p === "explorer" || p === "bookmarks")
                 return workspace !== null;
+            if (p === "attachments")
+                return activeAttachmentsView !== null;
             return activeNoteView !== null;
         });
     }
@@ -141,7 +143,7 @@ AppearanceWindow {
 
     readonly property bool searchPanelActive: activeNoteView !== null && !!activeNoteView.canSearch && !!activeNoteView.searchOpened
     readonly property bool explorerFloatingVisible: workspace !== null && explorerOpen && explorerDockSide === "none"
-    readonly property bool attachmentsFloatingVisible: activeNoteView !== null && attachmentsOpen && attachmentsDockSide === "none"
+    readonly property bool attachmentsFloatingVisible: activeAttachmentsView !== null && attachmentsOpen && attachmentsDockSide === "none"
     readonly property bool searchFloatingVisible: searchPanelActive && searchDockSide === "none"
     readonly property bool outlineFloatingVisible: activeNoteView !== null && outlineOpen && outlineDockSide === "none"
     readonly property bool globalSearchFloatingVisible: globalSearchOpen && globalSearchDockSide === "none"
@@ -159,9 +161,9 @@ AppearanceWindow {
     readonly property bool explorerReady: explorerShownInUi
         && (explorerDockSide !== "left" || sidebarViewport.openProgress === 1)
         && (explorerDockSide !== "right" || rightSidebarViewport.openProgress === 1)
-    readonly property bool attachmentsShownInUi: activeNoteView !== null && attachmentsOpen && isPanelShownInSidebar("attachments", attachmentsDockSide)
+    readonly property bool attachmentsShownInUi: activeAttachmentsView !== null && attachmentsOpen && isPanelShownInSidebar("attachments", attachmentsDockSide)
     readonly property bool attachmentsReady: attachmentsShownInUi
-        && !(activeNoteView && activeNoteView.mediaViewer.opened)
+        && !activeAttachmentsView?.mediaViewer.opened
         && (attachmentsDockSide !== "left" || sidebarViewport.openProgress === 1)
         && (attachmentsDockSide !== "right" || rightSidebarViewport.openProgress === 1)
     readonly property bool searchShownInUi: searchPanelActive && isPanelShownInSidebar("search", searchDockSide)
@@ -266,6 +268,7 @@ AppearanceWindow {
         return inlineNote?.diskWarning ? inlineNote : null;
     }
     readonly property var activeNoteView: (activeTabView && activeTabView.isNoteTab) ? activeTabView : null
+    readonly property var activeAttachmentsView: activeNoteView ?? (activeTabView?.isCanvasTab ? activeTabView : null)
     readonly property string activeFileUrl: (!tabManager.isHomeSelected && activeTabInfo && activeTabInfo.fileUrl) ? activeTabInfo.fileUrl : ""
     readonly property bool activeTabIsEmpty: !tabManager.isHomeSelected && activeTabInfo !== null && activeTabInfo.kind === "empty"
     readonly property bool otherModalBlocked: unsavedDialog.opened || closeWindowConfirmDialog.opened
@@ -584,8 +587,8 @@ AppearanceWindow {
             attachmentsOpen = !!panels.attachmentsOpen
                 || (attachmentsDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "attachments")
                 || (attachmentsDockSide === "right" && rightSidebarShown && activeRightSidebarPanel === "attachments");
-            if (attachmentsOpen && activeNoteView)
-                activeNoteView.refreshAttachments();
+            if (attachmentsOpen && activeAttachmentsView)
+                activeAttachmentsView.refreshAttachments();
 
             outlineOpen = !!panels.outlineOpen
                 || (outlineDockSide === "left" && sidebarShown && activeLeftSidebarPanel === "outline")
@@ -1495,11 +1498,10 @@ AppearanceWindow {
         lastFolderRefreshMs = Date.now();
         workspaceDirectory = workspaceNote.workspaceDirectory();
         noteSidebar.setWorkspace(result, !!resetExpansion);
-        if (activeNoteView) {
-            activeNoteView.refreshAttachments();
-            if (typeof activeNoteView.refreshMediaStatus === "function")
-                activeNoteView.refreshMediaStatus();
-        }
+        if (activeAttachmentsView)
+            activeAttachmentsView.refreshAttachments();
+        if (activeNoteView && typeof activeNoteView.refreshMediaStatus === "function")
+            activeNoteView.refreshMediaStatus();
         globalSearchPanel.refreshResults();
         // Re-check bookmark targets (files may have been added or removed outside the app).
         bookmarkStore.reload();
@@ -2787,8 +2789,8 @@ AppearanceWindow {
         dismissHoverPreview("all", true, false);
         if (next) {
             attachmentsOpen = true;
-            if (activeNoteView)
-                activeNoteView.refreshAttachments();
+            if (activeAttachmentsView)
+                activeAttachmentsView.refreshAttachments();
             if (attachmentsDockSide === "left" || attachmentsDockSide === "right") {
                 activateDockedPanelOnSide("attachments", attachmentsDockSide);
             } else {
@@ -2875,8 +2877,8 @@ AppearanceWindow {
             explorerOpen = true;
         } else if (panelName === "attachments") {
             attachmentsOpen = true;
-            if (activeNoteView)
-                activeNoteView.refreshAttachments();
+            if (activeAttachmentsView)
+                activeAttachmentsView.refreshAttachments();
         } else if (panelName === "outline") {
             outlineOpen = true;
             if (activeNoteView)
@@ -3689,7 +3691,7 @@ AppearanceWindow {
                 shortcut: "Ctrl+Shift+A"
                 checkable: true
                 checked: window.attachmentsShownInUi
-                enabled: window.active && !window.modalBlocked && window.activeNoteView !== null
+                enabled: window.active && !window.modalBlocked && window.activeAttachmentsView !== null
                 onTriggered: window.setAttachmentsPanelShown(checked)
             }
             Action {
@@ -4289,8 +4291,8 @@ AppearanceWindow {
                 && window.draggingPanel === ""
             onSwipeStarted: {
                 window.dismissHoverPreview("all", true, false);
-                if (window.attachmentsDockSide === pagerHost.side && window.activeNoteView)
-                    window.activeNoteView.refreshAttachments();
+                if (window.attachmentsDockSide === pagerHost.side && window.activeAttachmentsView)
+                    window.activeAttachmentsView.refreshAttachments();
                 if (window.outlineDockSide === pagerHost.side && window.activeNoteView)
                     window.activeNoteView.refreshOutline();
                 pagerHost.beginSwipe();
@@ -4438,7 +4440,7 @@ AppearanceWindow {
                 panelOrder: window.effectiveLeftSidebarPanelOrder
                 activePanel: window.effectiveActiveLeftSidebarPanel
                 activePosition: leftSidebarContentHost.pagePosition
-                missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
+                missingAttachmentCount: window.activeAttachmentsView?.missingAttachmentCount ?? 0
                 tooltipsEnabled: window.active && !window.modalBlocked && window.sidebarReady && !leftSidebarContentHost.swipeActive
                 onPanelSelected: panelId => window.selectSidebarPanel("left", panelId)
                 onPanelReorderRequested: nextOrder => window.reorderSidebarPanels("left", nextOrder)
@@ -5125,7 +5127,7 @@ AppearanceWindow {
                 panelOrder: window.effectiveRightSidebarPanelOrder
                 activePanel: window.effectiveActiveRightSidebarPanel
                 activePosition: rightSidebarContentHost.pagePosition
-                missingAttachmentCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
+                missingAttachmentCount: window.activeAttachmentsView?.missingAttachmentCount ?? 0
                 tooltipsEnabled: window.active && !window.modalBlocked && window.rightSidebarReady && !rightSidebarContentHost.swipeActive
                 onPanelSelected: panelId => window.selectSidebarPanel("right", panelId)
                 onPanelReorderRequested: nextOrder => window.reorderSidebarPanels("right", nextOrder)
@@ -5279,11 +5281,11 @@ AppearanceWindow {
             ? leftSidebarContentHost
             : (dockSide === "right" ? rightSidebarContentHost : floatingPanelsLayer)
         visible: dockSide === "left"
-            ? (sidebarViewport.visible && window.activeNoteView !== null
+            ? (sidebarViewport.visible && window.activeAttachmentsView !== null
                && (window.effectiveActiveLeftSidebarPanel === "attachments"
                    || leftSidebarContentHost.isPanelVisibleInPager("attachments", window.effectiveLeftSidebarPanelOrder, leftSidebarContentHost.pagePosition)))
             : (dockSide === "right"
-                ? (rightSidebarViewport.visible && window.activeNoteView !== null
+                ? (rightSidebarViewport.visible && window.activeAttachmentsView !== null
                    && (window.effectiveActiveRightSidebarPanel === "attachments"
                        || rightSidebarContentHost.isPanelVisibleInPager("attachments", window.effectiveRightSidebarPanelOrder, rightSidebarContentHost.pagePosition)))
                 : window.attachmentsFloatingVisible)
@@ -5309,21 +5311,18 @@ AppearanceWindow {
             ? sidebarViewport.openProgress
             : (dockSide === "right" ? rightSidebarViewport.openProgress : 1.0)
         devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
-        noteKey: window.activeNoteView ? (window.activeNoteView.tabId + "|" + window.activeNoteView.noteUrl) : ""
-        attachments: window.activeNoteView ? window.activeNoteView.documentAttachments : []
+        noteKey: window.activeAttachmentsView
+            ? (window.activeAttachmentsView.tabId + "|" + (window.activeAttachmentsView.noteUrl ?? window.activeAttachmentsView.fileUrl))
+            : ""
+        canvasDocument: window.activeAttachmentsView !== null && window.activeNoteView === null
+        attachments: window.activeAttachmentsView?.documentAttachments ?? []
         videoThumbnailStore: window.activeNoteView ? window.activeNoteView.attachmentVideoStore : null
         videoThumbnailGeneration: window.activeNoteView ? window.activeNoteView.noteGeneration : 0
-        missingCount: window.activeNoteView ? window.activeNoteView.missingAttachmentCount : 0
+        missingCount: window.activeAttachmentsView?.missingAttachmentCount ?? 0
         allowRemoteMedia: window.activeNoteView ? window.activeNoteView.allowRemoteMedia : true
         activePreviewKey: window.activeAttachmentsPreviewKey
-        onJumpRequested: (start, end) => {
-            if (window.activeNoteView)
-                window.activeNoteView.jumpToAttachmentOccurrence(start, end);
-        }
-        onPreviewRequested: (attachment, sequence) => {
-            if (window.activeNoteView)
-                window.activeNoteView.previewAttachment(attachment, sequence);
-        }
+        onJumpRequested: occurrence => window.activeAttachmentsView?.jumpToAttachmentOccurrence(occurrence)
+        onPreviewRequested: (attachment, sequence) => window.activeAttachmentsView?.previewAttachment(attachment, sequence)
         onOpenFileRequested: attachment => window.openAttachmentItem(attachment)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onRevealRequested: url => window.revealUrlInFileManager(url)

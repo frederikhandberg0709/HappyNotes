@@ -289,6 +289,22 @@ impl CanvasDocument {
         &self.board.objects
     }
 
+    /// Cards row by row from the top, left to right. A card belongs to a row when it starts
+    /// above the middle of the row's topmost card.
+    pub fn cards_in_reading_order(&self) -> Vec<&Card> {
+        let mut cards: Vec<_> = self.cards().iter().collect();
+        cards.sort_by(|a, b| a.position.y.total_cmp(&b.position.y));
+        let mut rest = cards.as_mut_slice();
+        while let Some(first) = rest.first() {
+            let middle = first.position.y + first.size.height / 2.0;
+            let count = rest.partition_point(|card| card.position.y < middle).max(1);
+            let (row, below) = rest.split_at_mut(count);
+            row.sort_by(|a, b| a.position.x.total_cmp(&b.position.x));
+            rest = below;
+        }
+        cards
+    }
+
     pub fn is_modified(&self) -> bool {
         self.board.objects != self.saved_objects
     }
@@ -828,6 +844,25 @@ mod tests {
         assert!(document.undo() && document.undo());
         assert_eq!(document.cards(), copied);
         assert!(document.paste(Vec::new(), origin).is_none());
+    }
+
+    #[test]
+    fn reads_cards_row_by_row() {
+        let mut document = CanvasDocument::default();
+        for (text, x, y) in [
+            ("below", -400.0, 300.0),
+            ("right", 600.0, -10.0),
+            ("left", 0.0, 20.0),
+            ("middle", 300.0, 0.0),
+        ] {
+            document.add(Position { x, y }, NewCard::Text(text));
+        }
+        let order: Vec<_> = document
+            .cards_in_reading_order()
+            .iter()
+            .filter_map(|card| card.field("markdown"))
+            .collect();
+        assert_eq!(order, ["left", "middle", "right", "below"]);
     }
 
     #[test]

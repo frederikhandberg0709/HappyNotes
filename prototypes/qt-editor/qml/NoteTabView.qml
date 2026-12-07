@@ -476,7 +476,8 @@ Item {
         })
     }
 
-    function jumpToAttachmentOccurrence(start, end) {
+    function jumpToAttachmentOccurrence(occurrence) {
+        const { start, end } = occurrence
         if (mediaViewer.opened)
             mediaViewer.close()
         editor.clearActiveTableCell()

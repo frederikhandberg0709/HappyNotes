@@ -22,6 +22,7 @@ Pane {
     property var attachments: []
     property int missingCount: 0
     property string noteKey: ""
+    property bool canvasDocument: false
     property real devicePixelRatio: 1.0
     property bool allowRemoteMedia: true
     property real preferredFloatingWidth: 308
@@ -103,7 +104,7 @@ Pane {
             selectedFilters = selectedFilters.concat(filter)
     }
 
-    signal jumpRequested(int start, int end)
+    signal jumpRequested(var occurrence)
     signal previewRequested(var attachment, var previewSequence)
     signal openFileRequested(var attachment)
     signal copyTextRequested(string text)
@@ -299,7 +300,7 @@ Pane {
         selectedAttachmentId = item.id
         const occ = item.occurrences[nextIdx]
         if (occ)
-            jumpRequested(occ.start, occ.end)
+            jumpRequested(occ)
     }
 
     function activeOccurrenceFor(item) {
@@ -414,16 +415,13 @@ Pane {
         MenuSeparator {}
 
         MenuItem {
+            // Canvas file cards have no Markdown source.
+            readonly property string markdown: panel.activeOccurrenceFor(itemContextMenu.targetItem)?.rawMarkdown
+                || itemContextMenu.targetItem?.markdownSyntax || ""
             text: qsTr("Copy Markdown Link")
-            enabled: itemContextMenu.targetItem !== null
-            onTriggered: {
-                const occ = panel.activeOccurrenceFor(itemContextMenu.targetItem)
-                const text = (occ && occ.rawMarkdown)
-                    ? occ.rawMarkdown
-                    : (itemContextMenu.targetItem.markdownSyntax || "")
-                if (text.length > 0)
-                    panel.copyTextRequested(text)
-            }
+            visible: markdown.length > 0
+            height: visible ? implicitHeight : 0
+            onTriggered: panel.copyTextRequested(markdown)
         }
 
         MenuItem {
@@ -1213,7 +1211,9 @@ Pane {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
-                        text: qsTr("Images, videos, and linked files in this note will appear here.")
+                        text: panel.canvasDocument
+                            ? qsTr("Images, videos, and files on this canvas will appear here.")
+                            : qsTr("Images, videos, and linked files in this note will appear here.")
                         textFormat: Text.PlainText
                         font.pixelSize: 12
                         color: Qt.alpha(panel.palette.windowText, 0.45)

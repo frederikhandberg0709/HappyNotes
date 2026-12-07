@@ -9,15 +9,18 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::{
     canvas::{CanvasDocument, Card, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE},
-    reading_selected_text,
+    reading_selected_text, AttachmentSyntax,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
+use crate::editor::{
+    document_attachments_variant, AttachmentGroups, AttachmentOccurrenceEntry, GroupedAttachment,
+};
 use crate::local_note::{
     classify_file_kind, file_contents_match, file_size_and_modified_ns, local_path,
     parse_file_display_name, path_url, read_file, result_field, same_path, write_file_atomically,
-    EntryKind,
+    AttachmentResolution, EntryKind,
 };
 
 use crate::file_snapshot::{read_snapshot, snapshot_root, write_snapshot};
@@ -86,6 +89,9 @@ mod ffi {
 
         #[qinvokable]
         fn cards(self: &CanvasFile) -> QString;
+
+        #[qinvokable]
+        fn attachments(self: &CanvasFile, workspace_dir: &QString) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "cachedSnapshot"]
@@ -272,6 +278,57 @@ impl CanvasFileRust {
         self.document.mark_saved();
         Ok(())
     }
+
+    /// Files shown by cards and media or files mentioned in text cards, in reading order.
+    fn collect_attachments(&self, workspace_dir: Option<&Path>) -> Vec<GroupedAttachment> {
+        let Some(disk) = &self.disk else {
+            return Vec::new();
+        };
+        // Text cards have no note folder, so their references start from the workspace.
+        let mut attachments = AttachmentGroups::new(None, workspace_dir);
+        for card in self.document.cards_in_reading_order() {
+            let card_id = card.id.to_string();
+            if let Some(source) = card.markdown_source() {
+                attachments.add_markdown(&source, &card_id);
+                continue;
+            }
+            let syntax = match card.kind.as_str() {
+                "image" => AttachmentSyntax::MarkdownImage,
+                "video" | "note" | "markdown" => AttachmentSyntax::MarkdownLink,
+                _ => continue,
+            };
+            let Some(reference) = card.field("relativePath") else {
+                continue;
+            };
+            let resolution = disk
+                .canonical_root
+                .as_deref()
+                .and_then(|root| {
+                    resolve_reference_with_canonical(&disk.reference_root, root, reference)
+                })
+                .map_or_else(
+                    || {
+                        let candidate = disk.reference_root.join(reference);
+                        AttachmentResolution::LocalMissing {
+                            normalized_key: candidate.to_string_lossy().into_owned(),
+                            candidate: Some(candidate),
+                        }
+                    },
+                    AttachmentResolution::LocalExisting,
+                );
+            attachments.add(
+                resolution,
+                syntax,
+                String::new(),
+                AttachmentOccurrenceEntry {
+                    reference: reference.into(),
+                    card_id,
+                    ..Default::default()
+                },
+            );
+        }
+        attachments.into_groups()
+    }
 }
 
 impl ffi::CanvasFile {
@@ -426,6 +483,13 @@ impl ffi::CanvasFile {
         self.resolve_reference(reference)
             .and_then(|path| path_url(&path))
             .unwrap_or_default()
+    }
+
+    fn attachments(&self, workspace_dir: &QString) -> QVariant {
+        let workspace_dir = String::from(workspace_dir);
+        document_attachments_variant(&self.collect_attachments(
+            (!workspace_dir.is_empty()).then(|| Path::new(&workspace_dir)),
+        ))
     }
 
     fn cached_snapshot(&self, url: &QUrl, workspace: &QUrl, style: &QString) -> QString {
@@ -991,6 +1055,65 @@ mod tests {
                 .len(),
             1
         );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn attachments_group_cards_and_text_references_in_reading_order() {
+        let root = std::env::temp_dir().join(format!("happynotes-attached-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        for name in ["Photo.png", "Clip.mp4", "Note.md"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let path = root.join("Board.canvas.json");
+        let mut document = CanvasDocument::default();
+        let file = |kind, relative_path| NewCard::File {
+            kind,
+            relative_path,
+        };
+        let cards: Vec<_> = [
+            file("image", "Gone #1.png"),
+            file("markdown", "Note.md"),
+            NewCard::Text("![Again](Photo.png) and [a page](https://example.com)"),
+            file("video", "Clip.mp4"),
+            file("image", "Photo.png"),
+            NewCard::Link("https://example.com"),
+        ]
+        .into_iter()
+        .zip([4.0, 3.0, 2.0, 1.0, 0.0, 5.0])
+        .map(|(card, row)| {
+            let position = Position {
+                x: 0.0,
+                y: row * 1000.0,
+            };
+            document.add(position, card).unwrap().to_string()
+        })
+        .collect();
+        let canvas = CanvasFileRust {
+            document,
+            disk: Some(DiskCanvas::new(path, Vec::new(), root.clone())),
+        };
+
+        let attachments = canvas.collect_attachments(Some(&root));
+        let names: Vec<_> = attachments
+            .iter()
+            .map(|item| (item.file_name.as_str(), item.can_preview, item.is_missing))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Photo.png", true, false),
+                ("Clip.mp4", true, false),
+                ("Note.md", false, false),
+                ("Gone #1.png", false, true),
+            ]
+        );
+        let photo_cards: Vec<_> = attachments[0]
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.card_id.as_str())
+            .collect();
+        assert_eq!(photo_cards, [&cards[4], &cards[2]]);
         fs::remove_dir_all(&root).unwrap();
     }
 

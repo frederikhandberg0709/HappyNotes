@@ -4109,19 +4109,21 @@ fn document_media_sequence(
     QVariant::from(&sequence)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct AttachmentOccurrenceEntry {
-    start: i32,
-    end: i32,
-    line: i32,
-    raw_markdown: String,
-    reference: String,
+/// Where a document mentions an attachment. Notes use the text range and canvases the card.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AttachmentOccurrenceEntry {
+    pub(crate) start: i32,
+    pub(crate) end: i32,
+    pub(crate) line: i32,
+    pub(crate) raw_markdown: String,
+    pub(crate) reference: String,
+    pub(crate) card_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct GroupedAttachment {
+pub(crate) struct GroupedAttachment {
     id: String,
-    file_name: String,
+    pub(crate) file_name: String,
     display_path: String,
     reference: String,
     markdown_syntax: String,
@@ -4136,11 +4138,19 @@ struct GroupedAttachment {
     is_image: bool,
     is_video: bool,
     is_remote: bool,
-    is_missing: bool,
-    can_preview: bool,
+    pub(crate) is_missing: bool,
+    pub(crate) can_preview: bool,
     host: String,
     alt: String,
-    occurrences: Vec<AttachmentOccurrenceEntry>,
+    pub(crate) occurrences: Vec<AttachmentOccurrenceEntry>,
+}
+
+/// Collects attachments in the order they are added, merging repeated mentions of a file.
+pub(crate) struct AttachmentGroups<'a> {
+    note_dir: Option<&'a Path>,
+    workspace_dir: Option<&'a Path>,
+    groups: Vec<GroupedAttachment>,
+    index_by_id: HashMap<String, usize>,
 }
 
 fn is_document_extension(extension: &str) -> bool {
@@ -4260,45 +4270,71 @@ fn relative_display_path(
     fallback.to_string()
 }
 
-fn collect_document_attachments(
-    source: &str,
-    note_dir: Option<&Path>,
-    workspace_dir: Option<&Path>,
-) -> Vec<GroupedAttachment> {
-    let raw_occurrences = document_attachments(source);
-    if raw_occurrences.is_empty() {
-        return Vec::new();
+impl<'a> AttachmentGroups<'a> {
+    pub(crate) fn new(note_dir: Option<&'a Path>, workspace_dir: Option<&'a Path>) -> Self {
+        Self {
+            note_dir,
+            workspace_dir,
+            groups: Vec::new(),
+            index_by_id: HashMap::new(),
+        }
     }
 
-    let mut groups: Vec<GroupedAttachment> = Vec::new();
-    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    pub(crate) fn into_groups(self) -> Vec<GroupedAttachment> {
+        self.groups
+    }
 
-    // Advance UTF-16 offset and 1-based line counter monotonically across sorted occurrences.
-    let mut cursor_byte = 0usize;
-    let mut cursor_utf16 = 0i32;
-    let mut cursor_line = 1i32;
+    /// Add every attachment in `source`. `card_id` names the canvas card that holds the text.
+    pub(crate) fn add_markdown(&mut self, source: &str, card_id: &str) {
+        // Advance UTF-16 offset and 1-based line counter monotonically across sorted occurrences.
+        let mut cursor_byte = 0usize;
+        let mut cursor_utf16 = 0i32;
+        let mut cursor_line = 1i32;
 
-    for occ in raw_occurrences {
-        if occ.source.start >= cursor_byte && occ.source.start <= source.len() {
-            let slice = &source[cursor_byte..occ.source.start];
-            cursor_utf16 += slice.encode_utf16().count() as i32;
-            cursor_line += slice.bytes().filter(|&b| b == b'\n').count() as i32;
-            cursor_byte = occ.source.start;
+        for occ in document_attachments(source) {
+            if occ.source.start >= cursor_byte && occ.source.start <= source.len() {
+                let slice = &source[cursor_byte..occ.source.start];
+                cursor_utf16 += slice.encode_utf16().count() as i32;
+                cursor_line += slice.bytes().filter(|&b| b == b'\n').count() as i32;
+                cursor_byte = occ.source.start;
+            }
+            let utf16_start = if occ.source.start == cursor_byte {
+                cursor_utf16
+            } else {
+                source[..occ.source.start].encode_utf16().count() as i32
+            };
+            let utf16_len = source[occ.source.clone()].encode_utf16().count() as i32;
+            let utf16_end = utf16_start + utf16_len;
+            let line = cursor_line;
+            let resolution = resolve_attachment_reference(
+                &occ.reference,
+                occ.syntax == AttachmentSyntax::WikiEmbed,
+                self.note_dir,
+                self.workspace_dir,
+            );
+            self.add(
+                resolution,
+                occ.syntax,
+                occ.label,
+                AttachmentOccurrenceEntry {
+                    start: utf16_start,
+                    end: utf16_end,
+                    line,
+                    raw_markdown: source[occ.source].to_string(),
+                    reference: occ.reference,
+                    card_id: card_id.to_string(),
+                },
+            );
         }
-        let utf16_start = if occ.source.start == cursor_byte {
-            cursor_utf16
-        } else {
-            source[..occ.source.start].encode_utf16().count() as i32
-        };
-        let utf16_len = source[occ.source.clone()].encode_utf16().count() as i32;
-        let utf16_end = utf16_start + utf16_len;
-        let line = cursor_line;
-        let raw_markdown = source[occ.source.clone()].to_string();
+    }
 
-        let is_wiki = occ.syntax == AttachmentSyntax::WikiEmbed;
-        let resolution =
-            resolve_attachment_reference(&occ.reference, is_wiki, note_dir, workspace_dir);
-
+    pub(crate) fn add(
+        &mut self,
+        resolution: AttachmentResolution,
+        syntax: AttachmentSyntax,
+        label: String,
+        occurrence: AttachmentOccurrenceEntry,
+    ) {
         let group_id = match &resolution {
             AttachmentResolution::LocalExisting(path) => {
                 let canonical =
@@ -4311,21 +4347,13 @@ fn collect_document_attachments(
             }
         };
 
-        let occ_entry = AttachmentOccurrenceEntry {
-            start: utf16_start,
-            end: utf16_end,
-            line,
-            raw_markdown: raw_markdown.clone(),
-            reference: occ.reference.clone(),
-        };
-
-        if let Some(&existing_idx) = index_by_id.get(&group_id) {
-            let group = &mut groups[existing_idx];
-            if group.alt.is_empty() && !occ.label.is_empty() {
-                group.alt = occ.label;
+        if let Some(&existing_idx) = self.index_by_id.get(&group_id) {
+            let group = &mut self.groups[existing_idx];
+            if group.alt.is_empty() && !label.is_empty() {
+                group.alt = label;
             }
-            group.occurrences.push(occ_entry);
-            continue;
+            group.occurrences.push(occurrence);
+            return;
         }
 
         let (
@@ -4345,8 +4373,13 @@ fn collect_document_attachments(
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| occ.reference.clone());
-                let disp = relative_display_path(&path, note_dir, workspace_dir, &occ.reference);
+                    .unwrap_or_else(|| occurrence.reference.clone());
+                let disp = relative_display_path(
+                    &path,
+                    self.note_dir,
+                    self.workspace_dir,
+                    &occurrence.reference,
+                );
                 let url = path_url(&path).map(|u| String::from(&u)).unwrap_or_default();
                 let abs = path.to_string_lossy().into_owned();
                 let freshness = file_freshness_key(&path).unwrap_or_default();
@@ -4363,8 +4396,8 @@ fn collect_document_attachments(
                 let (host, url_file_name) = extract_remote_url_parts(&url);
                 let name = if !url_file_name.is_empty() {
                     url_file_name
-                } else if !occ.label.is_empty() {
-                    occ.label.clone()
+                } else if !label.is_empty() {
+                    label.clone()
                 } else if !host.is_empty() {
                     host.clone()
                 } else {
@@ -4389,10 +4422,10 @@ fn collect_document_attachments(
                 )
             }
             AttachmentResolution::LocalMissing { candidate, .. } => {
-                let stripped = occ
+                let stripped = occurrence
                     .reference
                     .find(['?', '#'])
-                    .map_or(occ.reference.as_str(), |idx| &occ.reference[..idx]);
+                    .map_or(occurrence.reference.as_str(), |idx| &occurrence.reference[..idx]);
                 let name = candidate
                     .as_deref()
                     .and_then(|p| p.file_name())
@@ -4404,10 +4437,10 @@ fn collect_document_attachments(
                             .map(|n| n.to_string_lossy().into_owned())
                             .filter(|s| !s.is_empty())
                     })
-                    .unwrap_or_else(|| occ.reference.clone());
+                    .unwrap_or_else(|| occurrence.reference.clone());
                 (
                     name,
-                    occ.reference.clone(),
+                    occurrence.reference.clone(),
                     String::new(),
                     String::new(),
                     String::new(),
@@ -4421,17 +4454,17 @@ fn collect_document_attachments(
         };
 
         let (kind, category, is_image, is_video, format) =
-            classify_attachment(&file_name, occ.syntax);
+            classify_attachment(&file_name, syntax);
         let can_preview = (is_image || is_video) && !is_missing && !file_url.is_empty();
 
-        let idx = groups.len();
-        index_by_id.insert(group_id.clone(), idx);
-        groups.push(GroupedAttachment {
+        let idx = self.groups.len();
+        self.index_by_id.insert(group_id.clone(), idx);
+        self.groups.push(GroupedAttachment {
             id: group_id,
             file_name,
             display_path,
-            reference: occ.reference,
-            markdown_syntax: raw_markdown,
+            reference: occurrence.reference.clone(),
+            markdown_syntax: occurrence.raw_markdown.clone(),
             file_url,
             local_path,
             freshness_key,
@@ -4446,15 +4479,23 @@ fn collect_document_attachments(
             is_missing,
             can_preview,
             host,
-            alt: occ.label,
-            occurrences: vec![occ_entry],
+            alt: label,
+            occurrences: vec![occurrence],
         });
     }
-
-    groups
 }
 
-fn document_attachments_variant(groups: &[GroupedAttachment]) -> QVariant {
+fn collect_document_attachments(
+    source: &str,
+    note_dir: Option<&Path>,
+    workspace_dir: Option<&Path>,
+) -> Vec<GroupedAttachment> {
+    let mut attachments = AttachmentGroups::new(note_dir, workspace_dir);
+    attachments.add_markdown(source, "");
+    attachments.into_groups()
+}
+
+pub(crate) fn document_attachments_variant(groups: &[GroupedAttachment]) -> QVariant {
     let mut list = QList::<QVariant>::default();
     for group in groups {
         let mut occurrences = QList::<QVariant>::default();
@@ -4470,6 +4511,10 @@ fn document_attachments_variant(groups: &[GroupedAttachment]) -> QVariant {
             occ_map.insert(
                 QString::from("reference"),
                 QVariant::from(&QString::from(occ.reference.as_str())),
+            );
+            occ_map.insert(
+                QString::from("cardId"),
+                QVariant::from(&QString::from(occ.card_id.as_str())),
             );
             occurrences.append(QVariant::from(&occ_map));
         }

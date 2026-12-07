@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Effects
 import QtQuick.Layouts
@@ -50,6 +51,8 @@ FocusScope {
     signal snapshotRequested(string fileUrl)
 
     property var cards: []
+    property var documentAttachments: []
+    readonly property int missingAttachmentCount: documentAttachments.filter(item => item.isMissing).length
     property var selectedIds: new Set()
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
@@ -124,6 +127,11 @@ FocusScope {
         interval: 16
         repeat: true
         onTriggered: root.appendSnapshotCardBatch()
+    }
+    Timer {
+        id: attachmentsRefreshTimer
+        interval: 120
+        onTriggered: root.refreshAttachments()
     }
     ListModel { id: cardModel }
     MediaImageStore { id: ownedMediaStore }
@@ -216,6 +224,33 @@ FocusScope {
         canRedo = file.canRedo()
         updateModified()
         autoSave.documentEdited()
+        if (reset)
+            Qt.callLater(refreshAttachments)
+        else if (!snapshotMode)
+            attachmentsRefreshTimer.restart()
+    }
+
+    function refreshAttachments() {
+        attachmentsRefreshTimer.stop()
+        const next = file.attachments(workspaceDirectory) || []
+        // Most card edits leave the attachments alone. Keep the panel's scroll position then.
+        if (JSON.stringify(next) !== JSON.stringify(documentAttachments))
+            documentAttachments = next
+    }
+
+    function jumpToAttachmentOccurrence(occurrence) {
+        finishTextEditing()
+        finishWebEditing()
+        if (!finishMarkdownEditing())
+            return
+        if (viewer.opened)
+            viewer.close()
+        focusCardById(occurrence.cardId)
+    }
+
+    function previewAttachment(attachment, sequence) {
+        finishTextEditing()
+        viewer.openMediaSequence(sequence, sequence.findIndex(item => item.id === attachment.id))
     }
 
     function loadFile(url, silent) {
@@ -551,12 +586,14 @@ FocusScope {
         zoomAnimation.stop()
         selectedIds = new Set([target.id])
         const bounds = contentBounds([target])
-        const availableWidth = Math.max(1, viewport.width - 140)
+        // Keep the card clear of floating sidebars.
+        const visibleWidth = viewport.width - leftInset - rightInset
+        const availableWidth = Math.max(1, visibleWidth - 140)
         const availableHeight = Math.max(1, viewport.height - 160)
         const nextZoom = Math.max(minimumZoom, Math.min(1, availableWidth / Math.max(1, bounds.width),
             availableHeight / Math.max(1, bounds.height)))
         setCamera(
-            viewport.width / 2 - (bounds.x + bounds.width / 2) * nextZoom,
+            leftInset + visibleWidth / 2 - (bounds.x + bounds.width / 2) * nextZoom,
             viewport.height / 2 - (bounds.y + bounds.height / 2) * nextZoom,
             nextZoom
         )
@@ -956,10 +993,21 @@ FocusScope {
 
     function openMediaViewer(card) {
         const url = file.referenceUrl(card.reference)
-        if (url)
-            viewer.openMedia(url, "", card.reference.split("/").pop(), card.kind === "video")
-        else
+        if (!url) {
             fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
+        } else if (!openCanvasMedia(item => item.occurrences.some(occurrence => occurrence.cardId === card.id))) {
+            viewer.openMedia(url, "", card.reference.split("/").pop(), card.kind === "video")
+        }
+    }
+
+    // Opens the matching attachment with the rest of the canvas media to switch between.
+    function openCanvasMedia(matches) {
+        refreshAttachments()
+        const items = documentAttachments.filter(item => item.canPreview)
+        const index = items.findIndex(matches)
+        if (index >= 0)
+            viewer.ensureLoaded()?.openMediaSequence(items, index)
+        return index >= 0
     }
 
     function openReference(card) {
@@ -1035,6 +1083,7 @@ FocusScope {
             if (initialFitPending)
                 Qt.callLater(fitContent)
             Qt.callLater(focusEditor)
+            attachmentsRefreshTimer.restart()
         } else {
             finishTextEditing()
             finishWebEditing()
@@ -2584,8 +2633,11 @@ FocusScope {
 
         required property string shortcutSequence
         property bool showsPlus: false
+        property bool canZoom: true
         readonly property bool blurAvailable: GraphicsInfo.api !== GraphicsInfo.Software
         readonly property bool visuallyPressed: down || shortcutPressTimer.running
+
+        enabled: canZoom
 
         function flashPress() {
             if (enabled)
@@ -2677,28 +2729,17 @@ FocusScope {
                 }
             }
 
-            Item {
+            ControlsImpl.ColorImage {
                 anchors.centerIn: parent
-                width: 14
-                height: 14
-                opacity: button.enabled ? 1 : 0.4
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: parent.width
-                    height: 2
-                    radius: 1
-                    color: "white"
-                }
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 2
-                    height: parent.height
-                    radius: 1
-                    color: "white"
-                    visible: button.showsPlus
-                }
+                width: 18
+                height: 18
+                sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+                sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+                source: button.showsPlus
+                    ? "qrc:/qt/qml/Notes/Editor/assets/lucide/plus.svg"
+                    : "qrc:/qt/qml/Notes/Editor/assets/lucide/minus.svg"
+                color: "white"
+                opacity: button.canZoom ? 1 : 0.4
             }
         }
     }
@@ -2717,7 +2758,7 @@ FocusScope {
             text: "−"
             Accessible.name: qsTr("Zoom out")
             shortcutSequence: zoomOutShortcut.sequence
-            enabled: root.zoom > root.minimumZoom
+            canZoom: root.zoom > root.minimumZoom
             onClicked: root.centerZoom(1 / 1.25)
         }
 
@@ -2748,7 +2789,7 @@ FocusScope {
             showsPlus: true
             Accessible.name: qsTr("Zoom in")
             shortcutSequence: zoomInShortcut.sequences[0]
-            enabled: root.zoom < root.maximumZoom
+            canZoom: root.zoom < root.maximumZoom
             onClicked: root.centerZoom(1.25)
         }
     }
@@ -2770,7 +2811,9 @@ FocusScope {
             ensureLoaded()?.openMedia(url, alt, name, isVideo)
         }
         function openMediaSequence(items, index) {
-            ensureLoaded()?.openMediaSequence(items, index)
+            // Media in a text card belongs to the canvas, so include the other cards too.
+            if (!root.textEditingCard || !root.openCanvasMedia(item => item.fileUrl === items[index].fileUrl))
+                ensureLoaded()?.openMediaSequence(items, index)
         }
         function close() {
             viewerLoader.item?.close()
