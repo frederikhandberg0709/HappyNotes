@@ -1449,6 +1449,18 @@ QRectF computeRoundedMediaTargetRect(const QRectF &bounds,
     return targetRect;
 }
 
+// The part of the image to draw, in texture coordinates. Cropping cuts off whatever does
+// not match the target's aspect ratio.
+QRectF computeRoundedMediaSourceRect(const QSizeF &target, const QSize &image, bool crop)
+{
+    if (!crop || target.isEmpty() || image.isEmpty())
+        return QRectF(0.0, 0.0, 1.0, 1.0);
+    const QSizeF visible = target.scaled(QSizeF(image), Qt::KeepAspectRatio);
+    const qreal w = visible.width() / image.width();
+    const qreal h = visible.height() / image.height();
+    return QRectF((1.0 - w) * 0.5, (1.0 - h) * 0.5, w, h);
+}
+
 class RoundedMediaMaterial;
 
 class RoundedMediaShader final : public QSGMaterialShader {
@@ -1517,10 +1529,14 @@ public:
     QSizeF rectSize() const { return rectSize_; }
     void setRectSize(const QSizeF &size) { rectSize_ = size; }
 
+    QRectF sourceRect() const { return sourceRect_; }
+    void setSourceRect(const QRectF &rect) { sourceRect_ = rect; }
+
 private:
     QSGTexture *texture_ = nullptr;
     float cornerRadius_ = 0.0f;
     QSizeF rectSize_;
+    QRectF sourceRect_{0.0, 0.0, 1.0, 1.0};
 };
 
 bool RoundedMediaShader::updateUniformData(RenderState &state,
@@ -1529,7 +1545,7 @@ bool RoundedMediaShader::updateUniformData(RenderState &state,
 {
     bool changed = false;
     QByteArray *buf = state.uniformData();
-    Q_ASSERT(buf->size() >= 80);
+    Q_ASSERT(buf->size() >= 96);
 
     if (state.isMatrixDirty()) {
         const QMatrix4x4 m = state.combinedMatrix();
@@ -1544,12 +1560,17 @@ bool RoundedMediaShader::updateUniformData(RenderState &state,
     }
 
     const auto *mat = static_cast<const RoundedMediaMaterial *>(newMaterial);
-    const float params[3] = {
+    const QRectF source = mat->sourceRect();
+    const float params[7] = {
         mat->cornerRadius(),
         static_cast<float>(mat->rectSize().width()),
         static_cast<float>(mat->rectSize().height()),
+        static_cast<float>(source.x()),
+        static_cast<float>(source.y()),
+        static_cast<float>(source.width()),
+        static_cast<float>(source.height()),
     };
-    static_assert(sizeof(params) == 12);
+    static_assert(sizeof(params) == 28);
     if (!oldMaterial || std::memcmp(buf->constData() + 68, params, sizeof(params)) != 0) {
         std::memcpy(buf->data() + 68, params, sizeof(params));
         changed = true;
@@ -1603,7 +1624,7 @@ public:
         markDirty(QSGNode::DirtyMaterial);
     }
 
-    void updateGeometryAndMaterial(const QRectF &targetRect, qreal cornerRadius)
+    void updateGeometryAndMaterial(const QRectF &targetRect, const QRectF &sourceRect, qreal cornerRadius)
     {
         if (targetRect != lastTargetRect_) {
             QSGGeometry::updateTexturedRectGeometry(
@@ -1612,8 +1633,10 @@ public:
         }
 
         const float radius = static_cast<float>(std::max<qreal>(0.0, cornerRadius));
-        if (targetRect.size() != lastTargetRect_.size() || radius != lastCornerRadius_) {
+        if (targetRect.size() != lastTargetRect_.size() || radius != lastCornerRadius_
+            || sourceRect != material_.sourceRect()) {
             material_.setRectSize(targetRect.size());
+            material_.setSourceRect(sourceRect);
             material_.setCornerRadius(radius);
             lastCornerRadius_ = radius;
             markDirty(QSGNode::DirtyMaterial);
@@ -1712,6 +1735,15 @@ void RoundedMediaImage::setPreserveAspectFit(bool fit)
     update();
 }
 
+void RoundedMediaImage::setPreserveAspectCrop(bool crop)
+{
+    if (preserveAspectCrop_ == crop)
+        return;
+    preserveAspectCrop_ = crop;
+    emit preserveAspectCropChanged();
+    update();
+}
+
 void RoundedMediaImage::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
 {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
@@ -1740,6 +1772,8 @@ QSGNode *RoundedMediaImage::updateSoftwarePaintNode(QSGNode *oldNode,
         return nullptr;
     }
 
+    const QRectF sourceRect = computeRoundedMediaSourceRect(
+        targetRect.size(), image.size(), preserveAspectCrop_);
     const qreal clampedRadius = std::max<qreal>(0.0, cornerRadius_);
     if (clampedRadius <= 0.0) {
         if (!node->texture() || node->sourceImageCacheKey != image.cacheKey()
@@ -1756,6 +1790,9 @@ QSGNode *RoundedMediaImage::updateSoftwarePaintNode(QSGNode *oldNode,
             node->renderedPixelSize = image.size();
             node->renderedCornerRadius = 0.0;
         }
+        node->setSourceRect(QRectF(sourceRect.x() * image.width(), sourceRect.y() * image.height(),
+                                   sourceRect.width() * image.width(),
+                                   sourceRect.height() * image.height()));
         node->setRect(targetRect);
         return node;
     }
@@ -1784,7 +1821,10 @@ QSGNode *RoundedMediaImage::updateSoftwarePaintNode(QSGNode *oldNode,
         QPainterPath clipPath;
         clipPath.addRoundedRect(QRectF(0.0, 0.0, pw, ph), rx, ry);
         painter.setClipPath(clipPath);
-        painter.drawImage(QRectF(0.0, 0.0, pw, ph), image);
+        painter.drawImage(QRectF(0.0, 0.0, pw, ph), image,
+                          QRectF(sourceRect.x() * image.width(), sourceRect.y() * image.height(),
+                                 sourceRect.width() * image.width(),
+                                 sourceRect.height() * image.height()));
         painter.end();
 
         QSGTexture *tex = win->createTextureFromImage(
@@ -1798,6 +1838,7 @@ QSGNode *RoundedMediaImage::updateSoftwarePaintNode(QSGNode *oldNode,
         node->sourceImageSize = image.size();
         node->renderedPixelSize = pixelSize;
         node->renderedCornerRadius = clampedRadius;
+        node->setSourceRect(QRectF(QPointF(0.0, 0.0), QSizeF(pixelSize)));
     }
 
     node->setRect(targetRect);
@@ -1860,6 +1901,10 @@ QSGNode *RoundedMediaImage::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeDat
         return nullptr;
     }
 
-    node->updateGeometryAndMaterial(targetRect, cornerRadius_);
+    node->updateGeometryAndMaterial(
+        targetRect,
+        computeRoundedMediaSourceRect(
+            targetRect.size(), node->uploadedImageSize(), preserveAspectCrop_),
+        cornerRadius_);
     return node;
 }

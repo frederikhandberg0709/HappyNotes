@@ -208,6 +208,7 @@ class RoundedMediaImage : public QQuickItem {
     Q_PROPERTY(qreal cornerRadius READ cornerRadius WRITE setCornerRadius NOTIFY cornerRadiusChanged)
     Q_PROPERTY(int revision READ revision WRITE setRevision NOTIFY revisionChanged)
     Q_PROPERTY(bool preserveAspectFit READ preserveAspectFit WRITE setPreserveAspectFit NOTIFY preserveAspectFitChanged)
+    Q_PROPERTY(bool preserveAspectCrop READ preserveAspectCrop WRITE setPreserveAspectCrop NOTIFY preserveAspectCropChanged)
 
 public:
     explicit RoundedMediaImage(QQuickItem *parent = nullptr);
@@ -227,12 +228,16 @@ public:
     bool preserveAspectFit() const { return preserveAspectFit_; }
     void setPreserveAspectFit(bool fit);
 
+    bool preserveAspectCrop() const { return preserveAspectCrop_; }
+    void setPreserveAspectCrop(bool crop);
+
 signals:
     void storeChanged();
     void cacheKeyChanged();
     void cornerRadiusChanged();
     void revisionChanged();
     void preserveAspectFitChanged();
+    void preserveAspectCropChanged();
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
@@ -246,6 +251,7 @@ private:
     qreal cornerRadius_ = 10.0;
     int revision_ = 0;
     bool preserveAspectFit_ = false;
+    bool preserveAspectCrop_ = false;
     bool imageDirty_ = true;
 };
 

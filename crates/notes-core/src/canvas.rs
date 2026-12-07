@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,13 @@ pub const MIN_WEB_CARD_SIZE: Size = Size {
     width: 200.0,
     height: 150.0,
 };
+
+const FOLDER_CARD_SIZE: Size = Size {
+    width: 196.0,
+    height: 196.0,
+};
+
+const DEFAULT_FOLDER_TITLE: &str = "New Folder";
 
 pub const WEB_MAGNIFICATION_MIN: f64 = 0.25;
 pub const WEB_MAGNIFICATION_MAX: f64 = 5.0;
@@ -73,6 +80,25 @@ pub struct Card {
 impl Card {
     pub fn field(&self, key: &str) -> Option<&str> {
         self.fields.get(key).and_then(Value::as_str)
+    }
+
+    pub fn is_folder(&self) -> bool {
+        self.kind == "folder"
+    }
+
+    /// The folder this card claims to be in. Folders cannot be nested.
+    fn folder_id(&self) -> Option<Uuid> {
+        if self.is_folder() {
+            return None;
+        }
+        Uuid::parse_str(self.field("folderId")?).ok()
+    }
+
+    fn set_folder_id(&mut self, folder: Option<Uuid>) {
+        match folder {
+            Some(id) => self.fields.insert("folderId".into(), json!(id)),
+            None => self.fields.remove("folderId"),
+        };
     }
 
     pub fn markdown_source(&self) -> Option<String> {
@@ -214,6 +240,7 @@ pub enum NewCard<'a> {
     Text(&'a str),
     Link(&'a str),
     Web(&'a str),
+    Folder,
     File {
         kind: &'a str,
         relative_path: &'a str,
@@ -289,20 +316,62 @@ impl CanvasDocument {
         &self.board.objects
     }
 
-    /// Cards row by row from the top, left to right. A card belongs to a row when it starts
-    /// above the middle of the row's topmost card.
-    pub fn cards_in_reading_order(&self) -> Vec<&Card> {
+    /// Cards that lie directly on the canvas, each with its contents when it is a folder.
+    /// Both levels are sorted from back to front.
+    pub fn top_level_cards(&self) -> Vec<(&Card, Vec<&Card>)> {
         let mut cards: Vec<_> = self.cards().iter().collect();
-        cards.sort_by(|a, b| a.position.y.total_cmp(&b.position.y));
+        cards.sort_by_key(|card| card.z_index);
+        let mut contents: HashMap<Uuid, Vec<&Card>> = cards
+            .iter()
+            .filter(|card| card.is_folder())
+            .map(|card| (card.id, Vec::new()))
+            .collect();
+        // Cards from a folder that no longer exists lie on the canvas again.
+        cards.retain(|card| {
+            match card.folder_id().and_then(|folder| contents.get_mut(&folder)) {
+                Some(members) => {
+                    members.push(card);
+                    false
+                }
+                None => true,
+            }
+        });
+        cards
+            .into_iter()
+            .map(|card| (card, contents.remove(&card.id).unwrap_or_default()))
+            .collect()
+    }
+
+    /// Adds the contents of every folder in `ids`.
+    pub fn with_folder_contents(&self, ids: &HashSet<Uuid>) -> HashSet<Uuid> {
+        let mut all = ids.clone();
+        for (card, members) in self.top_level_cards() {
+            if ids.contains(&card.id) {
+                all.extend(members.iter().map(|member| member.id));
+            }
+        }
+        all
+    }
+
+    /// Cards row by row from the top, left to right. A card belongs to a row when it starts
+    /// above the middle of the row's topmost card. Folders are followed by their contents.
+    pub fn cards_in_reading_order(&self) -> Vec<&Card> {
+        let mut cards = self.top_level_cards();
+        cards.sort_by(|(a, _), (b, _)| a.position.y.total_cmp(&b.position.y));
         let mut rest = cards.as_mut_slice();
-        while let Some(first) = rest.first() {
+        while let Some((first, _)) = rest.first() {
             let middle = first.position.y + first.size.height / 2.0;
-            let count = rest.partition_point(|card| card.position.y < middle).max(1);
+            let count = rest
+                .partition_point(|(card, _)| card.position.y < middle)
+                .max(1);
             let (row, below) = rest.split_at_mut(count);
-            row.sort_by(|a, b| a.position.x.total_cmp(&b.position.x));
+            row.sort_by(|(a, _), (b, _)| a.position.x.total_cmp(&b.position.x));
             rest = below;
         }
         cards
+            .into_iter()
+            .flat_map(|(card, members)| std::iter::once(card).chain(members))
+            .collect()
     }
 
     pub fn is_modified(&self) -> bool {
@@ -338,6 +407,7 @@ impl CanvasDocument {
                     "magnification": 1.0,
                 }),
             ),
+            NewCard::Folder => ("folder", json!({ "title": DEFAULT_FOLDER_TITLE })),
             NewCard::File {
                 kind,
                 relative_path,
@@ -363,6 +433,7 @@ impl CanvasDocument {
                 width: 800.0,
                 height: 600.0,
             },
+            "folder" => FOLDER_CARD_SIZE,
             _ => Size {
                 width: 280.0,
                 height: 170.0,
@@ -480,7 +551,151 @@ impl CanvasDocument {
         })
     }
 
+    pub fn rename_folder(&mut self, id: Uuid, title: &str) -> bool {
+        let title = title.trim();
+        !title.is_empty()
+            && self.edit_card(id, |card| {
+                if card.is_folder() {
+                    card.fields.insert("title".into(), json!(title));
+                }
+            })
+    }
+
+    /// Puts the cards in `ids` into a new folder at the center of the selection. Selected
+    /// folders are merged into it. The cards keep their positions, so ungrouping the folder
+    /// lays them out as before.
+    pub fn group(&mut self, ids: &HashSet<Uuid>) -> Option<Uuid> {
+        let selected: Vec<_> = self
+            .top_level_cards()
+            .into_iter()
+            .filter(|(card, _)| ids.contains(&card.id))
+            .collect();
+        if matches!(selected.as_slice(), [(card, _)] if card.is_folder()) {
+            return None;
+        }
+        let merged: HashSet<_> = selected
+            .iter()
+            .filter(|(card, _)| card.is_folder())
+            .map(|(card, _)| card.id)
+            .collect();
+        let members: HashSet<_> = selected
+            .iter()
+            .flat_map(|(card, members)| std::iter::once(card).chain(members))
+            .map(|card| card.id)
+            .filter(|id| !merged.contains(id))
+            .collect();
+        if members.is_empty() {
+            return None;
+        }
+        let title = selected
+            .iter()
+            .find(|(card, _)| card.is_folder())
+            .and_then(|(card, _)| card.field("title"))
+            .unwrap_or(DEFAULT_FOLDER_TITLE)
+            .to_owned();
+        let mut min = Position { x: f64::INFINITY, y: f64::INFINITY };
+        let mut max = Position { x: f64::NEG_INFINITY, y: f64::NEG_INFINITY };
+        for (card, _) in &selected {
+            min.x = min.x.min(card.position.x);
+            min.y = min.y.min(card.position.y);
+            max.x = max.x.max(card.position.x + card.size.width);
+            max.y = max.y.max(card.position.y + card.size.height);
+        }
+        let size = FOLDER_CARD_SIZE;
+        let position = Position {
+            x: min.x + (max.x - min.x - size.width) / 2.0,
+            y: min.y + (max.y - min.y - size.height) / 2.0,
+        };
+        if !valid_geometry(position, size) {
+            return None;
+        }
+        let id = Uuid::new_v4();
+        self.edit(|cards| {
+            cards.retain(|card| !merged.contains(&card.id));
+            for card in cards.iter_mut().filter(|card| members.contains(&card.id)) {
+                card.set_folder_id(Some(id));
+            }
+            let z_index = next_z_index(cards);
+            cards.push(Card {
+                id,
+                kind: "folder".into(),
+                position,
+                size,
+                z_index,
+                fields: Map::from_iter([("title".into(), json!(title))]),
+            });
+        });
+        Some(id)
+    }
+
+    /// Adds cards from the canvas after the folder's existing contents.
+    pub fn add_to_folder(&mut self, folder: Uuid, ids: &HashSet<Uuid>) -> bool {
+        if !self
+            .cards()
+            .iter()
+            .any(|card| card.id == folder && card.is_folder())
+        {
+            return false;
+        }
+        let added: Vec<_> = self
+            .top_level_cards()
+            .into_iter()
+            .map(|(card, _)| card)
+            .filter(|card| ids.contains(&card.id) && !card.is_folder())
+            .map(|card| card.id)
+            .collect();
+        self.edit(|cards| {
+            for id in added {
+                let z_index = next_z_index(cards);
+                if let Some(card) = cards.iter_mut().find(|card| card.id == id) {
+                    card.set_folder_id(Some(folder));
+                    card.z_index = z_index;
+                }
+            }
+        })
+    }
+
+    /// Moves a card out of its folder to `position` on the canvas, above the other cards.
+    pub fn take_out_of_folder(&mut self, id: Uuid, position: Position) -> bool {
+        let Some(index) = self.cards().iter().position(|card| card.id == id) else {
+            return false;
+        };
+        let card = &self.cards()[index];
+        card.folder_id().is_some()
+            && valid_geometry(position, card.size)
+            && self.edit(|cards| {
+                let z_index = next_z_index(cards);
+                let card = &mut cards[index];
+                card.set_folder_id(None);
+                card.position = position;
+                card.z_index = z_index;
+            })
+    }
+
+    /// Removes the folders in `ids` and puts their contents back on the canvas.
+    /// Returns the cards that came out.
+    pub fn ungroup(&mut self, ids: &HashSet<Uuid>) -> Vec<Uuid> {
+        let mut folders = HashSet::new();
+        let mut released = Vec::new();
+        for (card, members) in self.top_level_cards() {
+            if card.is_folder() && ids.contains(&card.id) {
+                folders.insert(card.id);
+                released.extend(members.iter().map(|member| member.id));
+            }
+        }
+        self.edit(|cards| {
+            cards.retain(|card| !folders.contains(&card.id));
+            for card in cards {
+                if card.folder_id().is_some_and(|id| folders.contains(&id)) {
+                    card.set_folder_id(None);
+                }
+            }
+        });
+        released
+    }
+
     pub fn move_cards(&mut self, ids: &HashSet<Uuid>, delta: Position) -> bool {
+        let ids = self.with_folder_contents(ids);
         let moves: Vec<_> = self
             .cards()
             .iter()
@@ -511,18 +726,29 @@ impl CanvasDocument {
     }
 
     pub fn remove_cards(&mut self, ids: &HashSet<Uuid>) -> bool {
+        let ids = self.with_folder_contents(ids);
         self.edit(|cards| cards.retain(|card| !ids.contains(&card.id)))
     }
 
     pub fn duplicate(&mut self, id: Uuid) -> Option<Uuid> {
-        let mut copy = self.cards().iter().find(|card| card.id == id)?.clone();
-        copy.id = Uuid::new_v4();
-        copy.position.x += 24.0;
-        copy.position.y += 24.0;
-        let new_id = copy.id;
+        let ids = self.with_folder_contents(&HashSet::from([id]));
+        let mut copies: Vec<_> = self
+            .cards()
+            .iter()
+            .filter(|card| ids.contains(&card.id))
+            .cloned()
+            .collect();
+        copies.sort_by_key(|card| card.z_index);
+        let index = copies.iter().position(|card| card.id == id)?;
+        assign_new_ids(&mut copies);
+        let new_id = copies[index].id;
         self.edit(|cards| {
-            copy.z_index = next_z_index(cards);
-            cards.push(copy);
+            for mut copy in copies {
+                copy.position.x += 24.0;
+                copy.position.y += 24.0;
+                copy.z_index = next_z_index(cards);
+                cards.push(copy);
+            }
         });
         Some(new_id)
     }
@@ -532,9 +758,12 @@ impl CanvasDocument {
     /// is already there.
     pub fn paste(&mut self, mut cards: Vec<Card>, mut origin: Position) -> Option<Vec<Uuid>> {
         cards.sort_by_key(|card| card.z_index);
-        let left = cards.iter().map(|card| card.position.x).reduce(f64::min)?;
-        let top = cards.iter().map(|card| card.position.y).reduce(f64::min)?;
-        let first = cards[0].position;
+        assign_new_ids(&mut cards);
+        // Cards inside a pasted folder are hidden, so they don't affect the placement.
+        let visible = || cards.iter().filter(|card| card.folder_id().is_none());
+        let left = visible().map(|card| card.position.x).reduce(f64::min)?;
+        let top = visible().map(|card| card.position.y).reduce(f64::min)?;
+        let first = visible().next()?.position;
         for _ in 0..self.cards().len() {
             let occupied = self.cards().iter().any(|card| {
                 (card.position.x - (first.x - left + origin.x)).abs() < 1.0
@@ -547,7 +776,6 @@ impl CanvasDocument {
             origin.y += 24.0;
         }
         for card in &mut cards {
-            card.id = Uuid::new_v4();
             card.position.x += origin.x - left;
             card.position.y += origin.y - top;
             if !valid_geometry(card.position, card.size) {
@@ -579,20 +807,31 @@ impl CanvasDocument {
     }
 
     fn reorder_card(&mut self, id: Uuid, target_index: impl FnOnce(usize, usize) -> usize) -> bool {
-        let mut order: Vec<_> = (0..self.cards().len()).collect();
-        order.sort_by_key(|&index| self.cards()[index].z_index);
-        let Some(index) = order.iter().position(|&index| self.cards()[index].id == id) else {
+        // Cards inside folders keep their relative order but are not layers of their own.
+        let mut layers = Vec::new();
+        let mut contents = Vec::new();
+        for (card, members) in self.top_level_cards() {
+            layers.push(card.id);
+            contents.extend(members.iter().map(|member| (member.z_index, member.id)));
+        }
+        contents.sort_by_key(|&(z_index, _)| z_index);
+        let Some(index) = layers.iter().position(|&layer| layer == id) else {
             return false;
         };
-        let target = target_index(index, order.len() - 1);
+        let target = target_index(index, layers.len() - 1);
         if index == target {
             return false;
         }
-        let card = order.remove(index);
-        order.insert(target, card);
+        layers.remove(index);
+        layers.insert(target, id);
+        let order: HashMap<_, _> = layers
+            .into_iter()
+            .chain(contents.into_iter().map(|(_, id)| id))
+            .zip(0..)
+            .collect();
         self.edit(|cards| {
-            for (z_index, index) in order.into_iter().enumerate() {
-                cards[index].z_index = z_index as i64;
+            for card in cards {
+                card.z_index = order[&card.id];
             }
         })
     }
@@ -625,6 +864,23 @@ impl CanvasDocument {
         self.redo.clear();
         self.board.modified = timestamp();
         true
+    }
+}
+
+/// Gives copied cards their own IDs. Cards copied without their folder leave it.
+fn assign_new_ids(cards: &mut [Card]) {
+    let mut folders = HashMap::new();
+    for card in cards.iter_mut() {
+        let id = Uuid::new_v4();
+        if card.is_folder() {
+            folders.insert(card.id, id);
+        }
+        card.id = id;
+    }
+    for card in cards {
+        if let Some(folder) = card.folder_id() {
+            card.set_folder_id(folders.get(&folder).copied());
+        }
     }
 }
 
@@ -785,6 +1041,119 @@ mod tests {
         assert_eq!(reopened.cards()[0].fields, original[0].fields);
         assert_eq!(reopened.cards()[1].fields, original[1].fields);
         assert_eq!(reopened.board.fields["extra"], json!(["keep"]));
+    }
+
+    fn board_with_folder() -> (CanvasDocument, [Uuid; 3], Uuid) {
+        let mut document = CanvasDocument::default();
+        let cards = [0.0, 400.0, 800.0].map(|x| {
+            document
+                .add(Position { x, y: 0.0 }, NewCard::Text("Text"))
+                .unwrap()
+        });
+        let folder = document.group(&HashSet::from([cards[0], cards[1]])).unwrap();
+        (document, cards, folder)
+    }
+
+    fn contents(document: &CanvasDocument, folder: Uuid) -> Vec<Uuid> {
+        document
+            .top_level_cards()
+            .into_iter()
+            .find(|(card, _)| card.id == folder)
+            .map(|(_, members)| members.iter().map(|card| card.id).collect())
+            .unwrap()
+    }
+
+    #[test]
+    fn grouped_cards_follow_their_folder_and_return_when_ungrouped() {
+        let (mut document, cards, folder) = board_with_folder();
+        assert_eq!(contents(&document, folder), cards[..2]);
+        let center = &document.cards().last().unwrap().position;
+        assert_eq!((center.x + 98.0, center.y + 98.0), (340.0, 85.0));
+
+        let ids = HashSet::from([folder]);
+        assert!(document.move_cards(&ids, Position { x: 10.0, y: 20.0 }));
+        let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        assert_eq!(reopened.ungroup(&ids), cards[..2]);
+        let positions: Vec<_> = reopened
+            .top_level_cards()
+            .iter()
+            .map(|(card, _)| (card.position.x, card.position.y))
+            .collect();
+        assert_eq!(positions, [(10.0, 20.0), (410.0, 20.0), (800.0, 0.0)]);
+        assert!(reopened.undo());
+        assert_eq!(contents(&reopened, folder), cards[..2]);
+
+        assert!(document.remove_cards(&ids));
+        assert_eq!(document.cards().len(), 1);
+    }
+
+    #[test]
+    fn cards_move_in_and_out_of_folders() {
+        let (mut document, cards, folder) = board_with_folder();
+        assert!(document.add_to_folder(folder, &HashSet::from([cards[2], folder])));
+        assert_eq!(contents(&document, folder), cards);
+        assert!(!document.add_to_folder(cards[0], &HashSet::from([cards[2]])));
+
+        let position = Position { x: -50.0, y: 60.0 };
+        assert!(document.take_out_of_folder(cards[0], position));
+        assert!(!document.take_out_of_folder(cards[0], position));
+        assert_eq!(contents(&document, folder), cards[1..]);
+        let front = document.top_level_cards().pop().unwrap().0;
+        assert_eq!((front.id, front.position), (cards[0], position));
+
+        assert!(document.rename_folder(folder, " Moodboard "));
+        assert!(!document.rename_folder(folder, "  "));
+        assert!(document.group(&HashSet::from([folder])).is_none());
+        let merged = document.group(&HashSet::from([folder, cards[0]])).unwrap();
+        assert_eq!(contents(&document, merged), [cards[1], cards[2], cards[0]]);
+        assert_eq!(document.cards().len(), 4);
+        assert_eq!(document.cards()[3].field("title"), Some("Moodboard"));
+    }
+
+    #[test]
+    fn copied_folders_bring_their_contents() {
+        let (mut document, cards, folder) = board_with_folder();
+        let copy = document.duplicate(folder).unwrap();
+        let copies = contents(&document, copy);
+        assert_eq!(copies.len(), 2);
+        assert_eq!(contents(&document, folder), cards[..2]);
+
+        let copied = document.cards().to_vec();
+        let mut target = CanvasDocument::default();
+        let origin = Position { x: 5.0, y: 5.0 };
+        target
+            .paste(
+                copied
+                    .iter()
+                    .filter(|card| card.id == folder || cards[..2].contains(&card.id))
+                    .cloned()
+                    .collect(),
+                origin,
+            )
+            .unwrap();
+        let top_level = target.top_level_cards();
+        assert_eq!(top_level.len(), 1);
+        assert_eq!((top_level[0].0.position, top_level[0].1.len()), (origin, 2));
+
+        // A card copied out of a folder lands on the canvas.
+        let mut target = CanvasDocument::default();
+        target.paste(vec![copied[0].clone()], origin).unwrap();
+        assert_eq!(target.cards()[0].position, origin);
+        assert!(target.cards()[0].field("folderId").is_none());
+    }
+
+    #[test]
+    fn layer_steps_skip_cards_inside_folders() {
+        let (mut document, cards, folder) = board_with_folder();
+        assert!(document.reorder_step(folder, false));
+        let layers: Vec<_> = document
+            .top_level_cards()
+            .iter()
+            .map(|(card, _)| card.id)
+            .collect();
+        assert_eq!(layers, [folder, cards[2]]);
+        assert_eq!(contents(&document, folder), cards[..2]);
+        assert!(!document.reorder_step(folder, false));
     }
 
     #[test]

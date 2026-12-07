@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
+    io::Read,
     path::{Component, Path, PathBuf},
     pin::Pin,
 };
@@ -190,6 +191,31 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "removeCards"]
         fn remove_cards(self: Pin<&mut CanvasFile>, ids: &QStringList) -> bool;
+
+        /// Puts cards into a new folder and returns its ID, or an empty string.
+        #[qinvokable]
+        fn group(self: Pin<&mut CanvasFile>, ids: &QStringList) -> QString;
+
+        /// Returns the IDs of the cards that came out of the folders.
+        #[qinvokable]
+        fn ungroup(self: Pin<&mut CanvasFile>, ids: &QStringList) -> QStringList;
+
+        #[qinvokable]
+        #[cxx_name = "addToFolder"]
+        fn add_to_folder(self: Pin<&mut CanvasFile>, folder: &QString, ids: &QStringList) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "takeOutOfFolder"]
+        fn take_out_of_folder(self: Pin<&mut CanvasFile>, id: &QString, x: f64, y: f64) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "renameFolder"]
+        fn rename_folder(self: Pin<&mut CanvasFile>, id: &QString, title: &QString) -> bool;
+
+        /// The beginning of a referenced note as plain text.
+        #[qinvokable]
+        #[cxx_name = "noteExcerpt"]
+        fn note_excerpt(self: &CanvasFile, reference: &QString) -> QString;
 
         #[qinvokable]
         #[cxx_name = "copyCards"]
@@ -409,74 +435,88 @@ impl ffi::CanvasFile {
     }
 
     fn cards(&self) -> QString {
+        let presentation: Vec<_> = self
+            .document
+            .top_level_cards()
+            .into_iter()
+            .map(|(card, members)| {
+                let mut presentation = self.card_presentation(card);
+                if card.is_folder() {
+                    presentation["members"] = members
+                        .into_iter()
+                        .map(|member| self.card_presentation(member))
+                        .collect();
+                }
+                presentation
+            })
+            .collect();
+        QString::from(json!(presentation).to_string())
+    }
+
+    fn card_presentation(&self, card: &Card) -> Value {
         let disk = self.disk.as_ref();
         let reference_root_name = disk
             .and_then(|disk| disk.reference_root.file_name())
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let mut cards: Vec<_> = self.document.cards().iter().collect();
-        cards.sort_by_key(|card| card.z_index);
-        let presentation: Vec<_> = cards.into_iter().map(|card| {
-            let url = match card.kind.as_str() {
-                "link" | "web" => card.field("url").unwrap_or_default(),
-                _ => "",
-            };
-            let reference = match card.kind.as_str() {
-                "image" | "video" | "note" | "markdown" => card.field("relativePath"),
-                _ => None,
-            };
-            let reference_url = reference
-                .and_then(|rel| {
-                    let disk = disk?;
-                    let canonical_root = disk.canonical_root.as_deref()?;
-                    resolve_reference_with_canonical(&disk.reference_root, canonical_root, rel)
-                        .and_then(|path| path_url(&path))
-                        .map(|u| String::from(&u))
-                })
-                .unwrap_or_default();
-            let relative_path = reference.unwrap_or_default();
-            let (folder, filename) = relative_path.rsplit_once('/')
-                .unwrap_or((reference_root_name, relative_path));
-            let display_name = parse_file_display_name(filename);
-            let rotation = match card.kind.as_str() {
-                "image" | "video" => card.fields.get("rotation").and_then(|angle| angle.as_f64()).unwrap_or_default(),
-                _ => 0.0,
-            };
-            let minimum_size = match card.kind.as_str() {
-                "markdown" => Some(MIN_MARKDOWN_CARD_SIZE),
-                "web" => Some(MIN_WEB_CARD_SIZE),
-                _ => None,
-            };
-            let text = card.markdown_source();
-            let plain_text = text
-                .as_deref()
-                .map(|source| reading_selected_text(source, 0..source.len()));
-            json!({
-                "id": card.id,
-                "kind": card.kind,
-                "position": card.position,
-                "size": card.size,
-                "minimumSize": minimum_size,
-                "text": text,
-                "plainText": plain_text,
-                "alignment": card.field("alignment"),
-                "fontSizePoints": card.font_size_points(),
-                "backgroundColor": card.color("backgroundColor"),
-                "borderColor": card.color("borderColor"),
-                "title": card.field("title"),
-                "url": url,
-                "webUrl": http_url(url),
-                "scrollOffset": card.scroll_offset(),
-                "magnification": card.magnification(),
-                "reference": reference,
-                "referenceUrl": reference_url,
-                "referenceBaseName": display_name.base_name,
-                "referenceExtension": display_name.visible_extension,
-                "referenceFolder": folder,
-                "rotation": rotation % 360.0,
+        let url = match card.kind.as_str() {
+            "link" | "web" => card.field("url").unwrap_or_default(),
+            _ => "",
+        };
+        let reference = match card.kind.as_str() {
+            "image" | "video" | "note" | "markdown" => card.field("relativePath"),
+            _ => None,
+        };
+        let reference_url = reference
+            .and_then(|rel| {
+                let disk = disk?;
+                let canonical_root = disk.canonical_root.as_deref()?;
+                resolve_reference_with_canonical(&disk.reference_root, canonical_root, rel)
+                    .and_then(|path| path_url(&path))
+                    .map(|u| String::from(&u))
             })
-        }).collect();
-        QString::from(json!(presentation).to_string())
+            .unwrap_or_default();
+        let relative_path = reference.unwrap_or_default();
+        let (folder, filename) = relative_path.rsplit_once('/')
+            .unwrap_or((reference_root_name, relative_path));
+        let display_name = parse_file_display_name(filename);
+        let rotation = match card.kind.as_str() {
+            "image" | "video" => card.fields.get("rotation").and_then(|angle| angle.as_f64()).unwrap_or_default(),
+            _ => 0.0,
+        };
+        let minimum_size = match card.kind.as_str() {
+            "markdown" => Some(MIN_MARKDOWN_CARD_SIZE),
+            "web" => Some(MIN_WEB_CARD_SIZE),
+            _ => None,
+        };
+        let text = card.markdown_source();
+        let plain_text = text
+            .as_deref()
+            .map(|source| reading_selected_text(source, 0..source.len()));
+        json!({
+            "id": card.id,
+            "kind": card.kind,
+            "position": card.position,
+            "size": card.size,
+            "minimumSize": minimum_size,
+            "text": text,
+            "plainText": plain_text,
+            "alignment": card.field("alignment"),
+            "fontSizePoints": card.font_size_points(),
+            "backgroundColor": card.color("backgroundColor"),
+            "borderColor": card.color("borderColor"),
+            "title": card.field("title"),
+            "url": url,
+            "webUrl": http_url(url),
+            "scrollOffset": card.scroll_offset(),
+            "magnification": card.magnification(),
+            "reference": reference,
+            "referenceUrl": reference_url,
+            "referenceBaseName": display_name.base_name,
+            "referenceExtension": display_name.visible_extension,
+            "referenceFolder": folder,
+            "rotation": rotation % 360.0,
+        })
     }
 
     fn reference_url(&self, reference: &QString) -> QString {
@@ -632,6 +672,11 @@ impl ffi::CanvasFile {
                         .document
                         .add(position, NewCard::Link(&url))
                 }
+                "folder" => self
+                    .as_mut()
+                    .rust_mut()
+                    .document
+                    .add(position, NewCard::Folder),
                 "web" => {
                     let url = normalize_web_url(&String::from(value))
                         .ok_or("Enter an HTTP or HTTPS URL.")?;
@@ -752,8 +797,70 @@ impl ffi::CanvasFile {
         self.as_mut().rust_mut().document.remove_cards(&ids)
     }
 
+    fn group(mut self: Pin<&mut Self>, ids: &QStringList) -> QString {
+        let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        self.as_mut()
+            .rust_mut()
+            .document
+            .group(&ids)
+            .map(|id| QString::from(id.to_string()))
+            .unwrap_or_default()
+    }
+
+    fn ungroup(mut self: Pin<&mut Self>, ids: &QStringList) -> QStringList {
+        let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        let mut released = QStringList::default();
+        for id in self.as_mut().rust_mut().document.ungroup(&ids) {
+            released.append(QString::from(id.to_string()));
+        }
+        released
+    }
+
+    fn add_to_folder(mut self: Pin<&mut Self>, folder: &QString, ids: &QStringList) -> bool {
+        let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        parse_id(folder).is_some_and(|folder| {
+            self.as_mut()
+                .rust_mut()
+                .document
+                .add_to_folder(folder, &ids)
+        })
+    }
+
+    fn take_out_of_folder(mut self: Pin<&mut Self>, id: &QString, x: f64, y: f64) -> bool {
+        parse_id(id).is_some_and(|id| {
+            self.as_mut()
+                .rust_mut()
+                .document
+                .take_out_of_folder(id, Position { x, y })
+        })
+    }
+
+    fn rename_folder(mut self: Pin<&mut Self>, id: &QString, title: &QString) -> bool {
+        parse_id(id).is_some_and(|id| {
+            self.as_mut()
+                .rust_mut()
+                .document
+                .rename_folder(id, &String::from(title))
+        })
+    }
+
+    fn note_excerpt(&self, reference: &QString) -> QString {
+        const EXCERPT_BYTES: u64 = 2048;
+        let read = || {
+            let file = fs::File::open(self.resolve_reference(reference)?).ok()?;
+            let mut bytes = Vec::new();
+            file.take(EXCERPT_BYTES).read_to_end(&mut bytes).ok()?;
+            let source = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+            // A multi-byte character can be cut off at the end.
+            let source = source.trim_start_matches('\u{feff}').trim_end_matches('\u{fffd}');
+            Some(reading_selected_text(source, 0..source.len()))
+        };
+        read().map(QString::from).unwrap_or_default()
+    }
+
     fn copy_cards(&self, ids: &QStringList) -> bool {
         let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
+        let ids = self.document.with_folder_contents(&ids);
         let mut cards: Vec<_> = self
             .document
             .cards()

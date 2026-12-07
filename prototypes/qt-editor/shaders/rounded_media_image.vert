@@ -10,6 +10,7 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float cornerRadius;
     vec2 rectSize;
+    vec4 sourceRect;
 };
 
 void main() {

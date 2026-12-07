@@ -8,12 +8,13 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float cornerRadius;
     vec2 rectSize;
+    vec4 sourceRect;
 };
 
 layout(binding = 1) uniform sampler2D source;
 
 void main() {
-    vec4 tex = texture(source, qt_TexCoord0);
+    vec4 tex = texture(source, sourceRect.xy + qt_TexCoord0 * sourceRect.zw);
     float mask = 1.0;
     if (cornerRadius > 0.0) {
         vec2 halfSize = rectSize * 0.5;
@@ -24,7 +25,9 @@ void main() {
         vec2 dx = dFdx(pos);
         vec2 dy = dFdy(pos);
         float aa = max(sqrt(0.5 * (dot(dx, dx) + dot(dy, dy))), 1e-5);
-        mask = 1.0 - smoothstep(-0.5 * aa, 0.5 * aa, dist);
+        // Rotated edges fade out inside the quad. Level edges line up with the pixels already.
+        float inset = 0.5 * aa * smoothstep(0.0, 0.05, min(abs(dx.x), abs(dx.y)) / aa);
+        mask = 1.0 - smoothstep(-0.5 * aa - inset, 0.5 * aa - inset, dist);
     }
     fragColor = tex * (mask * qt_Opacity);
 }

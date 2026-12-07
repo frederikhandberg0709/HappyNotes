@@ -50,10 +50,22 @@ FocusScope {
     signal markdownSaved(string fileUrl)
     signal snapshotRequested(string fileUrl)
 
+    // Cards that lie directly on the canvas. Folders list the cards inside them as `members`.
     property var cards: []
+    property var folderMembers: ({})
+    property string openFolderId: ""
+    readonly property var openFolder: openFolderId ? cards.find(card => card.id === openFolderId) ?? null : null
+    property string renamingFolderId: ""
+    property string dropFolderId: ""
+    property bool folderArrivals: false
     property var documentAttachments: []
     readonly property int missingAttachmentCount: documentAttachments.filter(item => item.isMissing).length
     property var selectedIds: new Set()
+    // A folder stays open while it is selected.
+    onSelectedIdsChanged: {
+        if (openFolderId && !selectedIds.has(openFolderId))
+            openFolderId = ""
+    }
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
     property point cardDragDelta: Qt.point(0, 0)
@@ -91,9 +103,10 @@ FocusScope {
     readonly property bool hasOpenDialog: referenceDialog.visible || linkDialog.visible || websiteDialog.visible
         || inlineSaveDialog.visible || textToolbar.colorDialogOpen
     readonly property alias mediaViewer: viewer
-    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
+    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened && !folderFocus.opened
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
+        && !renamingFolderId
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property bool acceptsWebMediaDrop: !snapshotMode && commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
@@ -110,6 +123,7 @@ FocusScope {
         modified: root.canvasModified || root.textModified || root.webModified
         reloadBlocked: root.modalBlocked || root.hasOpenDialog || root.editingPointer || panArea.pressed
             || root.markdownEditingId.length > 0 || !!root.textEditingCard || !!root.webInteractiveCard
+            || root.renamingFolderId.length > 0
         diskChanged: () => file.diskChanged()
         hasLocalEdits: () => file.isModified() || root.textModified || root.webModified
         reloadFromDisk: () => root.reloadFromDisk()
@@ -137,6 +151,7 @@ FocusScope {
     MediaImageStore { id: ownedMediaStore }
     readonly property MediaImageStore mediaStore: externalMediaStore || ownedMediaStore
     LinkThumbnailStore { id: linkThumbnails }
+    readonly property LinkThumbnailStore linkThumbnailStore: linkThumbnails
 
     function notifyMetadata() {
         if (tabId > 0)
@@ -152,12 +167,29 @@ FocusScope {
         }
     }
 
+    // The model converts its values on every access, so it leaves out the folder contents.
+    function cardModelEntry(card) {
+        const data = Object.assign({}, card)
+        delete data.members
+        return { cardId: card.id, cardData: data }
+    }
+
+    function updateFolderMembers(nextCards) {
+        const next = {}
+        for (const card of nextCards) {
+            if (card.kind !== "folder")
+                continue
+            const previous = folderMembers[card.id]
+            next[card.id] = previous && JSON.stringify(previous) === JSON.stringify(card.members)
+                ? previous : card.members
+        }
+        folderMembers = next
+    }
+
     function appendSnapshotCardBatch() {
         const end = Math.min(pendingSnapshotCards.length, snapshotLoadedCount + snapshotBatchSize)
-        for (let i = snapshotLoadedCount; i < end; ++i) {
-            const card = pendingSnapshotCards[i]
-            cardModel.append({ cardId: card.id, cardData: card })
-        }
+        for (let i = snapshotLoadedCount; i < end; ++i)
+            cardModel.append(cardModelEntry(pendingSnapshotCards[i]))
         snapshotLoadedCount = end
         if (snapshotLoadedCount >= pendingSnapshotCards.length)
             snapshotBatchTimer.stop()
@@ -167,6 +199,7 @@ FocusScope {
         // Every load, save and move refreshes the cards, so keep previews in this vault.
         linkThumbnails.folder = file.referenceFolder()
         const nextCards = JSON.parse(file.cards())
+        updateFolderMembers(nextCards)
         if (snapshotMode && reset) {
             snapshotBounds = contentBounds(nextCards)
             snapshotBatchTimer.stop()
@@ -198,7 +231,7 @@ FocusScope {
             const card = nextCards[i]
             const oldCard = previous.get(card.id)
             if (!oldCard) {
-                cardModel.insert(i, { cardId: card.id, cardData: card })
+                cardModel.insert(i, cardModelEntry(card))
                 continue
             }
             if (cardModel.get(i).cardId !== card.id) {
@@ -213,7 +246,7 @@ FocusScope {
                 cardModel.move(from, i, count)
             }
             if (JSON.stringify(oldCard) !== JSON.stringify(card))
-                cardModel.setProperty(i, "cardData", card)
+                cardModel.setProperty(i, "cardData", cardModelEntry(card).cardData)
         }
 
         cards = nextCards
@@ -245,6 +278,7 @@ FocusScope {
             return
         if (viewer.opened)
             viewer.close()
+        folderFocus.close()
         focusCardById(occurrence.cardId)
     }
 
@@ -301,6 +335,11 @@ FocusScope {
         return true
     }
 
+    function mediaFreshnessKey(card) {
+        const version = snapshotMode ? snapshotReferenceVersions[card.reference] : ""
+        return version ? card.referenceUrl + "#" + version : card.referenceUrl
+    }
+
     function snapshotTextureSize(width, height) {
         return snapshotMode
             ? Qt.size(Math.max(1, Math.ceil(width * snapshotPixelScale)),
@@ -322,6 +361,7 @@ FocusScope {
     }
 
     function saveDocument(url) {
+        finishFolderRename()
         if (textEditingCard) {
             finishTextEditing()
             focusEditor()
@@ -334,6 +374,7 @@ FocusScope {
     }
 
     function flushAutoSave() {
+        finishFolderRename()
         finishTextEditing()
         finishWebEditing()
         markdownEditor?.flushAutoSave()
@@ -384,6 +425,8 @@ FocusScope {
             return
         if (viewer.opened)
             viewer.focusViewer()
+        else if (folderFocus.opened)
+            folderFocus.forceActiveFocus()
         else if (textEditor)
             textEditor.focusEditor()
         else if (markdownEditor)
@@ -574,8 +617,10 @@ FocusScope {
             return
         }
         let target = null
+        let memberIndex = -1
         for (let i = 0; i < cards.length; ++i) {
-            if (cards[i] && cards[i].id === cardId) {
+            memberIndex = cards[i]?.members?.findIndex(member => member.id === cardId) ?? -1
+            if (cards[i]?.id === cardId || memberIndex >= 0) {
                 target = cards[i]
                 break
             }
@@ -585,7 +630,16 @@ FocusScope {
             return
         zoomAnimation.stop()
         selectedIds = new Set([target.id])
-        const bounds = contentBounds([target])
+        let bounds = contentBounds([target])
+        if (memberIndex >= 0) {
+            openFolderId = target.id
+            const folder = folderItem(target.id)
+            folder?.showMember(memberIndex)
+            if (folder)
+                folder.keyIndex = memberIndex
+            const unit = bounds.width / 196
+            bounds = Qt.rect(bounds.x - 120 * unit, bounds.y - 180 * unit, 436 * unit, bounds.height + 180 * unit)
+        }
         // Keep the card clear of floating sidebars.
         const visibleWidth = viewport.width - leftInset - rightInset
         const availableWidth = Math.max(1, visibleWidth - 140)
@@ -623,6 +677,131 @@ FocusScope {
         initialFitPending = false
     }
 
+    function folderItem(id) {
+        for (let i = 0; i < cardItems.count; ++i) {
+            const item = cardItems.itemAt(i)
+            if (item?.modelData.id === id)
+                return item.folderItem
+        }
+        return null
+    }
+
+    function toggleFolder(id) {
+        if (openFolderId === id) {
+            openFolderId = ""
+            return
+        }
+        selectedIds = new Set([id])
+        openFolderId = id
+        revealOpenFolder()
+    }
+
+    // Pans just enough to show the cards that fan out above the folder.
+    function revealOpenFolder() {
+        const item = folderItem(openFolderId)
+        if (!item?.members.length)
+            return
+        const unit = item.unit
+        const corner = item.mapToItem(viewport, 0, 0)
+        const shift = (start, end, low, high) => end - start > high - low ? 0
+            : Math.max(low - start, 0) + Math.min(high - end, 0)
+        folderReveal.stop()
+        folderReveal.dx = shift(corner.x - 85 * unit, corner.x + 281 * unit, leftInset + 12, viewport.width - rightInset - 12)
+        folderReveal.dy = shift(corner.y - 185 * unit, corner.y + item.height, 12, viewport.height - 12)
+        folderReveal.progress = 0
+        if (folderReveal.dx || folderReveal.dy)
+            folderReveal.start()
+    }
+
+    function groupSelected() {
+        folderArrivals = true
+        const id = file.group(Array.from(selectedIds))
+        if (id)
+            refreshCards()
+        folderArrivals = false
+        if (id) {
+            selectedIds = new Set([id])
+            renameFolder(id)
+        }
+    }
+
+    function ungroupSelected() {
+        const folders = cards.filter(card => card.kind === "folder" && selectedIds.has(card.id))
+        if (!folders.length)
+            return
+        const remaining = Array.from(selectedIds).filter(id => !folders.some(card => card.id === id))
+        const released = file.ungroup(folders.map(card => card.id))
+        refreshCards()
+        selectedIds = new Set(remaining.concat(Array.from(released)))
+        focusEditor()
+    }
+
+    function addToFolder(folderId, ids) {
+        folderArrivals = true
+        if (file.addToFolder(folderId, ids))
+            refreshCards()
+        folderArrivals = false
+    }
+
+    function takeOutOfFolder(id, x, y) {
+        if (file.takeOutOfFolder(id, x, y))
+            refreshCards()
+        focusEditor()
+    }
+
+    // Places the card in the first free spot beside its folder.
+    function takeOutBesideFolder(folder, id) {
+        let x = folder.position.x + folder.size.width + 24
+        let y = folder.position.y
+        while (cards.some(card => Math.abs(card.position.x - x) < 1 && Math.abs(card.position.y - y) < 1)) {
+            x += 24
+            y += 24
+        }
+        takeOutOfFolder(id, x, y)
+    }
+
+    function renameFolder(id) {
+        openFolderId = ""
+        spaceHeld = false
+        renamingFolderId = id
+    }
+
+    function finishFolderRename() {
+        if (renamingFolderId)
+            folderItem(renamingFolderId)?.finishRename()
+    }
+
+    function commitFolderName(id, title) {
+        renamingFolderId = ""
+        if (file.renameFolder(id, title))
+            refreshCards()
+    }
+
+    // The front folder under a point in the viewport that can take the selected cards.
+    function dropFolderAt(point) {
+        if (cards.some(card => card.kind === "folder" && selectedIds.has(card.id)))
+            return ""
+        return folderAt(point)
+    }
+
+    function folderAt(point) {
+        for (let i = cardItems.count - 1; i >= 0; --i) {
+            const item = cardItems.itemAt(i)
+            if (item?.folderCard && item.selectionArea.contains(item.selectionArea.mapFromItem(viewport, point)))
+                return item.modelData.id
+        }
+        return ""
+    }
+
+    function openFolderMember(member) {
+        if (member?.kind === "image" || member?.kind === "video")
+            openMediaViewer(member)
+        else if (member?.reference)
+            openReference(member)
+        else if (member?.webUrl)
+            Qt.openUrlExternally(member.webUrl)
+    }
+
     function insertCard(kind, value, loadThumbnail = false) {
         const point = canvasMenu.insertionPoint
         const result = file.insert(kind, value, point.x, point.y)
@@ -635,6 +814,8 @@ FocusScope {
         if (kind === "text") {
             activateCard(selectedCard)
             textEditor?.selectAllCanvasText()
+        } else if (kind === "folder") {
+            renameFolder(result.id)
         } else {
             if (loadThumbnail && selectedCard?.webUrl)
                 linkThumbnails.requestThumbnail(selectedCard.webUrl)
@@ -665,7 +846,11 @@ FocusScope {
         }
         if (inserted.size) {
             refreshCards()
-            selectedIds = inserted
+            const folderId = folderAt(dropPoint)
+            if (folderId)
+                addToFolder(folderId, Array.from(inserted))
+            else
+                selectedIds = inserted
             focusEditor()
         }
         if (error)
@@ -879,7 +1064,8 @@ FocusScope {
         const result = JSON.parse(response)
         if (result.ids.length) {
             refreshCards()
-            selectedIds = new Set(result.ids)
+            const pasted = new Set(result.ids)
+            selectedIds = new Set(cards.map(card => card.id).filter(id => pasted.has(id)))
             focusEditor()
         } else if (promptPasteWebMedia(point, canvasWebMediaDropArea.readClipboard())) {
             // Media from another workspace can still be imported as files.
@@ -966,7 +1152,9 @@ FocusScope {
     }
 
     function activateCard(card, point, doubleClicked = false) {
-        if (card.kind === "markdown" || card.kind === "text" || (card.kind === "web" && doubleClicked)) {
+        if (card.kind === "folder") {
+            toggleFolder(card.id)
+        } else if (card.kind === "markdown" || card.kind === "text" || (card.kind === "web" && doubleClicked)) {
             for (let i = 0; i < cardItems.count; i++) {
                 const item = cardItems.itemAt(i)
                 if (item?.modelData.id === card.id) {
@@ -1032,9 +1220,14 @@ FocusScope {
     function finishCardMove() {
         const x = cardDragDelta.x / zoom
         const y = cardDragDelta.y / zoom
+        const folderId = dropFolderId
         cardDragDelta = Qt.point(0, 0)
-        moveSelected(x, y)
+        dropFolderId = ""
         editingPointer = false
+        if (folderId)
+            addToFolder(folderId, Array.from(selectedIds))
+        else
+            moveSelected(x, y)
     }
 
     function finishCardResize(card, geometry) {
@@ -1105,6 +1298,27 @@ FocusScope {
         easing.type: Easing.OutCubic
     }
 
+    NumberAnimation {
+        id: folderReveal
+        property real dx: 0
+        property real dy: 0
+        property real progress: 0
+        property real applied: 0
+        target: folderReveal
+        property: "progress"
+        from: 0
+        to: 1
+        duration: 420
+        easing.type: Easing.OutCubic
+        onStarted: applied = 0
+        onProgressChanged: {
+            if (!running)
+                return
+            root.panBy(dx * (progress - applied), dy * (progress - applied))
+            applied = progress
+        }
+    }
+
     Shortcut {
         id: zoomInShortcut
         sequences: ["Ctrl++", "Ctrl+Shift++", "Ctrl+=", "Ctrl+Shift+="]
@@ -1158,6 +1372,18 @@ FocusScope {
         sequences: [StandardKey.Redo]
         enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.canRedo
         onActivated: root.redo()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+G"
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.selectedIds.size > 0
+        onActivated: root.groupSelected()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+G"
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.selectedIds.size > 0
+        onActivated: root.ungroupSelected()
     }
 
     Shortcut {
@@ -1219,6 +1445,13 @@ FocusScope {
                 event.accepted = true
             } else if (root.selectedIds.size && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) {
                 root.deleteSelected()
+                event.accepted = true
+            } else if (root.openFolder?.members.length && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
+                root.folderItem(root.openFolderId)?.moveKeyIndex(event.key === Qt.Key_Left ? -1 : 1)
+                event.accepted = true
+            } else if (root.openFolder && root.folderItem(root.openFolderId)?.keyIndex >= 0
+                       && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                folderFocus.show(root.folderItem(root.openFolderId).keyIndex)
                 event.accepted = true
             } else if (root.selectedCard && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                 root.activateCard(root.selectedCard)
@@ -1505,6 +1738,9 @@ FocusScope {
                 readonly property bool videoCard: modelData.kind === "video"
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
                 readonly property bool linkCard: modelData.kind === "link"
+                readonly property bool folderCard: modelData.kind === "folder"
+                readonly property bool folderOpen: folderCard && root.openFolderId === modelData.id
+                readonly property Item folderItem: folder.item
                 readonly property bool webCard: modelData.kind === "web"
                 readonly property bool interactiveWeb: root.webInteractiveCard === cardItem
                 readonly property Item webCardItem: webCard ? inlineWeb.item : null
@@ -1640,6 +1876,8 @@ FocusScope {
                         return false
                     if (playGlyph.active && !playGlyph.item?.ready)
                         return false
+                    if (folder.item && !folder.item.contentReady())
+                        return false
                     return !inlineMarkdown.active || inlineMarkdown.item?.snapshotMediaReady() === true
                 }
 
@@ -1698,18 +1936,26 @@ FocusScope {
                     inlineWeb.item.focusWebView()
                 }
 
+                // The open fan covers the cards around the folder.
+                z: folder.item?.expanded && !folder.item.dropTarget ? 1 : 0
                 visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
                 x: root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom + (selected ? root.cardDragDelta.x : 0)
                 y: root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom + (selected ? root.cardDragDelta.y : 0)
                 width: Math.max(1, moveArea.geometryPreview.width * root.camera.zoom)
                 height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
                 rotation: modelData.rotation
+                // Show the folder behind cards that are about to drop into it.
+                opacity: selected && root.dropFolderId ? 0.6 : 1
+                Behavior on opacity {
+                    enabled: !root.snapshotMode
+                    NumberAnimation { duration: 120 }
+                }
                 // A share of the shorter visible side, so corners keep their roundness at any size and zoom.
                 // Dividing by the hover scale keeps the drawn radius unchanged on hover.
                 readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100
                     * Math.min(visibleSize.width, visibleSize.height) / presentationScale
                 property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
-                    : hovered && AppearanceSettings.canvasHoverScale ? 0.035 : 0
+                    : hovered && !folderOpen && AppearanceSettings.canvasHoverScale ? 0.035 : 0
                 Behavior on hoverExpansion {
                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
@@ -1744,7 +1990,7 @@ FocusScope {
                     id: cardBackground
                     z: -2
                     anchors.fill: parent
-                    visible: !cardItem.mediaCard
+                    visible: !cardItem.mediaCard && !cardItem.folderCard
                     radius: cardItem.cornerRadius
                     color: cardItem.textCard && cardItem.appearance.backgroundColor !== null
                         ? cardItem.appearance.backgroundColor : colors.base
@@ -1856,7 +2102,7 @@ FocusScope {
                     height: Math.max(0, layoutHeight - textTop - inset)
                     scale: cardItem.linkCard ? root.zoom : 1
                     transformOrigin: Item.TopLeft
-                    visible: !cardItem.textCard && !cardItem.markdownCard && (!cardItem.webCard || !inlineWeb.active)
+                    visible: !cardItem.textCard && !cardItem.markdownCard && !cardItem.folderCard && (!cardItem.webCard || !inlineWeb.active)
                     clip: true
 
                     ColumnLayout {
@@ -1938,6 +2184,49 @@ FocusScope {
                     border.color: colors.highlight
                 }
 
+                Loader {
+                    id: folder
+                    anchors.fill: parent
+                    // Renaming needs input above the move area.
+                    z: item?.renaming ? 1 : -1
+                    active: cardItem.folderCard
+                    sourceComponent: CanvasFolderCard {
+                        title: cardItem.heading
+                        members: root.folderMembers[cardItem.modelData.id] ?? []
+                        mediaStore: root.mediaStore
+                        linkThumbnails: root.linkThumbnailStore
+                        mediaFreshnessKey: card => root.mediaFreshnessKey(card)
+                        noteExcerpt: reference => file.noteExcerpt(reference)
+                        open: cardItem.folderOpen
+                        selected: cardItem.selected
+                        dropTarget: root.dropFolderId === cardItem.modelData.id
+                        inputEnabled: root.inputEnabled && !root.spaceHeld
+                        renaming: root.renamingFolderId === cardItem.modelData.id
+                        snapshotMode: root.snapshotMode
+                        snapshotPixelScale: root.snapshotMode ? root.snapshotPixelScale : 1
+                        canvasZoom: root.zoom
+                        inputLayer: folderInputLayer
+                        canvasX: cardItem.x
+                        canvasY: cardItem.y
+                        arriving: root.folderArrivals
+                        hiddenMemberId: cardItem.folderOpen ? folderFocus.shownMemberId : ""
+                        onDraggingChanged: root.editingPointer = dragging
+                        onRenameFinished: title => {
+                            root.commitFolderName(cardItem.modelData.id, title)
+                        }
+                        onFocusReleased: root.focusEditor()
+                        onMemberActivated: index => folderFocus.show(index)
+                        onMemberMenuRequested: index => memberMenu.openFor(root.openFolder, members[index])
+                        onMemberTakenOut: (id, center) => {
+                            const member = members.find(card => card.id === id)
+                            const point = mapToItem(viewport, center)
+                            root.takeOutOfFolder(id,
+                                (point.x - root.offsetX) / root.zoom - member.size.width / 2,
+                                (point.y - root.offsetY) / root.zoom - member.size.height / 2)
+                        }
+                    }
+                }
+
                 MouseArea {
                     id: moveArea
                     anchors.centerIn: parent
@@ -1956,6 +2245,7 @@ FocusScope {
                     property point dragPoint
                     readonly property bool dragging: viewport.cardMoveArea === moveArea
                     property bool pressedPlay: false
+                    property bool pressedTwice: false
                     readonly property bool resizing: root.resizeTarget === moveArea
                     property point resizeEdge
                     property size resizeStartSize
@@ -2038,6 +2328,7 @@ FocusScope {
                         root.cardDragDelta = Qt.point(
                             point.x - pressPoint.x + (pressOffset.x - root.offsetX),
                             point.y - pressPoint.y + (pressOffset.y - root.offsetY))
+                        root.dropFolderId = root.dropFolderAt(point)
                     }
 
                     function cancelGesture() {
@@ -2046,6 +2337,7 @@ FocusScope {
                         if (dragging)
                             viewport.cardMoveArea = null
                         root.cardDragDelta = Qt.point(0, 0)
+                        root.dropFolderId = ""
                         root.editingPointer = false
                     }
 
@@ -2056,6 +2348,7 @@ FocusScope {
                             return
                         if (resizing || dragging)
                             return
+                        pressedTwice = false
                         const wasSelected = cardItem.selected
                         root.focusEditor()
                         if (mouse.button === Qt.LeftButton) {
@@ -2121,6 +2414,14 @@ FocusScope {
                         root.editingPointer = false
                         if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
                             root.activateCard(cardItem.modelData)
+                        } else if (cardItem.folderCard && mouse.y < folder.item.labelTop) {
+                            // A double click opens the folder once.
+                            if (pressedTwice || !contains(Qt.point(mouse.x, mouse.y)))
+                                return
+                            if (cardItem.folderOpen)
+                                root.selectedIds = new Set()
+                            else
+                                root.toggleFolder(cardItem.modelData.id)
                         } else {
                             root.selectedIds = new Set([cardItem.modelData.id])
                         }
@@ -2131,6 +2432,12 @@ FocusScope {
                         const edge = edgeAt(mouse.x, mouse.y)
                         if (mouse.button !== Qt.LeftButton || edge.x || edge.y) {
                             mouse.accepted = false
+                        } else if (cardItem.folderCard) {
+                            pressedTwice = true
+                            if (mouse.y >= folder.item.labelTop) {
+                                root.editingPointer = false
+                                root.renameFolder(cardItem.modelData.id)
+                            }
                         } else {
                             root.activateCard(cardItem.modelData, Qt.point(mouse.x, mouse.y), true)
                         }
@@ -2312,6 +2619,12 @@ FocusScope {
                     font.pointSize: Math.max(1, cardItem.fontSizePoints * root.zoom)
                 }
             }
+        }
+
+        Item {
+            id: folderInputLayer
+            anchors.fill: parent
+            z: 1
         }
 
         Rectangle {
@@ -2794,6 +3107,32 @@ FocusScope {
         }
     }
 
+    CanvasFolderFocus {
+        id: folderFocus
+        z: 19
+        anchors.fill: parent
+        sourceItem: viewport
+        mediaStore: root.mediaStore
+        linkThumbnails: root.linkThumbnailStore
+        mediaFreshnessKey: card => root.mediaFreshnessKey(card)
+        noteExcerpt: reference => file.noteExcerpt(reference)
+        members: root.openFolder?.members ?? []
+        topInset: root.topInset
+        leftInset: root.leftInset
+        rightInset: root.rightInset
+        memberGeometry: index => {
+            const item = root.folderItem(root.openFolderId)
+            if (!item)
+                return { x: width / 2, y: height / 2, width: 1, height: 1, rotation: 0 }
+            const geometry = item.memberGeometry(index)
+            const center = item.mapToItem(folderFocus, geometry.x, geometry.y)
+            return Object.assign(geometry, { x: center.x, y: center.y })
+        }
+        onCurrentIndexChanged: if (opened) root.folderItem(root.openFolderId)?.showMember(currentIndex)
+        onActivated: member => root.openFolderMember(member)
+        onClosed: root.focusEditor()
+    }
+
     Item {
         id: viewer
         z: 20
@@ -2855,6 +3194,10 @@ FocusScope {
             MenuItem {
                 text: qsTr("Link")
                 onTriggered: linkDialog.open()
+            }
+            MenuItem {
+                text: qsTr("Folder")
+                onTriggered: root.insertCard("folder", "")
             }
             MenuItem {
                 text: qsTr("Website")
@@ -2920,6 +3263,19 @@ FocusScope {
             }
         }
 
+        readonly property MenuItem rename: MenuItem {
+            text: qsTr("Rename")
+            onTriggered: {
+                if (root.selectedCard)
+                    root.renameFolder(root.selectedCard.id)
+            }
+        }
+
+        readonly property MenuItem ungroup: MenuItem {
+            text: qsTr("Ungroup")
+            onTriggered: root.ungroupSelected()
+        }
+
         readonly property MenuItem linkPreview: MenuItem {
             enabled: !cardMenu.linkThumbnail?.loading
             text: cardMenu.linkThumbnail?.failed ? qsTr("Retry Link Preview")
@@ -2942,14 +3298,25 @@ FocusScope {
         function syncOptionalItems() {
             for (let i = count - 1; i >= 0; --i) {
                 const item = itemAt(i)
-                if (item === cardMenuItems.openInNewTab || item === cardMenuItems.linkPreview)
+                if ([cardMenuItems.openInNewTab, cardMenuItems.linkPreview, cardMenuItems.rename,
+                     cardMenuItems.ungroup].includes(item))
                     takeItem(i)
             }
             const card = root.selectedCard
             if (card && (card.kind === "image" || card.kind === "video"))
                 insertItem(1, cardMenuItems.openInNewTab)
+            else if (card?.kind === "folder")
+                insertItem(1, cardMenuItems.rename)
             else if (cardMenu.linkThumbnail?.supported === true && !cardMenu.linkThumbnail.complete)
                 insertItem(1, cardMenuItems.linkPreview)
+            if (root.cards.some(item => item.kind === "folder" && root.selectedIds.has(item.id))) {
+                for (let i = 0; i < count; ++i) {
+                    if (itemAt(i) === groupMenuItem) {
+                        insertItem(i + 1, cardMenuItems.ungroup)
+                        break
+                    }
+                }
+            }
         }
 
         function openForSelection(point) {
@@ -2963,8 +3330,9 @@ FocusScope {
             text: root.selectedCard?.kind === "text" ? qsTr("Edit text")
                 : root.selectedCard?.kind === "markdown" ? qsTr("Open in New Tab")
                 : root.selectedCard?.kind === "web" ? qsTr("Open in Browser")
+                : root.openFolder && root.selectedCard?.id === root.openFolderId ? qsTr("Close")
                 : qsTr("Open")
-            enabled: !!(root.selectedCard?.kind === "text" || root.selectedCard?.reference || root.selectedCard?.webUrl)
+            enabled: !!(root.selectedCard?.kind === "text" || root.selectedCard?.kind === "folder" || root.selectedCard?.reference || root.selectedCard?.webUrl)
             onTriggered: {
                 const card = root.selectedCard
                 if (!card)
@@ -3000,6 +3368,13 @@ FocusScope {
         }
         MenuSeparator {}
         MenuItem {
+            id: groupMenuItem
+            text: qsTr("Group into Folder")
+            enabled: root.selectedIds.size > 0 && root.selectedCard?.kind !== "folder"
+            onTriggered: root.groupSelected()
+        }
+        MenuSeparator {}
+        MenuItem {
             text: qsTr("Bring to front")
             enabled: !!root.selectedCard
             onTriggered: root.reorderSelected(true)
@@ -3024,6 +3399,48 @@ FocusScope {
             text: qsTr("Delete")
             enabled: root.selectedIds.size > 0
             onTriggered: root.deleteSelected()
+        }
+    }
+
+    Menu {
+        id: memberMenu
+        popupType: Popup.Native
+        property var folder: null
+        property var member: null
+
+        function openFor(folderData, memberData) {
+            folder = folderData
+            member = memberData
+            popup()
+        }
+
+        MenuItem {
+            text: memberMenu.member?.webUrl ? qsTr("Open in Browser") : qsTr("Open")
+            enabled: !!(memberMenu.member?.reference || memberMenu.member?.webUrl)
+            onTriggered: root.openFolderMember(memberMenu.member)
+        }
+        MenuItem {
+            text: qsTr("Open in New Tab")
+            enabled: !!memberMenu.member?.reference
+            onTriggered: root.openReference(memberMenu.member)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Copy")
+            onTriggered: file.copyCards([memberMenu.member.id])
+        }
+        MenuItem {
+            text: qsTr("Take out of Folder")
+            onTriggered: root.takeOutBesideFolder(memberMenu.folder, memberMenu.member.id)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Delete")
+            onTriggered: {
+                if (file.removeCards([memberMenu.member.id]))
+                    root.refreshCards()
+                root.focusEditor()
+            }
         }
     }
 

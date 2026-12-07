@@ -46,10 +46,12 @@ fn compile_shaders(out_dir: &Path) -> PathBuf {
     fs::create_dir_all(&shader_out_dir).expect("failed to create shader output directory");
 
     let shaders = [
+        "shaders/folder_glass.frag",
         "shaders/kawase_blur.frag",
         "shaders/progressive_blur.frag",
         "shaders/rounded_media_image.vert",
         "shaders/rounded_media_image.frag",
+        "shaders/soft_shadow.frag",
     ];
     let mut qrc_entries = String::new();
 
@@ -150,6 +152,9 @@ fn main() {
             .qml_file("qml/AttachmentsPanel.qml")
             .qml_file("qml/BookmarksPanel.qml")
             .qml_file("qml/ButtonTooltip.qml")
+            .qml_file("qml/CanvasFolderCard.qml")
+            .qml_file("qml/CanvasFolderFocus.qml")
+            .qml_file("qml/CanvasFolderThumbnail.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
             .qml_file("qml/CanvasWebCard.qml")
@@ -241,6 +246,7 @@ fn main() {
         "assets/lucide/volume-1.svg",
         "assets/lucide/volume-2.svg",
         "assets/lucide/volume-x.svg",
+        "assets/lucide/x.svg",
     ])
     .qt_module("Multimedia")
     .qt_module("Network")
