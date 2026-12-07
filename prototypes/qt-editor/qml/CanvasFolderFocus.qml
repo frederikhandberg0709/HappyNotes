@@ -180,16 +180,15 @@ FocusScope {
                 }
             }
 
-            Text {
+            FileDisplayNameLabel {
                 anchors.horizontalCenter: thumbnail.horizontalCenter
                 y: thumbnail.centerY + thumbnail.targetWidth / thumbnail.aspect / 2 + 18
-                width: Math.min(implicitWidth, thumbnail.availableWidth)
+                width: thumbnail.availableWidth
+                horizontalAlignment: Text.AlignHCenter
                 visible: member.card?.kind !== "text"
                 opacity: Math.max(0, member.progress * 2 - 1)
-                text: thumbnail.item?.name ?? ""
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-                color: colors.windowText
+                baseName: member.card?.reference ? member.card.referenceBaseName : thumbnail.item?.name ?? ""
+                visibleExtension: member.card?.reference ? member.card.referenceExtension : ""
                 font.pixelSize: 13
                 font.weight: Font.Medium
             }

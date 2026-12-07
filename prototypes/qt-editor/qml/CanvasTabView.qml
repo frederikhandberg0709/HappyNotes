@@ -2176,7 +2176,8 @@ FocusScope {
                             width: Math.max(160, cardItem.visibleSize.width / scale)
                             scale: parent.parent.labelScale
                             transformOrigin: Item.TopLeft
-                            name: cardItem.referenceName
+                            name: cardItem.modelData.referenceBaseName
+                            extension: cardItem.modelData.referenceExtension
                             details: cardItem.modelData.referenceFolder
                             highlighted: cardItem.selected
                         }
