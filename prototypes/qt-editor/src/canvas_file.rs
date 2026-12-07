@@ -9,7 +9,7 @@ use std::{
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::{
-    canvas::{CanvasDocument, Card, NewCard, Position, Size, MIN_MARKDOWN_CARD_SIZE, MIN_WEB_CARD_SIZE},
+    canvas::{CanvasDocument, Card, NewCard, Position, Size},
     reading_selected_text, AttachmentSyntax,
 };
 use serde_json::{json, Map, Value};
@@ -148,6 +148,7 @@ mod ffi {
         #[qinvokable]
         fn redo(self: Pin<&mut CanvasFile>) -> bool;
 
+        /// Adds a card at `scale` times its usual size.
         #[qinvokable]
         fn insert(
             self: Pin<&mut CanvasFile>,
@@ -155,6 +156,7 @@ mod ffi {
             value: &QString,
             x: f64,
             y: f64,
+            scale: f64,
         ) -> QVariant;
 
         #[qinvokable]
@@ -192,9 +194,10 @@ mod ffi {
         #[cxx_name = "removeCards"]
         fn remove_cards(self: Pin<&mut CanvasFile>, ids: &QStringList) -> bool;
 
-        /// Puts cards into a new folder and returns its ID, or an empty string.
+        /// Puts cards into a new folder that is at least `minimum_width` wide. Returns its ID,
+        /// or an empty string.
         #[qinvokable]
-        fn group(self: Pin<&mut CanvasFile>, ids: &QStringList) -> QString;
+        fn group(self: Pin<&mut CanvasFile>, ids: &QStringList, minimum_width: f64) -> QString;
 
         /// Returns the IDs of the cards that came out of the folders.
         #[qinvokable]
@@ -484,11 +487,6 @@ impl ffi::CanvasFile {
             "image" | "video" => card.fields.get("rotation").and_then(|angle| angle.as_f64()).unwrap_or_default(),
             _ => 0.0,
         };
-        let minimum_size = match card.kind.as_str() {
-            "markdown" => Some(MIN_MARKDOWN_CARD_SIZE),
-            "web" => Some(MIN_WEB_CARD_SIZE),
-            _ => None,
-        };
         let text = card.markdown_source();
         let plain_text = text
             .as_deref()
@@ -498,7 +496,8 @@ impl ffi::CanvasFile {
             "kind": card.kind,
             "position": card.position,
             "size": card.size,
-            "minimumSize": minimum_size,
+            "minimumSize": card.minimum_size(),
+            "contentScale": card.content_scale(),
             "text": text,
             "plainText": plain_text,
             "alignment": card.field("alignment"),
@@ -651,6 +650,7 @@ impl ffi::CanvasFile {
         value: &QString,
         x: f64,
         y: f64,
+        scale: f64,
     ) -> QVariant {
         let position = Position { x, y };
         let kind = String::from(kind);
@@ -662,7 +662,7 @@ impl ffi::CanvasFile {
                     self.as_mut()
                         .rust_mut()
                         .document
-                        .add(position, NewCard::Text(text))
+                        .add_scaled(position, NewCard::Text(text), scale)
                 }
                 "link" => {
                     let url = http_url(String::from(value).trim())
@@ -670,20 +670,20 @@ impl ffi::CanvasFile {
                     self.as_mut()
                         .rust_mut()
                         .document
-                        .add(position, NewCard::Link(&url))
+                        .add_scaled(position, NewCard::Link(&url), scale)
                 }
                 "folder" => self
                     .as_mut()
                     .rust_mut()
                     .document
-                    .add(position, NewCard::Folder),
+                    .add_scaled(position, NewCard::Folder, scale),
                 "web" => {
                     let url = normalize_web_url(&String::from(value))
                         .ok_or("Enter an HTTP or HTTPS URL.")?;
                     self.as_mut()
                         .rust_mut()
                         .document
-                        .add(position, NewCard::Web(&url))
+                        .add_scaled(position, NewCard::Web(&url), scale)
                 }
                 "file" => {
                     let url = QUrl::from(value);
@@ -707,12 +707,13 @@ impl ffi::CanvasFile {
                     {
                         return Err("Choose an image, video, or Markdown file.".into());
                     }
-                    self.as_mut().rust_mut().document.add(
+                    self.as_mut().rust_mut().document.add_scaled(
                         position,
                         NewCard::File {
                             kind: kind.as_str(),
                             relative_path: &relative,
                         },
+                        scale,
                     )
                 }
                 _ => None,
@@ -797,12 +798,12 @@ impl ffi::CanvasFile {
         self.as_mut().rust_mut().document.remove_cards(&ids)
     }
 
-    fn group(mut self: Pin<&mut Self>, ids: &QStringList) -> QString {
+    fn group(mut self: Pin<&mut Self>, ids: &QStringList, minimum_width: f64) -> QString {
         let ids: HashSet<_> = ids.iter().filter_map(parse_id).collect();
         self.as_mut()
             .rust_mut()
             .document
-            .group(&ids)
+            .group(&ids, minimum_width)
             .map(|id| QString::from(id.to_string()))
             .unwrap_or_default()
     }

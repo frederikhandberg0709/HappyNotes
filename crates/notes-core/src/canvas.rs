@@ -20,12 +20,21 @@ pub struct Size {
     pub height: f64,
 }
 
-pub const MIN_MARKDOWN_CARD_SIZE: Size = Size {
+impl Size {
+    fn scaled(self, scale: f64) -> Self {
+        Self {
+            width: self.width * scale,
+            height: self.height * scale,
+        }
+    }
+}
+
+const MIN_MARKDOWN_CARD_SIZE: Size = Size {
     width: 160.0,
     height: 120.0,
 };
 
-pub const MIN_WEB_CARD_SIZE: Size = Size {
+const MIN_WEB_CARD_SIZE: Size = Size {
     width: 200.0,
     height: 150.0,
 };
@@ -34,6 +43,9 @@ const FOLDER_CARD_SIZE: Size = Size {
     width: 196.0,
     height: 196.0,
 };
+
+// A new folder's width compared to the cards in it.
+const FOLDER_WIDTH_RATIO: f64 = 0.7;
 
 const DEFAULT_FOLDER_TITLE: &str = "New Folder";
 
@@ -142,6 +154,24 @@ impl Card {
         }
         append_markdown_run(&mut source, &pending, markers);
         Some(source)
+    }
+
+    /// How much the card's contents are magnified compared to a card inserted at normal zoom.
+    pub fn content_scale(&self) -> f64 {
+        self.fields
+            .get("contentScale")
+            .and_then(Value::as_f64)
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0)
+    }
+
+    pub fn minimum_size(&self) -> Option<Size> {
+        let minimum = match self.kind.as_str() {
+            "markdown" => MIN_MARKDOWN_CARD_SIZE,
+            "web" => MIN_WEB_CARD_SIZE,
+            _ => return None,
+        };
+        Some(minimum.scaled(self.content_scale()))
     }
 
     pub fn color(&self, key: &str) -> Option<&str> {
@@ -391,7 +421,20 @@ impl CanvasDocument {
     }
 
     pub fn add(&mut self, position: Position, content: NewCard<'_>) -> Option<Uuid> {
-        let (kind, fields) = match content {
+        self.add_scaled(position, content, 1.0)
+    }
+
+    /// Adds a card at `scale` times its usual size, together with its contents.
+    pub fn add_scaled(
+        &mut self,
+        position: Position,
+        content: NewCard<'_>,
+        scale: f64,
+    ) -> Option<Uuid> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        let (kind, mut fields) = match content {
             NewCard::Text(markdown) => (
                 "text",
                 json!({
@@ -438,7 +481,12 @@ impl CanvasDocument {
                 width: 280.0,
                 height: 170.0,
             },
-        };
+        }
+        .scaled(scale);
+        // Media and folders always fill their card.
+        if scale != 1.0 && matches!(kind, "text" | "link" | "web" | "markdown") {
+            fields["contentScale"] = json!(scale);
+        }
         if !valid_geometry(position, size) {
             return None;
         }
@@ -463,12 +511,7 @@ impl CanvasDocument {
     pub fn set_geometry(&mut self, id: Uuid, position: Position, size: Size) -> bool {
         valid_geometry(position, size)
             && self.edit_card(id, |card| {
-                let minimum_size = match card.kind.as_str() {
-                    "markdown" => Some(MIN_MARKDOWN_CARD_SIZE),
-                    "web" => Some(MIN_WEB_CARD_SIZE),
-                    _ => None,
-                };
-                if let Some(minimum) = minimum_size {
+                if let Some(minimum) = card.minimum_size() {
                     if size.width < card.size.width.min(minimum.width)
                         || size.height < card.size.height.min(minimum.height)
                     {
@@ -563,8 +606,9 @@ impl CanvasDocument {
 
     /// Puts the cards in `ids` into a new folder at the center of the selection. Selected
     /// folders are merged into it. The cards keep their positions, so ungrouping the folder
-    /// lays them out as before.
-    pub fn group(&mut self, ids: &HashSet<Uuid>) -> Option<Uuid> {
+    /// lays them out as before. The folder's size follows a typical card in the selection, but
+    /// it is at least `minimum_width` wide.
+    pub fn group(&mut self, ids: &HashSet<Uuid>, minimum_width: f64) -> Option<Uuid> {
         let selected: Vec<_> = self
             .top_level_cards()
             .into_iter()
@@ -601,7 +645,16 @@ impl CanvasDocument {
             max.x = max.x.max(card.position.x + card.size.width);
             max.y = max.y.max(card.position.y + card.size.height);
         }
-        let size = FOLDER_CARD_SIZE;
+        let mut widths: Vec<_> = selected
+            .iter()
+            .map(|(card, _)| match card.is_folder() {
+                true => card.size.width,
+                false => card.size.width * FOLDER_WIDTH_RATIO,
+            })
+            .collect();
+        widths.sort_by(f64::total_cmp);
+        let width = widths[(widths.len() - 1) / 2].max(minimum_width);
+        let size = FOLDER_CARD_SIZE.scaled(width / FOLDER_CARD_SIZE.width);
         let position = Position {
             x: min.x + (max.x - min.x - size.width) / 2.0,
             y: min.y + (max.y - min.y - size.height) / 2.0,
@@ -1050,7 +1103,9 @@ mod tests {
                 .add(Position { x, y: 0.0 }, NewCard::Text("Text"))
                 .unwrap()
         });
-        let folder = document.group(&HashSet::from([cards[0], cards[1]])).unwrap();
+        let folder = document
+            .group(&HashSet::from([cards[0], cards[1]]), 0.0)
+            .unwrap();
         (document, cards, folder)
     }
 
@@ -1103,8 +1158,10 @@ mod tests {
 
         assert!(document.rename_folder(folder, " Moodboard "));
         assert!(!document.rename_folder(folder, "  "));
-        assert!(document.group(&HashSet::from([folder])).is_none());
-        let merged = document.group(&HashSet::from([folder, cards[0]])).unwrap();
+        assert!(document.group(&HashSet::from([folder]), 0.0).is_none());
+        let merged = document
+            .group(&HashSet::from([folder, cards[0]]), 0.0)
+            .unwrap();
         assert_eq!(contents(&document, merged), [cards[1], cards[2], cards[0]]);
         assert_eq!(document.cards().len(), 4);
         assert_eq!(document.cards()[3].field("title"), Some("Moodboard"));
@@ -1140,6 +1197,52 @@ mod tests {
         target.paste(vec![copied[0].clone()], origin).unwrap();
         assert_eq!(target.cards()[0].position, origin);
         assert!(target.cards()[0].field("folderId").is_none());
+    }
+
+    #[test]
+    fn new_folders_match_the_size_of_their_cards() {
+        let group_width = |scales: &[f64], minimum_width| {
+            let mut document = CanvasDocument::default();
+            let ids = scales
+                .iter()
+                .map(|&scale| {
+                    document
+                        .add_scaled(Position { x: 0.0, y: 0.0 }, NewCard::Text("Text"), scale)
+                        .unwrap()
+                })
+                .collect();
+            document.group(&ids, minimum_width).unwrap();
+            let size = document.cards().last().unwrap().size;
+            assert!((size.width - size.height).abs() < 1e-9);
+            size.width.round()
+        };
+        assert_eq!(group_width(&[1.0, 1.0], 100.0), 196.0);
+        // One unusually large card does not decide the size.
+        assert_eq!(group_width(&[1.0, 1.0, 20.0], 100.0), 196.0);
+        assert_eq!(group_width(&[5.0, 5.0, 1.0], 100.0), 980.0);
+        assert_eq!(group_width(&[1.0], 1000.0), 1000.0);
+    }
+
+    #[test]
+    fn scaled_cards_keep_their_proportions() {
+        let mut document = CanvasDocument::default();
+        let position = Position { x: 0.0, y: 0.0 };
+        let id = document
+            .add_scaled(position, NewCard::Web("https://example.com"), 0.25)
+            .unwrap();
+        document.add_scaled(position, NewCard::Folder, 5.0).unwrap();
+        assert!(document
+            .add_scaled(position, NewCard::Folder, 0.0)
+            .is_none());
+
+        let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        let [web, folder] = reopened.cards() else {
+            panic!("expected two cards");
+        };
+        assert_eq!((web.size.width, web.content_scale()), (200.0, 0.25));
+        assert_eq!((folder.size.width, folder.content_scale()), (980.0, 1.0));
+        assert!(reopened.set_geometry(id, position, MIN_WEB_CARD_SIZE.scaled(0.25)));
+        assert!(!reopened.set_geometry(id, position, MIN_WEB_CARD_SIZE.scaled(0.2)));
     }
 
     #[test]

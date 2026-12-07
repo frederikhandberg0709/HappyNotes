@@ -85,6 +85,9 @@ FocusScope {
     readonly property real offsetX: camera.offsetX
     readonly property real offsetY: camera.offsetY
     readonly property real zoom: camera.zoom
+    // New cards have the same size at ordinary zoom levels. Beyond those they look as large as
+    // they would at the nearest one, so they are neither tiny nor huge.
+    readonly property real insertionScale: Math.max(0.5, Math.min(2, zoom)) / zoom
     property real animatedZoom: 1
     readonly property real minimumZoom: 0.02
     readonly property real maximumZoom: 8
@@ -844,7 +847,7 @@ FocusScope {
     }
 
     function groupSelected() {
-        const id = file.group(Array.from(selectedIds))
+        const id = file.group(Array.from(selectedIds), 100 / zoom)
         if (!id)
             return
         refreshCards()
@@ -931,7 +934,7 @@ FocusScope {
 
     function insertCard(kind, value, loadThumbnail = false) {
         const point = canvasMenu.insertionPoint
-        const result = file.insert(kind, value, point.x, point.y)
+        const result = file.insert(kind, value, point.x, point.y, insertionScale)
         if (result.error) {
             fileError(qsTr("Could not add card"), result.error)
             return
@@ -965,7 +968,7 @@ FocusScope {
             const offset = inserted.size * 20
             const x = (dropPoint.x + offset - offsetX) / zoom
             const y = (dropPoint.y + offset - offsetY) / zoom
-            const result = file.insert("file", url, x, y)
+            const result = file.insert("file", url, x, y, insertionScale)
             if (result.id)
                 inserted.add(result.id)
             else if (!error)
@@ -1020,7 +1023,7 @@ FocusScope {
     }
 
     function commitCanvasWebMediaCard(job, fileUrl) {
-        const insertResult = file.insert("file", fileUrl, job.canvasX, job.canvasY)
+        const insertResult = file.insert("file", fileUrl, job.canvasX, job.canvasY, job.canvasScale)
         if (insertResult && insertResult.id) {
             refreshCards()
             selectedIds = new Set([insertResult.id])
@@ -1127,6 +1130,7 @@ FocusScope {
                 id: jobId,
                 canvasX: canvasX,
                 canvasY: canvasY,
+                canvasScale: insertionScale,
                 label: cand.label || (cand.isVideo ? qsTr("video") : qsTr("image")),
                 alt: cand.alt || "",
                 isVideo: !!cand.isVideo,
@@ -1175,8 +1179,8 @@ FocusScope {
     function pasteAtPointer() {
         paste(viewportPointerHover.hovered
             ? viewportPointerHover.point.position
-            : Qt.point(Math.max(24, (viewport.width - 280 * zoom) / 2),
-                Math.max(24, (viewport.height - 170 * zoom) / 2)))
+            : Qt.point(Math.max(24, (viewport.width - 280 * insertionScale * zoom) / 2),
+                Math.max(24, (viewport.height - 170 * insertionScale * zoom) / 2)))
     }
 
     // Pastes with the top-left corner at a point in the viewport.
@@ -1217,9 +1221,9 @@ FocusScope {
             return
         const x = (point.x - offsetX) / zoom
         const y = (point.y - offsetY) / zoom
-        let result = /^https?:\/\/\S+$/i.test(text) ? file.insert("link", text, x, y) : null
+        let result = /^https?:\/\/\S+$/i.test(text) ? file.insert("link", text, x, y, insertionScale) : null
         if (!result?.id)
-            result = file.insert("text", text, x, y)
+            result = file.insert("text", text, x, y, insertionScale)
         if (result.error) {
             fileError(qsTr("Could not add card"), result.error)
             return
@@ -1852,7 +1856,9 @@ FocusScope {
                 readonly property real defaultMarkdownFontSize: Math.max(1, 9.75 * MarkdownEditorSettings.textScale)
                 readonly property real fontSizePoints: appearance.fontSizePoints
                     ?? (markdownCard ? defaultMarkdownFontSize : root.textBaseFontSize)
-                readonly property real textInset: Math.min(12, 8 * root.zoom)
+                readonly property real contentScale: modelData.contentScale
+                readonly property real contentZoom: root.zoom * contentScale
+                readonly property real textInset: Math.min(12, 8 * contentZoom)
                 readonly property int textAlignment: appearance.alignment === "center" ? Text.AlignHCenter
                     : appearance.alignment === "right" ? Text.AlignRight : Text.AlignLeft
                 readonly property color textBaseColor: Qt.tint(colors.window, cardBackground.color)
@@ -2172,7 +2178,7 @@ FocusScope {
                     width: inlineMarkdown.width - 2 * insetX
                     height: Math.max(0, inlineMarkdown.height - insetY)
                     clip: true
-                    scale: root.zoom
+                    scale: cardItem.contentZoom
                     transformOrigin: Item.TopLeft
                     visible: cardItem.markdownCard && inlineMarkdown.visible && !inlineMarkdown.noteLoaded
                     text: cardItem.referenceUrl ? qsTr("Unable to load Markdown") : qsTr("Missing file")
@@ -2225,16 +2231,18 @@ FocusScope {
                 Item {
                     id: cardDetailsArea
                     // Lay out link text in canvas units and scale it with the card.
-                    readonly property real layoutWidth: cardItem.linkCard ? moveArea.geometryPreview.width : cardItem.width
-                    readonly property real layoutHeight: cardItem.linkCard ? moveArea.geometryPreview.height : cardItem.height
+                    readonly property real layoutWidth: cardItem.linkCard
+                        ? moveArea.geometryPreview.width / cardItem.contentScale : cardItem.width
+                    readonly property real layoutHeight: cardItem.linkCard
+                        ? moveArea.geometryPreview.height / cardItem.contentScale : cardItem.height
                     readonly property real inset: cardItem.linkCard ? 8 : cardItem.textInset
-                    readonly property real fontZoom: cardItem.linkCard ? 1 : root.zoom
+                    readonly property real fontZoom: cardItem.linkCard ? 1 : cardItem.contentZoom
                     readonly property real textTop: linkImage.visible ? linkImage.layoutHeight + cardDetails.spacing : inset
                     x: inset * scale
                     y: textTop * scale
                     width: Math.max(0, layoutWidth - 2 * inset)
                     height: Math.max(0, layoutHeight - textTop - inset)
-                    scale: cardItem.linkCard ? root.zoom : 1
+                    scale: cardItem.linkCard ? cardItem.contentZoom : 1
                     transformOrigin: Item.TopLeft
                     visible: !cardItem.textCard && !cardItem.markdownCard && !cardItem.folderCard && (!cardItem.webCard || !inlineWeb.active)
                     clip: true
@@ -2585,9 +2593,9 @@ FocusScope {
                 Loader {
                     id: inlineWeb
                     z: enabled ? 1 : -1
-                    width: moveArea.geometryPreview.width
-                    height: moveArea.geometryPreview.height
-                    scale: root.zoom
+                    width: moveArea.geometryPreview.width / cardItem.contentScale
+                    height: moveArea.geometryPreview.height / cardItem.contentScale
+                    scale: cardItem.contentZoom
                     transformOrigin: Item.TopLeft
                     clip: true
                     active: cardItem.webCard && !root.snapshotMode && !!cardItem.modelData.webUrl
@@ -2602,7 +2610,7 @@ FocusScope {
                         storedScrollY: cardItem.modelData.scrollOffset?.y ?? 0
                         interactive: cardItem.interactiveWeb
                         inputEnabled: root.inputEnabled
-                        canvasZoom: root.zoom
+                        canvasZoom: cardItem.contentZoom
                         cornerRadius: cardBackground.radius
                         cardBackgroundColor: colors.base
                         accentColor: colors.highlight
@@ -2629,9 +2637,9 @@ FocusScope {
                         readonly property real snapshotScale: root.snapshotMode ? root.snapshotPixelScale : 1
                         readonly property bool readableSize: cardItem.width * snapshotScale >= 42
                             && cardItem.height * snapshotScale >= 22
-                        width: moveArea.geometryPreview.width
-                        height: moveArea.geometryPreview.height
-                        scale: root.zoom
+                        width: moveArea.geometryPreview.width / cardItem.contentScale
+                        height: moveArea.geometryPreview.height / cardItem.contentScale
+                        scale: cardItem.contentZoom
                         transformOrigin: Item.TopLeft
                         clip: true
                         active: cardItem.textCard
@@ -2687,7 +2695,7 @@ FocusScope {
                             allowRemoteMedia: !root.snapshotMode
                             visible: cardItem.textCard || inlineMarkdown.noteLoaded
                             devicePixelRatio: root.snapshotMode
-                                ? Math.min(Screen.devicePixelRatio, Math.max(0.25, root.snapshotPixelScale))
+                                ? Math.min(Screen.devicePixelRatio, Math.max(0.25, root.snapshotPixelScale * cardItem.contentScale))
                                 : Screen.devicePixelRatio
                             workspaceDirectory: root.workspaceDirectory
                             isCurrentTab: root.isCurrentTab && !canvasPreview
@@ -2754,7 +2762,7 @@ FocusScope {
                     clip: true
                     color: cardItem.textColor
                     horizontalAlignment: cardItem.textAlignment
-                    font.pointSize: Math.max(1, cardItem.fontSizePoints * root.zoom)
+                    font.pointSize: Math.max(1, cardItem.fontSizePoints * cardItem.contentZoom)
                 }
             }
         }
@@ -2845,8 +2853,8 @@ FocusScope {
             z: 3
             x: canvasWebMediaDropArea.dragPosition.x
             y: canvasWebMediaDropArea.dragPosition.y
-            width: Math.max(48, 280 * root.zoom)
-            height: Math.max(36, 170 * root.zoom)
+            width: Math.max(48, 280 * root.insertionScale * root.zoom)
+            height: Math.max(36, 170 * root.insertionScale * root.zoom)
             radius: AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height)
             antialiasing: true
             color: Qt.alpha(colors.highlight, 0.12)
@@ -2896,8 +2904,8 @@ FocusScope {
                 z: 4
                 x: job ? root.camera.offsetX + job.canvasX * root.camera.zoom : 0
                 y: job ? root.camera.offsetY + job.canvasY * root.camera.zoom : 0
-                width: Math.max(24, 280 * root.camera.zoom)
-                height: Math.max(18, 170 * root.camera.zoom)
+                width: Math.max(24, 280 * (job?.canvasScale ?? 1) * root.camera.zoom)
+                height: Math.max(18, 170 * (job?.canvasScale ?? 1) * root.camera.zoom)
                 radius: AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height)
                 antialiasing: true
                 color: isDark

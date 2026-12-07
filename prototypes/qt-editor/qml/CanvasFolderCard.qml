@@ -53,6 +53,8 @@ Item {
     readonly property bool dark: colors.window.hslLightness < 0.5
     readonly property bool effectsAvailable: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property real labelTop: 154 * unit
+    // Keep the name readable while it is being typed.
+    readonly property real labelScale: renaming ? Math.max(0.9, unit) : unit
 
     // The open fan shows five cards at a time.
     readonly property int fanReach: 2
@@ -443,12 +445,13 @@ Item {
 
     Item {
         id: labels
+        x: (root.width - width * scale) / 2
         y: root.labelTop
         width: 196
         height: 42
-        scale: root.unit
+        scale: root.labelScale
         transformOrigin: Item.TopLeft
-        visible: root.unit * root.snapshotPixelScale > 0.3
+        visible: root.labelScale * root.snapshotPixelScale > 0.3
 
         Rectangle {
             anchors.centerIn: titleLabel
@@ -499,12 +502,12 @@ Item {
     TextInput {
         id: titleInput
         property bool finished: false
-        x: labels.x + 4 * root.unit
-        y: labels.y + 5 * root.unit
+        x: labels.x + 4 * scale
+        y: labels.y + 5 * scale
         z: 2
         width: 188
         height: 18
-        scale: root.unit
+        scale: root.labelScale
         transformOrigin: Item.TopLeft
         visible: root.renaming
         enabled: visible
