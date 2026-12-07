@@ -202,6 +202,7 @@ fn main() {
             .qml_file("qml/SlashCommandPopup.qml")
             .qml_file("qml/TabBarView.qml")
             .qml_file("qml/ToastOverlay.qml")
+            .qml_file("qml/VideoControls.qml")
             .qml_file("qml/VideoPlayGlyph.qml")
             .qml_file("qml/VideoTabView.qml")
             .qml_file("qml/WindowMenu.qml"),
@@ -222,8 +223,11 @@ fn main() {
         "assets/lucide/image.svg",
         "assets/lucide/info.svg",
         "assets/lucide/layout-dashboard.svg",
+        "assets/lucide/maximize-2.svg",
         "assets/lucide/minus.svg",
         "assets/lucide/paperclip.svg",
+        "assets/lucide/pause.svg",
+        "assets/lucide/play.svg",
         "assets/lucide/plus.svg",
         "assets/lucide/search.svg",
         "assets/lucide/settings.svg",
@@ -234,6 +238,9 @@ fn main() {
         "assets/lucide/text-align-end.svg",
         "assets/lucide/text-align-start.svg",
         "assets/lucide/video.svg",
+        "assets/lucide/volume-1.svg",
+        "assets/lucide/volume-2.svg",
+        "assets/lucide/volume-x.svg",
     ])
     .qt_module("Multimedia")
     .qt_module("Network")

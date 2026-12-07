@@ -19,11 +19,8 @@ Item {
     readonly property bool modalBlocked: windowModalBlocked || viewer.opened
     readonly property alias mediaViewer: viewer
 
-    property bool isScrubbing: false
-    property bool wasPlayingBeforeScrub: false
-    property real scrubPositionMs: 0
-    property bool isDraggingVolume: false
-    property real savedVolume: 1.0
+    readonly property alias isScrubbing: videoControls.scrubbing
+    readonly property alias isDraggingVolume: videoControls.draggingVolume
     property bool touchControlsVisible: false
     property string videoErrorMessage: ""
     property int posterGeneration: 0
@@ -32,68 +29,16 @@ Item {
     property int posterRevision: 0
 
     readonly property bool isPlaying: videoPlayer.playbackState === MediaPlayer.PlayingState
-    readonly property real effectivePositionMs: isScrubbing ? scrubPositionMs : videoPlayer.position
-    readonly property real effectiveDurationMs: Math.max(0, videoPlayer.duration)
-    readonly property real effectiveVolume: videoAudio.muted ? 0.0 : videoAudio.volume
-    readonly property bool controlsHaveFocus:
-        playPauseBtn.activeFocus || scrubberFocus.activeFocus
-        || muteBtn.activeFocus || volumeSliderFocus.activeFocus
-        || focusViewerBtn.activeFocus
+    readonly property bool playerHovered: videoFrameHover.hovered || videoControls.hovered
     readonly property bool showVideoControls:
         videoPlayer.error === MediaPlayer.NoError
-        && (videoFrameHover.hovered || controlsBarHover.hovered
-            || isScrubbing || isDraggingVolume || controlsHaveFocus
+        && (playerHovered || isScrubbing || isDraggingVolume || videoControls.hasFocus
             || touchControlsVisible || !isPlaying)
 
-    function formatTime(ms) {
-        const totalSeconds = Math.max(0, Math.floor(ms / 1000))
-        const hours = Math.floor(totalSeconds / 3600)
-        const minutes = Math.floor((totalSeconds % 3600) / 60)
-        const seconds = totalSeconds % 60
-        const pad = n => (n < 10 ? "0" + n : "" + n)
-        if (hours > 0)
-            return hours + ":" + pad(minutes) + ":" + pad(seconds)
-        return minutes + ":" + pad(seconds)
-    }
-
-    function togglePlayPause() {
-        if (videoPlayer.error !== MediaPlayer.NoError)
-            return
-        if (isPlaying) {
-            videoPlayer.pause()
-        } else {
-            if (videoPlayer.duration > 0 && videoPlayer.position >= videoPlayer.duration - 50)
-                videoPlayer.position = 0
-            videoPlayer.play()
-        }
-    }
-
-    function toggleMute() {
-        if (videoAudio.muted || videoAudio.volume <= 0.001) {
-            videoAudio.muted = false
-            videoAudio.volume = Math.max(0.05, savedVolume > 0 ? savedVolume : 1.0)
-        } else {
-            savedVolume = videoAudio.volume
-            videoAudio.muted = true
-        }
-    }
-
-    function setVolumeLevel(level) {
-        const clamped = Math.max(0.0, Math.min(1.0, level))
-        videoAudio.volume = clamped
-        if (clamped <= 0.001) {
-            videoAudio.muted = true
-        } else {
-            videoAudio.muted = false
-            savedVolume = clamped
-        }
-    }
-
-    function seekRelative(deltaMs) {
-        if (videoPlayer.duration <= 0)
-            return
-        const next = Math.max(0, Math.min(videoPlayer.duration, videoPlayer.position + deltaMs))
-        videoPlayer.position = Math.round(next)
+    // Keyboard focus keeps the controls up until the pointer leaves the player.
+    onPlayerHoveredChanged: {
+        if (!playerHovered && isCurrentTab && !modalBlocked && videoControls.hasFocus)
+            forceActiveFocus()
     }
 
     function refreshPoster() {
@@ -130,15 +75,19 @@ Item {
     }
 
     onIsCurrentTabChanged: {
-        if (!isCurrentTab)
+        if (!isCurrentTab) {
             videoPlayer.pause()
-        else
+            videoControls.cancelInteraction()
+        } else {
             Qt.callLater(centerPlayCanvas.requestPaint)
+        }
     }
 
     onModalBlockedChanged: {
-        if (modalBlocked)
+        if (modalBlocked) {
             videoPlayer.pause()
+            videoControls.cancelInteraction()
+        }
     }
 
     Component.onCompleted: {
@@ -160,8 +109,8 @@ Item {
         sequence: "Space"
         context: Qt.WindowShortcut
         enabled: root.isCurrentTab && !root.modalBlocked
-                 && !playPauseBtn.activeFocus && !muteBtn.activeFocus
-        onActivated: root.togglePlayPause()
+                 && !videoControls.buttonHasFocus
+        onActivated: videoControls.togglePlayPause()
     }
 
     MediaImageStore {
@@ -208,27 +157,32 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            VideoOutput {
-                id: videoOutput
+            Item {
+                id: videoPixels
                 anchors.fill: parent
-                fillMode: VideoOutput.PreserveAspectFit
-                Accessible.role: Accessible.Graphic
-                Accessible.name: root.fileName
-            }
 
-            // Show the extracted first video frame while VideoOutput has no active frame
-            // (both before initial Play and after EndOfMedia clears the sink).
-            RoundedMediaImage {
-                id: posterPreview
-                visible: !videoFrameOverlay.hasRenderedFrame && root.posterCacheKey.length > 0
-                x: videoFrameOverlay.x
-                y: videoFrameOverlay.y
-                width: videoFrameOverlay.width
-                height: videoFrameOverlay.height
-                store: posterStore
-                cacheKey: root.posterCacheKey
-                cornerRadius: 0
-                revision: root.posterRevision
+                VideoOutput {
+                    id: videoOutput
+                    anchors.fill: parent
+                    fillMode: VideoOutput.PreserveAspectFit
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: root.fileName
+                }
+
+                // Show the extracted first video frame while VideoOutput has no active frame
+                // (both before initial Play and after EndOfMedia clears the sink).
+                RoundedMediaImage {
+                    id: posterPreview
+                    visible: !videoFrameOverlay.hasRenderedFrame && root.posterCacheKey.length > 0
+                    x: videoFrameOverlay.x
+                    y: videoFrameOverlay.y
+                    width: videoFrameOverlay.width
+                    height: videoFrameOverlay.height
+                    store: posterStore
+                    cacheKey: root.posterCacheKey
+                    cornerRadius: 0
+                    revision: root.posterRevision
+                }
             }
 
             Item {
@@ -238,15 +192,14 @@ Item {
                 readonly property bool hasRenderedFrame:
                     videoOutput.sourceRect.width > 1 && videoOutput.sourceRect.height > 1
                     && videoOutput.contentRect.width > 1 && videoOutput.contentRect.height > 1
-                readonly property real aspect:
-                    root.posterAspectRatio > 0 ? root.posterAspectRatio : (16.0 / 9.0)
-                readonly property real fallbackW: Math.min(videoStage.width, videoStage.height * aspect)
-                readonly property real fallbackH: fallbackW / aspect
+                // contentRect can stay stale after the first frame, so fit the frame's own size.
+                readonly property real aspect: hasRenderedFrame && videoOutput.implicitHeight > 0
+                    ? videoOutput.implicitWidth / videoOutput.implicitHeight
+                    : root.posterAspectRatio > 0 ? root.posterAspectRatio : 16.0 / 9.0
 
-                x: hasRenderedFrame ? videoOutput.contentRect.x : (videoStage.width - fallbackW) / 2
-                y: hasRenderedFrame ? videoOutput.contentRect.y : (videoStage.height - fallbackH) / 2
-                width: hasRenderedFrame ? videoOutput.contentRect.width : fallbackW
-                height: hasRenderedFrame ? videoOutput.contentRect.height : fallbackH
+                anchors.centerIn: parent
+                width: Math.min(videoStage.width, videoStage.height * aspect)
+                height: width / aspect
 
                 MouseArea {
                     anchors.fill: parent
@@ -254,7 +207,7 @@ Item {
                         if (mouse.source !== Qt.MouseEventNotSynthesized)
                             root.touchControlsVisible = !root.touchControlsVisible
                         else
-                            root.togglePlayPause()
+                            videoControls.togglePlayPause()
                     }
                 }
 
@@ -319,476 +272,21 @@ Item {
                     }
                 }
 
-                // Floating frosted-dark control pill with 250 ms ease-in-out hover fade.
-                Rectangle {
-                    id: controlsBar
+                VideoControls {
+                    id: videoControls
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 12
-                    width: Math.max(220, Math.min(parent.width - 24, 560))
-                    height: 44
-                    radius: 12
-                    color: Qt.rgba(0.09, 0.09, 0.11, 0.80)
-                    border.color: Qt.rgba(1, 1, 1, 0.16)
-                    border.width: 1
-                    opacity: root.showVideoControls ? 1.0 : 0.0
-                    visible: opacity > 0.005
-                    enabled: root.showVideoControls
-
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: 250
-                            easing.type: Easing.InOutQuad
-                        }
-                    }
-
-                    HoverHandler {
-                        id: controlsBarHover
-                        enabled: root.isCurrentTab && !root.modalBlocked
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        onPressed: function(mouse) { mouse.accepted = true }
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        spacing: 12
-
-                        Item {
-                            id: playPauseBtn
-                            Layout.preferredWidth: 26
-                            Layout.preferredHeight: 26
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.Button
-                            Accessible.name: root.isPlaying ? qsTr("Pause video") : qsTr("Play video")
-                            Accessible.onPressAction: root.togglePlayPause()
-
-                            property bool pressed: false
-
-                            Keys.onSpacePressed: function(event) {
-                                root.togglePlayPause()
-                                event.accepted = true
-                            }
-                            Keys.onReturnPressed: function(event) {
-                                root.togglePlayPause()
-                                event.accepted = true
-                            }
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 6
-                                color: "transparent"
-                                border.color: playPauseBtn.activeFocus ? Qt.rgba(1, 1, 1, 0.85) : "transparent"
-                                border.width: 1.5
-                            }
-
-                            Canvas {
-                                anchors.centerIn: parent
-                                width: 16
-                                height: 16
-                                antialiasing: true
-                                scale: playPauseBtn.pressed ? 0.85 : 1.0
-                                Behavior on scale {
-                                    NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
-                                }
-                                property bool playing: root.isPlaying
-                                onPlayingChanged: requestPaint()
-                                Component.onCompleted: requestPaint()
-                                onPaint: {
-                                    const ctx = getContext("2d")
-                                    ctx.clearRect(0, 0, width, height)
-                                    ctx.fillStyle = "#ffffff"
-                                    if (playing) {
-                                        ctx.fillRect(3, 2, 3.6, 12)
-                                        ctx.fillRect(9.4, 2, 3.6, 12)
-                                    } else {
-                                        ctx.beginPath()
-                                        ctx.moveTo(4, 2)
-                                        ctx.lineTo(14, 8)
-                                        ctx.lineTo(4, 14)
-                                        ctx.closePath()
-                                        ctx.fill()
-                                    }
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: playPauseBtn.pressed = true
-                                onReleased: {
-                                    const inside = containsMouse
-                                    playPauseBtn.pressed = false
-                                    if (inside)
-                                        root.togglePlayPause()
-                                }
-                                onCanceled: playPauseBtn.pressed = false
-                            }
-                        }
-
-                        Label {
-                            Layout.alignment: Qt.AlignVCenter
-                            text: root.formatTime(root.effectivePositionMs)
-                                  + " / " + root.formatTime(root.effectiveDurationMs)
-                            color: Qt.rgba(1, 1, 1, 0.86)
-                            font.pixelSize: 12
-                            font.family: "monospace"
-                            visible: controlsBar.width >= 330
-                        }
-
-                        Item {
-                            id: scrubberFocus
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 60
-                            Layout.preferredWidth: 220
-                            Layout.preferredHeight: 24
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.Slider
-                            Accessible.name: qsTr("Video timeline")
-
-                            Keys.onLeftPressed: function(event) {
-                                root.seekRelative(-5000)
-                                event.accepted = true
-                            }
-                            Keys.onRightPressed: function(event) {
-                                root.seekRelative(5000)
-                                event.accepted = true
-                            }
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 6
-                                color: "transparent"
-                                border.color: scrubberFocus.activeFocus ? Qt.rgba(1, 1, 1, 0.75) : "transparent"
-                                border.width: 1.5
-                            }
-
-                            readonly property real barHeight: root.isScrubbing ? 6 : 4
-                            readonly property real progressFraction:
-                                root.effectiveDurationMs > 0
-                                ? Math.max(0.0, Math.min(1.0, root.effectivePositionMs / root.effectiveDurationMs))
-                                : 0.0
-
-                            Rectangle {
-                                id: scrubTrack
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.leftMargin: 4
-                                anchors.rightMargin: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                height: scrubberFocus.barHeight
-                                radius: height / 2
-                                color: Qt.rgba(1, 1, 1, 0.30)
-
-                                Behavior on height {
-                                    NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
-                                }
-
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.top: parent.top
-                                    anchors.bottom: parent.bottom
-                                    width: Math.max(0, parent.width * scrubberFocus.progressFraction)
-                                    radius: height / 2
-                                    color: "#ffffff"
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                preventStealing: true
-
-                                function seekToMouseX(mx) {
-                                    if (root.effectiveDurationMs <= 0 || scrubTrack.width <= 0)
-                                        return
-                                    const frac = Math.max(0.0, Math.min(1.0, (mx - scrubTrack.x) / scrubTrack.width))
-                                    root.scrubPositionMs = frac * root.effectiveDurationMs
-                                    videoPlayer.position = Math.round(root.scrubPositionMs)
-                                }
-
-                                onPressed: function(mouse) {
-                                    root.wasPlayingBeforeScrub = root.isPlaying
-                                    videoPlayer.pause()
-                                    root.isScrubbing = true
-                                    seekToMouseX(mouse.x)
-                                }
-                                onPositionChanged: function(mouse) {
-                                    if (root.isScrubbing)
-                                        seekToMouseX(mouse.x)
-                                }
-                                onReleased: {
-                                    const shouldResume = root.wasPlayingBeforeScrub
-                                    root.isScrubbing = false
-                                    root.wasPlayingBeforeScrub = false
-                                    if (shouldResume)
-                                        videoPlayer.play()
-                                }
-                                onCanceled: {
-                                    root.isScrubbing = false
-                                    root.wasPlayingBeforeScrub = false
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: false
-                            Layout.minimumWidth: 96
-                            Layout.preferredWidth: 96
-                            Layout.maximumWidth: 96
-                            Layout.preferredHeight: 26
-                            spacing: 6
-
-                            Item {
-                                id: muteBtn
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
-                                activeFocusOnTab: true
-                                Accessible.role: Accessible.Button
-                                Accessible.name: (videoAudio.muted || root.effectiveVolume <= 0.001)
-                                                 ? qsTr("Unmute")
-                                                 : qsTr("Mute")
-                                Accessible.onPressAction: root.toggleMute()
-
-                                property bool pressed: false
-
-                                Keys.onSpacePressed: function(event) {
-                                    root.toggleMute()
-                                    event.accepted = true
-                                }
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 6
-                                    color: "transparent"
-                                    border.color: muteBtn.activeFocus ? Qt.rgba(1, 1, 1, 0.85) : "transparent"
-                                    border.width: 1.5
-                                }
-
-                                Canvas {
-                                    anchors.centerIn: parent
-                                    width: 16
-                                    height: 16
-                                    antialiasing: true
-                                    scale: muteBtn.pressed ? 0.85 : 1.0
-                                    Behavior on scale {
-                                        NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
-                                    }
-                                    property real vol: root.effectiveVolume
-                                    onVolChanged: requestPaint()
-                                    Component.onCompleted: requestPaint()
-                                    onPaint: {
-                                        const ctx = getContext("2d")
-                                        ctx.clearRect(0, 0, width, height)
-                                        ctx.fillStyle = "#ffffff"
-                                        ctx.strokeStyle = "#ffffff"
-                                        ctx.lineWidth = 1.5
-                                        ctx.lineCap = "round"
-
-                                        ctx.beginPath()
-                                        ctx.moveTo(2, 6)
-                                        ctx.lineTo(5, 6)
-                                        ctx.lineTo(8.5, 3)
-                                        ctx.lineTo(8.5, 13)
-                                        ctx.lineTo(5, 10)
-                                        ctx.lineTo(2, 10)
-                                        ctx.closePath()
-                                        ctx.fill()
-
-                                        if (vol <= 0.001) {
-                                            ctx.beginPath()
-                                            ctx.moveTo(10.5, 5.5)
-                                            ctx.lineTo(14.5, 10.5)
-                                            ctx.moveTo(14.5, 5.5)
-                                            ctx.lineTo(10.5, 10.5)
-                                            ctx.stroke()
-                                        } else {
-                                            if (vol > 0.01) {
-                                                ctx.beginPath()
-                                                ctx.arc(8.8, 8, 2.8, -0.7, 0.7)
-                                                ctx.stroke()
-                                            }
-                                            if (vol >= 0.5) {
-                                                ctx.beginPath()
-                                                ctx.arc(8.8, 8, 5.2, -0.75, 0.75)
-                                                ctx.stroke()
-                                            }
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onPressed: muteBtn.pressed = true
-                                    onReleased: {
-                                        const inside = containsMouse
-                                        muteBtn.pressed = false
-                                        if (inside)
-                                            root.toggleMute()
-                                    }
-                                    onCanceled: muteBtn.pressed = false
-                                }
-                            }
-
-                            Item {
-                                id: volumeSliderFocus
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 24
-                                activeFocusOnTab: true
-                                Accessible.role: Accessible.Slider
-                                Accessible.name: qsTr("Volume")
-
-                                Keys.onLeftPressed: function(event) {
-                                    root.setVolumeLevel(root.effectiveVolume - 0.1)
-                                    event.accepted = true
-                                }
-                                Keys.onRightPressed: function(event) {
-                                    root.setVolumeLevel(root.effectiveVolume + 0.1)
-                                    event.accepted = true
-                                }
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 6
-                                    color: "transparent"
-                                    border.color: volumeSliderFocus.activeFocus ? Qt.rgba(1, 1, 1, 0.75) : "transparent"
-                                    border.width: 1.5
-                                }
-
-                                Rectangle {
-                                    id: volumeTrack
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.leftMargin: 5
-                                    anchors.rightMargin: 5
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    height: 4
-                                    radius: 2
-                                    color: Qt.rgba(1, 1, 1, 0.30)
-
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.top: parent.top
-                                        anchors.bottom: parent.bottom
-                                        width: Math.max(0, parent.width * root.effectiveVolume)
-                                        radius: 2
-                                        color: "#ffffff"
-                                    }
-
-                                    Rectangle {
-                                        width: 10
-                                        height: 10
-                                        radius: 5
-                                        color: "#ffffff"
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: Math.max(0, Math.min(parent.width - width,
-                                                                parent.width * root.effectiveVolume - width / 2))
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    preventStealing: true
-
-                                    function applyVolumeAt(mx) {
-                                        if (volumeTrack.width <= 0)
-                                            return
-                                        const frac = Math.max(0.0, Math.min(1.0, (mx - volumeTrack.x) / volumeTrack.width))
-                                        root.setVolumeLevel(frac)
-                                    }
-
-                                    onPressed: function(mouse) {
-                                        root.isDraggingVolume = true
-                                        applyVolumeAt(mouse.x)
-                                    }
-                                    onPositionChanged: function(mouse) {
-                                        if (root.isDraggingVolume)
-                                            applyVolumeAt(mouse.x)
-                                    }
-                                    onReleased: root.isDraggingVolume = false
-                                    onCanceled: root.isDraggingVolume = false
-                                }
-                            }
-                        }
-
-                        // Expand into focused MediaViewer overlay
-                        Item {
-                            id: focusViewerBtn
-                            Layout.preferredWidth: 24
-                            Layout.preferredHeight: 24
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.Button
-                            Accessible.name: qsTr("Open in focused viewer")
-                            Accessible.onPressAction: {
-                                videoPlayer.pause()
-                                viewer.openMedia(root.fileUrl, "", root.fileName, true)
-                            }
-
-                            property bool pressed: false
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 6
-                                color: "transparent"
-                                border.color: focusViewerBtn.activeFocus ? Qt.rgba(1, 1, 1, 0.85) : "transparent"
-                                border.width: 1.5
-                            }
-
-                            Canvas {
-                                anchors.centerIn: parent
-                                width: 14
-                                height: 14
-                                antialiasing: true
-                                scale: focusViewerBtn.pressed ? 0.85 : 1.0
-                                Behavior on scale {
-                                    NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
-                                }
-                                Component.onCompleted: requestPaint()
-                                onPaint: {
-                                    const ctx = getContext("2d")
-                                    ctx.clearRect(0, 0, width, height)
-                                    ctx.strokeStyle = "#ffffff"
-                                    ctx.lineWidth = 1.6
-                                    ctx.lineCap = "round"
-                                    ctx.lineJoin = "round"
-                                    // Expand diagonal arrows
-                                    ctx.beginPath()
-                                    ctx.moveTo(2, 6)
-                                    ctx.lineTo(2, 2)
-                                    ctx.lineTo(6, 2)
-                                    ctx.moveTo(2, 2)
-                                    ctx.lineTo(5.8, 5.8)
-
-                                    ctx.moveTo(12, 8)
-                                    ctx.lineTo(12, 12)
-                                    ctx.lineTo(8, 12)
-                                    ctx.moveTo(12, 12)
-                                    ctx.lineTo(8.2, 8.2)
-                                    ctx.stroke()
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: focusViewerBtn.pressed = true
-                                onReleased: {
-                                    const inside = containsMouse
-                                    focusViewerBtn.pressed = false
-                                    if (inside) {
-                                        videoPlayer.pause()
-                                        viewer.openMedia(root.fileUrl, "", root.fileName, true)
-                                    }
-                                }
-                                onCanceled: focusViewerBtn.pressed = false
-                            }
-                        }
+                    width: Math.max(220, Math.min(parent.width - 24, implicitWidth))
+                    player: videoPlayer
+                    audio: videoAudio
+                    shown: root.showVideoControls
+                    backdropSource: videoPixels
+                    backdropOrigin: Qt.point(videoFrameOverlay.x + x, videoFrameOverlay.y + y)
+                    expandable: true
+                    onExpandRequested: {
+                        videoPlayer.pause()
+                        viewer.openMedia(root.fileUrl, "", root.fileName, true)
                     }
                 }
             }
@@ -831,7 +329,7 @@ Item {
         anchors.fill: parent
         readonly property bool opened: viewerLoader.item?.opened ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
-        visible: viewerLoader.item?.visible ?? false
+        visible: opened && root.isCurrentTab
 
         function ensureLoaded() {
             if (!viewerLoader.active)

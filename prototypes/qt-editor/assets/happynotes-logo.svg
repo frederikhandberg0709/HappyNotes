@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <!-- macOS squircle clip path (full 1024x1024 with superellipse-like corners) -->
+    <!-- macOS squircle clip path -->
     <clipPath id="squircle-clip">
       <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228"/>
     </clipPath>
@@ -43,6 +43,13 @@
       <stop offset="100%" stop-color="#FFFFFF"/>
     </linearGradient>
 
+    <!-- Pretty luminous blue gradient for the solid HAPPYDIAMOND mark -->
+    <linearGradient id="hd-blue-grad" x1="0.3" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#52B6FF"/>
+      <stop offset="52%" stop-color="#2D8CFF"/>
+      <stop offset="100%" stop-color="#1E6FF2"/>
+    </linearGradient>
+
     <!-- Drop shadows -->
     <filter id="yellow-shadow" x="-25%" y="-25%" width="150%" height="150%">
       <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#165C9E" flood-opacity="0.24"/>
@@ -53,18 +60,21 @@
     <filter id="flap-shadow" x="-40%" y="-40%" width="180%" height="180%">
       <feDropShadow dx="-6" dy="10" stdDeviation="10" flood-color="#8C744A" flood-opacity="0.26"/>
     </filter>
+    <filter id="hd-subtle-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#1A5DC8" flood-opacity="0.18"/>
+    </filter>
   </defs>
 
   <!-- Clipped squircle contents -->
   <g clip-path="url(#squircle-clip)">
     <!-- Sky canvas background -->
-    <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#bg-grad)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#bg-grad)"/>
 
     <!-- Infinite canvas dot grid -->
-    <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#dot-grid)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#dot-grid)"/>
 
     <!-- Subtle top sheen -->
-    <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#top-sheen)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#top-sheen)"/>
 
     <!-- Back sunny yellow card (tilted counter-clockwise) -->
     <g transform="translate(465 552) rotate(-10.5)" filter="url(#yellow-shadow)">
@@ -115,23 +125,13 @@
         fill="url(#flap-grad)"
         filter="url(#flap-shadow)"/>
 
-      <!-- Minimalist joyful face -->
-      <!-- Left eye -->
-      <circle cx="-102" cy="-16" r="29" fill="#3D3934"/>
-      <!-- Right eye -->
-      <circle cx="102" cy="-16" r="29" fill="#3D3934"/>
-
-      <!-- Rosy peach cheeks -->
-      <ellipse cx="-142" cy="52" rx="31" ry="20" fill="#FFA280" fill-opacity="0.72"/>
-      <ellipse cx="142" cy="52" rx="31" ry="20" fill="#FFA280" fill-opacity="0.72"/>
-
-      <!-- Warm smile arc -->
-      <path
-        d="M -56 44 Q 0 104 56 44"
-        fill="none"
-        stroke="#3D3934"
-        stroke-width="23"
-        stroke-linecap="round"/>
+      <!-- Official solid HAPPYDIAMOND logo centered in the paper in pretty blue -->
+      <g transform="translate(-8 26) scale(0.56) translate(-500 -500)" filter="url(#hd-subtle-shadow)">
+        <path
+          d="M746.849255,253.089075 C754.789149,253.089075 762.405242,256.236642 768.028554,261.842022 L839.399116,332.984989 C850.568166,344.118422 851.210427,361.998681 840.868959,373.904775 L522.550309,736.696868 C510.601042,750.31561 489.398958,750.31561 477.449691,736.696868 L159.131041,373.904775 C148.789573,361.998681 149.431834,344.118422 160.600884,332.984989 L231.971446,261.842022 C237.594758,256.236642 245.210851,253.089075 253.150745,253.089075 L500,253.089075 Z M597.532,540.276075 C583.61,547.753075 540.5061,563.089075 500.0001,563.089075 C459.4939,563.089075 416.39,547.753075 402.468,540.276075 C401.1,539.542075 399.653,541.117075 400.504,542.415075 C410.974,558.402075 449.7799,613.089075 499.9999,613.089075 C550.2201,613.089075 589.026,558.402075 599.496,542.415075 C600.347,541.117075 598.9,539.542075 597.532,540.276075 Z M380.25,343.089075 C352.636,343.089075 330.25,365.475075 330.25,393.089075 C330.25,420.703075 352.636,443.089075 380.25,443.089075 C407.864,443.089075 430.25,420.703075 430.25,393.089075 C430.25,365.475075 407.864,343.089075 380.25,343.089075 Z M619.75,343.089075 C592.136,343.089075 569.75,365.475075 569.75,393.089075 C569.75,420.703075 592.136,443.089075 619.75,443.089075 C647.364,443.089075 669.75,420.703075 669.75,393.089075 C669.75,365.475075 647.364,343.089075 619.75,343.089075 Z"
+          fill="url(#hd-blue-grad)"
+          fill-rule="evenodd"/>
+      </g>
     </g>
 
     <!-- Crisp subtle inner glass border on squircle -->
