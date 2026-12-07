@@ -1390,6 +1390,26 @@ AppearanceWindow {
                             }
                         }
 
+                        SettingsGroup {
+                            page: SettingsWindow.Experimental
+                            title: qsTr("Canvas")
+
+                            SettingRow {
+                                id: canvasNameLabelsRow
+                                title: qsTr("Names below images and videos")
+                                description: qsTr("Always show the file name and folder below images and videos on the canvas, like folders do, instead of on hover.")
+                                searchKeywords: qsTr("experimental canvas name label title file image video media folder hover tooltip")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.canvasNameLabels
+                                    onToggled: GeneralSettings.canvasNameLabels = checked
+                                    Accessible.name: canvasNameLabelsRow.title
+                                }
+                            }
+                        }
+
                         ColumnLayout {
                             id: aboutHeroGroup
 

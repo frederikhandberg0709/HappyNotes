@@ -443,60 +443,24 @@ Item {
         }
     }
 
-    Item {
+    CanvasNameLabel {
         id: labels
         x: (root.width - width * scale) / 2
         y: root.labelTop
-        width: 196
-        height: 42
         scale: root.labelScale
         transformOrigin: Item.TopLeft
         visible: root.labelScale * root.snapshotPixelScale > 0.3
-
-        Rectangle {
-            anchors.centerIn: titleLabel
-            width: (root.renaming ? Math.max(60, Math.min(188, titleInput.contentWidth + 2)) : titleLabel.paintedWidth) + 14
-            height: 20
-            radius: 5
-            visible: (root.selected && !root.open) || root.renaming
-            color: root.renaming ? colors.base : colors.highlight
-            border.width: root.renaming ? 1 : 0
-            border.color: colors.highlight
+        name: root.title
+        details: {
+            const count = root.members.length
+            if (!count)
+                return qsTr("Empty")
+            return root.members.every(card => card.reference)
+                ? (count === 1 ? qsTr("1 file") : qsTr("%1 files").arg(count))
+                : (count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(count))
         }
-
-        Text {
-            id: titleLabel
-            x: 4
-            y: 5
-            width: 188
-            height: 18
-            visible: !root.renaming
-            text: root.title
-            textFormat: Text.PlainText
-            elide: Text.ElideMiddle
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            color: root.selected && !root.open ? colors.highlightedText : colors.windowText
-            font.pixelSize: 13
-            font.weight: Font.Medium
-        }
-
-        Text {
-            y: 25
-            width: parent.width
-            text: {
-                const count = root.members.length
-                if (!count)
-                    return qsTr("Empty")
-                return root.members.every(card => card.reference)
-                    ? (count === 1 ? qsTr("1 file") : qsTr("%1 files").arg(count))
-                    : (count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(count))
-            }
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            color: Qt.alpha(colors.windowText, 0.5)
-            font.pixelSize: 11
-        }
+        highlighted: root.selected && !root.open
+        editorWidth: root.renaming ? titleInput.contentWidth + 2 : -1
     }
 
     TextInput {
@@ -518,7 +482,7 @@ Item {
         color: colors.text
         selectionColor: colors.highlight
         selectedTextColor: colors.highlightedText
-        font: titleLabel.font
+        font: labels.nameFont
         Accessible.name: qsTr("Folder name")
 
         function finish(name) {

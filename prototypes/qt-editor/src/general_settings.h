@@ -19,6 +19,8 @@ class GeneralSettings : public QObject {
     Q_PROPERTY(int minimumSidebarBlurRadius READ minimumSidebarBlurRadius CONSTANT)
     Q_PROPERTY(int maximumSidebarBlurRadius READ maximumSidebarBlurRadius CONSTANT)
     Q_PROPERTY(bool spaceSwitcherInSidebar READ spaceSwitcherInSidebar WRITE setSpaceSwitcherInSidebar NOTIFY spaceSwitcherInSidebarChanged)
+    // Shows names below images and videos on the canvas, like folders do.
+    Q_PROPERTY(bool canvasNameLabels READ canvasNameLabels WRITE setCanvasNameLabels NOTIFY canvasNameLabelsChanged)
 
 public:
     explicit GeneralSettings(QObject *parent = nullptr);
@@ -44,6 +46,9 @@ public:
     bool spaceSwitcherInSidebar() const { return spaceSwitcherInSidebar_; }
     void setSpaceSwitcherInSidebar(bool enabled);
 
+    bool canvasNameLabels() const { return canvasNameLabels_; }
+    void setCanvasNameLabels(bool enabled);
+
 signals:
     void autoSaveChanged();
     void fullWidthToolbarChanged();
@@ -51,6 +56,7 @@ signals:
     void sidebarBlurChanged();
     void sidebarBlurRadiusChanged();
     void spaceSwitcherInSidebarChanged();
+    void canvasNameLabelsChanged();
 
 private:
     QSettings settings_;
@@ -60,6 +66,7 @@ private:
     bool sidebarBlur_;
     int sidebarBlurRadius_;
     bool spaceSwitcherInSidebar_;
+    bool canvasNameLabels_;
 };
 
 #endif // NOTES_QT_EDITOR_GENERAL_SETTINGS_H

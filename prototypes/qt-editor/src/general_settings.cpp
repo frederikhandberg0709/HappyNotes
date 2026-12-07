@@ -14,6 +14,7 @@ constexpr int defaultSidebarBlurRadiusValue = 48;
 constexpr int minimumSidebarBlurRadiusValue = 4;
 constexpr int maximumSidebarBlurRadiusValue = 64;
 constexpr auto spaceSwitcherInSidebarKey = "experimental/spaceSwitcherInSidebar";
+constexpr auto canvasNameLabelsKey = "experimental/canvasNameLabels";
 
 } // namespace
 
@@ -33,7 +34,8 @@ GeneralSettings::GeneralSettings(QObject *parent)
       sidebarBlurRadius_(qBound(minimumSidebarBlurRadiusValue,
           settings_.value(sidebarBlurRadiusKey, defaultSidebarBlurRadiusValue).toInt(),
           maximumSidebarBlurRadiusValue)),
-      spaceSwitcherInSidebar_(settings_.value(spaceSwitcherInSidebarKey, false).toBool())
+      spaceSwitcherInSidebar_(settings_.value(spaceSwitcherInSidebarKey, false).toBool()),
+      canvasNameLabels_(settings_.value(canvasNameLabelsKey, false).toBool())
 {
 }
 
@@ -94,4 +96,13 @@ void GeneralSettings::setSpaceSwitcherInSidebar(bool enabled)
     spaceSwitcherInSidebar_ = enabled;
     settings_.setValue(spaceSwitcherInSidebarKey, enabled);
     emit spaceSwitcherInSidebarChanged();
+}
+
+void GeneralSettings::setCanvasNameLabels(bool enabled)
+{
+    if (canvasNameLabels_ == enabled)
+        return;
+    canvasNameLabels_ = enabled;
+    settings_.setValue(canvasNameLabelsKey, enabled);
+    emit canvasNameLabelsChanged();
 }

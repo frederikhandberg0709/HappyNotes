@@ -156,6 +156,7 @@ fn main() {
             .qml_file("qml/CanvasFolderFlight.qml")
             .qml_file("qml/CanvasFolderFocus.qml")
             .qml_file("qml/CanvasFolderThumbnail.qml")
+            .qml_file("qml/CanvasNameLabel.qml")
             .qml_file("qml/CanvasTabView.qml")
             .qml_file("qml/CanvasTextToolbar.qml")
             .qml_file("qml/CanvasWebCard.qml")

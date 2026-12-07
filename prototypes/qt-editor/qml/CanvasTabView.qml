@@ -1898,7 +1898,10 @@ FocusScope {
                 }
                 readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
                     && !panArea.pressed && !editingMarkdown && !editingText && !interactiveWeb
-                readonly property bool showsHoverLabel: hovered && !root.editingPointer && !cardMenu.visible
+                // Experimental: media shows its name below it instead of on hover.
+                readonly property bool showsNameLabel: GeneralSettings.canvasNameLabels && mediaCard
+                    && referenceName.length > 0 && !root.snapshotMode
+                readonly property bool showsHoverLabel: hovered && !showsNameLabel && !root.editingPointer && !cardMenu.visible
                     && AppearanceSettings.canvasHoverLabels && referenceName.length > 0
                 onShowsHoverLabelChanged: {
                     if (showsHoverLabel)
@@ -2153,6 +2156,31 @@ FocusScope {
                     color: "transparent"
                     border.width: 2
                     border.color: colors.highlight
+                }
+
+                Loader {
+                    // How much larger the media is than a newly inserted one, so labels match those of folders.
+                    readonly property real labelScale: Math.max(cardItem.visibleSize.width / 280, cardItem.visibleSize.height / 170)
+                    anchors.centerIn: parent
+                    // Stay level below rotated media.
+                    rotation: -cardItem.rotation
+                    active: cardItem.showsNameLabel && cardItem.inViewport && labelScale > 0.3
+                    // Missing media shows its name inside the card.
+                    visible: !cardItem.mediaFlight && mediaImage.cacheKey.length > 0
+                    sourceComponent: Item {
+                        CanvasNameLabel {
+                            readonly property real angle: moveArea.rotationAngle
+                            y: (Math.abs(Math.sin(angle)) * cardItem.visibleSize.width
+                                + Math.abs(Math.cos(angle)) * cardItem.visibleSize.height) / 2 + 8 * scale
+                            x: -width * scale / 2
+                            width: Math.max(160, cardItem.visibleSize.width / scale)
+                            scale: parent.parent.labelScale
+                            transformOrigin: Item.TopLeft
+                            name: cardItem.referenceName
+                            details: cardItem.modelData.referenceFolder
+                            highlighted: cardItem.selected
+                        }
+                    }
                 }
 
                 Loader {
