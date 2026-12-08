@@ -245,11 +245,13 @@ fn main() {
         "assets/lucide/text-align-end.svg",
         "assets/lucide/text-align-start.svg",
         "assets/lucide/video.svg",
-        "assets/lucide/volume-1.svg",
-        "assets/lucide/volume-2.svg",
-        "assets/lucide/volume-x.svg",
         "assets/lucide/x.svg",
         "assets/play-circle.svg",
+        "assets/volume/mute.svg",
+        "assets/volume/speaker.svg",
+        "assets/volume/wave-1.svg",
+        "assets/volume/wave-2.svg",
+        "assets/volume/wave-3.svg",
     ])
     .qt_module("Multimedia")
     .qt_module("Network")

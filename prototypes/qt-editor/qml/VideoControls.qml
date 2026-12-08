@@ -182,6 +182,58 @@ Item {
         }
     }
 
+    component VolumeLayer: ControlsImpl.ColorImage {
+        id: volumeLayer
+
+        property string icon
+        // 0 is hidden, 1 is fully shown.
+        property real amount: 1
+        property real hiddenScale: 1
+        // Scaling origin in the 28 x 24 icon grid.
+        property real originX: 12
+
+        anchors.fill: parent
+        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+        sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+        source: "qrc:/qt/qml/Notes/Editor/assets/volume/" + icon + ".svg"
+        color: "white"
+        opacity: Math.max(0, Math.min(1, amount))
+        transform: Scale {
+            origin.x: volumeLayer.width * volumeLayer.originX / 28
+            origin.y: volumeLayer.height / 2
+            xScale: volumeLayer.hiddenScale + (1 - volumeLayer.hiddenScale) * volumeLayer.opacity
+            yScale: xScale
+        }
+    }
+
+    // The speaker stays still while the waves ripple out of it one by one.
+    component VolumeGlyph: Item {
+        id: volumeGlyph
+
+        property int waves: 0
+        property real level: waves
+
+        anchors.centerIn: parent
+        width: 21
+        height: 18
+
+        Behavior on level {
+            NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+        }
+
+        VolumeLayer { icon: "speaker" }
+        VolumeLayer { icon: "mute"; amount: 1 - volumeGlyph.level; hiddenScale: 0.5; originX: 19 }
+        Repeater {
+            model: 3
+            VolumeLayer {
+                required property int index
+                icon: "wave-" + (index + 1)
+                amount: volumeGlyph.level - index
+                hiddenScale: 0.8
+            }
+        }
+    }
+
     component IconButton: Basic.AbstractButton {
         id: button
 
@@ -544,9 +596,9 @@ Item {
                 Accessible.name: silent ? qsTr("Unmute") : qsTr("Mute")
                 onClicked: root.toggleMute()
                 contentItem: Item {
-                    Glyph { icon: "volume-x"; active: muteButton.silent }
-                    Glyph { icon: "volume-1"; active: !muteButton.silent && root.effectiveVolume < 0.5 }
-                    Glyph { icon: "volume-2"; active: root.effectiveVolume >= 0.5 }
+                    VolumeGlyph {
+                        waves: muteButton.silent ? 0 : Math.min(3, 1 + Math.floor(root.effectiveVolume * 3))
+                    }
                 }
             }
 
