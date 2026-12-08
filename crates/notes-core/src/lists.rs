@@ -1176,7 +1176,7 @@ fn outdent_items(
 }
 
 /// Lines a list toggle acts on: the current line, or every non-blank selected line.
-fn list_toggle_target_lines(source: &str, selection: &Range<usize>) -> Option<Vec<(usize, usize)>> {
+pub(crate) fn list_toggle_target_lines(source: &str, selection: &Range<usize>) -> Option<Vec<(usize, usize)>> {
     if !valid_selection(source, selection) {
         return None;
     }
@@ -1588,7 +1588,7 @@ fn remove_ranges(
     apply_replacements(source, &edits, selection)
 }
 
-fn apply_replacements(
+pub(crate) fn apply_replacements(
     source: &str,
     edits: &[(Range<usize>, String)],
     selection: Range<usize>,
@@ -1683,7 +1683,7 @@ fn shift_offset_after_edits(offset: usize, edits: &[(Range<usize>, String)]) -> 
     (offset as isize + delta).max(0) as usize
 }
 
-fn text_edit_from_diff(source: &str, updated: String, selection: Range<usize>) -> TextEdit {
+pub(crate) fn text_edit_from_diff(source: &str, updated: String, selection: Range<usize>) -> TextEdit {
     let old_bytes = source.as_bytes();
     let new_bytes = updated.as_bytes();
     let min_len = old_bytes.len().min(new_bytes.len());

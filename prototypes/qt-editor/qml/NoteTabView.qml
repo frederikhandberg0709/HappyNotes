@@ -153,6 +153,25 @@ Item {
 
     readonly property bool inTable: editor.inTable
     readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
+    readonly property bool allowsFormattingToolbar: !embeddedInCanvas && !snapshotMode && !readingMode && !mediaViewer.opened
+    readonly property bool formattingMenuOpen: formattingToolbar.menuOpen
+    // Space taken by the formatting toolbar above the bottom edge. Toasts stay above it, and it
+    // stays reserved while the toolbar is hidden so that they never move.
+    readonly property real bottomControlsHeight: allowsFormattingToolbar
+        ? formattingToolbar.height + formattingToolbar.bottomMargin : 0
+    // Bottom space that lets the text scroll clear of the toolbar. Reading mode keeps it so that
+    // switching modes does not change the document height.
+    readonly property real formattingToolbarClearance: embeddedInCanvas || snapshotMode
+        ? 0 : formattingToolbar.height + formattingToolbar.bottomMargin + 12
+    readonly property bool editorHasFocus: {
+        for (let item = root.Window.window?.activeFocusItem; item; item = item.parent) {
+            if (item === editorScrollView)
+                return true
+        }
+        return false
+    }
+    // Hides the formatting toolbar until typing pauses.
+    property bool typing: false
     readonly property bool acceptsSidebarFileDrop: canFormat && !editor.activeTableIsComposing()
     readonly property bool acceptsWebMediaDrop: !snapshotMode && !canvasPreview && !canvasTextObject
         && !readingMode && !modalBlocked && canFormat && !editor.activeTableIsComposing()
@@ -1228,6 +1247,29 @@ Item {
         modeSwitchScrollY = -1
     }
 
+    function noteTyping() {
+        typing = true
+        typingTimer.restart()
+    }
+
+    Timer {
+        id: typingTimer
+        interval: 1500
+        onTriggered: root.typing = false
+    }
+
+    HoverHandler {
+        property point lastPosition: Qt.point(-1, -1)
+        onPointChanged: {
+            // Content that moves under a resting pointer also sends hover events.
+            const position = point.scenePosition
+            if (position.x === lastPosition.x && position.y === lastPosition.y)
+                return
+            lastPosition = position
+            root.typing = false
+        }
+    }
+
     function toggleBold() { editor.toggleBold() }
     function toggleItalic() { editor.toggleItalic() }
     function toggleBulletList() { editor.toggleBulletList() }
@@ -1585,7 +1627,7 @@ Item {
         ? contentAreaWidth
         : Math.min(contentAreaWidth, MarkdownEditorSettings.fullWidthEditorWidth + editor.leftPadding * 2)
     readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + 30
-    readonly property real pageBottomMargin: root.snapshotMode ? 0 : 30
+    readonly property real pageBottomMargin: root.snapshotMode ? 0 : Math.max(30, root.formattingToolbarClearance)
     readonly property real pageHeight: 1100
     readonly property real pageGap: 16
     readonly property real pageCornerRadius: 20
@@ -1696,7 +1738,7 @@ Item {
             const topThreshold = docY <= root.topInset + (root.showsPage ? 64 : 32)
                 ? 0
                 : Math.max(0, docY - root.topInset - 12)
-            const bottomPad = root.showsPage ? 38 : 8
+            const bottomPad = Math.max(root.showsPage ? 38 : 8, root.formattingToolbarClearance)
             if (contentY > topThreshold)
                 contentY = topThreshold
             else if (contentY + height < docY + r.height + bottomPad)
@@ -1743,7 +1785,8 @@ Item {
             topPadding: root.canvasTextObject ? 8 : root.embeddedInCanvas ? root.canvasMarkdownVerticalPadding
                 : root.showsPage ? 0 : (root.topInset + 28)
             bottomPadding: root.showsPage || root.snapshotMode ? 0
-                : root.embeddedInCanvas && !root.canvasTextObject ? root.canvasMarkdownVerticalPadding : 20
+                : root.embeddedInCanvas && !root.canvasTextObject ? root.canvasMarkdownVerticalPadding
+                : Math.max(20, root.formattingToolbarClearance)
             textMargin: root.showsPage ? 40 : 0
             onCursorRectangleChanged: editorScrollView.ensureVisible(cursorRectangle)
 
@@ -3176,6 +3219,29 @@ Item {
                     applyTextEdit(() => inspector.toggleItalic(textDocument, selectionStart, selectionEnd))
                 }
 
+                function applyFormat(action) {
+                    switch (action) {
+                    case "toggleBold":
+                        toggleBold()
+                        return
+                    case "toggleItalic":
+                        toggleItalic()
+                        return
+                    case "toggleBulletList":
+                        toggleBulletList()
+                        return
+                    case "toggleChecklist":
+                        toggleChecklist()
+                        return
+                    }
+                    if (activeTableIndex >= 0 || readOnly || inputMethodComposing)
+                        return
+                    if (action === "table")
+                        applyInsertedTable(inspector.applyFormat(textDocument, selectionStart, selectionEnd, action))
+                    else
+                        applyTextEdit(() => inspector.applyFormat(textDocument, selectionStart, selectionEnd, action))
+                }
+
                 function toggleBulletList() {
                     if (activeTableIndex >= 0)
                         return
@@ -3354,6 +3420,17 @@ Item {
 
                     // Qt maps the macOS Command key to ControlModifier.
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
+
+                    if (formattingToolbar.handleMenuKey(event, modifiers)) {
+                        event.accepted = true
+                        return
+                    }
+
+                    if (modifiers === Qt.NoModifier || modifiers === Qt.ShiftModifier) {
+                        // Backspace, Return, and Tab also carry text; arrow keys do not.
+                        if ((event.text.length > 0 && event.key !== Qt.Key_Escape) || event.key === Qt.Key_Delete)
+                            root.noteTyping()
+                    }
 
                     if (slashCommandPopup.handleKey(event, modifiers)) {
                         event.accepted = true
@@ -3802,6 +3879,8 @@ Item {
                         return
                     root.adjustPendingWebMediaPositions(lastSyncedText, text)
                     lastSyncedText = text
+                    if (syncingFromTableCell)
+                        root.noteTyping()
                     if (root.hoveredSourceMedia !== null)
                         root.dismissSourceMediaHover(true, false)
                     if (root.paragraphFocusEnabled)
@@ -3876,6 +3955,7 @@ Item {
                     Qt.callLater(refreshMarkdown)
                 }
                 onInputMethodComposingChanged: {
+                    root.noteTyping()
                     Qt.callLater(refreshMarkdown)
                     Qt.callLater(refreshParagraphFocus)
                 }
@@ -3911,6 +3991,32 @@ Item {
             anchors.bottom: parent.bottom
             anchors.right: parent.right
             anchors.rightMargin: root.rightInset
+        }
+    }
+
+    FormattingToolbar {
+        id: formattingToolbar
+        z: 16
+        x: Math.round(root.leftInset + (root.contentAreaWidth - width) / 2)
+        availableWidth: root.contentAreaWidth - 32
+        shown: root.allowsFormattingToolbar && root.isCurrentTab && !root.modalBlocked
+            && (menuOpen || (root.editorHasFocus && !slashCommandPopup.visible
+                && !editor.inputMethodComposing
+                && (!root.typing || editor.selectionStart !== editor.selectionEnd)))
+        inTable: editor.activeTableIndex >= 0
+        activeFormats: shown && !inTable
+            ? (editor.text, inspector.activeFormats(editor.textDocument, editor.selectionStart, editor.selectionEnd))
+            : 0
+        insertCommands: slashCommandPopup.commands
+        blurSource: editorScrollView
+        devicePixelRatio: root.devicePixelRatio
+        darkMode: editor.isDarkMode
+        tooltipHost: root.tooltipHost
+        tooltipKey: "button:note-format:" + root.tabId
+        onFormatRequested: action => {
+            editor.applyFormat(action)
+            // Table cells report every edit as typing.
+            root.typing = false
         }
     }
 

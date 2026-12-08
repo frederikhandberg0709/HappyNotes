@@ -13,6 +13,10 @@ Item {
     property var confirmCallback: null
     property var dismissCallback: null
     property bool showing: false
+    // Distance from the window's bottom edge, above the controls of the active tab.
+    property real bottomOffset: 22
+    // Keeps the toast from expiring while something covers it.
+    property bool held: false
 
     readonly property bool hasAction: actionLabel.length > 0
     readonly property int autoHideMs: hasAction ? 10000 : (isError ? 5200 : 3200)
@@ -67,7 +71,7 @@ Item {
     anchors.left: parent ? parent.left : undefined
     anchors.right: parent ? parent.right : undefined
     anchors.bottom: parent ? parent.bottom : undefined
-    anchors.bottomMargin: 22
+    anchors.bottomMargin: bottomOffset
     height: card.implicitHeight
     visible: card.opacity > 0.001
 
@@ -76,7 +80,9 @@ Item {
         interval: root.autoHideMs
         repeat: false
         onTriggered: {
-            if (!toastHover.hovered)
+            if (root.held)
+                restart()
+            else if (!toastHover.hovered)
                 root.dismiss()
         }
     }

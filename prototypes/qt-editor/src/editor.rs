@@ -21,7 +21,7 @@ use notes_core::{
     table_append_row, table_arrow_entry,
     table_delete_column, table_delete_row, table_enter, table_insert_line_break,
     table_move_column, table_set_cell, table_tab, toggle_checkbox_at_line, toggle_inline_format,
-    toggle_list, toggle_task_completion, unescape_cell_text, unescaped_cell_chars, ArrowDirection,
+    insert_block, set_block_type, toggle_link, toggle_list, toggle_task_completion, BlockType, unescape_cell_text, unescaped_cell_chars, ArrowDirection,
     AttachmentSyntax, CollapseArrowDirection, ColumnSide, CodeBlockSpan, ContextMenuTarget,
     DocumentSpans, HeadingId, HeadingSection, HeadingSpan, InlineFormat, InlineKind, InlineSpan,
     LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MathSpan, MediaSpan, MediaSyntax,
@@ -301,10 +301,23 @@ mod ffi {
         fn is_in_table(self: &SpanInspector, source: &QString, start: i32, end: i32) -> bool;
 
         /// Bitmask of formatting active at the selection: 1 bold, 2 italic,
-        /// 4 bullet list, 8 numbered list, 16 checklist.
+        /// 4 bullet list, 8 numbered list, 16 checklist, 32 strikethrough, 64 highlight, 128 link.
+        /// Bits 8 and up hold the block type: 0 paragraph, 1 to 6 heading level, 7 quote,
+        /// 8 bullet list, 9 numbered list, 10 checklist, 11 code, 12 mixed.
         #[qinvokable]
         #[cxx_name = "activeFormats"]
         fn active_formats(self: &SpanInspector, document: &QVariant, start: i32, end: i32) -> i32;
+
+        /// Run a formatting toolbar action: an inline style, a link, a block type, or a block to insert.
+        #[qinvokable]
+        #[cxx_name = "applyFormat"]
+        fn apply_format(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            action: &QString,
+        ) -> QVariant;
 
         #[qinvokable]
         #[cxx_name = "toggleBold"]
@@ -1839,16 +1852,60 @@ impl ffi::SpanInspector {
             return 0;
         };
         let formats = active_formats(&source, selection);
+        let block = match formats.block {
+            BlockType::Paragraph => 0,
+            BlockType::Heading(level) => i32::from(level),
+            BlockType::Quote => 7,
+            BlockType::BulletList => 8,
+            BlockType::NumberedList => 9,
+            BlockType::Checklist => 10,
+            BlockType::Code => 11,
+            BlockType::Mixed => 12,
+        };
         [
             formats.bold,
             formats.italic,
             formats.bullet_list,
             formats.numbered_list,
             formats.checklist,
+            formats.strikethrough,
+            formats.highlight,
+            formats.link,
         ]
         .into_iter()
         .enumerate()
-        .fold(0, |mask, (bit, active)| if active { mask | 1 << bit } else { mask })
+        .fold(block << 8, |mask, (bit, active)| if active { mask | 1 << bit } else { mask })
+    }
+
+    fn apply_format(
+        &self,
+        document: &QVariant,
+        start: i32,
+        end: i32,
+        action: &QString,
+    ) -> QVariant {
+        let action = String::from(action);
+        apply_text_edit(document, start, end, |source, selection| {
+            let block = match action.as_str() {
+                "strikethrough" => {
+                    return toggle_inline_format(source, selection, InlineFormat::Strikethrough)
+                }
+                "highlight" => {
+                    return toggle_inline_format(source, selection, InlineFormat::Highlight)
+                }
+                "link" => return toggle_link(source, selection),
+                "text" => BlockType::Paragraph,
+                "h1" => BlockType::Heading(1),
+                "h2" => BlockType::Heading(2),
+                "h3" => BlockType::Heading(3),
+                "quote" => BlockType::Quote,
+                "bullet" => BlockType::BulletList,
+                "numbered" => BlockType::NumberedList,
+                "task" => BlockType::Checklist,
+                command => return insert_block(source, selection, command),
+            };
+            set_block_type(source, selection, block)
+        })
     }
 
     fn toggle_bold(&self, document: &QVariant, start: i32, end: i32) -> QVariant {

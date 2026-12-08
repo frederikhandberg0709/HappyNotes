@@ -172,6 +172,7 @@ fn main() {
             .qml_file("qml/FileSnapshots.qml")
             .qml_file("qml/FileKindIcon.qml")
             .qml_file("qml/FolderTooltipOverlay.qml")
+            .qml_file("qml/FormattingToolbar.qml")
             .qml_file("qml/GlobalSearchPanel.qml")
             .qml_file("qml/HeadingCollapseOverlay.qml")
             .qml_file("qml/HelpDialogs.qml")
@@ -218,6 +219,7 @@ fn main() {
     .qrc_resources([
         "assets/happynotes-logo.svg",
         "assets/hidden-syntax.ttf",
+        "assets/lucide/bold.svg",
         "assets/lucide/bookmark.svg",
         "assets/lucide/chevron-right.svg",
         "assets/lucide/chevrons-down-up.svg",
@@ -229,7 +231,11 @@ fn main() {
         "assets/lucide/folder.svg",
         "assets/lucide/image.svg",
         "assets/lucide/info.svg",
+        "assets/lucide/italic.svg",
         "assets/lucide/layout-dashboard.svg",
+        "assets/lucide/link.svg",
+        "assets/lucide/list-todo.svg",
+        "assets/lucide/list.svg",
         "assets/lucide/maximize-2.svg",
         "assets/lucide/minus.svg",
         "assets/lucide/paperclip.svg",

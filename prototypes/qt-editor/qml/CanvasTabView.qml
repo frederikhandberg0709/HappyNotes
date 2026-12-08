@@ -43,6 +43,9 @@ FocusScope {
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
+    // Space taken by the zoom controls above the bottom edge; toasts stay above it.
+    readonly property real bottomControlsHeight: zoomControls.height + zoomControls.anchors.bottomMargin
+
     signal toastRequested(string heading, string message, bool isError)
     signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss)
     signal fileSavedAs(string fileUrl)

@@ -34,7 +34,7 @@ T.Popup {
 
     readonly property int rowHeight: 28
     readonly property int slideDuration: 120
-    readonly property real listMaxHeight: 244
+    property real listMaxHeight: 244
     readonly property real headerAreaHeight: showSearch ? 38 : 0
     readonly property real computedHeight:
         headerAreaHeight + (showSearch ? 1 : 0) + Math.min(listMaxHeight, Math.max(32, entries.length * rowHeight + 8))

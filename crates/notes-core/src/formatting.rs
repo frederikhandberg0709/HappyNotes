@@ -1,7 +1,8 @@
 use std::ops::Range;
 
 use crate::{
-    document_spans, list_kind_active, DocumentSpans, HeadingSpan, InlineKind, InlineSpan,
+    block_formatting::{block_type_at, link_at},
+    document_spans, list_kind_active, BlockType, DocumentSpans, HeadingSpan, InlineKind, InlineSpan,
     ListItemSpan, ListToggleKind,
 };
 
@@ -9,6 +10,8 @@ use crate::{
 pub enum InlineFormat {
     Bold,
     Italic,
+    Strikethrough,
+    Highlight,
 }
 
 impl InlineFormat {
@@ -16,13 +19,16 @@ impl InlineFormat {
         match self {
             Self::Bold => InlineKind::Bold,
             Self::Italic => InlineKind::Italic,
+            Self::Strikethrough => InlineKind::Strikethrough,
+            Self::Highlight => InlineKind::Highlight,
         }
     }
 
-    fn opposite_kind(self) -> InlineKind {
+    fn opposite_kind(self) -> Option<InlineKind> {
         match self {
-            Self::Bold => InlineKind::Italic,
-            Self::Italic => InlineKind::Bold,
+            Self::Bold => Some(InlineKind::Italic),
+            Self::Italic => Some(InlineKind::Bold),
+            Self::Strikethrough | Self::Highlight => None,
         }
     }
 
@@ -30,6 +36,8 @@ impl InlineFormat {
         match self {
             Self::Bold => "**",
             Self::Italic => "*",
+            Self::Strikethrough => "~~",
+            Self::Highlight => "==",
         }
     }
 }
@@ -56,7 +64,7 @@ impl TextEdit {
     }
 }
 
-/// Toggle bold or italic Markdown delimiters around the selection or caret.
+/// Toggle inline Markdown delimiters around the selection or caret.
 pub fn toggle_inline_format(
     source: &str,
     selection: Range<usize>,
@@ -87,6 +95,10 @@ pub struct ActiveFormats {
     pub bullet_list: bool,
     pub numbered_list: bool,
     pub checklist: bool,
+    pub strikethrough: bool,
+    pub highlight: bool,
+    pub link: bool,
+    pub block: BlockType,
 }
 
 pub fn active_formats(source: &str, selection: Range<usize>) -> ActiveFormats {
@@ -106,11 +118,7 @@ pub fn active_formats(source: &str, selection: Range<usize>) -> ActiveFormats {
             })
             .is_some();
         }
-        trim_whitespace_range(source, selection.clone())
-            .and_then(|range| trim_list_markers(range, &spans.list_items))
-            .and_then(|range| trim_heading_markers(range, &spans.headings))
-            .and_then(|range| trim_whitespace_range(source, range))
-            .is_some_and(|range| {
+        trim_block_markers(source, selection.clone(), &spans).is_some_and(|range| {
                 find_enclosing_matching_span(&spans.inlines, format.kind(), &range).is_some()
             })
     };
@@ -121,6 +129,10 @@ pub fn active_formats(source: &str, selection: Range<usize>) -> ActiveFormats {
         bullet_list: list_kind_active(source, &spans, &selection, ListToggleKind::Bullet),
         numbered_list: list_kind_active(source, &spans, &selection, ListToggleKind::Ordered),
         checklist: list_kind_active(source, &spans, &selection, ListToggleKind::Task),
+        strikethrough: inline_active(InlineFormat::Strikethrough),
+        highlight: inline_active(InlineFormat::Highlight),
+        link: link_at(&spans, &selection).is_some(),
+        block: block_type_at(source, &spans, &selection),
     }
 }
 
@@ -164,8 +176,8 @@ fn toggle_at_caret(
         });
     }
 
-    if let Some(other) = innermost_matching_span(&spans.inlines, format.opposite_kind(), |span| {
-        span.is_active(&caret)
+    if let Some(other) = format.opposite_kind().and_then(|kind| {
+        innermost_matching_span(&spans.inlines, kind, |span| span.is_active(&caret))
     }) {
         let [open, close] = other.emphasis_markers()?;
         let content = open.end..close.start;
@@ -201,7 +213,12 @@ fn remove_empty_delimiters(
             .any(|span| span.source.start <= index && index < span.source.end)
     };
 
-    for delim in [b'*', b'_'] {
+    let delimiters: &[u8] = match format {
+        InlineFormat::Bold | InlineFormat::Italic => b"*_",
+        InlineFormat::Strikethrough => b"~",
+        InlineFormat::Highlight => b"=",
+    };
+    for &delim in delimiters {
         let mut left = 0;
         let bytes = source.as_bytes();
         while left < pos && bytes[pos - 1 - left] == delim && !byte_in_span(pos - 1 - left) {
@@ -216,8 +233,9 @@ fn remove_empty_delimiters(
         }
         let pair = left.min(right);
         let width = match format {
-            InlineFormat::Bold if pair >= 2 => 2,
             InlineFormat::Italic if pair % 2 == 1 => 1,
+            InlineFormat::Italic => continue,
+            _ if pair >= 2 => 2,
             _ => continue,
         };
         let start = pos - width;
@@ -236,10 +254,7 @@ fn toggle_selection(
     format: InlineFormat,
     spans: &DocumentSpans,
 ) -> Option<TextEdit> {
-    let trimmed = trim_whitespace_range(source, selection)?;
-    let trimmed = trim_list_markers(trimmed, &spans.list_items)?;
-    let trimmed = trim_heading_markers(trimmed, &spans.headings)?;
-    let trimmed = trim_whitespace_range(source, trimmed)?;
+    let trimmed = trim_block_markers(source, selection, spans)?;
 
     if let Some(span) = find_enclosing_matching_span(&spans.inlines, format.kind(), &trimmed) {
         return unwrap_or_split_span(source, span, &trimmed, format, &spans.inlines);
@@ -539,12 +554,6 @@ fn toggle_multi_block(
 fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Vec<Range<usize>> {
     let headings = &spans.headings;
     let list_items = &spans.list_items;
-    let trim_block_markers = |r: Range<usize>| {
-        trim_whitespace_range(source, r)
-            .and_then(|r| trim_list_markers(r, list_items))
-            .and_then(|r| trim_heading_markers(r, headings))
-            .and_then(|r| trim_whitespace_range(source, r))
-    };
     let mut chunks = Vec::new();
     let mut current_start: Option<usize> = None;
     let mut current_end = range.start;
@@ -570,13 +579,13 @@ fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Ve
 
         if line_content.trim().is_empty() {
             if let Some(start) = current_start.take() {
-                if let Some(chunk) = trim_block_markers(start..current_end) {
+                if let Some(chunk) = trim_block_markers(source, start..current_end, spans) {
                     chunks.push(chunk);
                 }
             }
         } else if let Some(table) = table {
             if let Some(start) = current_start.take() {
-                if let Some(chunk) = trim_block_markers(start..current_end) {
+                if let Some(chunk) = trim_block_markers(source, start..current_end, spans) {
                     chunks.push(chunk);
                 }
             }
@@ -597,11 +606,11 @@ fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Ve
             }
         } else if is_heading || is_list_item {
             if let Some(start) = current_start.take() {
-                if let Some(chunk) = trim_block_markers(start..current_end) {
+                if let Some(chunk) = trim_block_markers(source, start..current_end, spans) {
                     chunks.push(chunk);
                 }
             }
-            if let Some(chunk) = trim_block_markers(line_start..content_end) {
+            if let Some(chunk) = trim_block_markers(source, line_start..content_end, spans) {
                 chunks.push(chunk);
             }
         } else {
@@ -613,7 +622,7 @@ fn block_chunks(source: &str, range: &Range<usize>, spans: &DocumentSpans) -> Ve
     }
 
     if let Some(start) = current_start {
-        if let Some(chunk) = trim_block_markers(start..current_end) {
+        if let Some(chunk) = trim_block_markers(source, start..current_end, spans) {
             chunks.push(chunk);
         }
     }
@@ -630,6 +639,18 @@ fn innermost_matching_span<'a>(
         .iter()
         .filter(|span| span.kind == kind && span.emphasis_markers().is_some() && predicate(span))
         .min_by_key(|span| span.source.len())
+}
+
+/// Trim whitespace and list or heading markers from the ends of `range`.
+pub(crate) fn trim_block_markers(
+    source: &str,
+    range: Range<usize>,
+    spans: &DocumentSpans,
+) -> Option<Range<usize>> {
+    trim_whitespace_range(source, range)
+        .and_then(|range| trim_list_markers(range, &spans.list_items))
+        .and_then(|range| trim_heading_markers(range, &spans.headings))
+        .and_then(|range| trim_whitespace_range(source, range))
 }
 
 fn trim_whitespace_range(source: &str, range: Range<usize>) -> Option<Range<usize>> {
@@ -675,7 +696,7 @@ fn trim_heading_markers(mut range: Range<usize>, headings: &[HeadingSpan]) -> Op
     (range.start < range.end).then_some(range)
 }
 
-fn word_range_at(source: &str, pos: usize) -> Option<Range<usize>> {
+pub(crate) fn word_range_at(source: &str, pos: usize) -> Option<Range<usize>> {
     let mut start = pos;
     for (index, ch) in source[..pos].char_indices().rev() {
         if is_word_char(ch) {
@@ -736,6 +757,22 @@ mod tests {
         let source = "**bold words** plain";
         assert!(active_formats(source, 2..12).bold);
         assert!(!active_formats(source, 2..18).bold);
+    }
+
+    #[test]
+    fn toggles_strikethrough_and_highlight() {
+        for (format, marked) in [
+            (InlineFormat::Strikethrough, "a ~~word~~"),
+            (InlineFormat::Highlight, "a ==word=="),
+        ] {
+            assert_eq!(apply("a word", 2..6, format), (marked.to_string(), 4..8));
+            assert_eq!(apply(marked, 4..8, format), ("a word".to_string(), 2..6));
+            assert_eq!(apply(marked, 5..5, format), ("a word".to_string(), 3..3));
+            let (empty, caret) = apply("", 0..0, format);
+            assert_eq!(apply(&empty, caret, format), (String::new(), 0..0));
+        }
+        let formats = active_formats("~~a~~ ==b==", 3..3);
+        assert!(formats.strikethrough && !formats.highlight);
     }
 
     #[test]

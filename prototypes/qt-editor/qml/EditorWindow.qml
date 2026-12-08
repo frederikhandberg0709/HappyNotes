@@ -5735,5 +5735,10 @@ AppearanceWindow {
     ToastOverlay {
         id: toastOverlay
         z: 1300
+        anchors.leftMargin: window.leftSidebarOccupiedWidth
+        anchors.rightMargin: window.rightSidebarOccupiedWidth
+        bottomOffset: diskWarningBanner.height
+            + Math.max(22, (window.activeTabView?.bottomControlsHeight ?? 0) + 8)
+        held: window.activeNoteView?.formattingMenuOpen ?? false
     }
 }

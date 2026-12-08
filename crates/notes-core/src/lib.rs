@@ -4,6 +4,7 @@ use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEn
 
 mod attachments;
 mod autolinks;
+mod block_formatting;
 pub mod canvas;
 mod code_blocks;
 mod editing;
@@ -22,6 +23,7 @@ pub mod web_media;
 
 pub use attachments::{document_attachments, AttachmentOccurrence, AttachmentSyntax};
 
+pub use block_formatting::{insert_block, set_block_type, toggle_link, BlockType};
 pub use code_blocks::{
     code_block_enter, code_block_tab, code_preview_blocks, insert_code_block, set_code_block_language,
     CodeBlockSpan, CodePreviewBlock,
