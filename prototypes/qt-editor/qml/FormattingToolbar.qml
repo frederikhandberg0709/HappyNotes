@@ -138,8 +138,11 @@ Item {
             Accessible.name: qsTr("Block type")
             tooltipId: "block"
             opensMenu: true
+            // The icon buttons' scale would move this wide button's edges too far.
+            pressedScale: 0.97
 
             contentItem: Item {
+                scale: blockButton.visualScale
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 11
@@ -149,7 +152,7 @@ Item {
                     text: toolbar.inTable ? qsTr("Table") : toolbar.blockNames[toolbar.blockIndex]
                     elide: Text.ElideRight
                     font.pixelSize: 13
-                    color: palette.windowText
+                    color: blockButton.inkColor
                 }
                 ControlsImpl.ColorImage {
                     id: chevron
@@ -161,7 +164,7 @@ Item {
                     rotation: 90
                     sourceSize: Qt.size(24, 24)
                     source: "qrc:/qt/qml/Notes/Editor/assets/lucide/chevron-right.svg"
-                    color: Qt.alpha(palette.windowText, 0.6)
+                    color: Qt.alpha(blockButton.inkColor, blockButton.inkColor.a * 0.65)
                 }
             }
             onMenuRequested: toolbar.openMenu(blockButton, toolbar.blockEntries,
@@ -275,7 +278,33 @@ Item {
         property bool highlighted: false
         property bool opensMenu: false
         property bool closesMenu: false
+        property real pressedScale: 0.9
+        readonly property bool menuShown: menu.opened && menu.anchorButton === button
+        // A trackpad tap can end before the press is visible, so hold it briefly.
+        readonly property bool visuallyPressed: down || pressTimer.running
+        property real visualScale: visuallyPressed ? pressedScale : 1
+        readonly property color inkColor: Qt.alpha(palette.windowText,
+            !enabled ? 0.28 : hovered || highlighted || visuallyPressed || menuShown ? 1 : 0.78)
         signal menuRequested()
+
+        Timer {
+            id: pressTimer
+            interval: 90
+        }
+
+        // Press in quickly and ease back out. Only the visuals scale, so the click area stays put.
+        Behavior on visualScale {
+            id: scaleBehavior
+            NumberAnimation {
+                duration: scaleBehavior.targetValue < 1 ? 70 : 180
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        HoverHandler {
+            enabled: button.enabled
+            cursorShape: Qt.PointingHandCursor
+        }
 
         width: 32
         height: 30
@@ -287,7 +316,10 @@ Item {
         Accessible.checked: highlighted
 
         // A press outside the menu closes it before the click arrives.
-        onPressed: closesMenu = menu.visible && menu.anchorButton === button
+        onPressed: {
+            pressTimer.restart()
+            closesMenu = menu.visible && menu.anchorButton === button
+        }
         onClicked: {
             if (opensMenu && !closesMenu)
                 menuRequested()
@@ -295,21 +327,31 @@ Item {
         }
 
         contentItem: Item {
+            scale: button.visualScale
             ControlsImpl.ColorImage {
                 anchors.centerIn: parent
                 width: 16
                 height: 16
                 sourceSize: Qt.size(32, 32)
                 source: "qrc:/qt/qml/Notes/Editor/assets/lucide/" + button.icon.name + ".svg"
-                color: palette.windowText
+                color: button.inkColor
             }
         }
 
         background: Rectangle {
             radius: height / 2
-            color: button.highlighted || button.down || (menu.opened && menu.anchorButton === button)
-                ? Qt.alpha(palette.highlight, 0.22)
-                : button.hovered ? Qt.alpha(palette.windowText, 0.10) : "transparent"
+            scale: button.visualScale
+            // The accent marks active formatting; hover and press stay neutral.
+            color: button.highlighted
+                ? Qt.alpha(palette.highlight, AppearanceSettings.selectedBackgroundOpacity
+                    + (button.visuallyPressed ? 0.12 : button.hovered ? 0.06 : 0))
+                : Qt.alpha(palette.windowText, button.visuallyPressed || button.menuShown
+                    ? AppearanceSettings.pressedBackgroundOpacity
+                    : button.enabled && button.hovered ? AppearanceSettings.hoverBackgroundOpacity : 0)
+
+            Behavior on color {
+                ColorAnimation { duration: 100; easing.type: Easing.OutCubic }
+            }
         }
 
         ButtonTooltip {
@@ -317,7 +359,8 @@ Item {
             hoverHost: toolbar.tooltipHost
             hoverSource: "tab"
             hoverKey: toolbar.tooltipKey + ":" + button.tooltipId
-            hovered: !!hoverHost?.active && toolbar.shown && button.enabled && button.hovered && !menu.visible
+            hovered: !!hoverHost?.active && toolbar.shown && button.enabled && button.hovered && !button.down
+                && !menu.visible
             text: button.Accessible.name
             shortcut: button.tooltipShortcut
             aboveAnchor: true
