@@ -102,6 +102,13 @@ Item {
         cursorShape: Qt.ArrowCursor
     }
 
+    // The captured text has no background, so hide the sharp text behind its blurred copy.
+    Rectangle {
+        anchors.fill: parent
+        radius: background.radius
+        color: background.surfaceColor
+    }
+
     SidebarBlurBackdrop {
         anchors.fill: parent
         sourceItem: toolbar.blurSource
@@ -114,9 +121,11 @@ Item {
 
     Rectangle {
         id: background
+        readonly property color surfaceColor: toolbar.darkMode
+            ? Qt.tint(palette.window, Qt.alpha("#ffffff", 0.06)) : palette.base
         anchors.fill: parent
         radius: height / 2
-        color: Qt.alpha(toolbar.darkMode ? Qt.tint(palette.window, Qt.alpha("#ffffff", 0.06)) : palette.base, 0.78)
+        color: Qt.alpha(surfaceColor, 0.78)
         border.color: Qt.alpha(palette.windowText, toolbar.darkMode ? 0.16 : 0.14)
     }
 
