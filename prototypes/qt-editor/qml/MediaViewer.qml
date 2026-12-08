@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Effects
 import QtMultimedia
 import Notes.Editor
 
+// Shows images, videos and cards in front of a tab. Items with `isCard` show their `card`
+// through `cardDelegate` instead of a file.
 FocusScope {
     id: root
 
@@ -21,9 +24,11 @@ FocusScope {
     property string altText: ""
     property string fileName: ""
     property bool isVideo: false
+    property bool isCard: false
     property var mediaItems: []
     property int mediaIndex: -1
     readonly property bool hasMediaSequence: mediaItems.length > 1
+    readonly property var currentMedia: mediaItems[mediaIndex] ?? null
     readonly property real thumbnailCornerRadius: 8
     property real zoomChromeProgress: visible && !isVideo && imageStage.displayedZoom > 1.0001 ? 1 : 0
 
@@ -33,9 +38,28 @@ FocusScope {
     property int slideArrivalSide: 0
     property int slideArrivalIndex: -1
     readonly property real slideOffset: slideProgress * viewerContent.width
-    readonly property bool liveMediaReady: isVideo
+    readonly property bool liveMediaReady: isCard || (isVideo
         ? videoFrameOverlay.hasRenderedFrame || posterCacheKey !== "" || videoPlayer.error !== MediaPlayer.NoError
-        : fullImage.status === Image.Ready || fullImage.status === Image.Error
+        : fullImage.status === Image.Ready || fullImage.status === Image.Error)
+
+    // Draws the `shownCard` of its parent, see CardPreview.
+    property Component cardDelegate: null
+    readonly property real cardAspect: 89 / 120
+    // Returns the center, size and rotation of a card's place behind the viewer, in this item,
+    // or null when it has none. Cards fly between that place and the viewer.
+    property var homeGeometry: null
+    readonly property var homeCard: homeGeometry ? currentMedia?.card ?? null : null
+    // 0 at the card's place, 1 in the viewer.
+    property real flightProgress: 1
+    readonly property real flightChromeOpacity: Math.max(0, flightProgress * 2 - 1)
+    // The flying card stands in for the media until that has loaded.
+    property bool flightVisible: false
+    property bool flyingHome: false
+    // Where the media was when it started to fly home. Null for its usual place.
+    property var flightStart: null
+    property bool closeAfterSlide: false
+    readonly property bool opening: flightAnimation.running && !flyingHome
+    readonly property bool closing: closeAnimation.running || flyingHome
 
     property string dismissGesture: ""
     property real dismissProgress: 0
@@ -55,9 +79,9 @@ FocusScope {
     readonly property real maxInteractiveProgress: 1.7
     readonly property real dismissalEnd: 2.8
     readonly property real dismissAmount: Math.abs(dismissProgress)
-    readonly property real gestureBackdropOpacity: Math.max(0, 1 - dismissAmount / dismissalEnd)
-    readonly property real topBlurOpacity: 1 - opacity * gestureBackdropOpacity * (1 - zoomChromeProgress)
-    readonly property bool gestureInputEnabled: visible && !inputBlocked && !closeAnimation.running
+    readonly property real backdropOpacity: flightProgress * Math.max(0, 1 - dismissAmount / dismissalEnd)
+    readonly property real topBlurOpacity: 1 - opacity * backdropOpacity * (1 - zoomChromeProgress)
+    readonly property bool gestureInputEnabled: visible && !inputBlocked && !closing && !opening
         && !slideAnimation.running && !dismissing && !isScrubbing && !isDraggingVolume
     readonly property bool canNavigateByPointer: hasMediaSequence && gestureInputEnabled
         && !pinchingImage && dismissGesture === "" && !imageStage.zoomed
@@ -86,10 +110,11 @@ FocusScope {
         && videoPointer.y >= videoControls.y && videoPointer.y < videoControls.y + videoControls.height
     readonly property bool playerHovered: videoHovered || videoControls.hovered
     readonly property bool showVideoControls:
-        root.isVideo && root.opened && videoPlayer.error === MediaPlayer.NoError
+        root.isVideo && root.opened && !root.flightVisible && videoPlayer.error === MediaPlayer.NoError
         && (playerHovered || isScrubbing || isDraggingVolume || videoControls.hasFocus
             || touchControlsVisible || !isPlaying)
 
+    signal cardActivated(var card)
     signal viewerClosed()
 
     visible: opened && activeTab
@@ -147,6 +172,31 @@ FocusScope {
         }
     }
 
+    // A small page that shows one card.
+    component CardPreview: Loader {
+        property var card: null
+        // Stays set while the delegate is on its way out.
+        property var shownCard: null
+        // 1 makes media in the delegate look like it does in the viewer.
+        property real stageBlend: 0
+
+        onCardChanged: if (card) shownCard = card
+        active: !!card
+        sourceComponent: root.cardDelegate
+        width: Math.max(0, Math.min(360, parent.width, parent.height * root.cardAspect))
+        height: width / root.cardAspect
+    }
+
+    component Caption: FileDisplayNameLabel {
+        property var media: null
+        readonly property var parts: root.captionParts(media)
+        baseName: parts[0]
+        visibleExtension: parts[1]
+        baseColor: "#e6e6e6"
+        extensionColor: Qt.alpha(baseColor, 0.5)
+        horizontalAlignment: Text.AlignHCenter
+    }
+
     Behavior on zoomChromeProgress {
         enabled: root.visible
         NumberAnimation { duration: 160; easing.type: Easing.InOutQuad }
@@ -159,6 +209,83 @@ FocusScope {
     }
     Keys.onLeftPressed: event => navigateWithKey(event, -1)
     Keys.onRightPressed: event => navigateWithKey(event, 1)
+
+    // The name and the faded extension below an item.
+    function captionParts(media) {
+        if (!media || media.alt)
+            return [media?.alt ?? "", ""]
+        if (media.baseName !== undefined)
+            return [media.baseName, media.visibleExtension ?? ""]
+        const name = media.fileName || ""
+        const dot = name.lastIndexOf(".")
+        return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""]
+    }
+
+    function updateFlightHome() {
+        const home = homeCard ? homeGeometry(homeCard) : null
+        if (home)
+            flight.home = home
+        return !!home
+    }
+
+    function resetFlight() {
+        flightAnimation.stop()
+        flyingHome = false
+        flightVisible = false
+        flightStart = null
+        flightProgress = 1
+    }
+
+    function flyIn() {
+        if (!updateFlightHome())
+            return
+        flightVisible = true
+        flightProgress = 0
+        flightAnimation.to = 1
+        flightAnimation.duration = 460
+        flightAnimation.start()
+    }
+
+    function finishFlyIn() {
+        if (isVideo) {
+            if (activeTab)
+                videoPlayer.play()
+            else
+                resumePlayback = true
+        }
+        Qt.callLater(releaseArrival)
+        runQueuedKey()
+    }
+
+    // Takes the media back from wherever a gesture or zoom left it.
+    function flyHome() {
+        if (!updateFlightHome())
+            return false
+        if (!flightVisible) {
+            const frame = isVideo ? videoFrameOverlay : isCard ? liveCard : imageMouse
+            if (frame.width > 0 && slideArrivalSide === 0) {
+                const start = frame.mapToItem(root, 0, 0)
+                const end = frame.mapToItem(root, frame.width, frame.height)
+                flightStart = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2,
+                    width: end.x - start.x, height: end.y - start.y, opacity: stage.opacity }
+            }
+            flightVisible = true
+        }
+        flyingHome = true
+        slideArrivalSide = 0
+        queuedKeyDirection = 0
+        videoPlayer.pause()
+        flightAnimation.stop()
+        flightAnimation.to = 0
+        flightAnimation.duration = 340
+        flightAnimation.start()
+        return true
+    }
+
+    function activateCard() {
+        if (isCard && gestureInputEnabled && slideProgress === 0 && dismissGesture === "")
+            cardActivated(currentMedia.card)
+    }
 
     function resetDismissGesture() {
         settleAnimation.stop()
@@ -173,6 +300,7 @@ FocusScope {
                 || (dismissGesture !== "" && !settleAnimation.running))
             return
         resetDismissGesture()
+        flightVisible = false
         dismissGesture = gesture
     }
 
@@ -218,8 +346,8 @@ FocusScope {
         } else if (dismissGesture === "pinch") {
             const progress = Math.max(0, 1 - pinch.scale) / pinchThreshold
             updateDismissProgress(progress, true)
-            if (isVideo) {
-                pinchFocus = viewerContent.mapToItem(videoStage, pinch.center)
+            if (isVideo || isCard) {
+                pinchFocus = viewerContent.mapToItem(isVideo ? videoStage : cardStage, pinch.center)
                 pinchStretch = stretchForOverflow(Math.max(0, pinch.scale - 1))
             }
             if (progress >= maxInteractiveProgress)
@@ -228,9 +356,11 @@ FocusScope {
     }
 
     function finishDismissGesture(gesture, canceled) {
-        if (!opened || dismissGesture !== gesture || settleAnimation.running || closeAnimation.running)
+        if (!opened || dismissGesture !== gesture || settleAnimation.running || closing)
             return
         dismissing = dismissArmed && !canceled
+        if (dismissing && flyHome())
+            return
         if (dismissProgress === 0) {
             resetDismissGesture()
             return
@@ -282,7 +412,8 @@ FocusScope {
         openMediaSequence([{fileUrl: url, alt: alt, fileName: name, isVideo: video}], 0)
     }
 
-    function openMediaSequence(items, index) {
+    function openMediaSequence(items, index, home = null) {
+        homeGeometry = home
         mediaItems = items
         showMedia(index)
     }
@@ -290,9 +421,9 @@ FocusScope {
     function navigateWithKey(event, direction) {
         event.accepted = visible && !inputBlocked && hasMediaSequence
                          && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier
-        if (!event.accepted || closeAnimation.running || dismissing)
+        if (!event.accepted || closing || closeAfterSlide || dismissing)
             return
-        if (slideAnimation.running)
+        if (slideAnimation.running || opening)
             queuedKeyDirection = direction
         else
             slideWithKey(direction)
@@ -314,8 +445,10 @@ FocusScope {
         if (index < 0 || index >= mediaItems.length)
             return
         const item = mediaItems[index]
-        if (!fromSlide)
+        if (!fromSlide) {
             resetSlide()
+            resetFlight()
+        }
         closeAnimation.stop()
         closeProgress = 0
         resetDismissGesture()
@@ -328,17 +461,23 @@ FocusScope {
         altText = item.alt || ""
         fileName = item.fileName || ""
         isVideo = !!item.isVideo
+        isCard = !!item.isCard
         mediaIndex = index
         opened = true
+        if (!fromSlide) {
+            closeButton.forgetPointer()
+            flyIn()
+        }
         if (isVideo) {
             refreshPoster()
             videoAudio.muted = true
             videoAudio.volume = videoControls.savedVolume
             videoPlayer.source = mediaUrl
-            if (activeTab)
-                videoPlayer.play()
-            else
+            // A video starts to play when it lands.
+            if (!activeTab)
                 resumePlayback = true
+            else if (!opening)
+                videoPlayer.play()
         }
         focusViewer(true)
     }
@@ -350,10 +489,12 @@ FocusScope {
         queuedKeyDirection = 0
         slideArrivalSide = 0
         slideArrivalIndex = -1
+        closeAfterSlide = false
     }
 
     function updateSlide(distance) {
         slideArrivalSide = 0
+        flightVisible = false
         const direction = Math.sign(distance)
         const drag = Math.max(0, Math.abs(distance) - swipeDeadZone)
         const neighbor = mediaIndex - direction
@@ -365,6 +506,7 @@ FocusScope {
 
     function slideTo(index, trackpad) {
         slideArrivalSide = 0
+        flightVisible = false
         slideTargetIndex = index >= 0 && index < mediaItems.length && index !== mediaIndex ? index : -1
         slideAnimation.to = slideTargetIndex < 0 ? 0 : Math.sign(mediaIndex - slideTargetIndex)
         if (slideProgress === slideAnimation.to)
@@ -387,22 +529,33 @@ FocusScope {
             slideTargetIndex = -1
             showMedia(index, true)
             slideProgress = 0
-            Qt.callLater(releaseSlideArrival)
+            Qt.callLater(releaseArrival)
         }
+        if (closeAfterSlide) {
+            closeAfterSlide = false
+            close()
+        } else {
+            runQueuedKey()
+        }
+    }
+
+    function runQueuedKey() {
         const direction = queuedKeyDirection
         queuedKeyDirection = 0
-        if (direction !== 0 && visible && !inputBlocked && !closeAnimation.running)
+        if (direction !== 0 && visible && !inputBlocked && !closing)
             slideWithKey(direction)
     }
 
-    function releaseSlideArrival() {
-        if (liveMediaReady)
-            slideArrivalSide = 0
+    function releaseArrival() {
+        if (!liveMediaReady || flightAnimation.running)
+            return
+        slideArrivalSide = 0
+        flightVisible = false
     }
 
     onLiveMediaReadyChanged: {
-        if (slideArrivalSide !== 0)
-            Qt.callLater(releaseSlideArrival)
+        if (slideArrivalSide !== 0 || flightVisible)
+            Qt.callLater(releaseArrival)
     }
 
     function focusViewer(force = false) {
@@ -418,11 +571,18 @@ FocusScope {
     }
 
     function close() {
-        if (!opened || closeAnimation.running || dismissing)
+        if (!opened || closing || dismissing)
             return
+        // Let the next card arrive, so it is the one that flies home.
+        if (homeGeometry && slideAnimation.running && slideTargetIndex >= 0) {
+            closeAfterSlide = true
+            queuedKeyDirection = 0
+            return
+        }
         settleAnimation.stop()
         slideAnimation.stop()
-        closeAnimation.start()
+        if (!flyHome())
+            closeAnimation.start()
     }
 
     function finishClose() {
@@ -430,6 +590,7 @@ FocusScope {
         focus = false
         closeProgress = 0
         resetSlide()
+        resetFlight()
         resetDismissGesture()
         resetPinchStretch()
         pinchingImage = false
@@ -440,6 +601,8 @@ FocusScope {
         altText = ""
         fileName = ""
         isVideo = false
+        isCard = false
+        homeGeometry = null
         mediaIndex = -1
         mediaItems = []
         viewerClosed()
@@ -457,6 +620,11 @@ FocusScope {
             resumePlayback = videoControls.playbackIntended
             videoPlayer.pause()
             videoControls.cancelInteraction()
+            if (opening) {
+                flightAnimation.stop()
+                flightProgress = 1
+                finishFlyIn()
+            }
             pinchingImage = false
             scrollActive = false
             resetSlide()
@@ -508,7 +676,7 @@ FocusScope {
         anchors.fill: parent
         color: "black"
         radius: 10
-        opacity: 0.86 * root.gestureBackdropOpacity
+        opacity: 0.86 * root.backdropOpacity
 
         MouseArea {
             anchors.fill: parent
@@ -531,6 +699,17 @@ FocusScope {
         easing.type: Easing.OutCubic
         onFinished: root.finishClose()
     }
+
+    NumberAnimation {
+        id: flightAnimation
+        target: root
+        property: "flightProgress"
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.25, 0.4, 0.1, 1, 1, 1]
+        onFinished: root.flyingHome ? root.finishClose() : root.finishFlyIn()
+    }
+    // Follow a place that moves while the card is on its way.
+    onFlightProgressChanged: if (flightAnimation.running) updateFlightHome()
 
     NumberAnimation {
         id: settleAnimation
@@ -572,6 +751,12 @@ FocusScope {
         focus: true
 
         Keys.onPressed: function(event) {
+            if (root.isCard && activeFocus && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                event.accepted = true
+                if (!event.isAutoRepeat)
+                    root.activateCard()
+                return
+            }
             const toggles = event.key === Qt.Key_Space
                 || (activeFocus && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))
             if (!root.isVideo || !toggles)
@@ -605,6 +790,7 @@ FocusScope {
         HoverHandler {
             id: viewerHover
             enabled: root.opened
+            onPointChanged: closeButton.trackPointer(point.scenePosition)
         }
 
         MediaViewerScroll {
@@ -681,6 +867,7 @@ FocusScope {
     }
 
     Item {
+        id: stage
         parent: viewerContent
         anchors.fill: parent
         // Resist small movements and follow more closely beyond the dismissal threshold.
@@ -717,8 +904,8 @@ FocusScope {
                 - (captionFooter.hasCaption ? 32 : 0) - positionDots.reservedHeight)
             readonly property real fitCenterY: root.topInset + fitHeight / 2
 
-            visible: !root.isVideo
-            opacity: root.slideArrivalSide !== 0 ? 0 : 1
+            visible: !root.isVideo && !root.isCard
+            opacity: root.slideArrivalSide !== 0 || root.flightVisible ? 0 : 1
             anchors.fill: parent
             // The image can pan behind the tabs and floating sidebars while the gesture area stays clear of them.
             anchors.topMargin: -root.topInset
@@ -901,7 +1088,7 @@ FocusScope {
         Item {
             id: videoStage
             visible: root.isVideo
-            opacity: root.slideArrivalSide !== 0 ? 0 : 1
+            opacity: root.slideArrivalSide !== 0 || root.flightVisible ? 0 : 1
             anchors.fill: parent
             anchors.topMargin: 24
             anchors.bottomMargin: (captionFooter.hasCaption ? 56 : 24) + positionDots.reservedHeight
@@ -1003,22 +1190,48 @@ FocusScope {
             }
         }
 
-        Label {
+        // Card mode
+        Item {
+            id: cardStage
+            visible: root.isCard
+            opacity: root.slideArrivalSide !== 0 || root.flightVisible ? 0 : 1
+            anchors.fill: videoStage
+
+            transform: Scale {
+                origin.x: root.pinchFocus.x
+                origin.y: root.pinchFocus.y
+                xScale: 1 + root.pinchStretch
+                yScale: xScale
+            }
+
+            CardPreview {
+                id: liveCard
+                anchors.centerIn: parent
+                card: root.isCard ? root.currentMedia?.card ?? null : null
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: liveCard.card?.reference || liveCard.card?.webUrl
+                        ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Open %1").arg(root.fileName)
+                    Accessible.onPressAction: root.activateCard()
+                    onClicked: root.activateCard()
+                }
+            }
+        }
+
+        Caption {
             id: captionFooter
-            readonly property string labelText: root.altText.length > 0 ? root.altText : root.fileName
-            readonly property bool hasCaption: labelText.length > 0
+            readonly property bool hasCaption: fullText.length > 0
+            media: root.currentMedia
             visible: hasCaption
-            opacity: 1 - root.zoomChromeProgress
+            opacity: (1 - root.zoomChromeProgress) * root.flightChromeOpacity
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 18
             anchors.bottomMargin: 18 + positionDots.reservedHeight
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
-            maximumLineCount: 1
-            color: "#e6e6e6"
-            text: labelText
         }
     }
 
@@ -1050,8 +1263,8 @@ FocusScope {
         height: 27 + (expandedHeight - 27) * reveal
         z: 3
         visible: root.hasMediaSequence && opacity > 0 && root.dismissGesture === ""
-        enabled: !root.inputBlocked && !closeAnimation.running && !imageStage.zoomed
-        opacity: 1 - root.zoomChromeProgress
+        enabled: !root.inputBlocked && !root.closing && !imageStage.zoomed
+        opacity: (1 - root.zoomChromeProgress) * root.flightChromeOpacity
 
         Behavior on reveal {
             NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
@@ -1199,6 +1412,15 @@ FocusScope {
                 preserveAspectFit: true
                 cornerRadius: root.thumbnailCornerRadius
             }
+            Item {
+                anchors.fill: parent
+                anchors.margins: 4
+
+                CardPreview {
+                    anchors.centerIn: parent
+                    card: dotPreview.visible && dotPreview.media?.isCard ? dotPreview.media.card : null
+                }
+            }
             Basic.Label {
                 anchors.centerIn: parent
                 visible: dotPreview.media?.isVideo ? dotPreview.posterKey === ""
@@ -1231,7 +1453,8 @@ FocusScope {
                 ? root.slideTargetIndex : root.mediaIndex + modelData
             readonly property var media: root.mediaItems[arriving ? root.slideArrivalIndex : targetIndex]
             readonly property string title: media?.alt || media?.fileName || ""
-            readonly property bool previewReady: media?.isVideo ? posterKey !== "" : slideImage.status === Image.Ready
+            readonly property bool previewReady: !!media?.isCard
+                || (media?.isVideo ? posterKey !== "" : slideImage.status === Image.Ready)
             readonly property string videoUrl: visible && media?.isVideo ? media.fileUrl : ""
             readonly property real imageFitHeight: Math.max(0, height - (title ? 32 : 0) - positionDots.reservedHeight)
             property string posterKey: ""
@@ -1255,6 +1478,7 @@ FocusScope {
             width: parent.width
             height: parent.height
             z: 1
+            opacity: root.flightProgress
             visible: !!media && (arriving || root.slideProgress * modelData < 0
                                  || root.slideTargetIndex === targetIndex)
             Accessible.ignored: true
@@ -1288,6 +1512,17 @@ FocusScope {
                 cornerRadius: 0
             }
 
+            Item {
+                anchors.fill: parent
+                anchors.margins: 24
+                anchors.bottomMargin: (preview.title ? 56 : 24) + positionDots.reservedHeight
+
+                CardPreview {
+                    anchors.centerIn: parent
+                    card: preview.media?.isCard ? preview.media.card : null
+                }
+            }
+
             BusyIndicator {
                 anchors.centerIn: parent
                 running: preview.visible && !preview.arriving
@@ -1295,18 +1530,14 @@ FocusScope {
                 visible: running
             }
 
-            Label {
+            Caption {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: 18
                 anchors.bottomMargin: 18 + positionDots.reservedHeight
-                visible: !preview.arriving && text.length > 0
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                color: captionFooter.color
-                text: preview.title
+                visible: !preview.arriving && fullText.length > 0
+                media: preview.media
             }
         }
     }
@@ -1330,7 +1561,7 @@ FocusScope {
 
             // A hover handler here would keep hover from the playback controls below.
             readonly property bool hovered: visible && viewerHover.hovered
-                && !root.controlsHovered && !railHover.containsMouse
+                && !root.controlsHovered && !railHover.containsMouse && !closeButton.hovered
                 && viewerHover.point.position.x >= x && viewerHover.point.position.x < x + width
 
             Basic.Button {
@@ -1396,6 +1627,10 @@ FocusScope {
                         preserveAspectFit: true
                         cornerRadius: root.thumbnailCornerRadius
                     }
+                    CardPreview {
+                        anchors.centerIn: parent
+                        card: thumbnail.visible && edge.media?.isCard ? edge.media.card : null
+                    }
                     Label {
                         anchors.centerIn: parent
                         visible: edge.media?.isVideo ? thumbnail.poster?.status === "failed" : thumbnailImage.status === Image.Error
@@ -1407,6 +1642,122 @@ FocusScope {
                     }
                 }
             }
+        }
+    }
+
+    // Appears while the pointer moves or rests on it.
+    Basic.Button {
+        id: closeButton
+        property point lastPointer: Qt.point(-1, -1)
+        property bool pointerMoved: false
+        readonly property bool shown: hovered || visualFocus || (pointerMoved && viewerHover.hovered)
+        property real reveal: shown && root.dismissGesture === "" ? 1 : 0
+
+        // The pointer can rest anywhere when the viewer opens.
+        function forgetPointer() {
+            lastPointer = Qt.point(-1, -1)
+            pointerMoved = false
+        }
+
+        function trackPointer(position) {
+            // Content that moves under a resting pointer also sends hover events.
+            if (position.x === lastPointer.x && position.y === lastPointer.y)
+                return
+            pointerMoved = lastPointer.x >= 0
+            lastPointer = position
+            pointerRest.restart()
+        }
+
+        parent: viewerContent
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 20
+        width: 34
+        height: 34
+        z: 4
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.TabFocus
+        enabled: !root.inputBlocked && !root.closing
+        opacity: reveal * root.flightChromeOpacity
+        scale: down ? 0.92 : 1
+        Accessible.name: qsTr("Close")
+        onClicked: root.close()
+
+        Behavior on reveal { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+        Timer {
+            id: pointerRest
+            interval: 1200
+            onTriggered: closeButton.pointerMoved = false
+        }
+
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+        ButtonTooltip {
+            anchorItem: closeButton
+            hoverHost: root.Window.window
+            hoverSource: "tab"
+            hoverKey: "button:media-viewer-close"
+            hovered: root.visible && !!root.Window.window?.active && closeButton.enabled
+                && closeButton.hovered && !closeButton.down
+            text: closeButton.Accessible.name
+            shortcut: "Esc"
+        }
+
+        background: Rectangle {
+            radius: width / 2
+            color: closeButton.hovered ? "#e6484848" : "#cc292929"
+            border.color: closeButton.visualFocus ? "#ffffff" : "#505050"
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
+
+        contentItem: Item {
+            ControlsImpl.ColorImage {
+                anchors.centerIn: parent
+                width: 16
+                height: 16
+                sourceSize: Qt.size(32, 32)
+                source: "qrc:/qt/qml/Notes/Editor/assets/lucide/x.svg"
+                color: "#ffffff"
+            }
+        }
+    }
+
+    CardPreview {
+        id: flight
+        property var home: ({ x: 0, y: 0, width: 1, height: 1, rotation: 0 })
+        readonly property bool showsMedia: !root.isCard && !!item?.showsMedia && item.mediaAspect > 0
+        readonly property real aspect: showsMedia ? item.mediaAspect : root.cardAspect
+        readonly property real fitWidth: Math.max(0, Math.min(showsMedia ? Infinity : 360,
+            videoStage.width, videoStage.height * aspect))
+        readonly property var landing: root.flightStart ?? ({ x: imageStage.fitCenterX, y: imageStage.fitCenterY,
+            width: fitWidth, height: fitWidth / aspect, opacity: 1 })
+
+        function mix(from, to) {
+            return from + (to - from) * root.flightProgress
+        }
+
+        card: root.homeCard
+        stageBlend: root.isCard ? 0 : root.flightProgress
+        visible: root.flightVisible
+        width: mix(home.width, landing.width)
+        height: mix(home.height, landing.height)
+        x: mix(home.x, landing.x) - width / 2
+        y: mix(home.y, landing.y) - height / 2
+        rotation: mix(home.rotation, 0)
+        opacity: mix(1, landing.opacity)
+
+        // Leave from the frame that was on screen instead of the poster.
+        ShaderEffectSource {
+            anchors.fill: parent
+            z: 1
+            visible: sourceItem !== null
+            opacity: root.flightChromeOpacity
+            sourceItem: root.isVideo && root.flyingHome && root.flightStart && videoFrameOverlay.hasRenderedFrame
+                && GraphicsInfo.api !== GraphicsInfo.Software ? videoPixels : null
+            sourceRect: Qt.rect(videoFrameOverlay.x, videoFrameOverlay.y, videoFrameOverlay.width, videoFrameOverlay.height)
         }
     }
 }

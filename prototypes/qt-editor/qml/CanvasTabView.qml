@@ -113,7 +113,7 @@ FocusScope {
     readonly property bool hasOpenDialog: referenceDialog.visible || linkDialog.visible || websiteDialog.visible
         || inlineSaveDialog.visible || textToolbar.colorDialogOpen
     readonly property alias mediaViewer: viewer
-    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened && !folderFocus.opened
+    readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
         && !renamingFolderId
@@ -416,7 +416,6 @@ FocusScope {
             return
         if (viewer.opened)
             viewer.close()
-        folderFocus.close()
         focusCardById(occurrence.cardId)
     }
 
@@ -563,8 +562,6 @@ FocusScope {
             return
         if (viewer.opened)
             viewer.focusViewer()
-        else if (folderFocus.opened)
-            folderFocus.forceActiveFocus()
         else if (textEditor)
             textEditor.focusEditor()
         else if (markdownEditor)
@@ -923,12 +920,41 @@ FocusScope {
         return ""
     }
 
-    function openFolderMember(member) {
-        if (member?.kind === "image" || member?.kind === "video")
-            openMediaViewer(member)
-        else if (member?.reference)
+    // Shows a card of a folder in the media viewer, with the rest of the folder to switch between.
+    function showFolderMember(folder, index) {
+        const items = folder.members.map(member => {
+            const isMedia = (member.kind === "image" || member.kind === "video") && !!member.referenceUrl
+            const name = member.reference ? member.referenceBaseName
+                : member.kind === "text" ? ""
+                : (member.kind === "link" && member.webUrl ? linkThumbnailStore.thumbnail(member.webUrl)?.title : "")
+                    || member.title || member.url || ""
+            return {
+                card: member,
+                isCard: !isMedia,
+                isVideo: isMedia && member.kind === "video",
+                fileUrl: isMedia ? member.referenceUrl : "",
+                fileName: member.reference?.split("/").pop() || name,
+                baseName: name,
+                visibleExtension: member.reference ? member.referenceExtension : ""
+            }
+        })
+        viewer.ensureLoaded()?.openMediaSequence(items, index, card => {
+            const item = folderItem(folder.id)
+            const position = item ? item.members.findIndex(member => member.id === card.id) : -1
+            if (position < 0)
+                return null
+            const geometry = item.memberGeometry(position)
+            const center = item.mapToItem(viewer, geometry.x, geometry.y)
+            return Object.assign(geometry, { x: center.x, y: center.y })
+        })
+    }
+
+    function openFolderMember(folder, member) {
+        if ((member.kind === "image" || member.kind === "video") && member.referenceUrl)
+            showFolderMember(folder, folder.members.findIndex(card => card.id === member.id))
+        else if (member.reference)
             openReference(member)
-        else if (member?.webUrl)
+        else if (member.webUrl)
             Qt.openUrlExternally(member.webUrl)
     }
 
@@ -1583,7 +1609,7 @@ FocusScope {
                 event.accepted = true
             } else if (root.openFolder && root.folderItem(root.openFolderId)?.keyIndex >= 0
                        && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-                folderFocus.show(root.folderItem(root.openFolderId).keyIndex)
+                root.showFolderMember(root.openFolder, root.folderItem(root.openFolderId).keyIndex)
                 event.accepted = true
             } else if (root.selectedCard && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                 root.activateCard(root.selectedCard)
@@ -2382,13 +2408,13 @@ FocusScope {
                         arriving: root.folderArrivals
                         flights: root.cardFlights
                         hovered: cardItem.hovered && !root.editingPointer
-                        hiddenMemberId: cardItem.folderOpen ? folderFocus.shownMemberId : ""
+                        hiddenMemberId: viewer.homeCard?.id ?? ""
                         onDraggingChanged: root.editingPointer = dragging
                         onRenameFinished: title => {
                             root.commitFolderName(cardItem.modelData.id, title)
                         }
                         onFocusReleased: root.focusEditor()
-                        onMemberActivated: index => folderFocus.show(index)
+                        onMemberActivated: index => root.showFolderMember(root.openFolder, index)
                         onMemberMenuRequested: index => memberMenu.openFor(root.openFolder, members[index])
                         onMemberTakenOut: (id, center) => {
                             const member = members.find(card => card.id === id)
@@ -3304,38 +3330,20 @@ FocusScope {
         }
     }
 
-    CanvasFolderFocus {
-        id: folderFocus
-        z: 19
-        anchors.fill: parent
-        sourceItem: viewport
-        mediaStore: root.mediaStore
-        linkThumbnails: root.linkThumbnailStore
-        mediaFreshnessKey: card => root.mediaFreshnessKey(card)
-        noteExcerpt: reference => file.noteExcerpt(reference)
-        members: root.openFolder?.members ?? []
-        topInset: root.topInset
-        leftInset: root.leftInset
-        rightInset: root.rightInset
-        memberGeometry: index => {
-            const item = root.folderItem(root.openFolderId)
-            if (!item)
-                return { x: width / 2, y: height / 2, width: 1, height: 1, rotation: 0 }
-            const geometry = item.memberGeometry(index)
-            const center = item.mapToItem(folderFocus, geometry.x, geometry.y)
-            return Object.assign(geometry, { x: center.x, y: center.y })
-        }
-        onCurrentIndexChanged: if (opened) root.folderItem(root.openFolderId)?.showMember(currentIndex)
-        onActivated: member => root.openFolderMember(member)
-        onClosed: root.focusEditor()
-    }
-
     Item {
         id: viewer
         z: 20
         anchors.fill: parent
         readonly property bool opened: viewerLoader.item?.opened ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
+        // The card that is away from its place in a folder.
+        readonly property var homeCard: viewerLoader.item?.homeCard ?? null
+        onHomeCardChanged: {
+            const item = homeCard ? root.folderItem(root.openFolderId) : null
+            const index = item ? item.members.findIndex(member => member.id === homeCard.id) : -1
+            if (index >= 0)
+                item.showMember(index)
+        }
         visible: opened && root.isCurrentTab
 
         function ensureLoaded() {
@@ -3369,6 +3377,16 @@ FocusScope {
                 rightInset: root.rightInset
                 activeTab: root.isCurrentTab
                 inputBlocked: root.modalBlocked
+                cardDelegate: CanvasFolderThumbnail {
+                    card: parent?.shownCard ?? null
+                    stageBlend: parent?.stageBlend ?? 0
+                    mediaStore: root.mediaStore
+                    linkThumbnails: root.linkThumbnailStore
+                    mediaFreshnessKey: card => root.mediaFreshnessKey(card)
+                    noteExcerpt: reference => file.noteExcerpt(reference)
+                    mediaSize: Qt.size(Math.min(viewer.width, 1200), Math.min(viewer.height, 1200))
+                }
+                onCardActivated: card => root.openFolderMember(root.openFolder, card)
                 onViewerClosed: root.focusEditor()
             }
         }
@@ -3614,7 +3632,7 @@ FocusScope {
         MenuItem {
             text: memberMenu.member?.webUrl ? qsTr("Open in Browser") : qsTr("Open")
             enabled: !!(memberMenu.member?.reference || memberMenu.member?.webUrl)
-            onTriggered: root.openFolderMember(memberMenu.member)
+            onTriggered: root.openFolderMember(memberMenu.folder, memberMenu.member)
         }
         MenuItem {
             text: qsTr("Open in New Tab")

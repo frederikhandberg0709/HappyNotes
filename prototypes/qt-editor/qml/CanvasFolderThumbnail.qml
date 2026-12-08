@@ -15,6 +15,8 @@ Item {
     property size mediaSize: Qt.size(width, height)
     property real devicePixelRatio: Screen.devicePixelRatio
     property real shadowStrength: 1
+    // 1 shows media like the media viewer does, without round corners, shadow or play button.
+    property real stageBlend: 0
 
     readonly property string kind: card?.kind ?? ""
     readonly property string referenceUrl: card?.referenceUrl || ""
@@ -28,6 +30,7 @@ Item {
     readonly property real mediaNaturalWidth: mediaPreview?.naturalWidth ?? 0
     readonly property bool ready: mediaPreview?.status !== "loading" && linkImage.status !== Image.Loading
     readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height)
+        * (1 - stageBlend)
 
     property int mediaRevision: 0
     readonly property string freshnessKey: isMedia && referenceUrl ? mediaFreshnessKey(card) : ""
@@ -55,11 +58,13 @@ Item {
     }
 
     function reloadExcerpt() {
+        // The properties that follow the card can still describe the previous one here.
+        const kind = card?.kind
         if (kind === "text") {
             page.excerpt = card.plainText || card.text || ""
             return
         }
-        const note = (kind === "markdown" || kind === "note") && referenceUrl ? noteExcerpt(card.reference).trim() : ""
+        const note = (kind === "markdown" || kind === "note") && card.referenceUrl ? noteExcerpt(card.reference).trim() : ""
         // Notes often start with their own name, which is already the heading.
         const name = card?.referenceBaseName ?? ""
         page.excerpt = name && note.split("\n", 1)[0].trim() === name ? note.slice(note.indexOf(name) + name.length).trim() : note
@@ -90,7 +95,7 @@ Item {
         readonly property size itemSize: Qt.size(width, height)
         readonly property real cornerRadius: root.cornerRadius
         readonly property real spread: Math.min(root.width, root.height) * 0.13
-        readonly property color color: Qt.rgba(0, 0, 0, 0.3 * root.shadowStrength)
+        readonly property color color: Qt.rgba(0, 0, 0, 0.3 * root.shadowStrength * (1 - root.stageBlend))
         x: -spread
         y: -spread * 0.6
         width: root.width + 2 * spread
@@ -116,6 +121,7 @@ Item {
         width: 48
         height: 48
         scale: Math.min(1.5, Math.min(root.width, root.height) * 0.3 / width)
+        opacity: 1 - root.stageBlend
         active: root.isVideo && root.showsMedia
         sourceComponent: VideoPlayGlyph {}
     }
@@ -169,7 +175,7 @@ Item {
                 id: heading
                 y: page.excerpt.length ? 0 : linkImage.visible ? linkImage.height + 10 : 46
                 width: parent.width
-                height: page.excerpt.length ? implicitHeight : Math.max(0, parent.height - y)
+                height: page.excerpt.length ? undefined : Math.max(0, parent.height - y)
                 visible: root.kind !== "text"
                 text: root.card?.referenceBaseName || root.name
                 textFormat: Text.PlainText
