@@ -3752,7 +3752,25 @@ Item {
                     return false
                 }
 
+                // Style edits before the next frame. A queued refresh can run after it, which would
+                // show the new text with the old overlays for a moment.
+                property bool markdownDirty: false
+
+                function flushMarkdown() {
+                    if (!markdownDirty)
+                        return
+                    refreshMarkdown()
+                    updateOverlayPositions()
+                }
+
+                Connections {
+                    target: editor.Window.window
+                    enabled: editor.markdownDirty
+                    function onAfterAnimating() { editor.flushMarkdown() }
+                }
+
                 function refreshMarkdown() {
+                    markdownDirty = false
                     // Keep the layout used for hit testing until the tap finishes.
                     if (root.finishingCanvasEdit || editorTap.pressed || inputMethodComposing)
                         return
@@ -3890,10 +3908,12 @@ Item {
                     const collapseChanged = !root.sourceMode && inspector.reconcileCollapsedState(text)
                     if (!syncingFromTableCell) {
                         tableSyncToken += 1
-                        if (collapseChanged)
+                        if (collapseChanged) {
                             refreshMarkdown()
-                        else
-                            Qt.callLater(refreshMarkdown)
+                        } else {
+                            markdownDirty = true
+                            Qt.callLater(flushMarkdown)
+                        }
                     }
                     if (root.searchOpened && !root.replacingInSearch)
                         Qt.callLater(root.refreshSearchHighlightsOnly)

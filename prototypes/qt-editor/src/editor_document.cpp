@@ -306,8 +306,13 @@ const QString &hiddenSyntaxFamily()
 class MarkdownHighlighter : public QSyntaxHighlighter {
 public:
     explicit MarkdownHighlighter(QTextDocument *doc)
-        : QSyntaxHighlighter(doc)
+        : QSyntaxHighlighter(static_cast<QObject *>(doc))
     {
+        // QSyntaxHighlighter restyles edited blocks as soon as the document changes, so connect
+        // first to move the ranges along with the text.
+        connect(doc, &QTextDocument::contentsChange, this, &MarkdownHighlighter::shiftRanges);
+        setDocument(doc);
+
         focusFade_.setDuration(150);
         focusFade_.setStartValue(0.0);
         focusFade_.setEndValue(1.0);
@@ -534,6 +539,71 @@ private:
         qreal from;
         qreal to;
     };
+
+    // Keep ranges on the text they describe until the next update() replaces them. Stale
+    // offsets could style edited text as part of a neighboring table or image.
+    void shiftRanges(int position, int removed, int added)
+    {
+        // Format-only changes report equal lengths.
+        if (removed == added)
+            return;
+        const int removedEnd = position + removed;
+        const auto shiftStart = [&](std::int32_t &offset) {
+            if (offset < position || (offset == position && removed > 0))
+                return;
+            offset = offset >= removedEnd ? offset + added - removed : position + added;
+        };
+        const auto shiftEnd = [&](std::int32_t &offset) {
+            if (offset <= position)
+                return;
+            offset = offset >= removedEnd ? offset + added - removed : position;
+        };
+        for (auto *ranges : {&inlineCode_, &mathSource_, &tablePipes_, &bold_, &italic_, &highlight_,
+                             &strikethrough_, &checkedTasks_, &links_, &brokenLinks_, &revealed_,
+                             &hidden_, &collapsedRanges_, &searchMatches_, &activeSearchMatches_}) {
+            for (std::size_t i = 0; i + 1 < ranges->size(); i += 2) {
+                auto &start = (*ranges)[i];
+                auto &end = (*ranges)[i + 1];
+                shiftStart(start);
+                shiftEnd(end);
+                end = std::max(start, end);
+            }
+        }
+        // Drop blocks whose source was removed.
+        const auto shiftAll = [&](auto &items) {
+            for (auto &item : items) {
+                shiftStart(item.start);
+                shiftEnd(item.end);
+            }
+            items.erase(std::remove_if(items.begin(), items.end(),
+                                       [](const auto &item) { return item.end <= item.start; }),
+                        items.end());
+        };
+        for (auto &item : listBlocks_)
+            shiftStart(item.separator_pos);
+        for (auto &table : tables_) {
+            shiftStart(table.header_start);
+            shiftEnd(table.header_end);
+            shiftStart(table.delimiter_start);
+            shiftEnd(table.delimiter_end);
+        }
+        for (auto &block : codeBlocks_) {
+            shiftStart(block.opening_start);
+            shiftEnd(block.opening_end);
+            shiftStart(block.closing_start);
+            shiftEnd(block.closing_end);
+        }
+        shiftAll(headings_);
+        shiftAll(listBlocks_);
+        shiftAll(tables_);
+        shiftAll(media_);
+        shiftAll(codeBlocks_);
+        shiftAll(syntaxTokens_);
+        shiftAll(inlineMath_);
+        shiftAll(mathTokens_);
+        // Edited blocks can inherit margins, so the next update must run in full.
+        invalidateCache();
+    }
 
     static qreal targetOpacity(const QTextBlock &block, const QTextBlock &first, const QTextBlock &last)
     {
