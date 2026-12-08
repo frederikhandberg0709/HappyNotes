@@ -105,13 +105,15 @@ FocusScope {
     readonly property bool videoHovered: isVideo && viewerHover.hovered
         && videoPointer.x >= 0 && videoPointer.x < videoFrameOverlay.width
         && videoPointer.y >= 0 && videoPointer.y < videoFrameOverlay.height
-    readonly property bool controlsHovered: showVideoControls && viewerHover.hovered
+    readonly property bool pointerOnControls: videoHovered
         && videoPointer.x >= videoControls.x && videoPointer.x < videoControls.x + videoControls.width
         && videoPointer.y >= videoControls.y && videoPointer.y < videoControls.y + videoControls.height
+    readonly property bool controlsHovered: showVideoControls && pointerOnControls
     readonly property bool playerHovered: videoHovered || videoControls.hovered
     readonly property bool showVideoControls:
         root.isVideo && root.opened && !root.flightVisible && videoPlayer.error === MediaPlayer.NoError
-        && (playerHovered || isScrubbing || isDraggingVolume || videoControls.hasFocus
+        && ((videoHovered && viewerHover.moving) || pointerOnControls || videoControls.hovered
+            || isScrubbing || isDraggingVolume || videoControls.hasFocus
             || touchControlsVisible || !isPlaying)
 
     signal cardActivated(var card)
@@ -242,7 +244,7 @@ FocusScope {
         flightVisible = true
         flightProgress = 0
         flightAnimation.to = 1
-        flightAnimation.duration = 460
+        flightAnimation.duration = 520
         flightAnimation.start()
     }
 
@@ -277,7 +279,7 @@ FocusScope {
         videoPlayer.pause()
         flightAnimation.stop()
         flightAnimation.to = 0
-        flightAnimation.duration = 340
+        flightAnimation.duration = 400
         flightAnimation.start()
         return true
     }
@@ -465,7 +467,7 @@ FocusScope {
         mediaIndex = index
         opened = true
         if (!fromSlide) {
-            closeButton.forgetPointer()
+            viewerHover.reset()
             flyIn()
         }
         if (isVideo) {
@@ -705,7 +707,8 @@ FocusScope {
         target: root
         property: "flightProgress"
         easing.type: Easing.BezierSpline
-        easing.bezierCurve: [0.25, 0.4, 0.1, 1, 1, 1]
+        // Ease out of the place before speeding up, and glide to a stop.
+        easing.bezierCurve: [0.3, 0.05, 0.1, 1, 1, 1]
         onFinished: root.flyingHome ? root.finishClose() : root.finishFlyIn()
     }
     // Follow a place that moves while the card is on its way.
@@ -787,10 +790,9 @@ FocusScope {
             root.finishDismissGesture("pinch", pinch.scale >= 1)
         }
 
-        HoverHandler {
+        PointerActivity {
             id: viewerHover
             enabled: root.opened
-            onPointChanged: closeButton.trackPointer(point.scenePosition)
         }
 
         MediaViewerScroll {
@@ -1648,25 +1650,8 @@ FocusScope {
     // Appears while the pointer moves or rests on it.
     Basic.Button {
         id: closeButton
-        property point lastPointer: Qt.point(-1, -1)
-        property bool pointerMoved: false
-        readonly property bool shown: hovered || visualFocus || (pointerMoved && viewerHover.hovered)
+        readonly property bool shown: hovered || visualFocus || viewerHover.moving
         property real reveal: shown && root.dismissGesture === "" ? 1 : 0
-
-        // The pointer can rest anywhere when the viewer opens.
-        function forgetPointer() {
-            lastPointer = Qt.point(-1, -1)
-            pointerMoved = false
-        }
-
-        function trackPointer(position) {
-            // Content that moves under a resting pointer also sends hover events.
-            if (position.x === lastPointer.x && position.y === lastPointer.y)
-                return
-            pointerMoved = lastPointer.x >= 0
-            lastPointer = position
-            pointerRest.restart()
-        }
 
         parent: viewerContent
         anchors.right: parent.right
@@ -1686,12 +1671,6 @@ FocusScope {
 
         Behavior on reveal { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-
-        Timer {
-            id: pointerRest
-            interval: 1200
-            onTriggered: closeButton.pointerMoved = false
-        }
 
         HoverHandler { cursorShape: Qt.PointingHandCursor }
 
@@ -1739,13 +1718,22 @@ FocusScope {
             return from + (to - from) * root.flightProgress
         }
 
+        // Grow by an even factor, so a small card does not burst open when it leaves.
+        function mixSize(from, to) {
+            return Math.max(1, from) * Math.pow(Math.max(1, to) / Math.max(1, from), root.flightProgress)
+        }
+
+        // Cards leave and enter along their own axis, like a card drawn from a hand.
+        readonly property real draw: 0.45 * home.height * Math.sin(Math.PI * root.flightProgress)
+        readonly property real homeAngle: home.rotation * Math.PI / 180
+
         card: root.homeCard
         stageBlend: root.isCard ? 0 : root.flightProgress
         visible: root.flightVisible
-        width: mix(home.width, landing.width)
-        height: mix(home.height, landing.height)
-        x: mix(home.x, landing.x) - width / 2
-        y: mix(home.y, landing.y) - height / 2
+        width: mixSize(home.width, landing.width)
+        height: mixSize(home.height, landing.height)
+        x: mix(home.x, landing.x) + draw * Math.sin(homeAngle) - width / 2
+        y: mix(home.y, landing.y) - draw * Math.cos(homeAngle) - height / 2
         rotation: mix(home.rotation, 0)
         opacity: mix(1, landing.opacity)
 

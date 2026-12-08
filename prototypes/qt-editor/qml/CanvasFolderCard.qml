@@ -71,7 +71,10 @@ Item {
 
     property int hoveredIndex: -1
     property int keyIndex: -1
-    readonly property int raisedIndex: !open || dragging ? -1 : hoveredIndex >= 0 ? hoveredIndex : keyIndex
+    property int pressedIndex: -1
+    // Keep the gap in the fan open for a card that is shown elsewhere.
+    readonly property int hiddenIndex: hiddenMemberId ? members.findIndex(card => card.id === hiddenMemberId) : -1
+    readonly property int raisedIndex: !open || dragging ? -1 : hiddenIndex >= 0 ? hiddenIndex : hoveredIndex >= 0 ? hoveredIndex : keyIndex
 
     property int dragIndex: -1
     property real dragX: 0
@@ -281,8 +284,11 @@ Item {
 
                 property real raised: root.raisedIndex === index ? 1 : 0
                 Behavior on raised { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-                // Neighbors make room for the raised card.
-                property real push: root.raisedIndex < 0 ? 0 : 3.2 * Math.sign(index - root.raisedIndex)
+                property real press: root.pressedIndex === index && !root.dragging ? 1 : 0
+                Behavior on press { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                // Neighbors make room for the raised card, and clear the way for one that leaves the fan.
+                property real push: root.raisedIndex < 0 ? 0 : Math.sign(index - root.raisedIndex)
+                    * (root.hiddenIndex >= 0 || root.pressedIndex === root.raisedIndex ? 7.5 : 3.2)
                 Behavior on push { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
                 property real pull: pulled ? 1 : 0
@@ -336,8 +342,8 @@ Item {
                 width: root.mix(89 * root.unit, canvasSize.width, pull)
                 height: root.mix(120 * root.unit, canvasSize.height, pull)
                 rotation: root.mix(root.mix(3 * slot, place.angle, spread), card?.rotation ?? 0, pull)
-                scale: root.mix(root.mix(0.93, 1, rise) * (1 + 0.08 * raised), 1, pull)
-                opacity: away || (root.hiddenMemberId && card?.id === root.hiddenMemberId) ? 0
+                scale: root.mix(root.mix(0.93, 1, rise) * (1 + 0.08 * raised) * (1 - 0.06 * press), 1, pull)
+                opacity: away || root.hiddenIndex === index ? 0
                     : Math.max(root.slotOpacity(fanSlot), Math.min(1, 3 * lift))
                 visible: opacity > 0
 
@@ -621,6 +627,12 @@ Item {
                     } else if (root.hoveredIndex === index) {
                         root.hoveredIndex = -1
                     }
+                }
+                onPressedChanged: {
+                    if (pressed && pressedButtons & Qt.LeftButton)
+                        root.pressedIndex = index
+                    else if (root.pressedIndex === index)
+                        root.pressedIndex = -1
                 }
                 onPressed: mouse => pressPoint = mapToItem(root, mouse.x, mouse.y)
                 onPositionChanged: mouse => {

@@ -32,7 +32,7 @@ Item {
     readonly property bool playerHovered: videoFrameHover.hovered || videoControls.hovered
     readonly property bool showVideoControls:
         videoPlayer.error === MediaPlayer.NoError
-        && (playerHovered || isScrubbing || isDraggingVolume || videoControls.hasFocus
+        && (videoFrameHover.moving || videoControls.hovered || isScrubbing || isDraggingVolume || videoControls.hasFocus
             || touchControlsVisible || !isPlaying)
 
     // Keyboard focus keeps the controls up until the pointer leaves the player.
@@ -211,7 +211,7 @@ Item {
                     }
                 }
 
-                HoverHandler {
+                PointerActivity {
                     id: videoFrameHover
                     enabled: root.isCurrentTab && !root.modalBlocked
                 }

@@ -188,6 +188,7 @@ fn main() {
             .qml_file("qml/OpenQuicklyOverlay.qml")
             .qml_file("qml/OutlinePanel.qml")
             .qml_file("qml/OverlayScrollBar.qml")
+            .qml_file("qml/PointerActivity.qml")
             .qml_file("qml/PreviewOverlay.qml")
             .qml_file("qml/ProgressiveBlurOverlay.qml")
             .qml_file("qml/RenderedMedia.qml")
