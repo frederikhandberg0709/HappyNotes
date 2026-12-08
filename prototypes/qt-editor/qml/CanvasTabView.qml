@@ -114,6 +114,9 @@ FocusScope {
         || inlineSaveDialog.visible || textToolbar.colorDialogOpen
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
+    // Folders follow the pointer while a card flies back, so it lands in the right hover state.
+    readonly property bool folderInputEnabled: inputEnabled
+        || (viewer.flyingHome && isCurrentTab && !modalBlocked && !hasOpenDialog)
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
         && !renamingFolderId
@@ -2397,7 +2400,7 @@ FocusScope {
                         open: cardItem.folderOpen
                         selected: cardItem.selected
                         dropTarget: root.dropFolderId === cardItem.modelData.id
-                        inputEnabled: root.inputEnabled && !root.spaceHeld
+                        inputEnabled: root.folderInputEnabled && !root.spaceHeld
                         renaming: root.renamingFolderId === cardItem.modelData.id
                         snapshotMode: root.snapshotMode
                         snapshotPixelScale: root.snapshotMode ? root.snapshotPixelScale : 1
@@ -3335,6 +3338,7 @@ FocusScope {
         z: 20
         anchors.fill: parent
         readonly property bool opened: viewerLoader.item?.opened ?? false
+        readonly property bool flyingHome: viewerLoader.item?.flyingHome ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
         // The card that is away from its place in a folder.
         readonly property var homeCard: viewerLoader.item?.homeCard ?? null

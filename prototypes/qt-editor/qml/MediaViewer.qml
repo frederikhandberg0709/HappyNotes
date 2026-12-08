@@ -120,6 +120,8 @@ FocusScope {
     signal viewerClosed()
 
     visible: opened && activeTab
+    // A card on its way home no longer covers what is behind the viewer.
+    enabled: !flyingHome
     clip: true
     opacity: 1 - closeProgress
     z: 1
@@ -238,11 +240,11 @@ FocusScope {
         flightProgress = 1
     }
 
-    function flyIn() {
+    function flyIn(startProgress) {
         if (!updateFlightHome())
             return
         flightVisible = true
-        flightProgress = 0
+        flightProgress = startProgress
         flightAnimation.to = 1
         flightAnimation.duration = 520
         flightAnimation.start()
@@ -415,9 +417,12 @@ FocusScope {
     }
 
     function openMediaSequence(items, index, home = null) {
+        // Catch a card that is still on its way home.
+        const caught = flyingHome && home && homeCard?.id === items[index]?.card?.id
+        const startProgress = caught ? flightProgress : 0
         homeGeometry = home
         mediaItems = items
-        showMedia(index)
+        showMedia(index, false, startProgress)
     }
 
     function navigateWithKey(event, direction) {
@@ -443,7 +448,7 @@ FocusScope {
         slideTo(index, false)
     }
 
-    function showMedia(index, fromSlide = false) {
+    function showMedia(index, fromSlide = false, startProgress = 0) {
         if (index < 0 || index >= mediaItems.length)
             return
         const item = mediaItems[index]
@@ -468,7 +473,7 @@ FocusScope {
         opened = true
         if (!fromSlide) {
             viewerHover.reset()
-            flyIn()
+            flyIn(startProgress)
         }
         if (isVideo) {
             refreshPoster()
@@ -744,8 +749,15 @@ FocusScope {
         onFinished: root.finishSlide()
     }
 
+    // An item with a hover handler keeps hover from the items behind it, even when disabled.
+    QtObject {
+        id: noInput
+        function contains(point: point): bool { return false }
+    }
+
     PinchArea {
         id: viewerContent
+        containmentMask: root.flyingHome ? noInput : null
         anchors.fill: parent
         anchors.topMargin: root.topInset
         anchors.leftMargin: root.leftInset

@@ -282,7 +282,9 @@ Item {
                 }
                 readonly property real spread: Math.pow(Math.max(0, rise), 1.45)
 
-                property real raised: root.raisedIndex === index ? 1 : 0
+                // The pointer can raise a card while another one returns to its gap.
+                property real raised: root.raisedIndex === index
+                    || (root.raisedIndex >= 0 && root.hoveredIndex === index) ? 1 : 0
                 Behavior on raised { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                 property real press: root.pressedIndex === index && !root.dragging ? 1 : 0
                 Behavior on press { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
