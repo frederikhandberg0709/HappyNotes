@@ -13,19 +13,19 @@ DropdownMenu {
     signal commandSelected(string command, int start, int end)
 
     readonly property var commands: [
-        { id: "h1", iconText: "H1", name: qsTr("Heading 1"), syntax: "#", aliases: "h1" },
-        { id: "h2", iconText: "H2", name: qsTr("Heading 2"), syntax: "##", aliases: "h2" },
-        { id: "h3", iconText: "H3", name: qsTr("Heading 3"), syntax: "###", aliases: "h3" },
-        { id: "bullet", iconText: "•", name: qsTr("Bullet List"), syntax: "-", aliases: "bulleted unordered" },
-        { id: "numbered", iconText: "1.", name: qsTr("Numbered List"), syntax: "1.", aliases: "ordered ol" },
-        { id: "task", iconText: "☐", name: qsTr("Checklist"), syntax: "- [ ]", aliases: "task todo check box" },
-        { id: "quote", iconText: "❯", name: qsTr("Blockquote"), syntax: ">", aliases: "quote" },
-        { id: "code", iconText: "</>", name: qsTr("Code Block"), syntax: "```", aliases: "fence" },
-        { id: "divider", iconText: "―", name: qsTr("Divider"), syntax: "---", aliases: "horizontal rule hr" },
-        { id: "callout", iconText: "!", name: qsTr("Callout"), syntax: "> [!NOTE]", aliases: "note alert admonition" },
-        { id: "table", iconText: "▦", name: qsTr("Table"), syntax: "| |", aliases: "grid" },
-        { id: "image", iconText: "▧", name: qsTr("Image"), syntax: "![]()", aliases: "img picture photo" },
-        { id: "link", iconText: "↗", name: qsTr("Link"), syntax: "[]()", aliases: "url hyperlink" }
+        { id: "h1", icon: "heading-1", name: qsTr("Heading 1"), syntax: "#", aliases: "h1" },
+        { id: "h2", icon: "heading-2", name: qsTr("Heading 2"), syntax: "##", aliases: "h2" },
+        { id: "h3", icon: "heading-3", name: qsTr("Heading 3"), syntax: "###", aliases: "h3" },
+        { id: "bullet", icon: "list", name: qsTr("Bullet List"), syntax: "-", aliases: "bulleted unordered" },
+        { id: "numbered", icon: "list-ordered", name: qsTr("Numbered List"), syntax: "1.", aliases: "ordered ol" },
+        { id: "task", icon: "list-todo", name: qsTr("Checklist"), syntax: "- [ ]", aliases: "task todo check box" },
+        { id: "quote", icon: "text-quote", name: qsTr("Blockquote"), syntax: ">", aliases: "quote" },
+        { id: "code", icon: "code-xml", name: qsTr("Code Block"), syntax: "```", aliases: "fence" },
+        { id: "divider", icon: "minus", name: qsTr("Divider"), syntax: "---", aliases: "horizontal rule hr" },
+        { id: "callout", icon: "info", name: qsTr("Callout"), syntax: "> [!NOTE]", aliases: "note alert admonition" },
+        { id: "table", icon: "table", name: qsTr("Table"), syntax: "| |", aliases: "grid" },
+        { id: "image", icon: "image-play", name: qsTr("Image / Video"), syntax: "![]()", aliases: "img picture photo media movie clip" },
+        { id: "link", icon: "link", name: qsTr("Link"), syntax: "[]()", aliases: "url hyperlink" }
     ]
     readonly property int edgeMargin: 8
     readonly property rect caret: parent && (visible || triggerPosition >= 0)

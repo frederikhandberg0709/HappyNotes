@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import Notes.Editor
@@ -375,17 +376,21 @@ T.Popup {
                         anchors.rightMargin: 8
                         spacing: 6
 
-                        Text {
+                        Item {
                             visible: popup.showIcons
                             Layout.preferredWidth: popup.iconWidth
-                            text: rowItem.isCurrent ? "✓" : (rowItem.modelData.iconText || "")
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                            color: rowItem.isCurrent ? popup.palette.highlight : popup.palette.placeholderText
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                            Layout.fillHeight: true
+
+                            ControlsImpl.ColorImage {
+                                readonly property string iconName: rowItem.isCurrent
+                                    ? "check" : (rowItem.modelData.icon || "")
+                                anchors.centerIn: parent
+                                width: Math.min(16, popup.iconWidth)
+                                height: width
+                                sourceSize: Qt.size(32, 32)
+                                source: iconName ? "qrc:/qt/qml/Notes/Editor/assets/lucide/" + iconName + ".svg" : ""
+                                color: rowItem.isCurrent ? popup.palette.highlight : popup.palette.placeholderText
+                            }
                         }
 
                         Text {

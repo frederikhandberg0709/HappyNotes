@@ -33,16 +33,16 @@ Item {
         qsTr("Checklist"), qsTr("Code"), qsTr("Mixed")
     ]
     readonly property var blockEntries: [
-        { id: "text", iconText: "¶", name: qsTr("Text") },
-        { id: "h1", iconText: "H1", name: qsTr("Heading 1") },
-        { id: "h2", iconText: "H2", name: qsTr("Heading 2") },
-        { id: "h3", iconText: "H3", name: qsTr("Heading 3") },
-        { id: "bullet", iconText: "•", name: qsTr("Bullet List") },
-        { id: "numbered", iconText: "1.", name: qsTr("Numbered List") },
-        { id: "task", iconText: "☐", name: qsTr("Checklist") },
-        { id: "quote", iconText: "❯", name: qsTr("Quote") },
-        { id: "strikethrough", iconText: displayedFormats & 32 ? "✓" : "S", name: qsTr("Strikethrough") },
-        { id: "highlight", iconText: displayedFormats & 64 ? "✓" : "H", name: qsTr("Highlight") }
+        { id: "text", icon: "pilcrow", name: qsTr("Text") },
+        { id: "h1", icon: "heading-1", name: qsTr("Heading 1") },
+        { id: "h2", icon: "heading-2", name: qsTr("Heading 2") },
+        { id: "h3", icon: "heading-3", name: qsTr("Heading 3") },
+        { id: "bullet", icon: "list", name: qsTr("Bullet List") },
+        { id: "numbered", icon: "list-ordered", name: qsTr("Numbered List") },
+        { id: "task", icon: "list-todo", name: qsTr("Checklist") },
+        { id: "quote", icon: "text-quote", name: qsTr("Quote") },
+        { id: "strikethrough", icon: displayedFormats & 32 ? "check" : "strikethrough", name: qsTr("Strikethrough") },
+        { id: "highlight", icon: displayedFormats & 64 ? "check" : "highlighter", name: qsTr("Highlight") }
     ]
 
     // Narrow notes drop the lists, then the link. Both stay available in the menus.
