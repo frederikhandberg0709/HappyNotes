@@ -249,6 +249,7 @@ fn main() {
         "assets/lucide/volume-2.svg",
         "assets/lucide/volume-x.svg",
         "assets/lucide/x.svg",
+        "assets/play-circle.svg",
     ])
     .qt_module("Multimedia")
     .qt_module("Network")
