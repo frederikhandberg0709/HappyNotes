@@ -323,6 +323,8 @@ FocusScope {
         canRedo = file.canRedo()
         updateModified()
         autoSave.documentEdited()
+        if (!snapshotMode && altHeld)
+            updateHoverMeasurements()
         if (reset)
             Qt.callLater(refreshAttachments)
         else if (!snapshotMode)
@@ -1840,6 +1842,8 @@ FocusScope {
                 root.activateCard(root.selectedCard)
                 event.accepted = true
             } else if (root.selectedIds.size && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
+                if (event.modifiers & Qt.AltModifier)
+                    root.altHeld = true
                 const step = event.modifiers & Qt.ShiftModifier ? 10 : 1
                 const x = event.key === Qt.Key_Right ? step : event.key === Qt.Key_Left ? -step : 0
                 const y = event.key === Qt.Key_Down ? step : event.key === Qt.Key_Up ? -step : 0
