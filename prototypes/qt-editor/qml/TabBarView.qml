@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
 
@@ -867,6 +868,27 @@ Item {
         }
     }
 
+    Item {
+        id: tabEdgeFadeMask
+        anchors.fill: tabFlickable
+        visible: false
+        layer.enabled: tabFlickable.layer.enabled
+
+        Rectangle {
+            id: tabEdgeFadeGradient
+            readonly property real fadeFraction: width > 0
+                ? Math.min(0.5, tabFlickable.edgeFadeWidth / width) : 0
+            anchors.fill: parent
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 1 - tabFlickable.leadingFade) }
+                GradientStop { position: tabEdgeFadeGradient.fadeFraction; color: "black" }
+                GradientStop { position: 1 - tabEdgeFadeGradient.fadeFraction; color: "black" }
+                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 1 - tabFlickable.trailingFade) }
+            }
+        }
+    }
+
     Flickable {
         id: tabFlickable
         property real lastContentX: 0
@@ -881,6 +903,20 @@ Item {
         clip: true
         interactive: !root.dragActive && root.dragPressedTabId === 0
         flickableDirection: Flickable.HorizontalFlick
+        // Soft-fade the edges where tabs scroll out of view instead of a hard clip.
+        // Each side ramps in with scroll distance, so a strip at rest at its edge stays crisp.
+        readonly property real edgeFadeWidth: 28
+        readonly property real maxContentX: Math.max(0, contentWidth - width)
+        readonly property real leadingFade: Math.max(0, Math.min(1, contentX / edgeFadeWidth))
+        readonly property real trailingFade: Math.max(0, Math.min(1, (maxContentX - contentX) / edgeFadeWidth))
+        layer.enabled: maxContentX > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+        layer.effect: MultiEffect {
+            autoPaddingEnabled: false
+            maskEnabled: true
+            maskSource: tabEdgeFadeMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1
+        }
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: Math.max(width, tabRow.width)
         contentHeight: height
