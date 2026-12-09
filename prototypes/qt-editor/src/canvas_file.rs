@@ -7,7 +7,7 @@ use std::{
 };
 
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
+use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant};
 use notes_core::{
     canvas::{CanvasDocument, Card, NewCard, Position, Size},
     canvas_guides::{
@@ -23,8 +23,8 @@ use crate::editor::{
 };
 use crate::local_note::{
     classify_file_kind, file_contents_match, file_size_and_modified_ns, local_path,
-    parse_file_display_name, path_url, read_file, result_field, same_path, write_file_atomically,
-    AttachmentResolution, EntryKind,
+    parse_file_display_name, path_url, read_file, rename_local_item, result_field, same_path,
+    write_file_atomically, AttachmentResolution, EntryKind,
 };
 
 use crate::file_snapshot::{encode_png, read_snapshot, snapshot_root, write_snapshot};
@@ -232,6 +232,19 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "renameFolder"]
         fn rename_folder(self: Pin<&mut CanvasFile>, id: &QString, title: &QString) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "renameCard"]
+        fn rename_card(self: Pin<&mut CanvasFile>, id: &QString, name: &QString) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "relocateReference"]
+        fn relocate_reference(
+            self: Pin<&mut CanvasFile>,
+            old_url: &QUrl,
+            new_url: &QUrl,
+            is_dir: bool,
+        ) -> bool;
 
         /// The beginning of a referenced note as plain text.
         #[qinvokable]
@@ -951,6 +964,151 @@ impl ffi::CanvasFile {
                 .document
                 .rename_folder(id, &String::from(title))
         })
+    }
+
+    fn rename_card(mut self: Pin<&mut Self>, id: &QString, name: &QString) -> QVariant {
+        let mut map = QMap::<QMapPair_QString_QVariant>::default();
+        let Some(id) = parse_id(id) else {
+            map.insert(QString::from("changed"), QVariant::from(&false));
+            return QVariant::from(&map);
+        };
+        let raw_name = String::from(name);
+        let trimmed = raw_name.trim();
+        if trimmed.is_empty() {
+            map.insert(QString::from("changed"), QVariant::from(&false));
+            return QVariant::from(&map);
+        }
+
+        let card_info = self.document.cards().iter().find(|card| card.id == id).map(|card| {
+            (
+                card.kind.clone(),
+                card.field("relativePath").map(str::to_owned),
+            )
+        });
+        let Some((kind, relative_path)) = card_info else {
+            map.insert(QString::from("changed"), QVariant::from(&false));
+            return QVariant::from(&map);
+        };
+
+        if matches!(kind.as_str(), "folder" | "text" | "link" | "web") {
+            let changed = self.as_mut().rust_mut().document.rename_card(id, trimmed);
+            map.insert(QString::from("changed"), QVariant::from(&changed));
+            return QVariant::from(&map);
+        }
+
+        if matches!(kind.as_str(), "image" | "video" | "markdown" | "note") {
+            let Some(old_relative) = relative_path else {
+                return result_field(
+                    "error",
+                    &QString::from("The referenced file could not be found in this workspace."),
+                );
+            };
+            let Some(current_path) = self.resolve_reference(&QString::from(old_relative.as_str()))
+            else {
+                return result_field(
+                    "error",
+                    &QString::from("The referenced file could not be found in this workspace."),
+                );
+            };
+            let Some(old_url) = path_url(&current_path) else {
+                return result_field(
+                    "error",
+                    &QString::from("The file path is not valid Unicode."),
+                );
+            };
+            let existing_name = current_path
+                .file_name()
+                .and_then(|file_name| file_name.to_str())
+                .unwrap_or_default();
+            let display = parse_file_display_name(existing_name);
+            let full_name = if !display.full_extension.is_empty() {
+                format!("{trimmed}.{}", display.full_extension)
+            } else {
+                trimmed.to_string()
+            };
+            let (new_path, clean_name, _is_dir, unchanged) =
+                match rename_local_item(&current_path, &full_name) {
+                    Ok(renamed) => renamed,
+                    Err(error) => return result_field("error", &QString::from(&error)),
+                };
+            if unchanged {
+                map.insert(QString::from("changed"), QVariant::from(&false));
+                return QVariant::from(&map);
+            }
+            let Some(new_url) = path_url(&new_path) else {
+                return result_field(
+                    "error",
+                    &QString::from("The renamed file path is not valid Unicode."),
+                );
+            };
+            let new_relative = match old_relative.rsplit_once('/') {
+                Some((dir, _)) => format!("{dir}/{clean_name}"),
+                None => clean_name.clone(),
+            };
+            self.as_mut()
+                .rust_mut()
+                .document
+                .replace_reference(&old_relative, &new_relative);
+            map.insert(QString::from("changed"), QVariant::from(&true));
+            map.insert(QString::from("fileRenamed"), QVariant::from(&true));
+            map.insert(QString::from("oldUrl"), QVariant::from(&old_url));
+            map.insert(QString::from("newUrl"), QVariant::from(&new_url));
+            map.insert(
+                QString::from("newName"),
+                QVariant::from(&QString::from(clean_name.as_str())),
+            );
+            return QVariant::from(&map);
+        }
+
+        map.insert(QString::from("changed"), QVariant::from(&false));
+        QVariant::from(&map)
+    }
+
+    fn relocate_reference(
+        mut self: Pin<&mut Self>,
+        old_url: &QUrl,
+        new_url: &QUrl,
+        is_dir: bool,
+    ) -> bool {
+        let (Ok(old_path), Ok(new_path)) = (local_path(old_url), local_path(new_url)) else {
+            return false;
+        };
+        let (old_relative, new_relative) = {
+            let Some(disk) = self.disk.as_ref() else {
+                return false;
+            };
+            let to_relative = |path: &Path| {
+                relative_reference(path, &disk.reference_root)
+                    .or_else(|| {
+                        disk.canonical_root
+                            .as_deref()
+                            .and_then(|root| relative_reference(path, root))
+                    })
+                    .or_else(|| {
+                        fs::canonicalize(path).ok().and_then(|canon| {
+                            disk.canonical_root
+                                .as_deref()
+                                .and_then(|root| relative_reference(&canon, root))
+                        })
+                    })
+            };
+            let (Some(old_rel), Some(new_rel)) = (to_relative(&old_path), to_relative(&new_path))
+            else {
+                return false;
+            };
+            (old_rel, new_rel)
+        };
+        if is_dir {
+            self.as_mut()
+                .rust_mut()
+                .document
+                .replace_reference_prefix(&old_relative, &new_relative)
+        } else {
+            self.as_mut()
+                .rust_mut()
+                .document
+                .replace_reference(&old_relative, &new_relative)
+        }
     }
 
     fn note_excerpt(&self, reference: &QString) -> QString {

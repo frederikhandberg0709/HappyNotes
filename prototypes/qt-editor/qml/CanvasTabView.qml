@@ -52,13 +52,14 @@ FocusScope {
     signal fileRequested(string fileUrl)
     signal markdownSaved(string fileUrl)
     signal snapshotRequested(string fileUrl)
+    signal itemRenamed(string oldUrl, string newUrl, string newName, bool isDir)
 
     // Cards that lie directly on the canvas. Folders list the cards inside them as `members`.
     property var cards: []
     property var folderMembers: ({})
     property string openFolderId: ""
     readonly property var openFolder: openFolderId ? cards.find(card => card.id === openFolderId) ?? null : null
-    property string renamingFolderId: ""
+    property string renamingCardId: ""
     property string dropFolderId: ""
     property bool folderArrivals: false
     // Cards flying between the canvas and a folder. See CanvasFolderCard.flights.
@@ -83,6 +84,8 @@ FocusScope {
     onCardDragDeltaChanged: scheduleCoveredLabelsUpdate()
     readonly property bool cardMoveActive: viewport.cardMoveArea !== null
     onCardMoveActiveChanged: scheduleCoveredLabelsUpdate()
+    property bool folderDragActive: false
+    readonly property bool cardTransformActive: cardMoveActive || resizeTarget !== null || folderDragActive
     property var coveredLabelIds: ({})
     property bool coveredLabelsDirty: false
     property var camera: ({
@@ -149,7 +152,7 @@ FocusScope {
         || (viewer.flyingHome && isCurrentTab && !modalBlocked && !hasOpenDialog)
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
-        && !renamingFolderId
+        && !renamingCardId
     onCommandEnabledChanged: {
         if (!commandEnabled) {
             altHeld = false
@@ -178,7 +181,7 @@ FocusScope {
         modified: root.canvasModified || root.textModified || root.webModified
         reloadBlocked: root.modalBlocked || root.hasOpenDialog || root.editingPointer || panArea.pressed
             || root.markdownEditingId.length > 0 || !!root.textEditingCard || !!root.webInteractiveCard
-            || root.renamingFolderId.length > 0
+            || root.renamingCardId.length > 0
         diskChanged: () => file.diskChanged()
         hasLocalEdits: () => file.isModified() || root.textModified || root.webModified
         reloadFromDisk: () => root.reloadFromDisk()
@@ -328,6 +331,8 @@ FocusScope {
         const remainingSelection = new Set(Array.from(selectedIds).filter(id => nextIds.has(id)))
         if (remainingSelection.size !== selectedIds.size)
             selectedIds = remainingSelection
+        if (renamingCardId && !nextIds.has(renamingCardId))
+            renamingCardId = ""
         canUndo = file.canUndo()
         canRedo = file.canRedo()
         updateModified()
@@ -558,7 +563,7 @@ FocusScope {
     }
 
     function saveDocument(url) {
-        finishFolderRename()
+        finishCardRename()
         if (textEditingCard) {
             finishTextEditing()
             focusEditor()
@@ -571,7 +576,7 @@ FocusScope {
     }
 
     function flushAutoSave() {
-        finishFolderRename()
+        finishCardRename()
         finishTextEditing()
         finishWebEditing()
         markdownEditor?.flushAutoSave()
@@ -608,6 +613,7 @@ FocusScope {
     function relocateFile(url) {
         if (!file.relocate(url, workspaceFolder))
             return false
+        finishCardRename()
         finishTextEditing()
         finishWebEditing()
         fileUrl = file.fileUrl()
@@ -615,6 +621,11 @@ FocusScope {
         refreshCards(true)
         notifyMetadata()
         return true
+    }
+
+    function relocateReference(oldUrl, newUrl, isDir = false) {
+        if (file.relocateReference(oldUrl, newUrl, !!isDir))
+            refreshCards()
     }
 
     function focusEditor() {
@@ -947,21 +958,64 @@ FocusScope {
         takeOutOfFolder(id, x, y)
     }
 
-    function renameFolder(id) {
+    function renameCard(id) {
+        const item = cardItemById(id)
+        if (!item)
+            return
+        if (!item.canRename) {
+            if (item.reference)
+                fileError(qsTr("Could not rename file"),
+                    qsTr("The referenced file could not be found in this workspace."))
+            return
+        }
+        finishTextEditing()
+        finishWebEditing()
+        if (!finishMarkdownEditing())
+            return
+        if (renamingCardId && renamingCardId !== id)
+            finishCardRename()
         openFolderId = ""
         spaceHeld = false
-        renamingFolderId = id
+        selectedIds = new Set([id])
+        renamingCardId = id
     }
 
-    function finishFolderRename() {
-        if (renamingFolderId)
-            folderItem(renamingFolderId)?.finishRename()
+    function renameFolder(id) {
+        renameCard(id)
     }
 
-    function commitFolderName(id, title) {
-        renamingFolderId = ""
-        if (file.renameFolder(id, title))
+    function finishCardRename() {
+        if (!renamingCardId)
+            return
+        const item = cardItemById(renamingCardId)
+        if (!item) {
+            renamingCardId = ""
+            return
+        }
+        if (item.folderCard)
+            item.folderItem?.finishRename()
+        else
+            item.finishLabelRename()
+    }
+
+    function commitCardName(id, name) {
+        if (renamingCardId === id)
+            renamingCardId = ""
+        const trimmed = (name || "").trim()
+        if (!trimmed.length)
+            return
+        const result = file.renameCard(id, trimmed)
+        if (!result)
+            return
+        if (result.error) {
+            fileError(qsTr("Could not rename"), result.error)
+            return
+        }
+        if (result.changed) {
             refreshCards()
+            if (result.fileRenamed && result.oldUrl && result.newUrl)
+                itemRenamed(result.oldUrl, result.newUrl, result.newName || "", false)
+        }
     }
 
     // The front folder under a point in the viewport that can take the selected cards.
@@ -985,9 +1039,10 @@ FocusScope {
         const items = folder.members.map(member => {
             const isMedia = (member.kind === "image" || member.kind === "video") && !!member.referenceUrl
             const name = member.reference ? member.referenceBaseName
-                : member.kind === "text" ? ""
-                : (member.kind === "link" && member.webUrl ? linkThumbnailStore.thumbnail(member.webUrl)?.title : "")
-                    || member.title || member.url || ""
+                : member.kind === "text" ? (member.title || "")
+                : ((member.title && member.title !== member.url) ? member.title : "")
+                    || (member.kind === "link" && member.webUrl ? linkThumbnailStore.thumbnail(member.webUrl)?.title : "")
+                    || member.url || ""
             return {
                 card: member,
                 isCard: !isMedia,
@@ -1835,19 +1890,20 @@ FocusScope {
         cardDragDelta = Qt.point(0, 0)
         dropFolderId = ""
         endGuideSession()
-        editingPointer = false
         if (folderId)
             addToFolder(folderId, Array.from(selectedIds), x, y)
         else
             moveSelected(x, y)
+        viewport.cardMoveArea = null
+        editingPointer = false
     }
 
     function finishCardResize(card, geometry) {
         const { x, y, width, height } = geometry
-        resizeTarget = null
         endGuideSession()
         if (width !== card.size.width || height !== card.size.height)
             setGeometry(card.id, x, y, width, height)
+        resizeTarget = null
         editingPointer = false
     }
 
@@ -1891,6 +1947,7 @@ FocusScope {
             Qt.callLater(focusEditor)
             attachmentsRefreshTimer.restart()
         } else {
+            finishCardRename()
             finishTextEditing()
             finishWebEditing()
             finishFlights()
@@ -2432,12 +2489,19 @@ FocusScope {
                         viewport.rawHoveredCard = null
                     root.updateHoverMeasurements()
                 }
+                readonly property bool renamingLabel: !folderCard && root.renamingCardId === modelData.id
+                readonly property bool labelDragging: viewport.cardMoveArea !== null
+                    && viewport.cardMoveArea === nameLabel.item?.labelMouseArea
+                readonly property bool canRename: folderCard || textCard || linkCard || webCard
+                    || (!!reference && !!referenceUrl)
                 // What the label below the object shows. Files show their name and folder,
-                // links and websites their title and host, and text its first line.
+                // links and websites their title and host, and text its title or first line.
                 readonly property string nameLabelName: {
                     if (reference)
                         return modelData.referenceBaseName || referenceName
                     if (textCard) {
+                        if (modelData.title)
+                            return modelData.title
                         const firstLine = (modelData.plainText || "").split("\n")
                             .map(line => line.trim()).find(line => line.length > 0)
                         return firstLine || qsTr("Text")
@@ -2455,14 +2519,14 @@ FocusScope {
                 }
                 readonly property size nameLabelBaseSize: root.defaultObjectSize(modelData.kind)
                 // Experimental: objects show their name below them instead of on hover. Folders draw their own.
-                readonly property bool showsNameLabel: GeneralSettings.canvasNameLabels && !folderCard
+                readonly property bool showsNameLabel: (GeneralSettings.canvasNameLabels || renamingLabel) && !folderCard
                     && nameLabelName.length > 0 && !root.snapshotMode
                 onShowsNameLabelChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property bool labelCovered: !!root.coveredLabelIds[modelData.id]
                 readonly property Item nameLabelItem: nameLabel.item?.labelItem ?? null
                 // Missing media shows its name inside the card instead.
                 readonly property bool hasRenderedNameLabel: showsNameLabel && !mediaFlight
-                    && (!mediaCard || mediaImage.cacheKey.length > 0)
+                    && (renamingLabel || !mediaCard || mediaImage.cacheKey.length > 0)
                 readonly property bool hasRenderedFolderLabel: folderCard && !folderOpen && !folder.item?.renaming
                 readonly property bool inlineLabelHiddenByCover: labelCovered
                     && (hasRenderedNameLabel || hasRenderedFolderLabel)
@@ -2474,8 +2538,8 @@ FocusScope {
                 readonly property string hoverLabelDetails: folderCard
                     ? (folder.item?.labelDetails ?? "")
                     : nameLabelDetails
-                readonly property bool showsHoverLabel: hovered && !root.editingPointer
-                    && !root.altHeld && !cardMenu.visible && !root.snapshotMode
+                readonly property bool showsHoverLabel: hovered && !root.cardTransformActive
+                    && !root.altHeld && !cardMenu.visible && !root.snapshotMode && !renamingLabel
                     && (inlineLabelHiddenByCover
                         || (AppearanceSettings.canvasHoverLabels
                             && (inlineLabelHiddenByZoom
@@ -2530,9 +2594,10 @@ FocusScope {
                     : (reference ? file.referenceUrl(reference) : "")
                 readonly property string referenceName: reference.split("/").pop() || ""
                 readonly property string heading: linkCard
-                    ? (linkThumbnail?.title || (modelData.title !== modelData.url ? modelData.title : "") || qsTr("Link"))
+                    ? (((modelData.title && modelData.title !== modelData.url) ? modelData.title : "")
+                        || linkThumbnail?.title || qsTr("Link"))
                     : webCard
-                        ? (webCardItem?.pageTitle || modelData.title || modelData.url || qsTr("Website"))
+                        ? (modelData.title || webCardItem?.pageTitle || modelData.url || qsTr("Website"))
                         : modelData.title || referenceName || modelData.url || (textCard ? qsTr("Text") : modelData.kind)
                 readonly property string mediaFreshnessKey: {
                     if (!referenceUrl)
@@ -2658,8 +2723,12 @@ FocusScope {
                     inlineWeb.item.focusWebView()
                 }
 
-                // The open fan and active folder rename stay above surrounding cards.
-                z: folder.item?.expanded || folder.item?.renaming ? 1 : 0
+                function finishLabelRename() {
+                    nameLabel.item?.finishRename()
+                }
+
+                // The open fan and active label rename stay above surrounding cards.
+                z: folder.item?.expanded || folder.item?.renaming || renamingLabel ? 1 : 0
                 visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
                 x: root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom + (selected ? root.cardDragDelta.x : 0)
                 y: root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom + (selected ? root.cardDragDelta.y : 0)
@@ -2717,8 +2786,13 @@ FocusScope {
                     }
                     if (root.webInteractiveCard === cardItem)
                         root.webInteractiveCard = null
+                    if (root.renamingCardId === modelData.id)
+                        root.renamingCardId = ""
                     if (moveArea.pressed || moveArea.dragging || moveArea.resizing)
                         moveArea.cancelGesture()
+                    const labelArea = nameLabel.item?.labelMouseArea
+                    if (labelArea && (labelArea.pressed || labelArea.dragging))
+                        labelArea.cancelGesture()
                 }
                 Accessible.role: Accessible.Button
                 Accessible.ignored: root.snapshotMode
@@ -2774,39 +2848,215 @@ FocusScope {
                 Loader {
                     id: nameLabel
                     // How much larger the object is than a newly inserted one, so labels match those of folders.
-                    readonly property real labelScale: Math.max(cardItem.visibleSize.width / cardItem.nameLabelBaseSize.width,
+                    readonly property real baseLabelScale: Math.max(cardItem.visibleSize.width / cardItem.nameLabelBaseSize.width,
                         cardItem.visibleSize.height / cardItem.nameLabelBaseSize.height)
+                    // Keep the name readable while it is being typed, matching folders.
+                    readonly property real labelScale: cardItem.renamingLabel ? Math.max(0.9, baseLabelScale) : baseLabelScale
                     anchors.centerIn: parent
+                    // Keep active label rename above surrounding siblings on the card.
+                    z: cardItem.renamingLabel ? 3 : 0
                     // Stay level below rotated media.
                     rotation: -cardItem.rotation
                     // Fades out as zooming out shrinks the label, instead of popping away.
-                    readonly property real labelOpacity: Math.max(0, Math.min(1, (labelScale - 0.3) / 0.15))
-                    property real coverOpacity: cardItem.fadesInlineLabel ? 0 : 1
+                    readonly property real labelOpacity: Math.max(0, Math.min(1, (baseLabelScale - 0.3) / 0.15))
+                    property real coverOpacity: cardItem.fadesInlineLabel && !cardItem.renamingLabel ? 0 : 1
                     Behavior on coverOpacity {
                         enabled: !root.snapshotMode
                         NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
                     }
-                    active: cardItem.showsNameLabel && cardItem.inViewport && labelOpacity > 0
-                    opacity: labelOpacity * coverOpacity
-                    visible: cardItem.hasRenderedNameLabel && opacity > 0.005
+                    active: cardItem.renamingLabel || cardItem.labelDragging
+                        || (cardItem.showsNameLabel && cardItem.inViewport && labelOpacity > 0)
+                    opacity: cardItem.renamingLabel ? 1 : labelOpacity * coverOpacity
+                    visible: cardItem.renamingLabel || cardItem.labelDragging
+                        || (cardItem.hasRenderedNameLabel && opacity > 0.005)
                     onLoaded: root.scheduleCoveredLabelsUpdate()
                     sourceComponent: Item {
                         readonly property alias labelItem: label
+                        readonly property alias labelMouseArea: labelArea
+
+                        function finishRename() {
+                            nameInput.finish(nameInput.text)
+                        }
+
                         CanvasNameLabel {
                             id: label
                             readonly property real angle: moveArea.rotationAngle
                             y: (Math.abs(Math.sin(angle)) * cardItem.visibleSize.width
-                                + Math.abs(Math.cos(angle)) * cardItem.visibleSize.height) / 2 + 8 * scale
+                                + Math.abs(Math.cos(angle)) * cardItem.visibleSize.height) / 2
+                                + 8 * nameLabel.baseLabelScale
                             x: -width * scale / 2
                             width: Math.max(160, cardItem.visibleSize.width / scale)
-                            scale: parent.parent.labelScale
+                            scale: nameLabel.labelScale
                             transformOrigin: Item.TopLeft
                             name: cardItem.nameLabelName
                             extension: cardItem.nameLabelExtension
                             details: cardItem.nameLabelDetails
                             highlighted: cardItem.selected
+                            editorWidth: cardItem.renamingLabel ? nameInput.contentWidth + 2 : -1
                             onVisualWidthChanged: root.scheduleCoveredLabelsUpdate()
                             onVisualBottomChanged: root.scheduleCoveredLabelsUpdate()
+
+                            MouseArea {
+                                id: labelArea
+                                x: (label.width - label.visualWidth) / 2
+                                y: label.visualTop
+                                width: label.visualWidth
+                                height: Math.max(1, label.visualBottom - label.visualTop)
+                                z: 1
+                                enabled: root.inputEnabled && !root.spaceHeld && !cardItem.departing
+                                    && !cardItem.renamingLabel
+                                    && (dragging || (cardItem.hasRenderedNameLabel && !cardItem.fadesInlineLabel
+                                        && nameLabel.labelOpacity >= 0.5))
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                preventStealing: true
+                                cursorShape: dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor
+
+                                property point pressPoint
+                                property point pressOffset
+                                property point dragPoint
+                                readonly property bool dragging: viewport.cardMoveArea === labelArea
+                                property bool pressedTwice: false
+
+                                function updateDrag(point) {
+                                    dragPoint = point
+                                    // Compensate for camera motion so the grabbed point stays under the cursor.
+                                    const rawDx = point.x - pressPoint.x + (pressOffset.x - root.offsetX)
+                                    const rawDy = point.y - pressPoint.y + (pressOffset.y - root.offsetY)
+                                    root.dropFolderId = root.dropFolderAt(point)
+                                    const snapped = root.snapActiveMove(rawDx / root.zoom, rawDy / root.zoom)
+                                    root.cardDragDelta = Qt.point(snapped.dx * root.zoom, snapped.dy * root.zoom)
+                                }
+
+                                function cancelGesture() {
+                                    if (dragging)
+                                        viewport.cardMoveArea = null
+                                    root.cardDragDelta = Qt.point(0, 0)
+                                    root.dropFolderId = ""
+                                    root.endGuideSession()
+                                    root.editingPointer = false
+                                }
+
+                                onPressed: mouse => {
+                                    root.finishTextEditing()
+                                    root.finishWebEditing()
+                                    if (!root.finishMarkdownEditing())
+                                        return
+                                    if (dragging || moveArea.resizing || moveArea.dragging)
+                                        return
+                                    pressedTwice = false
+                                    const wasSelected = cardItem.selected
+                                    root.focusEditor()
+                                    if (mouse.button === Qt.LeftButton) {
+                                        zoomAnimation.stop()
+                                        root.editingPointer = true
+                                    }
+                                    if (!wasSelected)
+                                        root.selectedIds = new Set([cardItem.modelData.id])
+                                    pressPoint = mapToItem(viewport, mouse.x, mouse.y)
+                                    pressOffset = Qt.point(root.offsetX, root.offsetY)
+                                }
+                                onPositionChanged: mouse => {
+                                    if (root.markdownEditor || !root.editingPointer || !(pressedButtons & Qt.LeftButton))
+                                        return
+                                    const point = mapToItem(viewport, mouse.x, mouse.y)
+                                    root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
+                                    const dx = point.x - pressPoint.x
+                                    const dy = point.y - pressPoint.y
+                                    if (!dragging) {
+                                        if (Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
+                                            return
+                                        root.guideMoveStartBounds = root.selectionVisibleBounds()
+                                        root.beginGuideSession(root.selectedIds)
+                                        viewport.cardMoveArea = labelArea
+                                    }
+                                    updateDrag(point)
+                                }
+                                onReleased: mouse => {
+                                    if (root.markdownEditor)
+                                        return
+                                    if (mouse.button === Qt.RightButton) {
+                                        cardMenu.openForSelection(mapToItem(viewport, mouse.x, mouse.y))
+                                        return
+                                    }
+                                    if (!root.editingPointer)
+                                        return
+                                    if (dragging) {
+                                        root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
+                                        updateDrag(mapToItem(viewport, mouse.x, mouse.y))
+                                        root.finishCardMove()
+                                        return
+                                    }
+                                    root.editingPointer = false
+                                    if (!pressedTwice)
+                                        root.selectedIds = new Set([cardItem.modelData.id])
+                                }
+                                onEnabledChanged: if (!enabled && dragging) cancelGesture()
+                                onCanceled: cancelGesture()
+                                onDoubleClicked: mouse => {
+                                    if (mouse.button !== Qt.LeftButton) {
+                                        mouse.accepted = false
+                                        return
+                                    }
+                                    pressedTwice = true
+                                    root.editingPointer = false
+                                    root.renameCard(cardItem.modelData.id)
+                                }
+                            }
+
+                            TextInput {
+                                id: nameInput
+                                property bool finished: false
+                                property bool renameStarted: false
+                                x: 4
+                                y: 5
+                                z: 2
+                                width: Math.max(0, label.width - 8)
+                                height: 18
+                                visible: cardItem.renamingLabel
+                                enabled: visible
+                                clip: true
+                                horizontalAlignment: TextInput.AlignHCenter
+                                verticalAlignment: TextInput.AlignVCenter
+                                selectByMouse: true
+                                color: colors.text
+                                selectionColor: colors.highlight
+                                selectedTextColor: colors.highlightedText
+                                font: label.nameFont
+                                Accessible.name: qsTr("Object name")
+
+                                function beginRename() {
+                                    if (renameStarted)
+                                        return
+                                    renameStarted = true
+                                    finished = false
+                                    text = cardItem.nameLabelName
+                                    selectAll()
+                                    forceActiveFocus()
+                                }
+
+                                function finish(name) {
+                                    if (finished)
+                                        return
+                                    finished = true
+                                    root.commitCardName(cardItem.modelData.id, name)
+                                }
+
+                                function leaveRename(name) {
+                                    finish(name)
+                                    root.focusEditor()
+                                }
+
+                                Component.onCompleted: if (visible) beginRename()
+                                onVisibleChanged: {
+                                    if (visible)
+                                        beginRename()
+                                    else
+                                        renameStarted = false
+                                }
+                                onActiveFocusChanged: if (!activeFocus && visible) finish(text)
+                                onAccepted: leaveRename(text)
+                                Keys.onEscapePressed: leaveRename("")
+                            }
                         }
                     }
                 }
@@ -3053,7 +3303,7 @@ FocusScope {
                         selected: cardItem.selected
                         dropTarget: root.dropFolderId === cardItem.modelData.id
                         inputEnabled: root.folderInputEnabled && !root.spaceHeld
-                        renaming: root.renamingFolderId === cardItem.modelData.id
+                        renaming: root.renamingCardId === cardItem.modelData.id
                         snapshotMode: root.snapshotMode
                         snapshotPixelScale: root.snapshotMode ? root.snapshotPixelScale : 1
                         canvasZoom: root.zoom
@@ -3067,9 +3317,16 @@ FocusScope {
                         onLabelVisualWidthChanged: root.scheduleCoveredLabelsUpdate()
                         onLabelVisualBottomChanged: root.scheduleCoveredLabelsUpdate()
                         hiddenMemberId: viewer.homeCard?.id ?? ""
-                        onDraggingChanged: root.editingPointer = dragging
+                        onDraggingChanged: {
+                            root.folderDragActive = dragging
+                            root.editingPointer = dragging
+                        }
+                        Component.onDestruction: {
+                            if (dragging)
+                                root.folderDragActive = false
+                        }
                         onRenameFinished: title => {
-                            root.commitFolderName(cardItem.modelData.id, title)
+                            root.commitCardName(cardItem.modelData.id, title)
                         }
                         onFocusReleased: root.focusEditor()
                         onMemberActivated: index => root.showFolderMember(root.openFolder, index)
@@ -3351,7 +3608,6 @@ FocusScope {
                         if (dragging) {
                             root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
                             updateDrag(mapToItem(viewport, mouse.x, mouse.y))
-                            viewport.cardMoveArea = null
                             root.finishCardMove()
                             return
                         }
@@ -4204,7 +4460,7 @@ FocusScope {
             text: qsTr("Rename")
             onTriggered: {
                 if (root.selectedCard)
-                    root.renameFolder(root.selectedCard.id)
+                    root.renameCard(root.selectedCard.id)
             }
         }
 
@@ -4240,12 +4496,15 @@ FocusScope {
                     takeItem(i)
             }
             const card = root.selectedCard
+            const cardItem = card ? root.cardItemById(card.id) : null
+            let insertAt = 1
             if (card && (card.kind === "image" || card.kind === "video"))
-                insertItem(1, cardMenuItems.openInNewTab)
-            else if (card?.kind === "folder")
-                insertItem(1, cardMenuItems.rename)
+                insertItem(insertAt++, cardMenuItems.openInNewTab)
             else if (cardMenu.linkThumbnail?.supported === true && !cardMenu.linkThumbnail.complete)
-                insertItem(1, cardMenuItems.linkPreview)
+                insertItem(insertAt++, cardMenuItems.linkPreview)
+            if (card && cardItem?.canRename
+                    && (card.kind === "folder" || GeneralSettings.canvasNameLabels || !!card.referenceUrl))
+                insertItem(insertAt++, cardMenuItems.rename)
             if (root.cards.some(item => item.kind === "folder" && root.selectedIds.has(item.id))) {
                 for (let i = 0; i < count; ++i) {
                     if (itemAt(i) === groupMenuItem) {

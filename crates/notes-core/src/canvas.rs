@@ -604,6 +604,83 @@ impl CanvasDocument {
             })
     }
 
+    pub fn rename_card(&mut self, id: Uuid, title: &str) -> bool {
+        let title = title.trim();
+        !title.is_empty()
+            && self.edit_card(id, |card| {
+                if matches!(card.kind.as_str(), "folder" | "text" | "link" | "web") {
+                    card.fields.insert("title".into(), json!(title));
+                }
+            })
+    }
+
+    /// Updates every card referencing `old_relative` (including undo/redo history so undoing
+    /// earlier edits does not restore a dead path after a file rename on disk).
+    pub fn replace_reference(&mut self, old_relative: &str, new_relative: &str) -> bool {
+        if old_relative.is_empty() || new_relative.is_empty() || old_relative == new_relative {
+            return false;
+        }
+        let update_slice = |cards: &mut [Card]| -> bool {
+            let mut changed = false;
+            for card in cards {
+                if card.field("relativePath") == Some(old_relative) {
+                    card.fields
+                        .insert("relativePath".into(), json!(new_relative));
+                    changed = true;
+                }
+            }
+            changed
+        };
+        let changed = update_slice(&mut self.board.objects);
+        for snapshot in &mut self.undo {
+            update_slice(snapshot);
+        }
+        for snapshot in &mut self.redo {
+            update_slice(snapshot);
+        }
+        if changed {
+            self.board.modified = timestamp();
+        }
+        changed
+    }
+
+    /// Updates every card referencing a file under `old_dir/` after a folder rename/move.
+    pub fn replace_reference_prefix(&mut self, old_dir: &str, new_dir: &str) -> bool {
+        let old_dir = old_dir.trim_end_matches('/');
+        let new_dir = new_dir.trim_end_matches('/');
+        if old_dir.is_empty() || new_dir.is_empty() || old_dir == new_dir {
+            return false;
+        }
+        let old_prefix = format!("{old_dir}/");
+        let new_prefix = format!("{new_dir}/");
+        let update_slice = |cards: &mut [Card]| -> bool {
+            let mut changed = false;
+            for card in cards {
+                if let Some(rest) = card
+                    .field("relativePath")
+                    .and_then(|path| path.strip_prefix(&old_prefix))
+                    .map(str::to_owned)
+                {
+                    card.fields
+                        .insert("relativePath".into(), json!(format!("{new_prefix}{rest}")));
+                    changed = true;
+                }
+            }
+            changed
+        };
+        let changed = update_slice(&mut self.board.objects);
+        for snapshot in &mut self.undo {
+            update_slice(snapshot);
+        }
+        for snapshot in &mut self.redo {
+            update_slice(snapshot);
+        }
+        if changed {
+            self.board.modified = timestamp();
+        }
+        changed
+    }
+
     /// Puts the cards in `ids` into a new folder at the center of the selection. Selected
     /// folders are merged into it. The cards keep their positions, so ungrouping the folder
     /// lays them out as before. The folder's size follows a typical card in the selection, but
@@ -1563,5 +1640,94 @@ mod tests {
         assert!(document.redo());
         assert_eq!(document.cards()[0].field("url"), Some("https://example.com/docs"));
         assert_eq!(document.cards()[0].magnification(), Some(1.25));
+    }
+
+    #[test]
+    fn renames_text_link_web_and_folder_cards_with_undo() {
+        let mut document = CanvasDocument::default();
+        let pos = Position { x: 0.0, y: 0.0 };
+        let text_id = document.add(pos, NewCard::Text("Body text")).unwrap();
+        let link_id = document.add(pos, NewCard::Link("https://example.com")).unwrap();
+        let web_id = document.add(pos, NewCard::Web("https://example.org")).unwrap();
+        let folder_id = document.add(pos, NewCard::Folder).unwrap();
+        let image_id = document
+            .add(
+                pos,
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "assets/photo.png",
+                },
+            )
+            .unwrap();
+
+        assert!(!document.rename_card(text_id, "   "));
+        assert!(document.rename_card(text_id, "  Notes  "));
+        assert!(document.rename_card(link_id, "Reference"));
+        assert!(document.rename_card(web_id, "Docs"));
+        assert!(document.rename_card(folder_id, "Archive"));
+        assert!(!document.rename_card(image_id, "Ignored"));
+
+        assert_eq!(document.cards()[0].field("title"), Some("Notes"));
+        assert_eq!(document.cards()[1].field("title"), Some("Reference"));
+        assert_eq!(document.cards()[2].field("title"), Some("Docs"));
+        assert_eq!(document.cards()[3].field("title"), Some("Archive"));
+        assert_eq!(document.cards()[4].field("title"), None);
+
+        assert!(document.undo());
+        assert_eq!(document.cards()[3].field("title"), Some(DEFAULT_FOLDER_TITLE));
+        assert!(document.redo());
+        assert_eq!(document.cards()[3].field("title"), Some("Archive"));
+    }
+
+    #[test]
+    fn replace_reference_updates_cards_and_history() {
+        let mut document = CanvasDocument::default();
+        let pos = Position { x: 10.0, y: 20.0 };
+        let image_id = document
+            .add(
+                pos,
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "assets/photo.png",
+                },
+            )
+            .unwrap();
+        let note_id = document
+            .add(
+                pos,
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "notes/idea.md",
+                },
+            )
+            .unwrap();
+        document.mark_saved();
+
+        let moved = HashSet::from([image_id]);
+        assert!(document.move_cards(&moved, Position { x: 50.0, y: 0.0 }));
+        assert!(document.replace_reference("assets/photo.png", "assets/sunset.png"));
+        assert!(document.is_modified());
+        assert_eq!(
+            document.cards()[0].field("relativePath"),
+            Some("assets/sunset.png")
+        );
+
+        // Undoing the earlier move must keep the renamed path rather than restoring the dead one.
+        assert!(document.undo());
+        assert_eq!(
+            document.cards()[0].field("relativePath"),
+            Some("assets/sunset.png")
+        );
+        assert!(document.redo());
+        assert_eq!(
+            document.cards()[0].field("relativePath"),
+            Some("assets/sunset.png")
+        );
+
+        assert!(document.replace_reference_prefix("notes", "writing"));
+        assert_eq!(
+            document.cards().iter().find(|c| c.id == note_id).unwrap().field("relativePath"),
+            Some("writing/idea.md")
+        );
     }
 }

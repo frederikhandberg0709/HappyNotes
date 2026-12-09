@@ -1701,7 +1701,7 @@ fn create_folder_in(parent: &Path) -> Result<DirectoryEntry, String> {
     }
 }
 
-fn rename_local_item(
+pub(crate) fn rename_local_item(
     current: &Path,
     new_name: &str,
 ) -> Result<(PathBuf, String, bool, bool), String> {

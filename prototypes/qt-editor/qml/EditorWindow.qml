@@ -1981,6 +1981,11 @@ AppearanceWindow {
                 }
             }
         }
+        for (const tabId in tabViews) {
+            const view = tabViews[tabId];
+            if (view?.isCanvasTab)
+                view.relocateReference(oldUrl, newUrl, !!isDir);
+        }
     }
 
     function applyItemRenamed(oldUrl, newUrl, newName, isDir) {
@@ -1989,6 +1994,13 @@ AppearanceWindow {
         applyItemRelocation(oldUrl, newUrl, newName, isDir);
         if (workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true);
+    }
+
+    function handleCanvasItemRenamed(oldUrl, newUrl, newName, isDir) {
+        if (!oldUrl || !newUrl)
+            return;
+        applyItemRenamed(oldUrl, newUrl, newName, !!isDir);
+        itemRenamedGlobally(window.windowId, oldUrl, newUrl, newName, !!isDir);
     }
 
     function applyItemsMoved(movedItems) {

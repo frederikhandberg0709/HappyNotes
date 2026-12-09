@@ -224,7 +224,7 @@ Item {
         if (Object.keys(changes).length === 0)
             return null
         const liveTitle = (webView.title || "").trim()
-        if (liveTitle && liveTitle !== storedTitle)
+        if (liveTitle && liveTitle !== storedTitle && (!storedTitle || changes.url !== undefined))
             changes.title = liveTitle
         return changes
     }

@@ -21,7 +21,8 @@ Item {
     readonly property string kind: card?.kind ?? ""
     readonly property string referenceUrl: card?.referenceUrl || ""
     readonly property string name: card?.reference ? card.reference.split("/").pop()
-        : linkThumbnail?.title || card?.title || card?.url || (kind === "text" ? qsTr("Text") : kind)
+        : ((card?.title && card.title !== card?.url) ? card.title : "")
+            || linkThumbnail?.title || card?.url || (kind === "text" ? qsTr("Text") : kind)
     readonly property bool isVideo: kind === "video"
     readonly property bool isMedia: kind === "image" || isVideo
     readonly property bool showsMedia: mediaImage.cacheKey.length > 0
