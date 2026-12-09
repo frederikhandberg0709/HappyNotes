@@ -4769,6 +4769,44 @@ AppearanceWindow {
             }
         }
 
+        // In translucent window styles the tab content is not opaque, so the nav
+        // blur cannot simply be drawn over it: the sharp content would show
+        // through the blur and translucent panels would be composited twice.
+        // Render the content through a layer that hides the strip under the
+        // nav blur, which then replaces that strip with its blurred copy.
+        ShaderEffectSource {
+            id: tabContentLayer
+            readonly property bool active: AppearanceSettings.translucent
+                && navBlur.activeCapture && GraphicsInfo.api !== GraphicsInfo.Software
+            x: tabContentContainer.x
+            y: tabContentContainer.y
+            width: tabContentContainer.width
+            height: tabContentContainer.height
+            visible: false
+            sourceItem: active ? tabContentContainer : null
+            // Full device-pixel resolution keeps text crisp through the layer.
+            textureSize: Qt.size(
+                Math.max(1, Math.round(width * navBlur.devicePixelRatio)),
+                Math.max(1, Math.round(height * navBlur.devicePixelRatio)))
+            hideSource: true
+            live: true
+            smooth: true
+        }
+
+        ShaderEffect {
+            id: tabContentMask
+            x: tabContentContainer.x
+            y: tabContentContainer.y
+            width: tabContentContainer.width
+            height: tabContentContainer.height
+            z: tabContentContainer.z
+            visible: tabContentLayer.active
+            property variant source: tabContentLayer
+            property real maskHeight: height > 0 ? Math.min(1, (navBlur.y + navBlur.height - y) / height) : 0
+            property real maskStrength: navBlur.opacity
+            fragmentShader: "qrc:/qt/qml/Notes/Editor/shaders/content_mask.frag.qsb"
+        }
+
         Rectangle {
             id: diskWarningBanner
             anchors.left: parent.left
@@ -4824,6 +4862,7 @@ AppearanceWindow {
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
             tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline ? Qt.tint(window.palette.window, Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity)) : window.palette.window, AppearanceSettings.translucent ? 0.38 : 1)
+            replacesContent: tabContentMask.visible
         }
 
         Item {

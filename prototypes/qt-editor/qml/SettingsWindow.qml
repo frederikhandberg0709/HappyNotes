@@ -570,6 +570,8 @@ AppearanceWindow {
             stepSize: 1
             snapMode: Slider.SnapAlways
             showPercentage: false
+            // Shades are 0–255 gray levels; report them as lightness.
+            percentage: Math.round(value / 255 * 100)
             value: shadeSlider.shade >= 0 ? shadeSlider.shade
                                           : Math.round(shadeSlider.backgroundColor.hslLightness * 255)
             onMoved: shadeSlider.shadeSelected(Math.round(value))

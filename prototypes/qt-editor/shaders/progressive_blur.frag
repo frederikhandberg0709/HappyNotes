@@ -8,6 +8,7 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float visibleRatio;
     float tintStrength;
+    float replacesContent;
     vec4 tintColor;
 };
 
@@ -40,17 +41,19 @@ void main() {
         blurred = mix(texture(blur4, sampleUv), texture(blur5, sampleUv), min(level - 4.0, 1.0));
     }
 
-    // Composite premultiplied sample over tintColor in case any source pixel is transparent.
-    vec4 base = blurred + tintColor * (1.0 - blurred.a);
-
     // Subtle theme-matched tint fading from top to transparent at bottom so
     // navigation controls remain legible over bright headings or media without
-    // showing a visible solid bar when content is idle.
+    // showing a visible solid bar when content is idle. tintColor is
+    // premultiplied, so composite it "over" the blurred sample; transparent
+    // content stays transparent and translucent window materials show through.
     float tintAlpha = clamp(tintStrength, 0.0, 1.0) * pow(falloff, 1.35);
-    vec4 tinted = mix(base, tintColor, tintAlpha);
+    vec4 tinted = tintColor * tintAlpha + blurred * (1.0 - tintColor.a * tintAlpha);
 
-    // Feather opacity cleanly to 0 at the bottom tail (where blur is already near-zero)
-    // to guarantee zero visible seam against the live content underneath.
-    float edgeAlpha = 1.0 - smoothstep(0.84, 1.0, v);
+    // When the content underneath is masked out (translucent window styles),
+    // this overlay replaces it and the blur reaches exactly the sharp source at
+    // the bottom edge, so no feather is needed. Otherwise it is drawn over the
+    // opaque live content: feather opacity to 0 at the bottom tail (where blur
+    // is already near-zero) to guarantee zero visible seam.
+    float edgeAlpha = mix(1.0 - smoothstep(0.84, 1.0, v), 1.0, clamp(replacesContent, 0.0, 1.0));
     fragColor = tinted * (edgeAlpha * qt_Opacity);
 }

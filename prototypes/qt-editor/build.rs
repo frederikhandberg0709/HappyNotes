@@ -46,6 +46,7 @@ fn compile_shaders(out_dir: &Path) -> PathBuf {
     fs::create_dir_all(&shader_out_dir).expect("failed to create shader output directory");
 
     let shaders = [
+        "shaders/content_mask.frag",
         "shaders/folder_glass.frag",
         "shaders/kawase_blur.frag",
         "shaders/progressive_blur.frag",

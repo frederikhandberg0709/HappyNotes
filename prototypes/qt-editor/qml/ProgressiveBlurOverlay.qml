@@ -8,6 +8,10 @@ Item {
     property color tintColor: palette.base
     property real tintStrength: 0.42
     property real samplePadding: 28
+    // Set when the live content under this overlay is masked out (see
+    // EditorWindow's tabContentMask), so the overlay must fully replace it
+    // instead of feathering over it.
+    property bool replacesContent: false
 
     readonly property bool activeCapture:
         visible && sourceItem !== null && width > 0 && height > 0
@@ -162,6 +166,7 @@ Item {
         property variant blur5: level5Source
         property real visibleRatio: root.visibleRatio
         property real tintStrength: root.tintStrength
+        property real replacesContent: root.replacesContent ? 1.0 : 0.0
         property color tintColor: root.tintColor
         fragmentShader: "qrc:/qt/qml/Notes/Editor/shaders/progressive_blur.frag.qsb"
     }
