@@ -2142,7 +2142,18 @@ FocusScope {
                 // Dividing by the hover scale keeps the drawn radius unchanged on hover.
                 readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100
                     * Math.min(visibleSize.width, visibleSize.height) / presentationScale
-                readonly property real borderWidth: (selected || interactiveWeb) && !textCard ? 2 : 1
+                // 0 to 1 as the selection style fades in.
+                property real selectionAmount: selected ? 1 : 0
+                Behavior on selectionAmount {
+                    enabled: !root.snapshotMode
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                // Interactive web cards keep the selection border.
+                property real highlightAmount: selected || interactiveWeb ? 1 : 0
+                Behavior on highlightAmount {
+                    enabled: !root.snapshotMode
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
                 // Content stops just inside the card's edge, so it never shows past the border's
                 // anti-aliased outer pixels. Constant, so selecting a card does not resize its content.
                 readonly property real contentInset: 0.5
@@ -2212,7 +2223,8 @@ FocusScope {
 
                 Rectangle {
                     anchors.fill: moveArea
-                    visible: cardItem.mediaCard && cardItem.selected && !cardItem.mediaFlight
+                    opacity: cardItem.selectionAmount
+                    visible: cardItem.mediaCard && opacity > 0 && !cardItem.mediaFlight
                     radius: cardItem.cornerRadius
                     color: "transparent"
                     border.width: 2
@@ -2445,17 +2457,28 @@ FocusScope {
                     visible: cardBackground.visible
                     radius: cardBackground.radius
                     color: "transparent"
-                    border.width: cardItem.borderWidth
+                    border.width: 1
                     border.color: cardItem.textCard && cardItem.appearance.borderColor !== null
                         ? cardItem.appearance.borderColor
-                        : (cardItem.selected || cardItem.interactiveWeb) && !cardItem.textCard ? colors.highlight
-                            : Qt.tint(cardBackground.fillColor, Qt.alpha(colors.windowText, 0.2))
+                        : Qt.tint(cardBackground.fillColor, Qt.alpha(colors.windowText, 0.2))
+
+                    // The selection border fades in over the resting one.
+                    Rectangle {
+                        anchors.fill: parent
+                        opacity: cardItem.textCard ? 0 : cardItem.highlightAmount
+                        visible: opacity > 0
+                        radius: parent.radius
+                        color: "transparent"
+                        border.width: 2
+                        border.color: colors.highlight
+                    }
                 }
 
                 Rectangle {
                     anchors.fill: cardBackground
                     anchors.margins: -2
-                    visible: cardItem.textCard && cardItem.selected
+                    opacity: cardItem.selectionAmount
+                    visible: cardItem.textCard && opacity > 0
                     radius: cardBackground.radius + 2
                     color: "transparent"
                     border.width: 2

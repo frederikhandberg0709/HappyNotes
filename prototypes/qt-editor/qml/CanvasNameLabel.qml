@@ -16,6 +16,11 @@ Item {
     readonly property real fadedOpacity: 0.5
     readonly property bool editing: editorWidth >= 0
     readonly property alias nameFont: nameText.font
+    // 0 to 1 as the highlight fades in.
+    property real highlightAmount: highlighted ? 1 : 0
+    Behavior on highlightAmount {
+        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+    }
 
     width: 196
     height: 42
@@ -27,7 +32,8 @@ Item {
         width: (root.editing ? Math.max(60, Math.min(nameText.width, root.editorWidth)) : Math.min(nameText.width, nameText.implicitWidth)) + 14
         height: 20
         radius: 5
-        visible: root.highlighted || root.editing
+        opacity: root.editing ? 1 : root.highlightAmount
+        visible: opacity > 0
         color: root.editing ? colors.base : colors.highlight
         border.width: root.editing ? 1 : 0
         border.color: colors.highlight
@@ -43,8 +49,8 @@ Item {
         baseName: root.name
         visibleExtension: root.extension
         horizontalAlignment: Text.AlignHCenter
-        baseColor: root.highlighted ? colors.highlightedText : colors.windowText
-        extensionColor: Qt.alpha(baseColor, root.highlighted ? 0.6 : root.fadedOpacity)
+        baseColor: Qt.tint(colors.windowText, Qt.alpha(colors.highlightedText, root.highlightAmount))
+        extensionColor: Qt.alpha(baseColor, root.fadedOpacity + (0.6 - root.fadedOpacity) * root.highlightAmount)
         font.pixelSize: 13
         font.weight: Font.Medium
     }

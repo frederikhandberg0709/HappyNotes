@@ -50,6 +50,12 @@ Item {
     // A card on its way back to the fan is no longer held.
     readonly property bool dragging: dragIndex >= 0 && !dragReturn.running
     readonly property bool highlighted: dropTarget || (selected && !open)
+    // 0 to 1 as the highlighted border fades in.
+    property real highlightAmount: highlighted ? 1 : 0
+    Behavior on highlightAmount {
+        enabled: !root.snapshotMode
+        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+    }
     readonly property bool dark: colors.window.hslLightness < 0.5
     readonly property bool effectsAvailable: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property real labelTop: 154 * unit
@@ -437,9 +443,9 @@ Item {
             readonly property color backdropColor: root.canvasColor
             readonly property color topTint: root.dark ? Qt.rgba(0.47, 0.47, 0.5, 0.62) : Qt.rgba(1, 1, 1, 0.74)
             readonly property color bottomTint: root.dark ? Qt.rgba(0.36, 0.36, 0.39, 0.72) : Qt.rgba(0.97, 0.97, 0.97, 0.74)
-            readonly property color borderColor: root.highlighted ? colors.highlight
-                : root.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.09)
-            readonly property real borderWidth: root.highlighted ? 2 : 1
+            readonly property color borderColor: Qt.tint(root.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.09),
+                Qt.alpha(colors.highlight, root.highlightAmount))
+            readonly property real borderWidth: 1 + root.highlightAmount
             fragmentShader: "qrc:/qt/qml/Notes/Editor/shaders/folder_glass.frag.qsb"
         }
 
@@ -448,8 +454,8 @@ Item {
             visible: !root.effectsAvailable
             radius: 13 * root.unit
             color: root.dark ? "#6b6b70" : "#f0f0f0"
-            border.width: root.highlighted ? 2 : 1
-            border.color: root.highlighted ? colors.highlight : Qt.alpha(colors.windowText, 0.12)
+            border.width: 1 + root.highlightAmount
+            border.color: Qt.tint(Qt.alpha(colors.windowText, 0.12), Qt.alpha(colors.highlight, root.highlightAmount))
         }
     }
 
