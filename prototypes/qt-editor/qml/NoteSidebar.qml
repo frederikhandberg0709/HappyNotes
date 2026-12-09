@@ -79,7 +79,7 @@ Pane {
         if (!dragActive || fileList.height <= 0)
             return 0
         const minY = fileList.originY
-        const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+        const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
         if (maxY <= minY)
             return 0
         if (pointerSidebarX < -16 || pointerSidebarX >= width - leftPadding)
@@ -146,7 +146,7 @@ Pane {
         running: sidebar.dragActive && sidebar.dragAutoScrollSpeed !== 0
         onTriggered: {
             const minY = fileList.originY
-            const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
             if (maxY <= minY)
                 return
             const nextY = Math.max(minY, Math.min(maxY, fileList.contentY + sidebar.dragAutoScrollSpeed))
@@ -163,7 +163,7 @@ Pane {
         repeat: false
         onTriggered: {
             const minY = fileList.originY
-            const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
             const clampedY = Math.max(minY, Math.min(fileList.contentY, maxY))
             if (Math.abs(fileList.contentY - clampedY) > 0.5) {
                 scrollBoundsAnim.stop()
@@ -221,6 +221,9 @@ Pane {
 
     // The titlebar spans the full width and sits flush with the top edge.
     topPadding: 0
+    // Docked, the file list runs flush to the sidebar's bottom edge (or the panel toolbar
+    // border below it); the list's own bottom margin keeps space after the last row.
+    bottomPadding: docked ? 0 : padding
 
     Component.onDestruction: cancelDrag()
 
@@ -1289,7 +1292,7 @@ Pane {
             if (!didAnimate) {
                 Qt.callLater(function() {
                     const minY = fileList.originY
-                    const maxY = minY + Math.max(0, fileList.contentHeight - fileList.height)
+                    const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
                     fileList.contentY = Math.max(minY, Math.min(savedY, maxY))
                 })
             }
@@ -1469,7 +1472,41 @@ Pane {
     onActiveFileChanged: {
         if (activeFile && folderUrl)
             revealFile(activeFile, true)
-        Qt.callLater(syncCurrentIndex)
+        // Queued after the rebuild's scroll restore, so the reveal scroll wins.
+        Qt.callLater(revealActiveFileRow)
+    }
+
+    readonly property real revealEdgeGap: 16
+
+    // Selects the active file's row and smoothly scrolls just enough to bring it into view.
+    function revealActiveFileRow() {
+        const from = fileList.contentY
+        syncCurrentIndex()
+        const idx = activeFile ? visibleItems.findIndex(item => item.url === activeFile) : -1
+        if (idx < 0 || !fileList.visible || fileList.height <= 0)
+            return
+        scrollBoundsAnim.stop()
+        // Contain positions the row (and instantiates its delegate); then leave some breathing
+        // room so the highlighted row never sits flush against the top or bottom edge.
+        fileList.positionViewAtIndex(idx, ListView.Contain)
+        let to = fileList.contentY
+        const row = fileList.itemAtIndex(idx)
+        if (row) {
+            const edgeGap = Math.min(revealEdgeGap, Math.max(0, (fileList.height - row.height) / 2))
+            if (row.y - edgeGap < to)
+                to = row.y - edgeGap
+            else if (row.y + row.height + edgeGap > to + fileList.height)
+                to = row.y + row.height + edgeGap - fileList.height
+            const minY = fileList.originY
+            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
+            to = Math.max(minY, Math.min(to, maxY))
+        }
+        if (Math.abs(to - from) < 0.5)
+            return
+        fileList.contentY = from
+        scrollBoundsAnim.from = from
+        scrollBoundsAnim.to = to
+        scrollBoundsAnim.start()
     }
 
     Menu {
@@ -1888,6 +1925,11 @@ Pane {
                 Accessible.name: qsTr("Files")
                 clip: true
                 spacing: 2
+                bottomMargin: sidebar.docked ? 8 : 0
+                // The view follows the current row (keyboard navigation) through its implicit
+                // highlight; move it instantly instead of at the default 400px/s crawl.
+                highlightMoveVelocity: -1
+                highlightMoveDuration: 0
                 model: visibleItemsModel
 
                 SpanInspector { id: listOverscrollInspector }
@@ -1967,6 +2009,7 @@ Pane {
 
                 add: Transition {
                     id: addTransition
+                    enabled: fileList.animateFolderTransition
                     SequentialAnimation {
                         PropertyAction {
                             property: "expandingIn"
@@ -2008,6 +2051,7 @@ Pane {
                 }
 
                 addDisplaced: Transition {
+                    enabled: fileList.animateFolderTransition
                     NumberAnimation {
                         properties: "y"
                         duration: fileList.animateFolderTransition ? sidebar.folderAnimDuration : 0
@@ -2018,6 +2062,7 @@ Pane {
 
                 remove: Transition {
                     id: removeTransition
+                    enabled: fileList.animateFolderTransition
                     ParallelAnimation {
                         NumberAnimation {
                             property: "y"
@@ -2043,6 +2088,7 @@ Pane {
                 }
 
                 removeDisplaced: Transition {
+                    enabled: fileList.animateFolderTransition
                     NumberAnimation {
                         properties: "y"
                         duration: fileList.animateFolderTransition ? sidebar.folderAnimDuration : 0
