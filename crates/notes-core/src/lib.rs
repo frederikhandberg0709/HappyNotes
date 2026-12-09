@@ -6,6 +6,7 @@ mod attachments;
 mod autolinks;
 mod block_formatting;
 pub mod canvas;
+pub mod canvas_guides;
 mod code_blocks;
 mod editing;
 mod formatting;

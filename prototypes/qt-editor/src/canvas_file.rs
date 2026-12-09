@@ -10,6 +10,9 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
 use notes_core::{
     canvas::{CanvasDocument, Card, NewCard, Position, Size},
+    canvas_guides::{
+        measure_distances, snap_free_resize, snap_move, snap_uniform_resize, GuideRect,
+    },
     reading_selected_text, AttachmentSyntax,
 };
 use serde_json::{json, Map, Value};
@@ -258,6 +261,53 @@ mod ffi {
             forward: bool,
             one_step: bool,
         ) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "beginGuideSession"]
+        fn begin_guide_session(self: Pin<&mut CanvasFile>, rects_json: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "setGuideViewport"]
+        fn set_guide_viewport(
+            self: Pin<&mut CanvasFile>,
+            x: f64,
+            y: f64,
+            width: f64,
+            height: f64,
+        );
+
+        #[qinvokable]
+        #[cxx_name = "endGuideSession"]
+        fn end_guide_session(self: Pin<&mut CanvasFile>);
+
+        #[qinvokable]
+        #[cxx_name = "snapMove"]
+        fn snap_move(
+            self: &CanvasFile,
+            x: f64,
+            y: f64,
+            width: f64,
+            height: f64,
+            threshold: f64,
+        ) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "snapResize"]
+        fn snap_resize(self: &CanvasFile, request_json: &QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "measureDistances"]
+        fn measure_distances(
+            self: &CanvasFile,
+            source_x: f64,
+            source_y: f64,
+            source_width: f64,
+            source_height: f64,
+            target_x: f64,
+            target_y: f64,
+            target_width: f64,
+            target_height: f64,
+        ) -> QString;
     }
 }
 
@@ -273,6 +323,8 @@ pub fn register_web_engine_qml_types() {
 pub struct CanvasFileRust {
     document: CanvasDocument,
     disk: Option<DiskCanvas>,
+    guide_references: Vec<GuideRect>,
+    guide_viewport: Option<GuideRect>,
 }
 
 /// Copied cards with the canonical folder that their relative paths start from.
@@ -1004,6 +1056,107 @@ impl ffi::CanvasFile {
             document.reorder(id, forward)
         }
     }
+
+    fn begin_guide_session(mut self: Pin<&mut Self>, rects_json: &QString) {
+        let parsed = serde_json::from_str::<Vec<GuideRect>>(&String::from(rects_json))
+            .unwrap_or_default();
+        self.as_mut().rust_mut().guide_references = parsed;
+    }
+
+    fn set_guide_viewport(mut self: Pin<&mut Self>, x: f64, y: f64, width: f64, height: f64) {
+        let rect = GuideRect::new(x, y, width, height);
+        self.as_mut().rust_mut().guide_viewport = rect.is_valid().then_some(rect);
+    }
+
+    fn end_guide_session(mut self: Pin<&mut Self>) {
+        let mut rust = self.as_mut().rust_mut();
+        rust.guide_references.clear();
+        rust.guide_viewport = None;
+    }
+
+    fn snap_move(&self, x: f64, y: f64, width: f64, height: f64, threshold: f64) -> QString {
+        let result = snap_move(
+            GuideRect::new(x, y, width, height),
+            &self.guide_references,
+            threshold,
+            self.guide_viewport,
+        );
+        QString::from(serde_json::to_string(&result).unwrap_or_default())
+    }
+
+    fn snap_resize(&self, request_json: &QString) -> QString {
+        let Ok(req) = serde_json::from_str::<Value>(&String::from(request_json)) else {
+            return QString::default();
+        };
+        let Some(x) = req.get("x").and_then(Value::as_f64) else {
+            return QString::default();
+        };
+        let Some(y) = req.get("y").and_then(Value::as_f64) else {
+            return QString::default();
+        };
+        let Some(width) = req.get("width").and_then(Value::as_f64) else {
+            return QString::default();
+        };
+        let Some(height) = req.get("height").and_then(Value::as_f64) else {
+            return QString::default();
+        };
+        let edge_x = req.get("edgeX").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let edge_y = req.get("edgeY").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let threshold = req.get("threshold").and_then(Value::as_f64).unwrap_or(0.0);
+        let uniform = req.get("uniform").and_then(Value::as_bool).unwrap_or(false);
+        let rect = GuideRect::new(x, y, width, height);
+        let result = if uniform {
+            let raw_scale = req.get("rawScale").and_then(Value::as_f64).unwrap_or(1.0);
+            let min_scale = req.get("minScale").and_then(Value::as_f64).unwrap_or(0.0);
+            let from_center = req
+                .get("fromCenter")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            snap_uniform_resize(
+                rect,
+                raw_scale,
+                min_scale,
+                edge_x,
+                edge_y,
+                from_center,
+                &self.guide_references,
+                threshold,
+                self.guide_viewport,
+            )
+        } else {
+            let min_width = req.get("minWidth").and_then(Value::as_f64).unwrap_or(1.0);
+            let min_height = req.get("minHeight").and_then(Value::as_f64).unwrap_or(1.0);
+            snap_free_resize(
+                rect,
+                edge_x,
+                edge_y,
+                min_width,
+                min_height,
+                &self.guide_references,
+                threshold,
+                self.guide_viewport,
+            )
+        };
+        QString::from(serde_json::to_string(&result).unwrap_or_default())
+    }
+
+    fn measure_distances(
+        &self,
+        source_x: f64,
+        source_y: f64,
+        source_width: f64,
+        source_height: f64,
+        target_x: f64,
+        target_y: f64,
+        target_width: f64,
+        target_height: f64,
+    ) -> QString {
+        let result = measure_distances(
+            GuideRect::new(source_x, source_y, source_width, source_height),
+            GuideRect::new(target_x, target_y, target_width, target_height),
+        );
+        QString::from(serde_json::to_string(&result).unwrap_or_default())
+    }
 }
 
 fn canvas_destination(url: &QUrl) -> Result<PathBuf, String> {
@@ -1198,6 +1351,7 @@ mod tests {
         let mut canvas = CanvasFileRust {
             document: CanvasDocument::read(&bytes).unwrap(),
             disk: Some(DiskCanvas::new(path.clone(), bytes.clone(), root.clone())),
+            ..Default::default()
         };
 
         canvas.save_to(path.clone(), root.clone()).unwrap();
@@ -1260,6 +1414,7 @@ mod tests {
         let canvas = CanvasFileRust {
             document,
             disk: Some(DiskCanvas::new(path, Vec::new(), root.clone())),
+            ..Default::default()
         };
 
         let attachments = canvas.collect_attachments(Some(&root));

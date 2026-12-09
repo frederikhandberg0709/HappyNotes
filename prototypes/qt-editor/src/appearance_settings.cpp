@@ -30,6 +30,7 @@ constexpr auto preferredSidebarWidthKey = "appearance/preferredSidebarWidth";
 constexpr auto sidebarShownKey = "appearance/sidebarShown";
 constexpr auto canvasHoverLabelsKey = "canvas/hoverLabels";
 constexpr auto canvasHoverScaleKey = "canvas/hoverScale";
+constexpr auto canvasObjectGuidelinesKey = "canvas/objectGuidelines";
 constexpr auto canvasMarkdownSyntaxKey = "canvas/markdownSyntax";
 // Percentage of an object's shorter side; 50 rounds that side completely.
 constexpr auto canvasCornerRadiusKey = "canvas/cornerRadiusPercent";
@@ -278,6 +279,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
       sidebarShown_(settings_.value(sidebarShownKey, true).toBool()),
       canvasHoverLabels_(settings_.value(canvasHoverLabelsKey, true).toBool()),
       canvasHoverScale_(settings_.value(canvasHoverScaleKey, true).toBool()),
+      canvasObjectGuidelines_(settings_.value(canvasObjectGuidelinesKey, true).toBool()),
       canvasMarkdownSyntax_(settings_.value(canvasMarkdownSyntaxKey, true).toBool()),
       canvasCornerRadius_(savedCanvasCornerRadius(settings_)),
       nativeBlurAvailable_(nativeWindowBlurAvailable())
@@ -358,6 +360,16 @@ void AppearanceSettings::setCanvasHoverScale(bool enabled)
     canvasHoverScale_ = enabled;
     settings_.setValue(canvasHoverScaleKey, enabled);
     emit canvasHoverScaleChanged();
+}
+
+void AppearanceSettings::setCanvasObjectGuidelines(bool enabled)
+{
+    if (canvasObjectGuidelines_ == enabled)
+        return;
+
+    canvasObjectGuidelines_ = enabled;
+    settings_.setValue(canvasObjectGuidelinesKey, enabled);
+    emit canvasObjectGuidelinesChanged();
 }
 
 void AppearanceSettings::setCanvasCornerRadius(int radius)

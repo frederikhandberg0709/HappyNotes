@@ -75,6 +75,7 @@ FocusScope {
     onSelectedIdsChanged: {
         if (openFolderId && !selectedIds.has(openFolderId))
             openFolderId = ""
+        updateHoverMeasurements()
     }
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
@@ -99,7 +100,28 @@ FocusScope {
     property bool canUndo: false
     property bool canRedo: false
     property bool spaceHeld: false
+    property bool altHeld: false
+    property bool snapBypassHeld: false
     property bool editingPointer: false
+    onEditingPointerChanged: {
+        if (editingPointer)
+            activeGuideTargetRect = null
+        else
+            updateHoverMeasurements()
+    }
+    readonly property real guideSnapThresholdPx: 6
+    readonly property bool guidelinesEnabled: AppearanceSettings.canvasObjectGuidelines && !snapshotMode
+    onGuidelinesEnabledChanged: {
+        if (!guidelinesEnabled)
+            endGuideSession()
+        else
+            updateHoverMeasurements()
+    }
+    property bool guideSessionActive: false
+    property var guideMoveStartBounds: null
+    property var activeAlignmentGuides: []
+    property var activeSpacingGuides: []
+    property var activeGuideTargetRect: null
     property Item resizeTarget: null
     property Item textEditingCard: null
     readonly property Item textEditor: textEditingCard?.textEditor ?? null
@@ -123,6 +145,14 @@ FocusScope {
     readonly property bool zoomEnabled: inputEnabled && !editingPointer && (textEditor ?? markdownEditor)?.mediaViewer.opened !== true
     readonly property bool commandEnabled: zoomEnabled && !markdownEditingId && !textEditingCard && !webInteractiveCard
         && !renamingFolderId
+    onCommandEnabledChanged: {
+        if (!commandEnabled) {
+            altHeld = false
+            snapBypassHeld = false
+            if (!editingPointer)
+                clearGuidelines()
+        }
+    }
     readonly property bool acceptsSidebarFileDrop: commandEnabled && fileUrl.length > 0
     readonly property bool acceptsWebMediaDrop: !snapshotMode && commandEnabled && fileUrl.length > 0
     readonly property var sidebarDropKinds: ["markdown", "image", "video"]
@@ -1391,6 +1421,156 @@ FocusScope {
             refreshCards()
     }
 
+    function cardVisibleWorldRect(cardItem, geomOverride) {
+        if (!cardItem)
+            return null
+        const geom = geomOverride ?? cardItem.selectionArea.geometryPreview
+        const w = geom.width
+        const h = geom.height
+        const aspect = cardItem.mediaAspect
+        const visW = aspect > 0 ? Math.min(w, h * aspect) : w
+        const visH = aspect > 0 ? Math.min(h, w / aspect) : h
+        const cx = geom.x + w / 2
+        const cy = geom.y + h / 2
+        const rot = cardItem.rotation
+        if (!rot)
+            return { x: cx - visW / 2, y: cy - visH / 2, width: visW, height: visH }
+        const rad = rot * Math.PI / 180
+        const c = Math.abs(Math.cos(rad))
+        const s = Math.abs(Math.sin(rad))
+        const aabbW = visW * c + visH * s
+        const aabbH = visW * s + visH * c
+        return { x: cx - aabbW / 2, y: cy - aabbH / 2, width: aabbW, height: aabbH }
+    }
+
+    function selectionVisibleBounds() {
+        let left = Infinity
+        let top = Infinity
+        let right = -Infinity
+        let bottom = -Infinity
+        for (let i = 0; i < cardItems.count; ++i) {
+            const item = cardItems.itemAt(i)
+            if (!item || item.departing || !selectedIds.has(item.modelData.id))
+                continue
+            const rect = cardVisibleWorldRect(item)
+            if (!rect)
+                continue
+            left = Math.min(left, rect.x)
+            top = Math.min(top, rect.y)
+            right = Math.max(right, rect.x + rect.width)
+            bottom = Math.max(bottom, rect.y + rect.height)
+        }
+        if (!isFinite(left) || right <= left || bottom <= top)
+            return null
+        return { x: left, y: top, width: right - left, height: bottom - top }
+    }
+
+    function syncGuideViewport() {
+        if (viewport.width < 1 || viewport.height < 1 || zoom <= 0)
+            return
+        file.setGuideViewport(
+            -offsetX / zoom,
+            -offsetY / zoom,
+            viewport.width / zoom,
+            viewport.height / zoom)
+    }
+
+    function clearGuidelines() {
+        if (activeAlignmentGuides.length)
+            activeAlignmentGuides = []
+        if (activeSpacingGuides.length)
+            activeSpacingGuides = []
+        if (activeGuideTargetRect !== null)
+            activeGuideTargetRect = null
+    }
+
+    function beginGuideSession(excludedIds) {
+        if (!guidelinesEnabled) {
+            endGuideSession()
+            return
+        }
+        const refs = []
+        for (let i = 0; i < cardItems.count; ++i) {
+            const item = cardItems.itemAt(i)
+            if (!item || item.departing || excludedIds.has(item.modelData.id))
+                continue
+            const rect = cardVisibleWorldRect(item)
+            if (rect)
+                refs.push(rect)
+        }
+        file.beginGuideSession(JSON.stringify(refs))
+        syncGuideViewport()
+        guideSessionActive = true
+        activeGuideTargetRect = null
+    }
+
+    function endGuideSession() {
+        if (guideSessionActive) {
+            file.endGuideSession()
+            guideSessionActive = false
+        }
+        guideMoveStartBounds = null
+        clearGuidelines()
+    }
+
+    function snapActiveMove(rawDx, rawDy) {
+        if (!guidelinesEnabled || snapBypassHeld || dropFolderId.length > 0
+                || !guideSessionActive || !guideMoveStartBounds) {
+            clearGuidelines()
+            return { dx: rawDx, dy: rawDy }
+        }
+        syncGuideViewport()
+        const response = file.snapMove(
+            guideMoveStartBounds.x + rawDx,
+            guideMoveStartBounds.y + rawDy,
+            guideMoveStartBounds.width,
+            guideMoveStartBounds.height,
+            guideSnapThresholdPx / zoom)
+        if (!response) {
+            clearGuidelines()
+            return { dx: rawDx, dy: rawDy }
+        }
+        const result = JSON.parse(response)
+        activeAlignmentGuides = result.alignmentGuides || []
+        activeSpacingGuides = result.spacingGuides || []
+        activeGuideTargetRect = null
+        return {
+            dx: result.x - guideMoveStartBounds.x,
+            dy: result.y - guideMoveStartBounds.y
+        }
+    }
+
+    function updateHoverMeasurements() {
+        if (viewport.cardMoveArea || resizeTarget)
+            return
+        if (!guidelinesEnabled || !commandEnabled || editingPointer || !altHeld || selectedIds.size === 0) {
+            clearGuidelines()
+            return
+        }
+        const target = viewport.rawHoveredCard
+        if (!target || target.departing || target.selected) {
+            clearGuidelines()
+            return
+        }
+        const sourceRect = selectionVisibleBounds()
+        const targetRect = cardVisibleWorldRect(target)
+        if (!sourceRect || !targetRect) {
+            clearGuidelines()
+            return
+        }
+        const response = file.measureDistances(
+            sourceRect.x, sourceRect.y, sourceRect.width, sourceRect.height,
+            targetRect.x, targetRect.y, targetRect.width, targetRect.height)
+        if (!response) {
+            clearGuidelines()
+            return
+        }
+        const result = JSON.parse(response)
+        activeAlignmentGuides = []
+        activeSpacingGuides = result.spacingGuides || []
+        activeGuideTargetRect = targetRect
+    }
+
     // Keep the hover badge hidden until the new geometry is committed.
     function finishCardMove() {
         const x = cardDragDelta.x / zoom
@@ -1398,6 +1578,7 @@ FocusScope {
         const folderId = dropFolderId
         cardDragDelta = Qt.point(0, 0)
         dropFolderId = ""
+        endGuideSession()
         editingPointer = false
         if (folderId)
             addToFolder(folderId, Array.from(selectedIds), x, y)
@@ -1408,6 +1589,7 @@ FocusScope {
     function finishCardResize(card, geometry) {
         const { x, y, width, height } = geometry
         resizeTarget = null
+        endGuideSession()
         if (width !== card.size.width || height !== card.size.height)
             setGeometry(card.id, x, y, width, height)
         editingPointer = false
@@ -1457,6 +1639,9 @@ FocusScope {
             finishWebEditing()
             finishFlights()
             spaceHeld = false
+            altHeld = false
+            snapBypassHeld = false
+            endGuideSession()
             if (snapshotDirty && fileUrl.length > 0 && !canvasModified) {
                 snapshotDirty = false
                 snapshotRequested(fileUrl)
@@ -1587,6 +1772,7 @@ FocusScope {
         anchors.topMargin: root.topInset
         property MouseArea cardMoveArea: null
         property Item hoveredCard: null
+        property Item rawHoveredCard: null
         onWidthChanged: {
             if (!root.isCurrentTab)
                 return
@@ -1603,13 +1789,34 @@ FocusScope {
             else if (root.initialFitPending)
                 Qt.callLater(root.fitContent)
         }
-        onActiveFocusChanged: if (!activeFocus) root.spaceHeld = false
+        onActiveFocusChanged: {
+            if (!activeFocus) {
+                root.spaceHeld = false
+                root.altHeld = false
+                root.snapBypassHeld = false
+                if (!root.editingPointer)
+                    root.clearGuidelines()
+            }
+        }
 
         Keys.onPressed: event => {
-            if (event.key === Qt.Key_Alt && root.resizeTarget) {
-                root.resizeTarget.resizeFromCenter = true
-                event.accepted = true
-                return
+            if (event.key === Qt.Key_Control && !event.isAutoRepeat) {
+                root.snapBypassHeld = true
+                if (viewport.cardMoveArea)
+                    viewport.cardMoveArea.updateDrag(viewport.cardMoveArea.dragPoint)
+                else if (root.resizeTarget)
+                    root.resizeTarget.updateResize()
+            }
+            if (event.key === Qt.Key_Alt) {
+                root.altHeld = true
+                if (root.resizeTarget) {
+                    root.resizeTarget.resizeFromCenter = true
+                    root.resizeTarget.updateResize()
+                    event.accepted = true
+                    return
+                }
+                if (root.commandEnabled && !panArea.selecting)
+                    root.updateHoverMeasurements()
             }
             if (!root.commandEnabled || panArea.selecting)
                 return
@@ -1641,9 +1848,22 @@ FocusScope {
             }
         }
         Keys.onReleased: event => {
-            if (event.key === Qt.Key_Alt && root.resizeTarget) {
-                root.resizeTarget.resizeFromCenter = false
-                event.accepted = true
+            if (event.key === Qt.Key_Control && !event.isAutoRepeat) {
+                root.snapBypassHeld = false
+                if (viewport.cardMoveArea)
+                    viewport.cardMoveArea.updateDrag(viewport.cardMoveArea.dragPoint)
+                else if (root.resizeTarget)
+                    root.resizeTarget.updateResize()
+            }
+            if (event.key === Qt.Key_Alt) {
+                root.altHeld = false
+                if (root.resizeTarget) {
+                    root.resizeTarget.resizeFromCenter = false
+                    root.resizeTarget.updateResize()
+                    event.accepted = true
+                } else {
+                    root.updateHoverMeasurements()
+                }
             }
             if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
                 root.spaceHeld = false
@@ -1942,10 +2162,18 @@ FocusScope {
                 }
                 readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
                     && !panArea.pressed && !editingMarkdown && !editingText && !interactiveWeb
+                onHoveredChanged: {
+                    if (hovered)
+                        viewport.rawHoveredCard = cardItem
+                    else if (viewport.rawHoveredCard === cardItem)
+                        viewport.rawHoveredCard = null
+                    root.updateHoverMeasurements()
+                }
                 // Experimental: media shows its name below it instead of on hover.
                 readonly property bool showsNameLabel: GeneralSettings.canvasNameLabels && mediaCard
                     && referenceName.length > 0 && !root.snapshotMode
-                readonly property bool showsHoverLabel: hovered && !showsNameLabel && !root.editingPointer && !cardMenu.visible
+                readonly property bool showsHoverLabel: hovered && !showsNameLabel && !root.editingPointer
+                    && !root.altHeld && !cardMenu.visible
                     && AppearanceSettings.canvasHoverLabels && referenceName.length > 0
                 onShowsHoverLabelChanged: {
                     if (showsHoverLabel)
@@ -2175,6 +2403,10 @@ FocusScope {
                 Component.onDestruction: {
                     if (viewport.hoveredCard === cardItem)
                         viewport.hoveredCard = null
+                    if (viewport.rawHoveredCard === cardItem) {
+                        viewport.rawHoveredCard = null
+                        root.updateHoverMeasurements()
+                    }
                     if (root.webInteractiveCard === cardItem)
                         root.webInteractiveCard = null
                     if (moveArea.pressed || moveArea.dragging || moveArea.resizing)
@@ -2557,12 +2789,15 @@ FocusScope {
                     property point resizePoint
                     property real resizeHoverExpansion: 0
                     property bool resizeFromCenter: false
+                    property rect resizeGeometry: Qt.rect(0, 0, 1, 1)
                     readonly property real rotationAngle: cardItem.rotation * Math.PI / 180
-                    readonly property rect geometryPreview: {
-                        const card = cardItem.modelData
-                        if (!resizing)
-                            return Qt.rect(card.position.x, card.position.y, card.size.width, card.size.height)
+                    readonly property rect geometryPreview: resizing
+                        ? resizeGeometry
+                        : Qt.rect(cardItem.modelData.position.x, cardItem.modelData.position.y,
+                            cardItem.modelData.size.width, cardItem.modelData.size.height)
 
+                    function updateResize() {
+                        const card = cardItem.modelData
                         // Include the hover scale so the dragged edge stays under the pointer.
                         const pointerScale = root.zoom * (1 + resizeHoverExpansion)
                         const dx = (resizePoint.x - pressPoint.x) / pointerScale
@@ -2571,12 +2806,45 @@ FocusScope {
                         // Let existing undersized cards grow without a jump to the minimum.
                         const minWidth = Math.min(card.size.width, minimumSize.width)
                         const minHeight = Math.min(card.size.height, minimumSize.height)
+                        const canSnap = root.guidelinesEnabled && !root.snapBypassHeld
+                            && cardItem.rotation === 0 && root.guideSessionActive
+
                         if ((cardItem.textCard || cardItem.markdownCard || cardItem.webCard) && !resizeFromCenter) {
-                            const width = Math.max(minWidth, card.size.width + resizeEdge.x * dx)
-                            const height = Math.max(minHeight, card.size.height + resizeEdge.y * dy)
-                            const x = resizeEdge.x < 0 ? card.position.x + (card.size.width - width) : card.position.x
-                            const y = resizeEdge.y < 0 ? card.position.y + (card.size.height - height) : card.position.y
-                            return Qt.rect(x, y, width, height)
+                            let width = Math.max(minWidth, card.size.width + resizeEdge.x * dx)
+                            let height = Math.max(minHeight, card.size.height + resizeEdge.y * dy)
+                            let x = resizeEdge.x < 0 ? card.position.x + (card.size.width - width) : card.position.x
+                            let y = resizeEdge.y < 0 ? card.position.y + (card.size.height - height) : card.position.y
+                            if (canSnap) {
+                                root.syncGuideViewport()
+                                const response = file.snapResize(JSON.stringify({
+                                    uniform: false,
+                                    x: x,
+                                    y: y,
+                                    width: width,
+                                    height: height,
+                                    edgeX: resizeEdge.x,
+                                    edgeY: resizeEdge.y,
+                                    minWidth: minWidth,
+                                    minHeight: minHeight,
+                                    threshold: root.guideSnapThresholdPx / root.zoom
+                                }))
+                                if (response) {
+                                    const result = JSON.parse(response)
+                                    x = result.x
+                                    y = result.y
+                                    width = result.width
+                                    height = result.height
+                                    root.activeAlignmentGuides = result.alignmentGuides || []
+                                    root.activeSpacingGuides = result.spacingGuides || []
+                                    root.activeGuideTargetRect = null
+                                } else {
+                                    root.clearGuidelines()
+                                }
+                            } else {
+                                root.clearGuidelines()
+                            }
+                            resizeGeometry = Qt.rect(x, y, width, height)
+                            return
                         }
 
                         const cosine = Math.cos(rotationAngle)
@@ -2587,13 +2855,46 @@ FocusScope {
                             + (-dx * sine + dy * cosine) * axisY) / (axisX * axisX + axisY * axisY)
                         const minimumScale = Math.min(1, Math.max(
                             minimumSize.width / card.size.width, minimumSize.height / card.size.height))
-                        const scale = Math.max(minimumScale, 1 + outward * (resizeFromCenter ? 2 : 1))
+                        let scale = Math.max(minimumScale, 1 + outward * (resizeFromCenter ? 2 : 1))
+                        if (canSnap) {
+                            const startVis = root.cardVisibleWorldRect(cardItem,
+                                Qt.rect(card.position.x, card.position.y, card.size.width, card.size.height))
+                            if (startVis) {
+                                root.syncGuideViewport()
+                                const response = file.snapResize(JSON.stringify({
+                                    uniform: true,
+                                    x: startVis.x,
+                                    y: startVis.y,
+                                    width: startVis.width,
+                                    height: startVis.height,
+                                    rawScale: scale,
+                                    minScale: minimumScale,
+                                    edgeX: resizeEdge.x,
+                                    edgeY: resizeEdge.y,
+                                    fromCenter: resizeFromCenter,
+                                    threshold: root.guideSnapThresholdPx / root.zoom
+                                }))
+                                if (response) {
+                                    const result = JSON.parse(response)
+                                    scale = result.scale
+                                    root.activeAlignmentGuides = result.alignmentGuides || []
+                                    root.activeSpacingGuides = result.spacingGuides || []
+                                    root.activeGuideTargetRect = null
+                                } else {
+                                    root.clearGuidelines()
+                                }
+                            } else {
+                                root.clearGuidelines()
+                            }
+                        } else {
+                            root.clearGuidelines()
+                        }
                         const width = Math.max(minWidth, card.size.width * scale)
                         const height = Math.max(minHeight, card.size.height * scale)
                         // Anchor the opposite edge or corner of the visible content.
                         const shiftX = resizeFromCenter ? 0 : axisX * (scale - 1) / 2
                         const shiftY = resizeFromCenter ? 0 : axisY * (scale - 1) / 2
-                        return Qt.rect(
+                        resizeGeometry = Qt.rect(
                             card.position.x + shiftX * cosine - shiftY * sine + (card.size.width - width) / 2,
                             card.position.y + shiftX * sine + shiftY * cosine + (card.size.height - height) / 2,
                             width, height)
@@ -2630,10 +2931,11 @@ FocusScope {
                     function updateDrag(point) {
                         dragPoint = point
                         // Compensate for camera motion so the grabbed point stays under the cursor.
-                        root.cardDragDelta = Qt.point(
-                            point.x - pressPoint.x + (pressOffset.x - root.offsetX),
-                            point.y - pressPoint.y + (pressOffset.y - root.offsetY))
+                        const rawDx = point.x - pressPoint.x + (pressOffset.x - root.offsetX)
+                        const rawDy = point.y - pressPoint.y + (pressOffset.y - root.offsetY)
                         root.dropFolderId = root.dropFolderAt(point)
+                        const snapped = root.snapActiveMove(rawDx / root.zoom, rawDy / root.zoom)
+                        root.cardDragDelta = Qt.point(snapped.dx * root.zoom, snapped.dy * root.zoom)
                     }
 
                     function cancelGesture() {
@@ -2643,6 +2945,7 @@ FocusScope {
                             viewport.cardMoveArea = null
                         root.cardDragDelta = Qt.point(0, 0)
                         root.dropFolderId = ""
+                        root.endGuideSession()
                         root.editingPointer = false
                     }
 
@@ -2670,11 +2973,15 @@ FocusScope {
 
                         resizeEdge = edgeAt(mouse.x, mouse.y)
                         if (resizeEdge.x || resizeEdge.y) {
+                            const card = cardItem.modelData
                             resizeHoverExpansion = cardItem.hoverExpansion
                             resizeStartSize = Qt.size(width / root.zoom, height / root.zoom)
                             resizePoint = pressPoint
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
-                            root.selectedIds = new Set([cardItem.modelData.id])
+                            resizeGeometry = Qt.rect(card.position.x, card.position.y, card.size.width, card.size.height)
+                            root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
+                            root.selectedIds = new Set([card.id])
+                            root.beginGuideSession(new Set([card.id]))
                             root.resizeTarget = moveArea
                         }
                     }
@@ -2682,17 +2989,23 @@ FocusScope {
                         if (root.markdownEditor || !root.editingPointer || !(pressedButtons & Qt.LeftButton))
                             return
                         const point = mapToItem(viewport, mouse.x, mouse.y)
+                        root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
                         if (resizing) {
                             resizePoint = point
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
+                            updateResize()
                             return
                         }
                         const dx = point.x - pressPoint.x
                         const dy = point.y - pressPoint.y
-                        if (!dragging && Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
-                            return
+                        if (!dragging) {
+                            if (Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
+                                return
+                            root.guideMoveStartBounds = root.selectionVisibleBounds()
+                            root.beginGuideSession(root.selectedIds)
+                            viewport.cardMoveArea = moveArea
+                        }
                         updateDrag(point)
-                        viewport.cardMoveArea = moveArea
                     }
                     onReleased: mouse => {
                         if (root.markdownEditor)
@@ -2707,10 +3020,13 @@ FocusScope {
                         if (resizing) {
                             resizePoint = mapToItem(viewport, mouse.x, mouse.y)
                             resizeFromCenter = !!(mouse.modifiers & Qt.AltModifier)
+                            root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
+                            updateResize()
                             root.finishCardResize(cardItem.modelData, geometryPreview)
                             return
                         }
                         if (dragging) {
+                            root.snapBypassHeld = !!(mouse.modifiers & Qt.ControlModifier)
                             updateDrag(mapToItem(viewport, mouse.x, mouse.y))
                             viewport.cardMoveArea = null
                             root.finishCardMove()
@@ -2959,6 +3275,18 @@ FocusScope {
             id: folderInputLayer
             anchors.fill: parent
             z: 1
+        }
+
+        CanvasGuidelinesOverlay {
+            id: guidelinesOverlay
+            anchors.fill: parent
+            z: 2
+            offsetX: root.camera.offsetX
+            offsetY: root.camera.offsetY
+            zoom: root.camera.zoom
+            alignmentGuides: root.activeAlignmentGuides
+            spacingGuides: root.activeSpacingGuides
+            targetRect: root.activeGuideTargetRect
         }
 
         Rectangle {

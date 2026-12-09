@@ -3595,6 +3595,14 @@ AppearanceWindow {
             title: qsTr("&Canvas")
 
             Action {
+                text: qsTr("Show Object Guidelines")
+                enabled: window.active && !window.modalBlocked
+                checkable: true
+                checked: AppearanceSettings.canvasObjectGuidelines
+                onTriggered: AppearanceSettings.canvasObjectGuidelines = checked
+            }
+            MenuSeparator {}
+            Action {
                 text: qsTr("Show File Details on Hover")
                 enabled: window.active && !window.modalBlocked
                 checkable: true

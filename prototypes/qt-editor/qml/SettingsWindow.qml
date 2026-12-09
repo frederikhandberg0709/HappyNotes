@@ -1222,6 +1222,23 @@ AppearanceWindow {
                             title: qsTr("Objects")
 
                             SettingRow {
+                                id: canvasObjectGuidelinesRow
+                                title: qsTr("Object guidelines")
+                                description: qsTr("Show alignment and equal-spacing guides and snap objects while moving or resizing. Hold %1 while dragging to bypass snapping, or hold %2 to measure distances.")
+                                    .arg(Qt.platform.os === "osx" ? "⌘" : qsTr("Ctrl"))
+                                    .arg(Qt.platform.os === "osx" ? "⌥" : qsTr("Alt"))
+                                searchKeywords: qsTr("canvas object guidelines smart guides snap snapping align alignment spacing distance measure figma")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: AppearanceSettings.canvasObjectGuidelines
+                                    onToggled: AppearanceSettings.canvasObjectGuidelines = checked
+                                    Accessible.name: canvasObjectGuidelinesRow.title
+                                }
+                            }
+
+                            SettingRow {
                                 id: canvasCornerRadiusRow
                                 title: qsTr("Corner radius")
                                 description: qsTr("Round the corners of objects on the canvas. The radius is a percentage of the object's shorter side, so corners look the same at any size.")
