@@ -227,6 +227,7 @@ fn main() {
         "assets/lucide/bookmark-solid.svg",
         "assets/lucide/check.svg",
         "assets/lucide/chevron-right.svg",
+        "assets/lucide/chevron-right-thick.svg",
         "assets/lucide/chevrons-down-up.svg",
         "assets/lucide/chevrons-up-down.svg",
         "assets/lucide/code-xml.svg",

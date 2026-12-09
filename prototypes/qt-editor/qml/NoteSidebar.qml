@@ -697,10 +697,10 @@ Pane {
         fileList.currentIndex = idx
 
         if (mobileSelectionMode) {
-            // In mobile selection mode, tapping the chevron expands/collapses folders
-            // while tapping the row selects or deselects it.
-            const chevronRightEdge = 8 + entry.depth * 14 + 26
-            if (entry.isDir && clickX <= chevronRightEdge)
+            // In mobile selection mode, tapping the trailing chevron expands/collapses
+            // folders while tapping the rest of the row selects or deselects it.
+            const chevronLeftEdge = fileList.width - 8 - 14 - 14
+            if (entry.isDir && clickX >= chevronLeftEdge)
                 toggleFolder(entry.url)
             else
                 toggleUrlSelection(entry.url)
@@ -2395,33 +2395,6 @@ Pane {
                                 }
                             }
 
-                            Label {
-                                id: chevronLabel
-                                Layout.preferredWidth: 12
-                                Layout.preferredHeight: 12
-                                Layout.alignment: Qt.AlignVCenter
-                                text: delegateItem.isDir ? "\u25B8" : ""
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                font.pixelSize: 10
-                                rotation: delegateItem.isDir && delegateItem.expanded ? 90 : 0
-                                transformOrigin: Item.Center
-                                color: delegateItem.isDropTarget
-                                       ? delegateItem.palette.highlight
-                                       : (delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.effectiveHovered
-                                          ? Qt.alpha(delegateItem.palette.windowText, 0.85)
-                                          : Qt.alpha(delegateItem.palette.windowText, 0.6))
-
-                                Behavior on rotation {
-                                    enabled: delegateItem.chevronAnimReady
-                                    NumberAnimation {
-                                        duration: sidebar.folderAnimDuration
-                                        easing.type: Easing.BezierSpline
-                                        easing.bezierCurve: sidebar.folderAnimBezier
-                                    }
-                                }
-                            }
-
                             Item {
                                 visible: delegateItem.isDir
                                 Layout.preferredWidth: 14
@@ -2496,6 +2469,35 @@ Pane {
                                 extensionColor: Qt.alpha(
                                     delegateItem.palette.windowText,
                                     delegateItem.highlighted || delegateItem.isMultiSelected ? 0.5 : 0.4)
+                            }
+
+                            // Trailing disclosure chevron (Lucide chevron-right, 2.5 stroke).
+                            // Points right when collapsed and rotates to point down when expanded.
+                            ControlsImpl.ColorImage {
+                                id: chevronIcon
+                                visible: delegateItem.isDir
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                                Layout.alignment: Qt.AlignVCenter
+                                source: "qrc:/qt/qml/Notes/Editor/assets/lucide/chevron-right-thick.svg"
+                                sourceSize: Qt.size(28, 28)
+                                smooth: true
+                                rotation: delegateItem.isDir && delegateItem.expanded ? 90 : 0
+                                transformOrigin: Item.Center
+                                color: delegateItem.isDropTarget
+                                       ? delegateItem.palette.highlight
+                                       : (delegateItem.highlighted || delegateItem.isMultiSelected || delegateItem.effectiveHovered
+                                          ? Qt.alpha(delegateItem.palette.windowText, 0.85)
+                                          : Qt.alpha(delegateItem.palette.windowText, 0.6))
+
+                                Behavior on rotation {
+                                    enabled: delegateItem.chevronAnimReady
+                                    NumberAnimation {
+                                        duration: sidebar.folderAnimDuration
+                                        easing.type: Easing.BezierSpline
+                                        easing.bezierCurve: sidebar.folderAnimBezier
+                                    }
+                                }
                             }
                         }
                     }
