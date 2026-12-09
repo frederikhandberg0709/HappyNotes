@@ -1241,11 +1241,14 @@ AppearanceWindow {
     function handleAttachmentsItemHoverEntered(attachment, rowItem) {
         if (!attachment)
             return;
-        const canPreview = !attachment.isMissing
-            && !!(attachment.fileUrl && attachment.fileUrl.length > 0)
-            && (!attachment.isRemote || attachmentsPanel.allowRemoteMedia)
-            && (attachment.isImage || attachment.isVideo);
-        const kind = canPreview ? (attachment.isVideo ? "video" : "image") : "";
+        const hasFile = !attachment.isMissing && !!(attachment.fileUrl && attachment.fileUrl.length > 0);
+        // Notes and canvases preview from their snapshot, like in the Explorer.
+        const documentKind = hasFile && !attachment.isRemote && !attachment.isImage && !attachment.isVideo
+            ? workspaceNote.fileKind(attachment.fileUrl) : "";
+        const isDocument = documentKind === "markdown" || documentKind === "canvas";
+        const canPreview = hasFile && (isDocument
+            || ((!attachment.isRemote || attachmentsPanel.allowRemoteMedia) && (attachment.isImage || attachment.isVideo)));
+        const kind = !canPreview ? "" : isDocument ? documentKind : (attachment.isVideo ? "video" : "image");
         const key = attachment.id || attachment.fileUrl || "";
         handleHoverEntered("attachments", key, canPreview ? (attachment.fileUrl || "") : "", kind, 0, rowItem, attachmentsPreferredPreviewEdge(), {
             isRemote: !!attachment.isRemote,

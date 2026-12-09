@@ -313,6 +313,13 @@ Pane {
             selectedAttachmentId = ""
     }
 
+    // The name and its extension, so the row can fade the extension.
+    function fileNameParts(item) {
+        const name = item?.fileName || item?.reference || qsTr("Untitled")
+        const dot = item?.fileName ? name.lastIndexOf(".") : -1
+        return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""]
+    }
+
     function activeOccurrenceFor(item) {
         if (!item || !item.occurrences || item.occurrences.length === 0)
             return null
@@ -1609,18 +1616,20 @@ Pane {
                                         Layout.fillWidth: true
                                         spacing: 5
 
-                                        Text {
+                                        FileDisplayNameLabel {
+                                            readonly property var nameParts: panel.fileNameParts(attachmentRow.item)
                                             visible: panel.showFileName
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
-                                            text: attachmentRow.item.fileName || attachmentRow.item.reference || qsTr("Untitled")
-                                            textFormat: Text.PlainText
-                                            elide: Text.ElideMiddle
+                                            baseName: nameParts[0]
+                                            visibleExtension: nameParts[1]
+                                            elideMode: Text.ElideMiddle
                                             font.pixelSize: 13
                                             font.weight: Font.Medium
-                                            color: attachmentRow.item.isMissing
+                                            baseColor: attachmentRow.item.isMissing
                                                 ? panel.warningColor
                                                 : panel.palette.windowText
+                                            extensionColor: Qt.alpha(baseColor, 0.45)
                                         }
 
                                         // Occurrence count pill (shows current/total when actively cycling; clicking cycles without triggering double-click preview).
