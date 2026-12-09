@@ -303,6 +303,16 @@ Pane {
             jumpRequested(occ)
     }
 
+    // Canvas only: the row stays selected while its card (or the folder holding it) is selected on the canvas.
+    function syncSelectionWithCanvas(isCardSelected) {
+        if (!canvasDocument || selectedAttachmentId.length === 0)
+            return
+        const item = attachments.find(attachment => attachment.id === selectedAttachmentId)
+        const occurrence = activeOccurrenceFor(item)
+        if (!occurrence || !isCardSelected(occurrence.cardId))
+            selectedAttachmentId = ""
+    }
+
     function activeOccurrenceFor(item) {
         if (!item || !item.occurrences || item.occurrences.length === 0)
             return null

@@ -5343,6 +5343,16 @@ AppearanceWindow {
     }
     }
 
+    // Deselecting the card on the canvas deselects its row in the Attachments panel.
+    Connections {
+        target: window.activeNoteView === null ? window.activeAttachmentsView : null
+        ignoreUnknownSignals: true
+        function onSelectedIdsChanged() {
+            const view = window.activeAttachmentsView;
+            attachmentsPanel.syncSelectionWithCanvas(cardId => view.isCardSelected(cardId));
+        }
+    }
+
     AttachmentsPanel {
         id: attachmentsPanel
         editorHost: window
@@ -5394,7 +5404,13 @@ AppearanceWindow {
         missingCount: window.activeAttachmentsView?.missingAttachmentCount ?? 0
         allowRemoteMedia: window.activeNoteView ? window.activeNoteView.allowRemoteMedia : true
         activePreviewKey: window.activeAttachmentsPreviewKey
-        onJumpRequested: occurrence => window.activeAttachmentsView?.jumpToAttachmentOccurrence(occurrence)
+        onJumpRequested: occurrence => {
+            const view = window.activeAttachmentsView;
+            view?.jumpToAttachmentOccurrence(occurrence);
+            // A jump that could not select the card (e.g. an unsaved Markdown edit) drops the row selection too.
+            if (view && window.activeNoteView === null)
+                attachmentsPanel.syncSelectionWithCanvas(cardId => view.isCardSelected(cardId));
+        }
         onPreviewRequested: (attachment, sequence) => window.activeAttachmentsView?.previewAttachment(attachment, sequence)
         onOpenFileRequested: attachment => window.openAttachmentItem(attachment)
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)

@@ -462,6 +462,16 @@ FocusScope {
             documentAttachments = next
     }
 
+    // True when the card is selected, directly or through the folder holding it, or is about to be.
+    function isCardSelected(cardId) {
+        if (!cardId)
+            return false
+        if (pendingFocusCardId === cardId || selectedIds.has(cardId))
+            return true
+        return cards.some(card => selectedIds.has(card.id)
+            && (card.members?.some(member => member.id === cardId) ?? false))
+    }
+
     function jumpToAttachmentOccurrence(occurrence) {
         finishTextEditing()
         finishWebEditing()
