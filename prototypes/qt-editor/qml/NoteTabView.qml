@@ -1628,6 +1628,9 @@ Item {
         : Math.min(contentAreaWidth, MarkdownEditorSettings.fullWidthEditorWidth + editor.leftPadding * 2)
     readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + 30
     readonly property real pageBottomMargin: root.snapshotMode ? 0 : Math.max(30, root.formattingToolbarClearance)
+    // Snapshots are shown in floating previews with nothing behind them to blur,
+    // so they always use a solid black or white page regardless of window style.
+    readonly property color snapshotPageColor: editor.documentBaseColor.hslLightness < 0.5 ? "black" : "white"
     readonly property real pageHeight: 1100
     readonly property real pageGap: 16
     readonly property real pageCornerRadius: 20
@@ -1667,6 +1670,7 @@ Item {
         visible: !root.embeddedInCanvas && (!root.showsPage
             || (!root.snapshotMode && !AppearanceSettings.translucent))
         color: root.showsPage ? root.palette.window
+            : root.snapshotMode ? root.snapshotPageColor
             : Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
     }
 
@@ -1724,7 +1728,8 @@ Item {
                 width: root.pageWidth
                 height: root.isPaginated ? root.pageHeight - root.pageGap : editor.height
                 radius: root.snapshotMode ? 0 : root.pageCornerRadius
-                color: Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
+                color: root.snapshotMode ? root.snapshotPageColor
+                    : Qt.alpha(editor.documentBaseColor, AppearanceSettings.panelBackgroundOpacity)
                 border.color: Qt.alpha(editor.color, 0.08)
             }
         }

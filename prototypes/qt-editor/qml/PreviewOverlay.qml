@@ -159,13 +159,15 @@ Item {
         }
     }
 
-    // Card background (AppKit: NSColor.windowBackgroundColor with cornerRadius 12),
-    // rendered together with its drop shadow via MultiEffect (black 30%, radius 20, y 10).
+    // Card background with cornerRadius 12, rendered together with its drop shadow via
+    // MultiEffect (black 30%, radius 20, y 10). File previews always sit on solid black or
+    // white, matching the markdown page snapshots, whatever the window style.
     Rectangle {
         id: cardBackground
         anchors.fill: parent
         radius: root.showsTooltip ? root.height / 2 : root.cornerRadius
-        color: root.showsTooltip ? (root.isDark ? "#0e0e10" : "#1c1c1e") : root.palette.window
+        color: root.showsTooltip ? (root.isDark ? "#0e0e10" : "#1c1c1e")
+            : root.isDark ? "black" : "white"
         antialiasing: true
         visible: root.previewKind === "canvas" || (root.previewKind === "markdown" && !root.showsMarkdownPage)
     }

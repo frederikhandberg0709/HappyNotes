@@ -35,7 +35,7 @@ Item {
     readonly property string markdownStyle: JSON.stringify(styleValues.concat([
         editorLayoutMode, noteViewportWidth, markdownPreviewWidth, AppearanceSettings.translucent,
         AppearanceSettings.panelBackgroundOpacity, palette.placeholderText.toString(),
-        MarkdownEditorSettings.mediaAlignment
+        MarkdownEditorSettings.mediaAlignment, "solid-page-v2"
     ]))
     property var queue: []
     property var job: null
