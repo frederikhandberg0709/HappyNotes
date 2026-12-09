@@ -25,8 +25,10 @@ Item {
     readonly property bool isVideo: kind === "video"
     readonly property bool isMedia: kind === "image" || isVideo
     readonly property bool showsMedia: mediaImage.cacheKey.length > 0
+    // A preview the card already shows elsewhere, drawn until this size has decoded.
+    readonly property string fallbackCacheKey: card?.previewCacheKey ?? ""
     readonly property real mediaAspect: mediaPreview?.naturalHeight > 0
-        ? mediaPreview.naturalWidth / mediaPreview.naturalHeight : 0
+        ? mediaPreview.naturalWidth / mediaPreview.naturalHeight : card?.previewAspect ?? 0
     readonly property real mediaNaturalWidth: mediaPreview?.naturalWidth ?? 0
     readonly property bool ready: mediaPreview?.status !== "loading" && linkImage.status !== Image.Loading
     readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height)
@@ -109,7 +111,7 @@ Item {
         anchors.fill: parent
         visible: cacheKey.length > 0
         store: root.mediaStore
-        cacheKey: root.mediaPreview?.status === "ready" ? root.mediaPreview.cacheKey : ""
+        cacheKey: root.mediaPreview?.status === "ready" ? root.mediaPreview.cacheKey : root.fallbackCacheKey
         revision: root.mediaRevision
         cornerRadius: root.cornerRadius
         preserveAspectCrop: true

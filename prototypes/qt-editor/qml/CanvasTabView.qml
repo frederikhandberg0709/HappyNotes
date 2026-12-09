@@ -1400,19 +1400,62 @@ FocusScope {
         const url = file.referenceUrl(card.reference)
         if (!url) {
             fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
-        } else if (!openCanvasMedia(item => item.occurrences.some(occurrence => occurrence.cardId === card.id))) {
-            viewer.openMedia(url, "", card.reference.split("/").pop(), card.kind === "video")
+        } else if (!openCanvasMedia(item => item.occurrences.some(occurrence => occurrence.cardId === card.id), card.id)) {
+            const viewerCard = mediaViewerCard(card.id)
+            viewer.ensureLoaded()?.openMediaSequence([{ fileUrl: url, alt: "", fileName: card.reference.split("/").pop(),
+                isVideo: card.kind === "video", card: viewerCard }], 0, viewerCard ? mediaCardHome : null)
         }
     }
 
     // Opens the matching attachment with the rest of the canvas media to switch between.
-    function openCanvasMedia(matches) {
+    // With `homeCardId`, media zooms out of its card on the canvas and back into it on close.
+    function openCanvasMedia(matches, homeCardId = "") {
         refreshAttachments()
-        const items = documentAttachments.filter(item => item.canPreview)
+        let items = documentAttachments.filter(item => item.canPreview)
+        if (homeCardId) {
+            items = items.map(item => {
+                const occurrences = item.occurrences ?? []
+                // The opened card, or else the first card of the same file that is on screen.
+                const occurrence = occurrences.find(entry => entry.cardId === homeCardId)
+                    ?? occurrences.find(entry => cardItemById(entry.cardId)?.inViewport)
+                const card = occurrence ? mediaViewerCard(occurrence.cardId) : null
+                return card ? Object.assign({}, item, { card }) : item
+            })
+        }
         const index = items.findIndex(matches)
         if (index >= 0)
-            viewer.ensureLoaded()?.openMediaSequence(items, index)
+            viewer.ensureLoaded()?.openMediaSequence(items, index, homeCardId ? mediaCardHome : null)
         return index >= 0
+    }
+
+    // What the media viewer needs to draw a media card while it flies between the canvas and the viewer.
+    function mediaViewerCard(id) {
+        const item = cardItemById(id)
+        if (!item?.mediaCard || !item.referenceUrl)
+            return null
+        return Object.assign({}, item.modelData, {
+            referenceUrl: item.referenceUrl,
+            previewCacheKey: item.mediaPreview?.cacheKey || "",
+            previewAspect: item.mediaAspect
+        })
+    }
+
+    // Where a media card shows its media, in the viewer. Null when it is not on screen.
+    function mediaCardHome(card) {
+        const item = cardItemById(card.id)
+        if (!item || item.departing || !item.inViewport)
+            return null
+        const area = item.selectionArea
+        const center = area.mapToItem(viewer, area.width / 2, area.height / 2)
+        return {
+            x: center.x,
+            y: center.y,
+            width: area.width * item.presentationScale,
+            height: area.height * item.presentationScale,
+            rotation: item.rotation,
+            lift: 0,
+            shadow: 0
+        }
     }
 
     function openReference(card) {
@@ -2320,6 +2363,8 @@ FocusScope {
                 onDepartingChanged: root.scheduleCoveredLabelsUpdate()
                 // Media is drawn by its flight in the meantime.
                 readonly property bool mediaFlight: mediaCard && !!root.cardFlights[modelData.id]
+                // Shown in the media viewer, which draws it on its way there and back.
+                readonly property bool inMediaViewer: mediaCard && viewer.homeCard?.id === modelData.id
                 onMediaFlightChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property var modelData: cardData
                 readonly property alias selectionArea: moveArea
@@ -2709,7 +2754,7 @@ FocusScope {
                     anchors.fill: moveArea
                     // Keep the edge under the selection border, so none of the media shows outside it.
                     anchors.margins: inset
-                    visible: cacheKey.length > 0 && !cardItem.mediaFlight
+                    visible: cacheKey.length > 0 && !cardItem.mediaFlight && !cardItem.inMediaViewer
                     store: root.mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
@@ -2719,7 +2764,7 @@ FocusScope {
                 Rectangle {
                     anchors.fill: moveArea
                     opacity: cardItem.selectionAmount
-                    visible: cardItem.mediaCard && opacity > 0 && !cardItem.mediaFlight
+                    visible: cardItem.mediaCard && opacity > 0 && !cardItem.mediaFlight && !cardItem.inMediaViewer
                     radius: cardItem.cornerRadius
                     color: "transparent"
                     border.width: 2
@@ -2770,7 +2815,7 @@ FocusScope {
                     id: playGlyph
                     anchors.centerIn: parent
                     active: cardItem.videoCard && !!cardItem.referenceUrl
-                    visible: active && !cardItem.mediaFlight
+                    visible: active && !cardItem.mediaFlight && !cardItem.inMediaViewer
                     sourceComponent: VideoPlayGlyph {}
                     width: Math.min(72, Math.min(cardItem.visibleSize.width, cardItem.visibleSize.height) * 0.30)
                     height: width
@@ -4012,7 +4057,7 @@ FocusScope {
         readonly property bool opened: viewerLoader.item?.opened ?? false
         readonly property bool flyingHome: viewerLoader.item?.flyingHome ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
-        // The card that is away from its place in a folder.
+        // The card that is away from its place in a folder or on the canvas.
         readonly property var homeCard: viewerLoader.item?.homeCard ?? null
         onHomeCardChanged: {
             const item = homeCard ? root.folderItem(root.openFolderId) : null
@@ -4056,6 +4101,7 @@ FocusScope {
                 cardDelegate: CanvasFolderThumbnail {
                     card: parent?.shownCard ?? null
                     stageBlend: parent?.stageBlend ?? 0
+                    shadowStrength: parent?.shadowStrength ?? 1
                     mediaStore: root.mediaStore
                     linkThumbnails: root.linkThumbnailStore
                     mediaFreshnessKey: card => root.mediaFreshnessKey(card)

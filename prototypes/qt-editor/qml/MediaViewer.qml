@@ -46,7 +46,9 @@ FocusScope {
     property Component cardDelegate: null
     readonly property real cardAspect: 89 / 120
     // Returns the center, size and rotation of a card's place behind the viewer, in this item,
-    // or null when it has none. Cards fly between that place and the viewer.
+    // or null when it has none. Cards fly between that place and the viewer. Optional `lift`
+    // sets how far the card rises along its own axis on the way (0 zooms straight in), and
+    // `shadow` sets its shadow at rest.
     property var homeGeometry: null
     readonly property var homeCard: homeGeometry ? currentMedia?.card ?? null : null
     // 0 at the card's place, 1 in the viewer.
@@ -183,6 +185,7 @@ FocusScope {
         property var shownCard: null
         // 1 makes media in the delegate look like it does in the viewer.
         property real stageBlend: 0
+        property real shadowStrength: 1
 
         onCardChanged: if (card) shownCard = card
         active: !!card
@@ -1736,11 +1739,14 @@ FocusScope {
         }
 
         // Cards leave and enter along their own axis, like a card drawn from a hand.
-        readonly property real draw: 0.45 * home.height * Math.sin(Math.PI * root.flightProgress)
+        readonly property real draw: (home.lift ?? 0.45) * home.height * Math.sin(Math.PI * root.flightProgress)
+        // Media that rests flat casts a shadow only while it is lifted off its place.
+        readonly property real restingShadow: home.shadow ?? 1
         readonly property real homeAngle: home.rotation * Math.PI / 180
 
         card: root.homeCard
         stageBlend: root.isCard ? 0 : root.flightProgress
+        shadowStrength: restingShadow + (1 - restingShadow) * Math.sin(Math.PI * root.flightProgress)
         visible: root.flightVisible
         width: mixSize(home.width, landing.width)
         height: mixSize(home.height, landing.height)
