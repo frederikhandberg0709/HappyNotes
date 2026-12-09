@@ -2435,6 +2435,8 @@ FocusScope {
                         || (AppearanceSettings.canvasHoverLabels
                             && (inlineLabelHiddenByZoom
                                 || (!showsNameLabel && !folderCard && referenceName.length > 0))))
+                // The floating label replaces the inline one while it shows, so the name never appears twice.
+                readonly property bool fadesInlineLabel: labelCovered || showsHoverLabel
                 onShowsHoverLabelChanged: {
                     if (showsHoverLabel)
                         viewport.hoveredCard = cardItem
@@ -2734,7 +2736,7 @@ FocusScope {
                     rotation: -cardItem.rotation
                     // Fades out as zooming out shrinks the label, instead of popping away.
                     readonly property real labelOpacity: Math.max(0, Math.min(1, (labelScale - 0.3) / 0.15))
-                    property real coverOpacity: cardItem.labelCovered ? 0 : 1
+                    property real coverOpacity: cardItem.fadesInlineLabel ? 0 : 1
                     Behavior on coverOpacity {
                         enabled: !root.snapshotMode
                         NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
@@ -3016,7 +3018,7 @@ FocusScope {
                         arriving: root.folderArrivals
                         flights: root.cardFlights
                         hovered: cardItem.hovered && !root.editingPointer
-                        labelCovered: cardItem.labelCovered
+                        labelCovered: cardItem.fadesInlineLabel
                         onLabelVisualWidthChanged: root.scheduleCoveredLabelsUpdate()
                         onLabelVisualBottomChanged: root.scheduleCoveredLabelsUpdate()
                         hiddenMemberId: viewer.homeCard?.id ?? ""
