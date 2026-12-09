@@ -82,10 +82,19 @@ Item {
     readonly property bool isPaginated: showsPage && editorLayoutMode === "page"
     property real baseFontSize: 13
     property bool customCanvasFontSize: false
+    readonly property real editorFontPointSize: Math.max(1,
+        baseFontSize * (canvasTextObject || customCanvasFontSize ? 1 : MarkdownEditorSettings.textScale))
+    // Leave room on the left (and matching right) for the heading-collapse button plus edge clearance.
+    readonly property real headingCollapseGutter: {
+        const fontScale = Math.max(0.75, editorFontPointSize / 13.0)
+        const chevronGap = Math.round(Math.max(4, Math.min(8, 5 * (1 + (fontScale - 1) * 0.45))))
+        const chevronSize = Math.round(Math.max(16, Math.min(30, 20 * (1 + (fontScale - 1) * 0.45))))
+        return chevronSize + chevronGap + 10
+    }
     readonly property real effectiveCanvasCornerRadius: embeddedInCanvas
         ? AppearanceSettings.canvasCornerRadius / 100 * Math.min(width, height) : 0
     readonly property real canvasMarkdownHorizontalPadding: Math.min(width / 4,
-        Math.max(Math.max(24, Math.min(64, Math.round(width * 0.065))),
+        Math.max(Math.max(24, headingCollapseGutter, Math.min(64, Math.round(width * 0.065))),
             Math.round(effectiveCanvasCornerRadius * 0.45 + 10)))
     readonly property real canvasMarkdownVerticalPadding: Math.min(height / 4,
         Math.max(24, Math.round(effectiveCanvasCornerRadius * 0.35 + 10)))
@@ -1775,7 +1784,7 @@ Item {
             readonly property color documentBaseColor: root.canvasTextObject ? root.canvasTextBaseColor
                 : root.embeddedInCanvas ? palette.active.base : palette.base
             color: root.canvasTextObject ? root.canvasTextColor : root.embeddedInCanvas ? palette.active.text : palette.text
-            font.pointSize: Math.max(1, root.baseFontSize * (root.canvasTextObject || root.customCanvasFontSize ? 1 : MarkdownEditorSettings.textScale))
+            font.pointSize: root.editorFontPointSize
             selectionColor: root.embeddedInCanvas ? palette.active.highlight : palette.highlight
             selectedTextColor: root.embeddedInCanvas ? palette.active.highlightedText : palette.highlightedText
             placeholderTextColor: root.embeddedInCanvas ? palette.active.placeholderText : palette.placeholderText
@@ -1785,7 +1794,8 @@ Item {
                 value: root.canvasTextAlignment
             }
             leftPadding: root.canvasTextObject ? Math.min(8, width / 4)
-                : root.embeddedInCanvas ? root.canvasMarkdownHorizontalPadding : root.showsPage ? 0 : 28
+                : root.embeddedInCanvas ? root.canvasMarkdownHorizontalPadding
+                : root.showsPage ? 0 : Math.max(28, root.headingCollapseGutter)
             rightPadding: leftPadding
             topPadding: root.canvasTextObject ? 8 : root.embeddedInCanvas ? root.canvasMarkdownVerticalPadding
                 : root.showsPage ? 0 : (root.topInset + 28)

@@ -331,7 +331,22 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                         continue;
                     }
                     Tag::Heading { level, .. } => {
-                        if let Some(heading) = atx_heading(source, range, level as u8) {
+                        if let Some(mut heading) = atx_heading(source, range, level as u8) {
+                            if blockquote_depth == 0 && list_depth == 0 {
+                                let line_start = source[..heading.source.start]
+                                    .rfind('\n')
+                                    .map_or(0, |index| index + 1);
+                                let leading = &source[line_start..heading.source.start];
+                                if !leading.is_empty()
+                                    && leading.len() <= 3
+                                    && leading.bytes().all(|byte| byte == b' ')
+                                {
+                                    heading.source.start = line_start;
+                                    if let Some(opening) = heading.markers.first_mut() {
+                                        opening.start = line_start;
+                                    }
+                                }
+                            }
                             spans.headings.push(heading);
                         }
                         continue;
@@ -981,7 +996,7 @@ mod tests {
             [
                 (1, "# 📝 **One** ###", vec!["# ", " ###"]),
                 (2, "## Two#", vec!["## "]),
-                (3, "###\tThree \\#", vec!["###\t"]),
+                (3, "  ###\tThree \\#", vec!["  ###\t"]),
                 (4, "#### Four", vec!["#### "]),
                 (5, "##### Five", vec!["##### "]),
                 (6, "###### Six", vec!["###### "]),

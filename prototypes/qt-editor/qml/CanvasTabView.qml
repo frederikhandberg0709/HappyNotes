@@ -552,6 +552,14 @@ FocusScope {
         return version ? card.referenceUrl + "#" + version : card.referenceUrl
     }
 
+    // Align layered cards (markdown, text, link, web) to the physical pixel grid so their
+    // rounded-corner MultiEffect layers sample 1:1 instead of bilinearly blurring on subpixel offsets.
+    readonly property real displayPixelRatio: Math.max(1, Screen.devicePixelRatio)
+
+    function snapToPixel(value) {
+        return snapshotMode ? value : Math.round(value * displayPixelRatio) / displayPixelRatio
+    }
+
     function snapshotTextureSize(width, height) {
         return snapshotMode
             ? Qt.size(Math.max(1, Math.ceil(width * snapshotPixelScale)),
@@ -2199,8 +2207,10 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             anchors.topMargin: -root.topInset
-            color: colors.window
-            visible: !root.snapshotMode
+            // Match the window background: the app shade when solid, and see-through in
+            // translucent styles so the window's blurred backdrop shows behind the canvas.
+            color: root.palette.active.window
+            visible: !root.snapshotMode && !AppearanceSettings.translucent
         }
 
         WheelHandler {
@@ -2735,10 +2745,12 @@ FocusScope {
                 // The open fan and active label rename stay above surrounding cards.
                 z: folder.item?.expanded || folder.item?.renaming || renamingLabel ? 1 : 0
                 visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
-                x: root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom + (selected ? root.cardDragDelta.x : 0)
-                y: root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom + (selected ? root.cardDragDelta.y : 0)
-                width: Math.max(1, moveArea.geometryPreview.width * root.camera.zoom)
-                height: Math.max(1, moveArea.geometryPreview.height * root.camera.zoom)
+                x: root.snapToPixel(root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom
+                    + (selected ? root.cardDragDelta.x : 0))
+                y: root.snapToPixel(root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom
+                    + (selected ? root.cardDragDelta.y : 0))
+                width: Math.max(1, root.snapToPixel(moveArea.geometryPreview.width * root.camera.zoom))
+                height: Math.max(1, root.snapToPixel(moveArea.geometryPreview.height * root.camera.zoom))
                 rotation: modelData.rotation
                 // Show the folder behind cards that are about to drop into it.
                 // A folder that is ungrouped fades once its cards are out.
@@ -3144,7 +3156,7 @@ FocusScope {
                     readonly property real layoutHeight: Math.max(0, cardDetailsArea.layoutHeight
                         - cardDetailsArea.inset - cardDetails.spacing
                         - cardDetails.implicitHeight)
-                    height: layoutHeight * cardDetailsArea.scale
+                    height: root.snapToPixel(layoutHeight * cardDetailsArea.scale)
                     source: cardItem.linkThumbnail?.source ?? ""
                     visible: status === Image.Ready && cardDetailsArea.layoutWidth >= 42
                         && cardDetailsArea.layoutHeight >= 96
