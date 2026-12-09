@@ -19,7 +19,7 @@ class GeneralSettings : public QObject {
     Q_PROPERTY(int minimumSidebarBlurRadius READ minimumSidebarBlurRadius CONSTANT)
     Q_PROPERTY(int maximumSidebarBlurRadius READ maximumSidebarBlurRadius CONSTANT)
     Q_PROPERTY(bool spaceSwitcherInSidebar READ spaceSwitcherInSidebar WRITE setSpaceSwitcherInSidebar NOTIFY spaceSwitcherInSidebarChanged)
-    // Shows names below images and videos on the canvas, like folders do.
+    // Shows names below every object on the canvas, like folders do.
     Q_PROPERTY(bool canvasNameLabels READ canvasNameLabels WRITE setCanvasNameLabels NOTIFY canvasNameLabelsChanged)
 
 public:

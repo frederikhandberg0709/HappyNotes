@@ -1512,12 +1512,25 @@ FocusScope {
         }
     }
 
+    // A newly inserted object of each kind, so name labels start at the same size for all of them.
+    function defaultObjectSize(kind) {
+        return kind === "markdown" ? Qt.size(280, 280 * 297 / 210)
+            : kind === "web" ? Qt.size(800, 600)
+            : Qt.size(280, 170)
+    }
+
+    // The host of a link, without "www.", or the link itself when it has none.
+    function urlHost(url) {
+        const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?([^\/:?#]+)/i.exec(url || "")
+        return match ? match[1].replace(/^www\./i, "") : (url || "")
+    }
+
     function cardLabelWorldRect(cardItem) {
         if (!cardItem || cardItem.departing || cardItem.mediaFlight)
             return null
-        const hasMediaLabel = cardItem.showsNameLabel
+        const hasNameLabel = cardItem.showsNameLabel
         const hasFolderLabel = cardItem.folderCard
-        if (!hasMediaLabel && !hasFolderLabel)
+        if (!hasNameLabel && !hasFolderLabel)
             return null
 
         const geom = cardItem.selectionArea.geometryPreview
@@ -1546,14 +1559,15 @@ FocusScope {
         const aspect = cardItem.mediaAspect
         const visW = aspect > 0 ? Math.min(geom.width, geom.height * aspect) : geom.width
         const visH = aspect > 0 ? Math.min(geom.height, geom.width / aspect) : geom.height
-        const worldLabelScale = Math.max(visW / 280, visH / 170)
+        const baseSize = cardItem.nameLabelBaseSize
+        const worldLabelScale = Math.max(visW / baseSize.width, visH / baseSize.height)
         if (worldLabelScale <= 0)
             return null
         const labelBoxW = Math.max(160, visW / worldLabelScale)
-        const label = cardItem.mediaNameLabelItem
+        const label = cardItem.nameLabelItem
         const contentW = label ? label.visualWidth : labelBoxW
         const contentTop = label ? label.visualTop : 4
-        const contentBottom = label ? label.visualBottom : (cardItem.modelData.referenceFolder ? 40 : 24)
+        const contentBottom = label ? label.visualBottom : (cardItem.nameLabelDetails ? 40 : 24)
         const rad = cardItem.rotation * Math.PI / 180
         const centerX = gx + geom.width / 2
         const centerY = gy + geom.height / 2
@@ -2373,28 +2387,48 @@ FocusScope {
                         viewport.rawHoveredCard = null
                     root.updateHoverMeasurements()
                 }
-                // Experimental: media shows its name below it instead of on hover.
-                readonly property bool showsNameLabel: GeneralSettings.canvasNameLabels && mediaCard
-                    && referenceName.length > 0 && !root.snapshotMode
+                // What the label below the object shows. Files show their name and folder,
+                // links and websites their title and host, and text its first line.
+                readonly property string nameLabelName: {
+                    if (reference)
+                        return modelData.referenceBaseName || referenceName
+                    if (textCard) {
+                        const firstLine = (modelData.plainText || "").split("\n")
+                            .map(line => line.trim()).find(line => line.length > 0)
+                        return firstLine || qsTr("Text")
+                    }
+                    return heading
+                }
+                readonly property string nameLabelExtension: reference ? (modelData.referenceExtension || "") : ""
+                readonly property string nameLabelDetails: {
+                    if (reference)
+                        return modelData.referenceFolder || ""
+                    if (!linkCard && !webCard)
+                        return ""
+                    const host = root.urlHost(modelData.url)
+                    return host !== nameLabelName && modelData.url !== nameLabelName ? host : ""
+                }
+                readonly property size nameLabelBaseSize: root.defaultObjectSize(modelData.kind)
+                // Experimental: objects show their name below them instead of on hover. Folders draw their own.
+                readonly property bool showsNameLabel: GeneralSettings.canvasNameLabels && !folderCard
+                    && nameLabelName.length > 0 && !root.snapshotMode
+                onShowsNameLabelChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property bool labelCovered: !!root.coveredLabelIds[modelData.id]
-                readonly property Item mediaNameLabelItem: mediaNameLabel.item?.labelItem ?? null
-                readonly property bool hasRenderedMediaNameLabel: showsNameLabel && !mediaFlight
-                    && mediaImage.cacheKey.length > 0
+                readonly property Item nameLabelItem: nameLabel.item?.labelItem ?? null
+                // Missing media shows its name inside the card instead.
+                readonly property bool hasRenderedNameLabel: showsNameLabel && !mediaFlight
+                    && (!mediaCard || mediaImage.cacheKey.length > 0)
                 readonly property bool hasRenderedFolderLabel: folderCard && !folderOpen && !folder.item?.renaming
                 readonly property bool inlineLabelHiddenByCover: labelCovered
-                    && (hasRenderedMediaNameLabel || hasRenderedFolderLabel)
+                    && (hasRenderedNameLabel || hasRenderedFolderLabel)
                 readonly property bool inlineLabelHiddenByZoom:
-                    (hasRenderedMediaNameLabel && mediaNameLabel.labelOpacity < 0.5)
+                    (hasRenderedNameLabel && nameLabel.labelOpacity < 0.5)
                     || (hasRenderedFolderLabel && (folder.item?.labelOpacity ?? 1) < 0.5)
-                readonly property string hoverLabelBaseName: folderCard
-                    ? heading
-                    : (modelData.referenceBaseName || referenceName)
-                readonly property string hoverLabelExtension: folderCard
-                    ? ""
-                    : (modelData.referenceExtension || "")
+                readonly property string hoverLabelBaseName: folderCard ? heading : nameLabelName
+                readonly property string hoverLabelExtension: folderCard ? "" : nameLabelExtension
                 readonly property string hoverLabelDetails: folderCard
                     ? (folder.item?.labelDetails ?? "")
-                    : (modelData.referenceFolder || "")
+                    : nameLabelDetails
                 readonly property bool showsHoverLabel: hovered && !root.editingPointer
                     && !root.altHeld && !cardMenu.visible && !root.snapshotMode
                     && (inlineLabelHiddenByCover
@@ -2691,9 +2725,10 @@ FocusScope {
                 }
 
                 Loader {
-                    id: mediaNameLabel
-                    // How much larger the media is than a newly inserted one, so labels match those of folders.
-                    readonly property real labelScale: Math.max(cardItem.visibleSize.width / 280, cardItem.visibleSize.height / 170)
+                    id: nameLabel
+                    // How much larger the object is than a newly inserted one, so labels match those of folders.
+                    readonly property real labelScale: Math.max(cardItem.visibleSize.width / cardItem.nameLabelBaseSize.width,
+                        cardItem.visibleSize.height / cardItem.nameLabelBaseSize.height)
                     anchors.centerIn: parent
                     // Stay level below rotated media.
                     rotation: -cardItem.rotation
@@ -2706,8 +2741,7 @@ FocusScope {
                     }
                     active: cardItem.showsNameLabel && cardItem.inViewport && labelOpacity > 0
                     opacity: labelOpacity * coverOpacity
-                    // Missing media shows its name inside the card.
-                    visible: !cardItem.mediaFlight && mediaImage.cacheKey.length > 0 && opacity > 0.005
+                    visible: cardItem.hasRenderedNameLabel && opacity > 0.005
                     onLoaded: root.scheduleCoveredLabelsUpdate()
                     sourceComponent: Item {
                         readonly property alias labelItem: label
@@ -2720,9 +2754,9 @@ FocusScope {
                             width: Math.max(160, cardItem.visibleSize.width / scale)
                             scale: parent.parent.labelScale
                             transformOrigin: Item.TopLeft
-                            name: cardItem.modelData.referenceBaseName
-                            extension: cardItem.modelData.referenceExtension
-                            details: cardItem.modelData.referenceFolder
+                            name: cardItem.nameLabelName
+                            extension: cardItem.nameLabelExtension
+                            details: cardItem.nameLabelDetails
                             highlighted: cardItem.selected
                             onVisualWidthChanged: root.scheduleCoveredLabelsUpdate()
                             onVisualBottomChanged: root.scheduleCoveredLabelsUpdate()

@@ -1413,9 +1413,9 @@ AppearanceWindow {
 
                             SettingRow {
                                 id: canvasNameLabelsRow
-                                title: qsTr("Names below images and videos")
-                                description: qsTr("Always show the file name and folder below images and videos on the canvas, like folders do, instead of on hover.")
-                                searchKeywords: qsTr("experimental canvas name label title file image video media folder hover tooltip")
+                                title: qsTr("Names below objects")
+                                description: qsTr("Always show the name of every object below it on the canvas, like folders do, instead of on hover.")
+                                searchKeywords: qsTr("experimental canvas name label title file image video media markdown note link website text folder hover tooltip")
                                 controlWidth: 72
 
                                 Switch {
