@@ -2505,17 +2505,12 @@ FocusScope {
                 readonly property bool canRename: folderCard || textCard || linkCard || webCard
                     || (!!reference && !!referenceUrl)
                 // What the label below the object shows. Files show their name and folder,
-                // links and websites their title and host, and text its title or first line.
+                // links and websites their title and host. Text already shows its words, so only a title it was given.
                 readonly property string nameLabelName: {
                     if (reference)
                         return modelData.referenceBaseName || referenceName
-                    if (textCard) {
-                        if (modelData.title)
-                            return modelData.title
-                        const firstLine = (modelData.plainText || "").split("\n")
-                            .map(line => line.trim()).find(line => line.length > 0)
-                        return firstLine || qsTr("Text")
-                    }
+                    if (textCard)
+                        return modelData.title || ""
                     return heading
                 }
                 readonly property string nameLabelExtension: reference ? (modelData.referenceExtension || "") : ""
@@ -2530,7 +2525,7 @@ FocusScope {
                 readonly property size nameLabelBaseSize: root.defaultObjectSize(modelData.kind)
                 // Experimental: objects show their name below them instead of on hover. Folders draw their own.
                 readonly property bool showsNameLabel: (GeneralSettings.canvasNameLabels || renamingLabel) && !folderCard
-                    && nameLabelName.length > 0 && !root.snapshotMode
+                    && (nameLabelName.length > 0 || renamingLabel) && !root.snapshotMode
                 onShowsNameLabelChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property bool labelCovered: !!root.coveredLabelIds[modelData.id]
                 readonly property Item nameLabelItem: nameLabel.item?.labelItem ?? null
