@@ -16,8 +16,15 @@ Item {
     required property bool inputEnabled
     property real canvasZoom: 1
     property real cornerRadius: 8
+    // How far inside the card's edge, in screen pixels, the page is clipped, so it stays under the border.
+    property real contentInset: 0
     property color cardBackgroundColor: "white"
     property color accentColor: "#3b82f6"
+    // Whether the page is on screen, so a screenshot shows what was rendered.
+    property bool previewEnabled: false
+
+    // A screenshot for canvas snapshots, taken once the page settles after loading or browsing.
+    signal previewCaptured(var image, int pixelWidth, int pixelHeight)
 
     readonly property alias webView: webView
     readonly property url currentUrl: webView.url
@@ -39,6 +46,40 @@ Item {
     property real pendingScrollY: storedScrollY
 
     Component.onCompleted: componentReady = true
+
+    readonly property int previewMaxPixels: 1024
+    property bool previewStale: false
+
+    onPreviewEnabledChanged: if (previewEnabled && previewStale) schedulePreview(400)
+
+    Timer {
+        id: previewTimer
+        repeat: false
+        onTriggered: root.capturePreview()
+    }
+
+    function schedulePreview(delayMs) {
+        previewStale = true
+        previewTimer.interval = delayMs
+        previewTimer.restart()
+    }
+
+    function capturePreview() {
+        if (!previewStale || !previewEnabled || interactive || !pageLoaded || webView.loading
+                || webView.width < 1 || webView.height < 1)
+            return
+        const scale = Math.min(2, previewMaxPixels / Math.max(webView.width, webView.height))
+        const size = Qt.size(Math.max(1, Math.round(webView.width * scale)),
+            Math.max(1, Math.round(webView.height * scale)))
+        // The grab renders at the screen's pixel ratio, so ask for logical pixels.
+        const dpr = Math.max(1, Screen.devicePixelRatio)
+        const started = webView.grabToImage(grab => {
+            root.previewStale = false
+            root.previewCaptured(grab.image, size.width, size.height)
+        }, Qt.size(Math.max(1, Math.round(size.width / dpr)), Math.max(1, Math.round(size.height / dpr))))
+        if (!started)
+            schedulePreview(1000)
+    }
 
     readonly property bool hasPendingChanges: {
         webView.url
@@ -159,6 +200,7 @@ Item {
         if (componentReady && pageLoaded && !webView.loading) {
             needsScrollRestore = false
             restoreScrollPosition(storedScrollX, storedScrollY)
+            schedulePreview(800)
         } else {
             needsScrollRestore = storedScrollX > 0 || storedScrollY > 0
         }
@@ -205,8 +247,11 @@ Item {
     onStoredScrollYChanged: syncStoredScroll()
 
     onInteractiveChanged: {
-        if (!interactive)
+        if (!interactive) {
             webView.focus = false
+            if (pageLoaded)
+                schedulePreview(500)
+        }
     }
 
     WebEngineView {
@@ -224,6 +269,8 @@ Item {
             autoPaddingEnabled: false
             maskEnabled: true
             maskSource: webMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1
         }
 
         onZoomFactorChanged: {
@@ -245,6 +292,8 @@ Item {
                     if (root.pendingScrollX > 0 || root.pendingScrollY > 0)
                         root.restoreScrollPosition(root.pendingScrollX, root.pendingScrollY)
                 }
+                // Give the page time to paint and finish late layout before the screenshot.
+                root.schedulePreview(1500)
             }
         }
 
@@ -278,8 +327,10 @@ Item {
         layer.enabled: webView.layer.enabled
 
         Rectangle {
+            readonly property real inset: root.canvasZoom > 0 ? root.contentInset / root.canvasZoom : 0
             anchors.fill: parent
-            radius: root.canvasZoom > 0 ? root.cornerRadius / root.canvasZoom : 0
+            anchors.margins: inset
+            radius: root.canvasZoom > 0 ? Math.max(0, root.cornerRadius / root.canvasZoom - inset) : 0
             antialiasing: true
         }
     }

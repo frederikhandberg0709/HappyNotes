@@ -24,10 +24,14 @@ use crate::local_note::{
     AttachmentResolution, EntryKind,
 };
 
-use crate::file_snapshot::{read_snapshot, snapshot_root, write_snapshot};
+use crate::file_snapshot::{encode_png, read_snapshot, snapshot_root, write_snapshot};
 
 // Bump when a rendering change requires existing snapshots to be regenerated.
-const CANVAS_SNAPSHOT_VERSION: u64 = 4;
+const CANVAS_SNAPSHOT_VERSION: u64 = 5;
+
+// Screenshots of website cards, relative to the reference root, so canvas snapshots can show them.
+const WEB_PREVIEW_FOLDER: &str = ".happynotes/web-previews";
+const WEB_PREVIEW_MAX_PIXELS: i32 = 1024;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -114,6 +118,17 @@ mod ffi {
             image: &QImage,
             revision: &QString,
             style: &QString,
+            pixel_width: i32,
+            pixel_height: i32,
+        ) -> QString;
+
+        /// Stores a screenshot of a website card for canvas snapshots, returning its URL.
+        #[qinvokable]
+        #[cxx_name = "saveWebPreview"]
+        fn save_web_preview(
+            self: &CanvasFile,
+            id: &QString,
+            image: &QImage,
             pixel_width: i32,
             pixel_height: i32,
         ) -> QString;
@@ -515,6 +530,7 @@ impl ffi::CanvasFile {
             "referenceExtension": display_name.visible_extension,
             "referenceFolder": folder,
             "rotation": rotation % 360.0,
+            "webPreview": (card.kind == "web").then(|| web_preview_reference(card.id)),
         })
     }
 
@@ -554,15 +570,19 @@ impl ffi::CanvasFile {
                 .document
                 .cards()
                 .iter()
-                .filter(|card| {
-                    matches!(card.kind.as_str(), "image" | "video" | "note" | "markdown")
+                .filter_map(|card| match card.kind.as_str() {
+                    "image" | "video" | "note" | "markdown" => {
+                        card.field("relativePath").map(str::to_owned)
+                    }
+                    // A missing screenshot is recorded too, so the snapshot updates once it exists.
+                    "web" => Some(web_preview_reference(card.id)),
+                    _ => None,
                 })
-                .filter_map(|card| card.field("relativePath"))
                 .map(|reference| {
                     let version = canonical_root.as_deref().and_then(|canon| {
-                        reference_version_with_canonical(&disk.reference_root, canon, reference)
+                        reference_version_with_canonical(&disk.reference_root, canon, &reference)
                     });
-                    (reference.to_owned(), json!(version))
+                    (reference, json!(version))
                 })
                 .collect();
             Some(QString::from(
@@ -601,6 +621,42 @@ impl ffi::CanvasFile {
                     "revision": revision,
                 }),
             )
+        };
+        save().unwrap_or_default()
+    }
+
+    fn save_web_preview(
+        &self,
+        id: &QString,
+        image: &ffi::QImage,
+        pixel_width: i32,
+        pixel_height: i32,
+    ) -> QString {
+        let save = || {
+            let disk = self.disk.as_ref()?;
+            let id = parse_id(id)?;
+            if !(1..=WEB_PREVIEW_MAX_PIXELS).contains(&pixel_width)
+                || !(1..=WEB_PREVIEW_MAX_PIXELS).contains(&pixel_height)
+            {
+                return None;
+            }
+            let bytes = encode_png(image, (pixel_width, pixel_height))?;
+            let mut directory = disk.reference_root.clone();
+            for name in WEB_PREVIEW_FOLDER.split('/') {
+                directory.push(name);
+                match fs::create_dir(&directory) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(_) => return None,
+                }
+                // Never follow a link out of the vault.
+                if !fs::symlink_metadata(&directory).ok()?.is_dir() {
+                    return None;
+                }
+            }
+            let path = directory.join(format!("{id}.png"));
+            write_file_atomically(&path, &bytes).ok()?;
+            path_url(&path)
         };
         save().unwrap_or_default()
     }
@@ -1085,6 +1141,10 @@ fn rebase_cards((source, cards): CopiedCards, root: Option<&Path>) -> Vec<Card> 
 fn relative_reference(path: &Path, root: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?.to_str()?;
     Some(relative.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
+fn web_preview_reference(id: Uuid) -> String {
+    format!("{WEB_PREVIEW_FOLDER}/{id}.png")
 }
 
 fn parse_id(id: &QString) -> Option<Uuid> {

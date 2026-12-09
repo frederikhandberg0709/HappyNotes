@@ -478,6 +478,18 @@ FocusScope {
         return true
     }
 
+    // The stored screenshot of a website card, versioned so a new one is never served from cache.
+    function webPreviewSource(card) {
+        const url = card.webPreview ? file.referenceUrl(card.webPreview) : ""
+        const version = url ? snapshotReferenceVersions[card.webPreview] : ""
+        return version ? url + "?" + encodeURIComponent(version) : url
+    }
+
+    function saveWebPreview(id, image, pixelWidth, pixelHeight) {
+        if (!snapshotMode && fileUrl && file.saveWebPreview(id, image, pixelWidth, pixelHeight))
+            snapshotRequested(fileUrl)
+    }
+
     function mediaFreshnessKey(card) {
         const version = snapshotMode ? snapshotReferenceVersions[card.reference] : ""
         return version ? card.referenceUrl + "#" + version : card.referenceUrl
@@ -1893,7 +1905,7 @@ FocusScope {
                 readonly property real textInset: Math.min(12, 8 * contentZoom)
                 readonly property int textAlignment: appearance.alignment === "center" ? Text.AlignHCenter
                     : appearance.alignment === "right" ? Text.AlignRight : Text.AlignLeft
-                readonly property color textBaseColor: Qt.tint(colors.window, cardBackground.color)
+                readonly property color textBaseColor: Qt.tint(colors.window, cardBackground.fillColor)
                 readonly property color textColor: {
                     if (appearance.backgroundColor === null)
                         return colors.text
@@ -2045,7 +2057,8 @@ FocusScope {
                 }
 
                 function snapshotReady() {
-                    if (mediaPreview?.status === "loading" || linkImage.status === Image.Loading)
+                    if (mediaPreview?.status === "loading" || linkImage.status === Image.Loading
+                            || webPreviewImage.status === Image.Loading)
                         return false
                     if (playGlyph.active && !playGlyph.item?.ready)
                         return false
@@ -2129,6 +2142,10 @@ FocusScope {
                 // Dividing by the hover scale keeps the drawn radius unchanged on hover.
                 readonly property real cornerRadius: AppearanceSettings.canvasCornerRadius / 100
                     * Math.min(visibleSize.width, visibleSize.height) / presentationScale
+                readonly property real borderWidth: (selected || interactiveWeb) && !textCard ? 2 : 1
+                // Content stops just inside the card's edge, so it never shows past the border's
+                // anti-aliased outer pixels. Constant, so selecting a card does not resize its content.
+                readonly property real contentInset: 0.5
                 property real hoverExpansion: moveArea.resizing ? moveArea.resizeHoverExpansion
                     : hovered && !folderOpen && AppearanceSettings.canvasHoverScale ? 0.035 : 0
                 Behavior on hoverExpansion {
@@ -2167,24 +2184,36 @@ FocusScope {
                     anchors.fill: parent
                     visible: !cardItem.mediaCard && !cardItem.folderCard
                     radius: cardItem.cornerRadius
-                    color: cardItem.textCard && cardItem.appearance.backgroundColor !== null
+                    // The card's outline. The fill is inset below, so it stays inside the border.
+                    readonly property color fillColor: cardItem.textCard && cardItem.appearance.backgroundColor !== null
                         ? cardItem.appearance.backgroundColor : colors.base
+                    color: "transparent"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: cardItem.contentInset
+                        radius: Math.max(0, parent.radius - cardItem.contentInset)
+                        color: parent.fillColor
+                    }
                 }
 
                 RoundedMediaImage {
                     id: mediaImage
+                    readonly property real inset: cardItem.contentInset
                     anchors.fill: moveArea
+                    // Keep the edge under the selection border, so none of the media shows outside it.
+                    anchors.margins: inset
                     visible: cacheKey.length > 0 && !cardItem.mediaFlight
                     store: root.mediaStore
                     cacheKey: cardItem.mediaPreview?.cacheKey || ""
                     revision: cardItem.mediaRevision
-                    cornerRadius: cardItem.cornerRadius
+                    cornerRadius: Math.max(0, cardItem.cornerRadius - inset)
                 }
 
                 Rectangle {
                     anchors.fill: moveArea
                     visible: cardItem.mediaCard && cardItem.selected && !cardItem.mediaFlight
-                    radius: mediaImage.cornerRadius
+                    radius: cardItem.cornerRadius
                     color: "transparent"
                     border.width: 2
                     border.color: colors.highlight
@@ -2196,7 +2225,10 @@ FocusScope {
                     anchors.centerIn: parent
                     // Stay level below rotated media.
                     rotation: -cardItem.rotation
-                    active: cardItem.showsNameLabel && cardItem.inViewport && labelScale > 0.3
+                    // Fades out as zooming out shrinks the label, instead of popping away.
+                    readonly property real labelOpacity: Math.max(0, Math.min(1, (labelScale - 0.3) / 0.15))
+                    active: cardItem.showsNameLabel && cardItem.inViewport && labelOpacity > 0
+                    opacity: labelOpacity
                     // Missing media shows its name inside the card.
                     visible: !cardItem.mediaFlight && mediaImage.cacheKey.length > 0
                     sourceComponent: Item {
@@ -2248,6 +2280,44 @@ FocusScope {
                     elide: Text.ElideRight
                 }
 
+                // Snapshots cannot load pages, so they show the screenshot taken while the canvas was open.
+                Image {
+                    id: webPreviewImage
+                    anchors.fill: cardBackground
+                    source: root.snapshotMode && cardItem.webCard ? root.webPreviewSource(cardItem.modelData) : ""
+                    sourceSize: root.snapshotTextureSize(width, height)
+                    visible: status === Image.Ready
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectCrop
+                    horizontalAlignment: Image.AlignLeft
+                    verticalAlignment: Image.AlignTop
+                    clip: true
+                    layer.enabled: visible && cardBackground.radius > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.textureSize: root.snapshotTextureSize(width, height)
+                    layer.effect: MultiEffect {
+                        autoPaddingEnabled: false
+                        maskEnabled: true
+                        maskSource: webPreviewMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1
+                    }
+                }
+
+                Item {
+                    id: webPreviewMask
+                    anchors.fill: webPreviewImage
+                    visible: false
+                    layer.enabled: webPreviewImage.layer.enabled
+                    layer.textureSize: root.snapshotTextureSize(width, height)
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: cardItem.contentInset
+                        radius: Math.max(0, cardBackground.radius - cardItem.contentInset)
+                        antialiasing: true
+                    }
+                }
+
                 Image {
                     id: linkImage
                     anchors.top: parent.top
@@ -2269,6 +2339,8 @@ FocusScope {
                         autoPaddingEnabled: false
                         maskEnabled: true
                         maskSource: linkImageMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1
                     }
                 }
 
@@ -2282,9 +2354,11 @@ FocusScope {
 
                     Rectangle {
                         // Match the whole card so its top corners line up; the mask clips the rest.
-                        width: cardBackground.width
-                        height: cardBackground.height
-                        radius: cardBackground.radius
+                        x: cardItem.contentInset
+                        y: cardItem.contentInset
+                        width: cardBackground.width - 2 * cardItem.contentInset
+                        height: cardBackground.height - 2 * cardItem.contentInset
+                        radius: Math.max(0, cardBackground.radius - cardItem.contentInset)
                         antialiasing: true
                     }
                 }
@@ -2305,7 +2379,8 @@ FocusScope {
                     height: Math.max(0, layoutHeight - textTop - inset)
                     scale: cardItem.linkCard ? cardItem.contentZoom : 1
                     transformOrigin: Item.TopLeft
-                    visible: !cardItem.textCard && !cardItem.markdownCard && !cardItem.folderCard && (!cardItem.webCard || !inlineWeb.active)
+                    visible: !cardItem.textCard && !cardItem.markdownCard && !cardItem.folderCard
+                        && (!cardItem.webCard || (!inlineWeb.active && !webPreviewImage.visible))
                     clip: true
 
                     ColumnLayout {
@@ -2370,11 +2445,11 @@ FocusScope {
                     visible: cardBackground.visible
                     radius: cardBackground.radius
                     color: "transparent"
-                    border.width: (cardItem.selected || cardItem.interactiveWeb) && !cardItem.textCard ? 2 : 1
+                    border.width: cardItem.borderWidth
                     border.color: cardItem.textCard && cardItem.appearance.borderColor !== null
                         ? cardItem.appearance.borderColor
                         : (cardItem.selected || cardItem.interactiveWeb) && !cardItem.textCard ? colors.highlight
-                            : Qt.tint(cardBackground.color, Qt.alpha(colors.windowText, 0.2))
+                            : Qt.tint(cardBackground.fillColor, Qt.alpha(colors.windowText, 0.2))
                 }
 
                 Rectangle {
@@ -2673,8 +2748,12 @@ FocusScope {
                         inputEnabled: root.inputEnabled
                         canvasZoom: cardItem.contentZoom
                         cornerRadius: cardBackground.radius
+                        contentInset: cardItem.contentInset
                         cardBackgroundColor: colors.base
                         accentColor: colors.highlight
+                        previewEnabled: root.isCurrentTab && root.visible && cardItem.inViewport
+                        onPreviewCaptured: (image, pixelWidth, pixelHeight) =>
+                            root.saveWebPreview(cardItem.modelData.id, image, pixelWidth, pixelHeight)
                     }
                 }
 
@@ -2690,6 +2769,8 @@ FocusScope {
                         autoPaddingEnabled: false
                         maskEnabled: true
                         maskSource: inlineMarkdownMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1
                     }
 
                     Loader {
@@ -2808,7 +2889,8 @@ FocusScope {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: cardBackground.radius
+                        anchors.margins: cardItem.contentInset
+                        radius: Math.max(0, cardBackground.radius - cardItem.contentInset)
                         antialiasing: true
                     }
                 }

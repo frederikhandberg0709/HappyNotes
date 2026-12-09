@@ -55,6 +55,8 @@ Item {
     readonly property real labelTop: 154 * unit
     // Keep the name readable while it is being typed.
     readonly property real labelScale: renaming ? Math.max(0.9, unit) : unit
+    // Fades out as zooming out shrinks the label, instead of popping away.
+    readonly property real labelOpacity: Math.max(0, Math.min(1, (labelScale * snapshotPixelScale - 0.3) / 0.15))
 
     // The open fan shows five cards at a time.
     readonly property int fanReach: 2
@@ -457,7 +459,8 @@ Item {
         y: root.labelTop
         scale: root.labelScale
         transformOrigin: Item.TopLeft
-        visible: root.labelScale * root.snapshotPixelScale > 0.3
+        opacity: root.labelOpacity
+        visible: root.labelOpacity > 0
         name: root.title
         details: {
             const count = root.members.length

@@ -39,6 +39,12 @@ pub(crate) fn content_hash(bytes: &[u8]) -> QString {
     ffi::snapshot_content_hash(&QByteArray::from(bytes))
 }
 
+/// Encodes `image` as a PNG scaled to `size`.
+pub(crate) fn encode_png(image: &QImage, (width, height): (i32, i32)) -> Option<Vec<u8>> {
+    let bytes = ffi::encode_snapshot(image, &QString::from("{}"), width, height, 0.0);
+    (!bytes.is_empty()).then(|| bytes.as_slice().to_vec())
+}
+
 pub(crate) fn read_snapshot(
     path: &Path,
     root: &Path,

@@ -97,6 +97,30 @@ Item {
         return qsTr("Close")
     }
 
+    function panelIcon(panelId, solid) {
+        const base = "qrc:/qt/qml/Notes/Editor/assets/lucide/"
+        switch (panelId) {
+        case "explorer":
+            return base + (solid ? "folder-solid.svg" : "folder.svg")
+        case "bookmarks":
+            return base + (solid ? "bookmark-solid.svg" : "bookmark.svg")
+        }
+        // The remaining icons are open strokes with no meaningful filled form.
+        if (solid)
+            return ""
+        switch (panelId) {
+        case "search":
+            return base + "file-search-corner.svg"
+        case "globalSearch":
+            return base + "search.svg"
+        case "attachments":
+            return base + "paperclip.svg"
+        case "outline":
+            return base + "table-of-contents.svg"
+        }
+        return ""
+    }
+
     function reorderOffsetFor(index) {
         if (!dragActive || dragStartIndex < 0 || dragTargetIndex < 0 || index === dragStartIndex)
             return 0
@@ -294,24 +318,19 @@ Item {
                         height: 15
                         opacity: panelBtn.iconOpacity
                         color: toolbar.palette.windowText
-                        source: {
-                            switch (panelBtn.panelId) {
-                            case "explorer":
-                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/folder.svg"
-                            case "search":
-                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/file-search-corner.svg"
-                            case "globalSearch":
-                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/search.svg"
-                            case "attachments":
-                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/paperclip.svg"
-                            case "outline":
-                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/table-of-contents.svg"
-                            case "bookmarks":
-                                return "qrc:/qt/qml/Notes/Editor/assets/lucide/bookmark.svg"
-                            default:
-                                return ""
-                            }
-                        }
+                        source: toolbar.panelIcon(panelBtn.panelId, false)
+                    }
+
+                    // Solid variant layered on top, faded in as the active pill arrives.
+                    ControlsImpl.ColorImage {
+                        readonly property string solidSource: toolbar.panelIcon(panelBtn.panelId, true)
+                        anchors.centerIn: parent
+                        width: 15
+                        height: 15
+                        visible: solidSource.length > 0 && opacity > 0
+                        opacity: panelBtn.iconOpacity * panelBtn.activeProximity
+                        color: toolbar.palette.windowText
+                        source: solidSource
                     }
 
                     // Subtle warning dot on Attachments icon when missing files exist.
