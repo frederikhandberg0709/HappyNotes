@@ -16,6 +16,13 @@ Item {
     readonly property real fadedOpacity: 0.5
     readonly property bool editing: editorWidth >= 0
     readonly property alias nameFont: nameText.font
+    readonly property real visualWidth: Math.min(width + 6, Math.max(
+        Math.min(nameText.width, nameText.implicitWidth) + 14,
+        details.length > 0 ? Math.min(width, detailsText.implicitWidth) : 0))
+    readonly property real visualTop: 4
+    readonly property real visualBottom: details.length > 0
+        ? Math.max(24, Math.ceil(detailsText.y + detailsText.implicitHeight))
+        : 24
     // 0 to 1 as the highlight fades in.
     property real highlightAmount: highlighted ? 1 : 0
     Behavior on highlightAmount {
@@ -56,6 +63,7 @@ Item {
     }
 
     Text {
+        id: detailsText
         y: 25
         width: root.width
         text: root.details

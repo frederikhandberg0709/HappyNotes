@@ -27,6 +27,7 @@ Item {
     // Cards between the canvas and a folder, by ID: "entering", "waiting" to leave, or "leaving".
     property var flights: ({})
     property bool hovered: false
+    property bool labelCovered: false
     readonly property int launchDuration: 200
     readonly property bool peeking: hovered && !renaming && members.length > 0
     readonly property bool exchanging: members.some(card => !!flights[card.id])
@@ -63,6 +64,15 @@ Item {
     readonly property real labelScale: renaming ? Math.max(0.9, unit) : unit
     // Fades out as zooming out shrinks the label, instead of popping away.
     readonly property real labelOpacity: Math.max(0, Math.min(1, (labelScale * snapshotPixelScale - 0.3) / 0.15))
+    property real labelCoverOpacity: labelCovered && !renaming ? 0 : 1
+    Behavior on labelCoverOpacity {
+        enabled: !root.snapshotMode
+        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+    }
+    readonly property alias labelVisualWidth: labels.visualWidth
+    readonly property alias labelVisualTop: labels.visualTop
+    readonly property alias labelVisualBottom: labels.visualBottom
+    readonly property alias labelDetails: labels.details
 
     // The open fan shows five cards at a time.
     readonly property int fanReach: 2
@@ -465,8 +475,8 @@ Item {
         y: root.labelTop
         scale: root.labelScale
         transformOrigin: Item.TopLeft
-        opacity: root.labelOpacity
-        visible: root.labelOpacity > 0
+        opacity: root.labelOpacity * root.labelCoverOpacity
+        visible: opacity > 0.005
         name: root.title
         details: {
             const count = root.members.length

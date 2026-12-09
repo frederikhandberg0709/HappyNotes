@@ -80,7 +80,11 @@ FocusScope {
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
     property point cardDragDelta: Qt.point(0, 0)
+    onCardDragDeltaChanged: scheduleCoveredLabelsUpdate()
     readonly property bool cardMoveActive: viewport.cardMoveArea !== null
+    onCardMoveActiveChanged: scheduleCoveredLabelsUpdate()
+    property var coveredLabelIds: ({})
+    property bool coveredLabelsDirty: false
     property var camera: ({
         offsetX: snapshotMode ? (viewport.width - snapshotBounds.width) / 2 - snapshotBounds.x : 0,
         offsetY: snapshotMode ? (viewport.height - snapshotBounds.height) / 2 - snapshotBounds.y : 0,
@@ -123,6 +127,7 @@ FocusScope {
     property var activeSpacingGuides: []
     property var activeGuideTargetRect: null
     property Item resizeTarget: null
+    onResizeTargetChanged: scheduleCoveredLabelsUpdate()
     property Item textEditingCard: null
     readonly property Item textEditor: textEditingCard?.textEditor ?? null
     property var textAppearanceDraft: ({})
@@ -161,6 +166,10 @@ FocusScope {
     Component.onDestruction: canvasWebMediaDropArea.cancelAll()
     SystemPalette { id: colors }
     CanvasFile { id: file }
+    Connections {
+        target: GeneralSettings
+        function onCanvasNameLabelsChanged() { root.scheduleCoveredLabelsUpdate() }
+    }
     WebMediaStore { id: webMediaStore }
     DocumentDiskMonitor {
         id: diskMonitor
@@ -325,6 +334,7 @@ FocusScope {
         autoSave.documentEdited()
         if (!snapshotMode && altHeld)
             updateHoverMeasurements()
+        updateCoveredLabels()
         if (reset)
             Qt.callLater(refreshAttachments)
         else if (!snapshotMode)
@@ -1445,6 +1455,193 @@ FocusScope {
         return { x: cx - aabbW / 2, y: cy - aabbH / 2, width: aabbW, height: aabbH }
     }
 
+    function cardBodyWorldObb(cardItem) {
+        if (!cardItem || cardItem.departing || cardItem.mediaFlight)
+            return null
+        const geom = cardItem.selectionArea.geometryPreview
+        const dragWorldX = cardItem.selected && cardMoveActive && zoom > 0 ? cardDragDelta.x / zoom : 0
+        const dragWorldY = cardItem.selected && cardMoveActive && zoom > 0 ? cardDragDelta.y / zoom : 0
+        const gx = geom.x + dragWorldX
+        const gy = geom.y + dragWorldY
+        const rot = cardItem.rotation
+        const rad = rot * Math.PI / 180
+        const cosA = Math.cos(rad)
+        const sinA = Math.sin(rad)
+
+        let cx
+        let cy
+        let halfW
+        let halfH
+        if (cardItem.folderCard) {
+            const unit = geom.width / 196
+            // The folder icon body excludes the name label below `154 * unit`.
+            const localCx = (3.25 + 189.5 / 2) * unit - geom.width / 2
+            const localCy = (4 + 141.5 / 2) * unit - geom.height / 2
+            cx = gx + geom.width / 2 + localCx * cosA - localCy * sinA
+            cy = gy + geom.height / 2 + localCx * sinA + localCy * cosA
+            halfW = 189.5 * unit / 2
+            halfH = 141.5 * unit / 2
+        } else {
+            const aspect = cardItem.mediaAspect
+            const visW = aspect > 0 ? Math.min(geom.width, geom.height * aspect) : geom.width
+            const visH = aspect > 0 ? Math.min(geom.height, geom.width / aspect) : geom.height
+            cx = gx + geom.width / 2
+            cy = gy + geom.height / 2
+            halfW = visW / 2
+            halfH = visH / 2
+        }
+
+        const absCos = Math.abs(cosA)
+        const absSin = Math.abs(sinA)
+        const aabbHalfW = halfW * absCos + halfH * absSin
+        const aabbHalfH = halfW * absSin + halfH * absCos
+        return {
+            cx: cx,
+            cy: cy,
+            halfW: halfW,
+            halfH: halfH,
+            rot: rot,
+            cosA: cosA,
+            sinA: sinA,
+            absCos: absCos,
+            absSin: absSin,
+            left: cx - aabbHalfW,
+            top: cy - aabbHalfH,
+            right: cx + aabbHalfW,
+            bottom: cy + aabbHalfH
+        }
+    }
+
+    function cardLabelWorldRect(cardItem) {
+        if (!cardItem || cardItem.departing || cardItem.mediaFlight)
+            return null
+        const hasMediaLabel = cardItem.showsNameLabel
+        const hasFolderLabel = cardItem.folderCard
+        if (!hasMediaLabel && !hasFolderLabel)
+            return null
+
+        const geom = cardItem.selectionArea.geometryPreview
+        const dragWorldX = cardItem.selected && cardMoveActive && zoom > 0 ? cardDragDelta.x / zoom : 0
+        const dragWorldY = cardItem.selected && cardMoveActive && zoom > 0 ? cardDragDelta.y / zoom : 0
+        const gx = geom.x + dragWorldX
+        const gy = geom.y + dragWorldY
+        const pad = 2
+
+        if (hasFolderLabel) {
+            const unit = geom.width / 196
+            const folder = cardItem.folderItem
+            const contentW = folder ? folder.labelVisualWidth : 196
+            const contentTop = folder ? folder.labelVisualTop : 4
+            const contentBottom = folder ? folder.labelVisualBottom : 40
+            const centerX = gx + geom.width / 2
+            const originY = gy + 154 * unit
+            return {
+                left: centerX - (contentW / 2 + pad) * unit,
+                right: centerX + (contentW / 2 + pad) * unit,
+                top: originY + (contentTop - pad) * unit,
+                bottom: originY + (contentBottom + pad) * unit
+            }
+        }
+
+        const aspect = cardItem.mediaAspect
+        const visW = aspect > 0 ? Math.min(geom.width, geom.height * aspect) : geom.width
+        const visH = aspect > 0 ? Math.min(geom.height, geom.width / aspect) : geom.height
+        const worldLabelScale = Math.max(visW / 280, visH / 170)
+        if (worldLabelScale <= 0)
+            return null
+        const labelBoxW = Math.max(160, visW / worldLabelScale)
+        const label = cardItem.mediaNameLabelItem
+        const contentW = label ? label.visualWidth : labelBoxW
+        const contentTop = label ? label.visualTop : 4
+        const contentBottom = label ? label.visualBottom : (cardItem.modelData.referenceFolder ? 40 : 24)
+        const rad = cardItem.rotation * Math.PI / 180
+        const centerX = gx + geom.width / 2
+        const centerY = gy + geom.height / 2
+        const originY = centerY + (Math.abs(Math.sin(rad)) * visW + Math.abs(Math.cos(rad)) * visH) / 2
+            + 8 * worldLabelScale
+        return {
+            left: centerX - (contentW / 2 + pad) * worldLabelScale,
+            right: centerX + (contentW / 2 + pad) * worldLabelScale,
+            top: originY + (contentTop - pad) * worldLabelScale,
+            bottom: originY + (contentBottom + pad) * worldLabelScale
+        }
+    }
+
+    function obbOverlapsRect(obb, rect) {
+        if (rect.right <= obb.left || rect.left >= obb.right
+                || rect.bottom <= obb.top || rect.top >= obb.bottom)
+            return false
+        if (obb.rot === 0)
+            return true
+        const rx = (rect.left + rect.right) / 2 - obb.cx
+        const ry = (rect.top + rect.bottom) / 2 - obb.cy
+        const lhw = (rect.right - rect.left) / 2
+        const lhh = (rect.bottom - rect.top) / 2
+        if (Math.abs(rx * obb.cosA + ry * obb.sinA) >= obb.halfW + lhw * obb.absCos + lhh * obb.absSin)
+            return false
+        if (Math.abs(-rx * obb.sinA + ry * obb.cosA) >= obb.halfH + lhw * obb.absSin + lhh * obb.absCos)
+            return false
+        return true
+    }
+
+    function updateCoveredLabels() {
+        coveredLabelsDirty = false
+        const count = cardItems.count
+        if (count < 2) {
+            if (Object.keys(coveredLabelIds).length > 0)
+                coveredLabelIds = ({})
+            return
+        }
+        const entries = []
+        for (let i = 0; i < count; ++i) {
+            const item = cardItems.itemAt(i)
+            if (!item)
+                continue
+            const body = cardBodyWorldObb(item)
+            if (!body)
+                continue
+            entries.push({
+                id: item.modelData.id,
+                body: body,
+                label: cardLabelWorldRect(item)
+            })
+        }
+        const nextCovered = {}
+        let nextCount = 0
+        for (let i = 0; i < entries.length; ++i) {
+            const label = entries[i].label
+            if (!label)
+                continue
+            for (let j = 0; j < entries.length; ++j) {
+                if (i === j)
+                    continue
+                if (obbOverlapsRect(entries[j].body, label)) {
+                    nextCovered[entries[i].id] = true
+                    nextCount += 1
+                    break
+                }
+            }
+        }
+        const prevKeys = Object.keys(coveredLabelIds)
+        if (prevKeys.length !== nextCount) {
+            coveredLabelIds = nextCovered
+            return
+        }
+        for (let i = 0; i < prevKeys.length; ++i) {
+            if (!nextCovered[prevKeys[i]]) {
+                coveredLabelIds = nextCovered
+                return
+            }
+        }
+    }
+
+    function scheduleCoveredLabelsUpdate() {
+        if (coveredLabelsDirty)
+            return
+        coveredLabelsDirty = true
+        Qt.callLater(updateCoveredLabels)
+    }
+
     function selectionVisibleBounds() {
         let left = Infinity
         let top = Infinity
@@ -2100,13 +2297,16 @@ FocusScope {
         Repeater {
             id: cardItems
             model: cardModel
+            onCountChanged: root.scheduleCoveredLabelsUpdate()
             delegate: Item {
                 id: cardItem
                 required property var cardData
                 // Removed from the canvas, but still part of a folder animation.
                 required property bool departing
+                onDepartingChanged: root.scheduleCoveredLabelsUpdate()
                 // Media is drawn by its flight in the meantime.
                 readonly property bool mediaFlight: mediaCard && !!root.cardFlights[modelData.id]
+                onMediaFlightChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property var modelData: cardData
                 readonly property alias selectionArea: moveArea
                 readonly property bool selected: root.selectedIds.has(modelData.id)
@@ -2176,9 +2376,31 @@ FocusScope {
                 // Experimental: media shows its name below it instead of on hover.
                 readonly property bool showsNameLabel: GeneralSettings.canvasNameLabels && mediaCard
                     && referenceName.length > 0 && !root.snapshotMode
-                readonly property bool showsHoverLabel: hovered && !showsNameLabel && !root.editingPointer
-                    && !root.altHeld && !cardMenu.visible
-                    && AppearanceSettings.canvasHoverLabels && referenceName.length > 0
+                readonly property bool labelCovered: !!root.coveredLabelIds[modelData.id]
+                readonly property Item mediaNameLabelItem: mediaNameLabel.item?.labelItem ?? null
+                readonly property bool hasRenderedMediaNameLabel: showsNameLabel && !mediaFlight
+                    && mediaImage.cacheKey.length > 0
+                readonly property bool hasRenderedFolderLabel: folderCard && !folderOpen && !folder.item?.renaming
+                readonly property bool inlineLabelHiddenByCover: labelCovered
+                    && (hasRenderedMediaNameLabel || hasRenderedFolderLabel)
+                readonly property bool inlineLabelHiddenByZoom:
+                    (hasRenderedMediaNameLabel && mediaNameLabel.labelOpacity < 0.5)
+                    || (hasRenderedFolderLabel && (folder.item?.labelOpacity ?? 1) < 0.5)
+                readonly property string hoverLabelBaseName: folderCard
+                    ? heading
+                    : (modelData.referenceBaseName || referenceName)
+                readonly property string hoverLabelExtension: folderCard
+                    ? ""
+                    : (modelData.referenceExtension || "")
+                readonly property string hoverLabelDetails: folderCard
+                    ? (folder.item?.labelDetails ?? "")
+                    : (modelData.referenceFolder || "")
+                readonly property bool showsHoverLabel: hovered && !root.editingPointer
+                    && !root.altHeld && !cardMenu.visible && !root.snapshotMode
+                    && (inlineLabelHiddenByCover
+                        || (AppearanceSettings.canvasHoverLabels
+                            && (inlineLabelHiddenByZoom
+                                || (!showsNameLabel && !folderCard && referenceName.length > 0))))
                 onShowsHoverLabelChanged: {
                     if (showsHoverLabel)
                         viewport.hoveredCard = cardItem
@@ -2263,6 +2485,7 @@ FocusScope {
                 readonly property real mediaAspect: mediaPreview?.naturalHeight > 0
                     ? mediaPreview.naturalWidth / mediaPreview.naturalHeight
                     : videoCard && referenceUrl ? 16 / 9 : 0
+                onMediaAspectChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property size visibleSize: mediaAspect > 0
                     ? Qt.size(Math.min(width, height * mediaAspect), Math.min(height, width / mediaAspect))
                     : Qt.size(width, height)
@@ -2354,8 +2577,8 @@ FocusScope {
                     inlineWeb.item.focusWebView()
                 }
 
-                // The open fan covers the cards around the folder.
-                z: folder.item?.expanded ? 1 : 0
+                // The open fan and active folder rename stay above surrounding cards.
+                z: folder.item?.expanded || folder.item?.renaming ? 1 : 0
                 visible: inViewport || editingText || editingMarkdown || interactiveWeb || selected
                 x: root.camera.offsetX + moveArea.geometryPreview.x * root.camera.zoom + (selected ? root.cardDragDelta.x : 0)
                 y: root.camera.offsetY + moveArea.geometryPreview.y * root.camera.zoom + (selected ? root.cardDragDelta.y : 0)
@@ -2468,6 +2691,7 @@ FocusScope {
                 }
 
                 Loader {
+                    id: mediaNameLabel
                     // How much larger the media is than a newly inserted one, so labels match those of folders.
                     readonly property real labelScale: Math.max(cardItem.visibleSize.width / 280, cardItem.visibleSize.height / 170)
                     anchors.centerIn: parent
@@ -2475,12 +2699,20 @@ FocusScope {
                     rotation: -cardItem.rotation
                     // Fades out as zooming out shrinks the label, instead of popping away.
                     readonly property real labelOpacity: Math.max(0, Math.min(1, (labelScale - 0.3) / 0.15))
+                    property real coverOpacity: cardItem.labelCovered ? 0 : 1
+                    Behavior on coverOpacity {
+                        enabled: !root.snapshotMode
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
                     active: cardItem.showsNameLabel && cardItem.inViewport && labelOpacity > 0
-                    opacity: labelOpacity
+                    opacity: labelOpacity * coverOpacity
                     // Missing media shows its name inside the card.
-                    visible: !cardItem.mediaFlight && mediaImage.cacheKey.length > 0
+                    visible: !cardItem.mediaFlight && mediaImage.cacheKey.length > 0 && opacity > 0.005
+                    onLoaded: root.scheduleCoveredLabelsUpdate()
                     sourceComponent: Item {
+                        readonly property alias labelItem: label
                         CanvasNameLabel {
+                            id: label
                             readonly property real angle: moveArea.rotationAngle
                             y: (Math.abs(Math.sin(angle)) * cardItem.visibleSize.width
                                 + Math.abs(Math.cos(angle)) * cardItem.visibleSize.height) / 2 + 8 * scale
@@ -2492,6 +2724,8 @@ FocusScope {
                             extension: cardItem.modelData.referenceExtension
                             details: cardItem.modelData.referenceFolder
                             highlighted: cardItem.selected
+                            onVisualWidthChanged: root.scheduleCoveredLabelsUpdate()
+                            onVisualBottomChanged: root.scheduleCoveredLabelsUpdate()
                         }
                     }
                 }
@@ -2748,6 +2982,9 @@ FocusScope {
                         arriving: root.folderArrivals
                         flights: root.cardFlights
                         hovered: cardItem.hovered && !root.editingPointer
+                        labelCovered: cardItem.labelCovered
+                        onLabelVisualWidthChanged: root.scheduleCoveredLabelsUpdate()
+                        onLabelVisualBottomChanged: root.scheduleCoveredLabelsUpdate()
                         hiddenMemberId: viewer.homeCard?.id ?? ""
                         onDraggingChanged: root.editingPointer = dragging
                         onRenameFinished: title => {
@@ -2794,6 +3031,7 @@ FocusScope {
                     property real resizeHoverExpansion: 0
                     property bool resizeFromCenter: false
                     property rect resizeGeometry: Qt.rect(0, 0, 1, 1)
+                    onResizeGeometryChanged: if (resizing) root.scheduleCoveredLabelsUpdate()
                     readonly property real rotationAngle: cardItem.rotation * Math.PI / 180
                     readonly property rect geometryPreview: resizing
                         ? resizeGeometry
@@ -3293,55 +3531,13 @@ FocusScope {
             targetRect: root.activeGuideTargetRect
         }
 
-        Rectangle {
+        CanvasHoverLabel {
             id: hoverFileDetails
-            readonly property Item card: viewport.hoveredCard
-            readonly property int horizontalPadding: 6
-            readonly property int verticalPadding: 4
-            z: 1
-            visible: !root.snapshotMode && card !== null && card.showsHoverLabel
-            x: card ? Math.max(0, Math.min(viewport.width - width, card.x + (card.width - width) / 2)) : 0
-            y: card ? card.y + card.height / 2 + 8
-                + (Math.abs(Math.sin(card.hoverRotationAngle)) * card.hoverAreaSize.width * card.presentationScale
-                    + Math.abs(Math.cos(card.hoverRotationAngle)) * card.hoverAreaSize.height * card.presentationScale) / 2
-                : 0
-            width: Math.min(viewport.width, 160,
-                Math.max(hoverFilename.implicitWidth, hoverFolder.implicitWidth) + 2 * horizontalPadding)
-            height: hoverDetailsColumn.implicitHeight + 2 * verticalPadding
-            radius: 5
-            color: Qt.darker(colors.window, 1.16)
-            border.color: Qt.tint(color, Qt.alpha("white", 0.19))
-            border.width: 1
-
-            Column {
-                id: hoverDetailsColumn
-                anchors.centerIn: parent
-                width: Math.max(0, hoverFileDetails.width - 2 * hoverFileDetails.horizontalPadding)
-                spacing: 1
-
-                FileDisplayNameLabel {
-                    id: hoverFilename
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.min(parent.width, implicitWidth)
-                    baseName: hoverFileDetails.card?.modelData.referenceBaseName ?? ""
-                    visibleExtension: hoverFileDetails.card?.modelData.referenceExtension ?? ""
-                    font.pixelSize: 10
-                    elideMode: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignHCenter
-                }
-
-                Label {
-                    id: hoverFolder
-                    width: parent.width
-                    visible: text.length > 0
-                    text: hoverFileDetails.card?.modelData.referenceFolder ?? ""
-                    textFormat: Text.PlainText
-                    color: Qt.alpha(colors.windowText, 0.6)
-                    font.pixelSize: 9
-                    elide: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignHCenter
-                }
-            }
+            z: 3
+            card: viewport.hoveredCard
+            active: !root.snapshotMode && card !== null && card.showsHoverLabel
+            viewportWidth: viewport.width
+            viewportHeight: viewport.height
         }
 
         // Subtle drop preview card while dragging web media over the canvas.
