@@ -16,8 +16,10 @@ namespace {
 
 QPointer<AppearanceSettings> appearanceSettings;
 constexpr auto selectedBackgroundOpacityKey = "appearance/selectedBackgroundOpacity";
-constexpr qreal defaultSelectedBackgroundOpacity = 0.12;
-constexpr qreal defaultClickBackgroundOpacity = 0.04;
+constexpr qreal defaultSelectedBackgroundOpacityValue = 0.12;
+constexpr qreal defaultHoverBackgroundOpacityValue = 0.07;
+constexpr qreal defaultClickBackgroundOpacityValue = 0.04;
+constexpr qreal defaultGlassTintValue = 0.5;
 constexpr auto legacyDarkBackgroundKey = "appearance/darkBackground";
 constexpr auto darkAppShadeKey = "appearance/darkAppBackgroundShade";
 constexpr auto darkPanelShadeKey = "appearance/darkPanelBackgroundShade";
@@ -267,14 +269,14 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
           "appearance/theme", int(legacyTheme(settings_))).toInt(), int(Dark)))),
       panelBackgroundOpacity_(defaultPanelOpacity),
       primaryColor_(loadPrimaryColor(settings_)),
-      glassTint_(boundedOpacity(settings_.value("appearance/glassTint", 0.5).toDouble(), 0.5)),
-      hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", 0.07).toDouble(), 0.07)),
+      glassTint_(boundedOpacity(settings_.value("appearance/glassTint", defaultGlassTintValue).toDouble(), defaultGlassTintValue)),
+      hoverBackgroundOpacity_(boundedOpacity(settings_.value("appearance/hoverBackgroundOpacity", defaultHoverBackgroundOpacityValue).toDouble(), defaultHoverBackgroundOpacityValue)),
       selectedBackgroundOpacity_(boundedOpacity(
-          settings_.value(selectedBackgroundOpacityKey, defaultSelectedBackgroundOpacity).toDouble(),
-          defaultSelectedBackgroundOpacity)),
+          settings_.value(selectedBackgroundOpacityKey, defaultSelectedBackgroundOpacityValue).toDouble(),
+          defaultSelectedBackgroundOpacityValue)),
       clickBackgroundOpacity_(boundedOpacity(
-          settings_.value("appearance/clickBackgroundOpacity", defaultClickBackgroundOpacity).toDouble(),
-          defaultClickBackgroundOpacity)),
+          settings_.value("appearance/clickBackgroundOpacity", defaultClickBackgroundOpacityValue).toDouble(),
+          defaultClickBackgroundOpacityValue)),
       preferredSidebarWidth_(qMax(0, settings_.value(preferredSidebarWidthKey).toInt())),
       sidebarShown_(settings_.value(sidebarShownKey, true).toBool()),
       canvasHoverLabels_(settings_.value(canvasHoverLabelsKey, true).toBool()),
@@ -449,6 +451,11 @@ void AppearanceSettings::setPanelBackgroundShade(int shade)
     emit backgroundShadesChanged();
 }
 
+qreal AppearanceSettings::defaultPanelBackgroundOpacity() const
+{
+    return defaultPanelOpacity;
+}
+
 void AppearanceSettings::setPanelBackgroundOpacity(qreal opacity)
 {
     opacity = boundedOpacity(opacity, panelBackgroundOpacity_);
@@ -491,9 +498,14 @@ QVariantList AppearanceSettings::primaryColorPresets() const
     return presets;
 }
 
+qreal AppearanceSettings::defaultBlurBackgroundOpacity() const
+{
+    return nativeBlurAvailable_ ? 0.36 : 0.86;
+}
+
 qreal AppearanceSettings::blurBackgroundOpacity() const
 {
-    return blurBackgroundOpacity_.value_or(nativeBlurAvailable_ ? 0.36 : 0.86);
+    return blurBackgroundOpacity_.value_or(defaultBlurBackgroundOpacity());
 }
 
 void AppearanceSettings::setBlurBackgroundOpacity(qreal opacity)
@@ -507,9 +519,14 @@ void AppearanceSettings::setBlurBackgroundOpacity(qreal opacity)
     emit backdropChanged();
 }
 
+qreal AppearanceSettings::defaultGlassTint() const
+{
+    return defaultGlassTintValue;
+}
+
 void AppearanceSettings::setGlassTint(qreal tint)
 {
-    tint = boundedOpacity(tint, 0.5);
+    tint = boundedOpacity(tint, defaultGlassTintValue);
     if (glassTint_ == tint)
         return;
 
@@ -520,9 +537,14 @@ void AppearanceSettings::setGlassTint(qreal tint)
     emit backdropChanged();
 }
 
+qreal AppearanceSettings::defaultHoverBackgroundOpacity() const
+{
+    return defaultHoverBackgroundOpacityValue;
+}
+
 void AppearanceSettings::setHoverBackgroundOpacity(qreal opacity)
 {
-    opacity = boundedOpacity(opacity, 0.07);
+    opacity = boundedOpacity(opacity, defaultHoverBackgroundOpacityValue);
     if (hoverBackgroundOpacity_ == opacity)
         return;
 
@@ -532,9 +554,14 @@ void AppearanceSettings::setHoverBackgroundOpacity(qreal opacity)
     emit pressedBackgroundOpacityChanged();
 }
 
+qreal AppearanceSettings::defaultSelectedBackgroundOpacity() const
+{
+    return defaultSelectedBackgroundOpacityValue;
+}
+
 void AppearanceSettings::setSelectedBackgroundOpacity(qreal opacity)
 {
-    opacity = boundedOpacity(opacity, defaultSelectedBackgroundOpacity);
+    opacity = boundedOpacity(opacity, defaultSelectedBackgroundOpacityValue);
     if (selectedBackgroundOpacity_ == opacity)
         return;
 
@@ -543,9 +570,14 @@ void AppearanceSettings::setSelectedBackgroundOpacity(qreal opacity)
     emit selectedBackgroundOpacityChanged();
 }
 
+qreal AppearanceSettings::defaultClickBackgroundOpacity() const
+{
+    return defaultClickBackgroundOpacityValue;
+}
+
 void AppearanceSettings::setClickBackgroundOpacity(qreal opacity)
 {
-    opacity = boundedOpacity(opacity, defaultClickBackgroundOpacity);
+    opacity = boundedOpacity(opacity, defaultClickBackgroundOpacityValue);
     if (clickBackgroundOpacity_ == opacity)
         return;
 

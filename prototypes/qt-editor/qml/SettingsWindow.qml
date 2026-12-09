@@ -582,7 +582,7 @@ AppearanceWindow {
             spacing: 6
 
             SettingsButton {
-                text: qsTr("Match App")
+                text: qsTr("Match Window")
                 visible: shadeSlider.canMatchApp
                 enabled: shadeSlider.shade !== AppearanceSettings.MatchAppShade
                 onClicked: shadeSlider.shadeSelected(AppearanceSettings.MatchAppShade)
@@ -901,7 +901,7 @@ AppearanceWindow {
 
                         SettingsGroup {
                             page: SettingsWindow.Appearance
-                            title: qsTr("Look and feel")
+                            title: qsTr("Theme and color")
 
                             SettingRow {
                                 id: themeRow
@@ -919,56 +919,10 @@ AppearanceWindow {
                             }
 
                             SettingRow {
-                                id: appBackgroundRow
-                                title: qsTr("App background")
-                                description: window.dark ? qsTr("Window color for the dark theme.")
-                                                         : qsTr("Window color for the light theme.")
-                                searchKeywords: qsTr("shade color charcoal pure black gray white theme default")
-
-                                BackgroundSlider {
-                                    label: appBackgroundRow.title
-                                    shade: AppearanceSettings.appBackgroundShade
-                                    backgroundColor: window.palette.window
-                                    onShadeSelected: shade => AppearanceSettings.appBackgroundShade = shade
-                                }
-                            }
-
-                            SettingRow {
-                                id: panelBackgroundRow
-                                title: qsTr("Editor and panels background")
-                                description: qsTr("Color for editor pages, continuous layout, and settings panels.")
-                                searchKeywords: qsTr("shade color match app theme default")
-
-                                BackgroundSlider {
-                                    label: panelBackgroundRow.title
-                                    shade: AppearanceSettings.panelBackgroundShade
-                                    backgroundColor: window.palette.base
-                                    canMatchApp: true
-                                    onShadeSelected: shade => AppearanceSettings.panelBackgroundShade = shade
-                                }
-                            }
-
-                            SettingRow {
-                                id: panelOpacityRow
-                                title: qsTr("Editor and panels opacity")
-                                description: qsTr("Controls how much of the Blur or Liquid Glass backdrop shows through.")
-                                searchKeywords: qsTr("transparency translucent background")
-                                available: AppearanceSettings.translucent
-
-                                ValueSlider {
-                                    label: panelOpacityRow.title
-                                    value: AppearanceSettings.panelBackgroundOpacity
-                                    stepSize: 0.01
-                                    snapMode: Slider.SnapAlways
-                                    onMoved: AppearanceSettings.panelBackgroundOpacity = value
-                                }
-                            }
-
-                            SettingRow {
                                 id: primaryColorRow
-                                title: qsTr("Primary color")
+                                title: qsTr("Accent color")
                                 description: qsTr("Choose the accent color used for highlights, links, and selections.")
-                                searchKeywords: qsTr("accent colour tint gray grey monochrome") + " "
+                                searchKeywords: qsTr("primary colour tint gray grey monochrome") + " "
                                                 + AppearanceSettings.primaryColorPresets.map(preset => preset.name).join(" ")
 
                                 RowLayout {
@@ -1021,6 +975,11 @@ AppearanceWindow {
                                     }
                                 }
                             }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Appearance
+                            title: qsTr("Window style")
 
                             SettingRow {
                                 id: styleRow
@@ -1039,16 +998,22 @@ AppearanceWindow {
 
                             SettingRow {
                                 id: blurBackgroundRow
-                                title: qsTr("Theme background opacity")
-                                description: qsTr("Adjust how much theme color covers the Blur backdrop.")
+                                title: qsTr("Backdrop opacity")
+                                description: qsTr("Adjust how much window background color covers the Blur backdrop.")
+                                searchKeywords: qsTr("theme background blur transparency translucent reset default")
                                 available: AppearanceSettings.windowStyle === AppearanceSettings.Blur
+                                controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {
                                     label: blurBackgroundRow.title
                                     value: AppearanceSettings.blurBackgroundOpacity
                                     stepSize: 0.01
                                     snapMode: Slider.SnapAlways
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultBlurBackgroundOpacity
                                     onMoved: AppearanceSettings.blurBackgroundOpacity = value
+                                    onResetRequested: AppearanceSettings.blurBackgroundOpacity = defaultValue
                                 }
                             }
 
@@ -1056,13 +1021,78 @@ AppearanceWindow {
                                 id: glassTintRow
                                 title: qsTr("Glass tint")
                                 description: qsTr("Adjust the dark tint strength for Liquid Glass windows.")
+                                searchKeywords: qsTr("liquid glass tint dark opacity reset default")
                                 available: AppearanceSettings.windowStyle === AppearanceSettings.LiquidGlass
+                                controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {
                                     label: glassTintRow.title
-                                    percentage: Math.floor(value * 100)
                                     value: AppearanceSettings.glassTint
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultGlassTint
                                     onMoved: AppearanceSettings.glassTint = value
+                                    onResetRequested: AppearanceSettings.glassTint = defaultValue
+                                }
+                            }
+
+                            SettingRow {
+                                id: panelOpacityRow
+                                title: qsTr("Panel opacity")
+                                description: qsTr("Adjust how opaque editor pages and panels are over the Blur or Liquid Glass backdrop.")
+                                searchKeywords: qsTr("editor panels transparency translucent background reset default")
+                                available: AppearanceSettings.translucent
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: panelOpacityRow.title
+                                    value: AppearanceSettings.panelBackgroundOpacity
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultPanelBackgroundOpacity
+                                    onMoved: AppearanceSettings.panelBackgroundOpacity = value
+                                    onResetRequested: AppearanceSettings.panelBackgroundOpacity = defaultValue
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Appearance
+                            title: qsTr("Backgrounds")
+
+                            SettingRow {
+                                id: appBackgroundRow
+                                title: qsTr("Window background")
+                                description: window.dark ? qsTr("Background shade for the dark theme.")
+                                                         : qsTr("Background shade for the light theme.")
+                                searchKeywords: qsTr("app shade color charcoal pure black gray white theme default")
+
+                                BackgroundSlider {
+                                    label: appBackgroundRow.title
+                                    shade: AppearanceSettings.appBackgroundShade
+                                    backgroundColor: window.palette.window
+                                    onShadeSelected: shade => AppearanceSettings.appBackgroundShade = shade
+                                }
+                            }
+
+                            SettingRow {
+                                id: panelBackgroundRow
+                                title: qsTr("Editor and panel background")
+                                description: window.dark
+                                    ? qsTr("Background shade for editor pages, continuous layout, and settings panels in the dark theme.")
+                                    : qsTr("Background shade for editor pages, continuous layout, and settings panels in the light theme.")
+                                searchKeywords: qsTr("panels shade color match window match app theme default")
+
+                                BackgroundSlider {
+                                    label: panelBackgroundRow.title
+                                    shade: AppearanceSettings.panelBackgroundShade
+                                    backgroundColor: window.palette.base
+                                    canMatchApp: true
+                                    onShadeSelected: shade => AppearanceSettings.panelBackgroundShade = shade
                                 }
                             }
                         }
@@ -1075,13 +1105,19 @@ AppearanceWindow {
                                 id: selectedOpacityRow
                                 title: qsTr("Selected background opacity")
                                 description: qsTr("Adjust the background tint for active tabs, selected file rows, and the active settings page.")
+                                searchKeywords: qsTr("active selection highlight reset default")
+                                controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {
                                     label: selectedOpacityRow.title
                                     stepSize: 0.01
                                     snapMode: Slider.SnapAlways
                                     value: AppearanceSettings.selectedBackgroundOpacity
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultSelectedBackgroundOpacity
                                     onMoved: AppearanceSettings.selectedBackgroundOpacity = value
+                                    onResetRequested: AppearanceSettings.selectedBackgroundOpacity = defaultValue
                                 }
                             }
 
@@ -1089,27 +1125,39 @@ AppearanceWindow {
                                 id: hoverOpacityRow
                                 title: qsTr("Hover background opacity")
                                 description: qsTr("Adjust hover backgrounds for file rows, tabs, and navigation buttons.")
-                                searchKeywords: qsTr("pointer mouse")
+                                searchKeywords: qsTr("pointer mouse reset default")
+                                controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {
                                     label: hoverOpacityRow.title
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
                                     value: AppearanceSettings.hoverBackgroundOpacity
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultHoverBackgroundOpacity
                                     onMoved: AppearanceSettings.hoverBackgroundOpacity = value
+                                    onResetRequested: AppearanceSettings.hoverBackgroundOpacity = defaultValue
                                 }
                             }
 
                             SettingRow {
                                 id: clickOpacityRow
-                                title: qsTr("Click background intensity")
+                                title: qsTr("Pressed background opacity")
                                 description: qsTr("Adjust the background tint while pressing a file row, tab, or navigation button.")
-                                searchKeywords: qsTr("pointer mouse")
+                                searchKeywords: qsTr("click intensity pointer mouse reset default")
+                                controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {
                                     label: clickOpacityRow.title
                                     stepSize: 0.01
                                     snapMode: Slider.SnapAlways
                                     value: AppearanceSettings.clickBackgroundOpacity
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: AppearanceSettings.defaultClickBackgroundOpacity
                                     onMoved: AppearanceSettings.clickBackgroundOpacity = value
+                                    onResetRequested: AppearanceSettings.clickBackgroundOpacity = defaultValue
                                 }
                             }
                         }
