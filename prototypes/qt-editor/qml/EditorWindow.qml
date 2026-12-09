@@ -4370,6 +4370,10 @@ AppearanceWindow {
         anchors.bottom: parent.bottom
         width: window.leftSidebarWidth
 
+        HoverHandler {
+            id: leftSidebarHover
+        }
+
         Rectangle {
             id: leftSidebarShadowEmitter
             anchors.fill: parent
@@ -4413,6 +4417,7 @@ AppearanceWindow {
             cornerRadius: window.floatingSidebarRadius
             floatingStyle: window.floatingSidebars
             blurBehind: window.sidebarBlur
+            hovered: leftSidebarHover.hovered || sidebarResizeHandle.containsMouse || sidebarResizeHandle.pressed
         }
 
         ColumnLayout {
@@ -4612,9 +4617,11 @@ AppearanceWindow {
 
         anchors.left: sidebarViewport.right
         anchors.top: parent.top
-        anchors.topMargin: sidebarViewport.anchors.topMargin
+        // Floating sidebars: keep the line on the straight part of the card's edge so it
+        // doesn't overshoot the rounded corners.
+        anchors.topMargin: sidebarViewport.anchors.topMargin + window.floatingSidebarRadius
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: sidebarViewport.anchors.bottomMargin
+        anchors.bottomMargin: sidebarViewport.anchors.bottomMargin + window.floatingSidebarRadius
         width: dividerWidth * sidebarViewport.openProgress
         radius: window.floatingSidebars ? 1 : 0
         z: window.floatingSidebars ? 7 : 1
@@ -4968,9 +4975,11 @@ AppearanceWindow {
 
         anchors.right: rightSidebarViewport.left
         anchors.top: parent.top
-        anchors.topMargin: rightSidebarViewport.anchors.topMargin
+        // Floating sidebars: keep the line on the straight part of the card's edge so it
+        // doesn't overshoot the rounded corners.
+        anchors.topMargin: rightSidebarViewport.anchors.topMargin + window.floatingSidebarRadius
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: rightSidebarViewport.anchors.bottomMargin
+        anchors.bottomMargin: rightSidebarViewport.anchors.bottomMargin + window.floatingSidebarRadius
         width: dividerWidth * rightSidebarViewport.openProgress
         radius: window.floatingSidebars ? 1 : 0
         z: window.floatingSidebars ? 7 : 1
@@ -5098,6 +5107,10 @@ AppearanceWindow {
         anchors.bottom: parent.bottom
         width: rightSidebarDivider.boundedWidth(rightSidebarResizeHandle.dragWidth || rightSidebarDivider.resetWidth || window.preferredRightSidebarWidth || rightSidebarDivider.defaultPanelWidth)
 
+        HoverHandler {
+            id: rightSidebarHover
+        }
+
         Rectangle {
             id: rightSidebarShadowEmitter
             anchors.fill: parent
@@ -5141,6 +5154,7 @@ AppearanceWindow {
             cornerRadius: window.floatingSidebarRadius
             floatingStyle: window.floatingSidebars
             blurBehind: window.sidebarBlur
+            hovered: rightSidebarHover.hovered || rightSidebarResizeHandle.containsMouse || rightSidebarResizeHandle.pressed
         }
 
         ColumnLayout {

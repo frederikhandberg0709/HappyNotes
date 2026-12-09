@@ -25,9 +25,10 @@ Item {
         anchors.rightMargin: root.rightInset
         enabled: imageStage.canZoom
 
-        onPinchStarted: imageStage.interruptClickZoom()
-        onPinchUpdated: pinch => imageStage.zoomAt(imageStage.zoom * pinch.scale / pinch.previousScale,
-                                                   gestureArea.mapToItem(imageStage, pinch.center))
+        onPinchStarted: imageStage.beginPinch()
+        onPinchUpdated: pinch => imageStage.updatePinch(pinch.scale / pinch.previousScale,
+                                                        gestureArea.mapToItem(imageStage, pinch.center))
+        onPinchFinished: imageStage.endPinch()
 
         // Scrolling pans a zoomed image, also from the space around it.
         MouseArea {
@@ -52,6 +53,13 @@ Item {
             property real clickProgress: 1
             property real clickStartZoom: 1
             property point clickStartOffset: Qt.point(0, 0)
+            // The zoom the fingers ask for, which can go below the fitted size.
+            property real pinchZoom: 1
+            // How far a pinch below 100% shrinks the image; it springs back on release.
+            property real elasticShrink: 0
+            property point elasticFocus: Qt.point(0, 0)
+            readonly property real maxElasticShrink: 0.12
+            readonly property real elasticResistance: 0.55
             readonly property real clickZoom: 2
             readonly property real maxZoom: 6
             readonly property real edgePadding: 20
@@ -78,6 +86,8 @@ Item {
 
             function resetZoom() {
                 clickZoomAnimation.stop()
+                elasticRebound.stop()
+                elasticShrink = 0
                 clickProgress = 1
                 zoom = 1
                 offset = Qt.point(0, 0)
@@ -120,6 +130,42 @@ Item {
                 clickProgress = 1
             }
 
+            // Rubber band: resists from the start and never shrinks past maxElasticShrink.
+            function elasticShrinkFor(underflow) {
+                const limit = maxElasticShrink
+                return limit * (1 - 1 / (underflow * elasticResistance / limit + 1))
+            }
+
+            function underflowFor(shrink) {
+                const limit = maxElasticShrink
+                return limit / elasticResistance * (1 / (1 - Math.min(shrink, limit * 0.999) / limit) - 1)
+            }
+
+            function beginPinch() {
+                interruptClickZoom()
+                elasticRebound.stop()
+                // Catch an image that is still springing back.
+                pinchZoom = elasticShrink > 0 ? 1 - underflowFor(elasticShrink) : zoom
+            }
+
+            function updatePinch(factor, focusPoint) {
+                pinchZoom = Math.min(maxZoom, pinchZoom * factor)
+                if (pinchZoom >= 1) {
+                    elasticShrink = 0
+                    zoomAt(pinchZoom, focusPoint)
+                    return
+                }
+                if (zoom !== 1)
+                    zoomAt(1, focusPoint)
+                elasticFocus = focusPoint
+                elasticShrink = elasticShrinkFor(1 - pinchZoom)
+            }
+
+            function endPinch() {
+                if (elasticShrink > 0)
+                    elasticRebound.restart()
+            }
+
             function toggleZoom(focusPoint) {
                 const nextZoom = zoomed ? 1 : clickZoom
                 const startZoom = displayedZoom
@@ -160,13 +206,25 @@ Item {
                 easing.overshoot: 0.9
             }
 
+            NumberAnimation {
+                id: elasticRebound
+                target: imageStage
+                property: "elasticShrink"
+                to: 0
+                duration: 320
+                easing.type: Easing.OutCubic
+            }
+
             Image {
                 id: previewImage
-                x: imageStage.fitCenterX - width / 2 + imageStage.displayedOffset.x
-                y: imageStage.fitCenterY - height / 2 + imageStage.displayedOffset.y
+                readonly property real centerX: imageStage.fitCenterX + imageStage.displayedOffset.x
+                readonly property real centerY: imageStage.fitCenterY + imageStage.displayedOffset.y
+                // Shrink toward the pinch so the image stays under the fingers.
+                x: centerX - width / 2 + (imageStage.elasticFocus.x - centerX) * imageStage.elasticShrink
+                y: centerY - height / 2 + (imageStage.elasticFocus.y - centerY) * imageStage.elasticShrink
                 width: Math.max(0, imageStage.fitWidth - 2 * imageStage.edgePadding)
                 height: imageStage.fitHeight
-                scale: imageStage.displayedZoom
+                scale: imageStage.displayedZoom * (1 - imageStage.elasticShrink)
                 source: root.fileUrl
                 autoTransform: true
                 asynchronous: true
