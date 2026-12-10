@@ -36,6 +36,7 @@ FocusScope {
     property bool linkModifierHeld: false
     property string fileName: ""
     property string fileUrl: ""
+    // Supplies page snapshots for Markdown cards too small to render their note live.
     readonly property string diskWarning: diskMonitor.warning
     onDiskWarningChanged: if (!diskWarning.length) autoSave.documentEdited()
     property bool canvasModified: false
@@ -199,6 +200,50 @@ FocusScope {
         interval: 16
         repeat: true
         onTriggered: root.appendSnapshotCardBatch()
+    }
+    // Markdown cards show captures of their note, redrawn at sharper steps as the zoom settles.
+    // Notes load only to take a capture or to be edited, so zooming never waits on note layout.
+    property bool zoomSettled: true
+    property int markdownCaptureCount: 0
+    readonly property int maxMarkdownCaptures: 3
+    // Double-clicking a Markdown card smaller than this content zoom flies in before editing it.
+    readonly property real markdownEditZoom: 0.75
+    // A camera move in progress: { anchor, fromPoint, toPoint, fromZoom, toZoom, done }.
+    property var cameraFlight: null
+    property real cameraFlightProgress: 0
+    onZoomChanged: {
+        zoomSettled = false
+        zoomSettleTimer.restart()
+    }
+    Timer {
+        id: zoomSettleTimer
+        interval: 180
+        onTriggered: root.zoomSettled = true
+    }
+    NumberAnimation {
+        id: cameraFlightAnimation
+        target: root
+        property: "cameraFlightProgress"
+        from: 0
+        to: 1
+        duration: 380
+        easing.type: Easing.InOutCubic
+        onFinished: {
+            const flight = root.cameraFlight
+            root.cameraFlight = null
+            flight?.done()
+        }
+    }
+    onCameraFlightProgressChanged: {
+        const flight = cameraFlight
+        if (!flight)
+            return
+        const t = cameraFlightProgress
+        // Zoom eases in log space, so the scene scales at an even rate.
+        const nextZoom = Math.exp(Math.log(flight.fromZoom) + (Math.log(flight.toZoom) - Math.log(flight.fromZoom)) * t)
+        const screenX = flight.fromPoint.x + (flight.toPoint.x - flight.fromPoint.x) * t
+        const screenY = flight.fromPoint.y + (flight.toPoint.y - flight.fromPoint.y) * t
+        setCamera(screenX - flight.anchor.x * nextZoom, screenY - flight.anchor.y * nextZoom, nextZoom)
     }
     Timer {
         id: attachmentsRefreshTimer
@@ -752,18 +797,52 @@ FocusScope {
     function panBy(dx, dy) {
         if (dx === 0 && dy === 0)
             return
+        cancelCameraFlight()
         setCamera(camera.offsetX + dx, camera.offsetY + dy, camera.zoom)
     }
 
     function applyZoomAt(next, x, y, dx = 0, dy = 0) {
         if (next === camera.zoom && dx === 0 && dy === 0)
             return
+        cancelCameraFlight()
         const ratio = next / camera.zoom
         setCamera(
             x - (x - camera.offsetX) * ratio + dx,
             y - (y - camera.offsetY) * ratio + dy,
             next
         )
+    }
+
+    // Flies the camera so a card's content shows at its natural size: the whole card centered if it
+    // fits, otherwise the point at the given card fraction stays where it is on screen.
+    function flyToCard(card, fraction, done) {
+        zoomAnimation.stop()
+        cancelCameraFlight()
+        const position = card.modelData.position
+        const size = card.modelData.size
+        const toZoom = boundedZoom(1 / Math.max(0.01, card.contentScale))
+        const visibleLeft = leftInset
+        const visibleWidth = Math.max(1, viewport.width - leftInset - rightInset)
+        const visibleTop = topInset
+        const visibleHeight = Math.max(1, viewport.height - topInset)
+        const fits = size.width * toZoom <= visibleWidth - 80 && size.height * toZoom <= visibleHeight - 80
+        const anchor = fits || !fraction
+            ? Qt.point(position.x + size.width / 2, position.y + size.height / 2)
+            : Qt.point(position.x + size.width * fraction.x, position.y + size.height * fraction.y)
+        const fromPoint = Qt.point(camera.offsetX + anchor.x * zoom, camera.offsetY + anchor.y * zoom)
+        const toPoint = fits || !fraction
+            ? Qt.point(visibleLeft + visibleWidth / 2, visibleTop + visibleHeight / 2)
+            : fromPoint
+        cameraFlight = { anchor, fromPoint, toPoint, fromZoom: zoom, toZoom, done }
+        cameraFlightProgress = 0
+        cameraFlightAnimation.restart()
+    }
+
+    function cancelCameraFlight() {
+        if (!cameraFlight)
+            return
+        cameraFlight = null
+        cameraFlightAnimation.stop()
     }
 
     function zoomAt(factor, x, y) {
@@ -2710,6 +2789,27 @@ FocusScope {
                         root.fileError(qsTr("Could not open Markdown"), qsTr("The referenced file could not be found in this workspace."))
                         return
                     }
+                    if (root.snapshotMode || contentZoom >= root.markdownEditZoom) {
+                        beginMarkdownEditing(point)
+                        return
+                    }
+                    // Too small to edit comfortably: fly in first, keeping the caret where it was clicked.
+                    const fraction = point ? Qt.point(point.x / Math.max(1, moveArea.width),
+                        point.y / Math.max(1, moveArea.height)) : null
+                    const id = modelData.id
+                    root.selectedIds = new Set([id])
+                    root.flyToCard(cardItem, fraction, () => {
+                        const card = root.cardItemById(id)
+                        if (!card || card.editingMarkdown || !root.finishMarkdownEditing())
+                            return
+                        card.beginMarkdownEditing(fraction
+                            ? Qt.point(fraction.x * card.moveAreaSize.width, fraction.y * card.moveAreaSize.height) : null)
+                    })
+                }
+
+                readonly property size moveAreaSize: Qt.size(moveArea.width, moveArea.height)
+
+                function beginMarkdownEditing(point) {
                     forceLoadEditor = true
                     if (!inlineMarkdown.item || !inlineMarkdown.loadNote(false, true)) {
                         forceLoadEditor = false
@@ -3103,7 +3203,9 @@ FocusScope {
                     clip: true
                     scale: cardItem.contentZoom
                     transformOrigin: Item.TopLeft
-                    visible: cardItem.markdownCard && inlineMarkdown.visible && !inlineMarkdown.noteLoaded
+                    visible: cardItem.markdownCard && (markdownCapture.usedByCard
+                        ? markdownCapture.missingKey === markdownCapture.key
+                        : inlineMarkdown.visible && !inlineMarkdown.noteLoaded)
                     text: cardItem.referenceUrl ? qsTr("Unable to load Markdown") : qsTr("Missing file")
                     color: colors.text
                     font.pointSize: cardItem.fontSizePoints
@@ -3692,11 +3794,274 @@ FocusScope {
                     }
                 }
 
+                // A Markdown card shows a capture of its note, drawn by the same editor at the power-of-two
+                // scale that keeps it sharp on screen. The editor loads to take a capture, while editing,
+                // and for cards too large to capture; captures cover it until its text and media have drawn.
+                Item {
+                    id: markdownCapture
+                    anchors.fill: parent
+                    // Above the live note, which rises to 1 while edited, so it can cover the note while it
+                    // loads; below the card border, which rises to 2. It takes no input, so clicks reach the editor.
+                    z: cardItem.editingMarkdown ? 1.5 : 0
+                    readonly property bool usedByCard: cardItem.markdownCard && !root.snapshotMode
+                    readonly property bool editing: cardItem.editingMarkdown || cardItem.forceLoadEditor
+                    readonly property real logicalWidth: inlineMarkdown.width
+                    readonly property real logicalHeight: inlineMarkdown.height
+                    readonly property real maxScale: 2048 / Math.max(1, logicalWidth, logicalHeight)
+                    // Captures are never shown below their own resolution after a cold-start load.
+                    readonly property real neededScale: cardItem.contentZoom * Screen.devicePixelRatio
+                    readonly property real rasterScale: Math.min(maxScale,
+                        Math.pow(2, Math.ceil(Math.log2(Math.max(1 / 16, neededScale)))))
+                    // Past the largest capture the card shows its note live, until it shrinks well below it.
+                    readonly property bool oversize: neededScale > maxScale * (live && !editing ? 0.8 : 1)
+                    readonly property bool liveWanted: usedByCard && (editing || (cardItem.inViewport && oversize))
+                    property bool live: false
+                    property bool pendingExit: false
+                    property bool capturing: false
+                    property double captureDeadline: 0
+                    property var capture: null
+                    property var previousCapture: null
+                    property string failedKey: ""
+                    // Set when the note itself could not be opened, so the card says so instead of staying blank.
+                    property string missingKey: ""
+                    property int noteRevision: 0
+                    // The loaded note has drawn its text and media, so it can replace the capture.
+                    property bool liveSettled: false
+                    property double settleDeadline: 0
+                    property int settleChecks: 0
+                    readonly property bool loaderReady: inlineMarkdown.status === Loader.Ready && inlineMarkdown.noteLoaded
+                    readonly property bool awaitingSettle: usedByCard && loaderReady && !liveSettled
+                    readonly property string key: usedByCard ? JSON.stringify([
+                        cardItem.referenceUrl, noteRevision, Math.round(logicalWidth), Math.round(logicalHeight),
+                        cardItem.appearance.fontSizePoints, MarkdownEditorSettings.textScale,
+                        colors.text.toString(), colors.base.toString()
+                    ]) : ""
+                    readonly property bool hasCapture: !!capture?.result && capture.url === cardItem.referenceUrl
+                    readonly property bool adequate: failedKey === key
+                        || (!!capture && capture.key === key && capture.scale >= rasterScale * 0.999)
+                    readonly property bool wantsCapture: usedByCard && !adequate && !live && !capturing
+                        && !!cardItem.referenceUrl && cardItem.inViewport && root.zoomSettled
+                        && cardItem.width >= 12 && cardItem.height >= 12
+                        && root.markdownCaptureCount < root.maxMarkdownCaptures
+                    readonly property bool shown: hasCapture && !(live && liveSettled)
+                    // The live note stays loaded until a capture has fully faded in over it.
+                    readonly property bool fadingIn: shown && opacity < 1
+                    // The live note shows while live or fading out, and while loading for a first capture.
+                    readonly property bool liveVisible: live || fadingIn || (capturing && !hasCapture)
+                    opacity: shown ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity {
+                        NumberAnimation { duration: 140; easing.type: Easing.InOutQuad }
+                    }
+                    layer.enabled: visible && cardBackground.radius > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.effect: MultiEffect {
+                        autoPaddingEnabled: false
+                        maskEnabled: true
+                        maskSource: markdownCaptureMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1
+                    }
+
+                    function updateLive() {
+                        if (liveWanted) {
+                            pendingExit = false
+                            if (!live && (editing || root.zoomSettled))
+                                live = true
+                        } else if (live && !pendingExit) {
+                            // Capture the note as it is before unloading it, so nothing changes on screen.
+                            if (loaderReady && !adequate) {
+                                pendingExit = true
+                                startCapture(true)
+                            } else {
+                                live = false
+                            }
+                        }
+                    }
+
+                    function startCapture(force) {
+                        if (capturing || (!force && root.markdownCaptureCount >= root.maxMarkdownCaptures))
+                            return
+                        capturing = true
+                        root.markdownCaptureCount++
+                        captureDeadline = Date.now() + 4000
+                        captureTimer.restart()
+                    }
+
+                    function finishCapture(next, failed) {
+                        captureTimer.stop()
+                        if (failed)
+                            failedKey = failed
+                        else if (next)
+                            setCapture(next)
+                        capturing = false
+                        root.markdownCaptureCount--
+                        if (pendingExit) {
+                            pendingExit = false
+                            live = liveWanted
+                        }
+                    }
+
+                    // A sharper capture of the same note fades in over the one it replaces.
+                    function setCapture(next) {
+                        const crossfade = shown && hasCapture && capture.url === next.url
+                        previousCapture = crossfade ? capture : null
+                        capture = next
+                        failedKey = ""
+                        if (crossfade) {
+                            frontImage.opacity = 0
+                            frontFade.restart()
+                        } else {
+                            frontFade.stop()
+                            frontImage.opacity = 1
+                        }
+                    }
+
+                    function grab() {
+                        // A note that fails to load is not retried until it or the card changes.
+                        if (inlineMarkdown.status === Loader.Error
+                            || (inlineMarkdown.status === Loader.Ready && !inlineMarkdown.noteLoaded)) {
+                            missingKey = key
+                            finishCapture(null, key)
+                            return
+                        }
+                        const timedOut = Date.now() > captureDeadline
+                        if (!loaderReady) {
+                            if (timedOut)
+                                finishCapture(null, key)
+                            return
+                        }
+                        if (!timedOut && !inlineMarkdown.item.snapshotReady())
+                            return
+                        captureTimer.stop()
+                        const next = { key, url: cardItem.referenceUrl, width: logicalWidth, height: logicalHeight,
+                            scale: rasterScale }
+                        const started = inlineMarkdown.grabToImage(result => {
+                            if (markdownCapture.capturing)
+                                markdownCapture.finishCapture(Object.assign(next, { result }))
+                        }, Qt.size(Math.max(1, Math.ceil(next.width * next.scale)),
+                            Math.max(1, Math.ceil(next.height * next.scale))))
+                        if (!started)
+                            finishCapture(null, key)
+                    }
+
+                    // Offscreen cards keep a small copy of a sharp capture, made from the capture itself.
+                    readonly property real restingScale: Math.min(1, maxScale)
+                    function downsample() {
+                        const current = capture
+                        const scale = restingScale
+                        frontImage.grabToImage(result => {
+                            if (markdownCapture.capture === current)
+                                markdownCapture.capture = Object.assign({}, current, { result, scale })
+                        }, Qt.size(Math.max(1, Math.ceil(current.width * scale)),
+                            Math.max(1, Math.ceil(current.height * scale))))
+                    }
+
+                    onLiveWantedChanged: updateLive()
+                    onLoaderReadyChanged: if (!loaderReady) liveSettled = false
+                    onAwaitingSettleChanged: {
+                        if (awaitingSettle) {
+                            settleDeadline = Date.now() + 3000
+                            settleChecks = 0
+                        }
+                    }
+                    onWantsCaptureChanged: if (wantsCapture) startCapture(false)
+                    Component.onCompleted: {
+                        updateLive()
+                        if (wantsCapture)
+                            startCapture(false)
+                    }
+                    Component.onDestruction: if (capturing) root.markdownCaptureCount--
+                    Connections {
+                        target: root
+                        enabled: markdownCapture.usedByCard
+                        function onZoomSettledChanged() {
+                            markdownCapture.updateLive()
+                        }
+                        function onMarkdownSaved(url) {
+                            if (url === cardItem.referenceUrl)
+                                markdownCapture.noteRevision++
+                        }
+                    }
+                    Timer {
+                        interval: 50
+                        repeat: true
+                        running: markdownCapture.awaitingSettle
+                        // Two ready checks in a row give decoded media a frame to reach the screen.
+                        onTriggered: {
+                            const capture = markdownCapture
+                            capture.settleChecks = inlineMarkdown.item?.snapshotReady() ? capture.settleChecks + 1 : 0
+                            if (capture.settleChecks >= 2 || Date.now() > capture.settleDeadline)
+                                capture.liveSettled = true
+                        }
+                    }
+                    Timer {
+                        id: captureTimer
+                        interval: 50
+                        repeat: true
+                        onTriggered: markdownCapture.grab()
+                    }
+                    Timer {
+                        interval: 3000
+                        running: markdownCapture.usedByCard && !cardItem.inViewport && markdownCapture.hasCapture
+                            && !markdownCapture.live && !markdownCapture.capturing && markdownCapture.visible
+                            && markdownCapture.capture.scale > markdownCapture.restingScale
+                        onTriggered: markdownCapture.downsample()
+                    }
+
+                    Image {
+                        width: (markdownCapture.previousCapture?.width ?? 0) * cardItem.contentZoom
+                        height: (markdownCapture.previousCapture?.height ?? 0) * cardItem.contentZoom
+                        visible: !!markdownCapture.previousCapture
+                        source: markdownCapture.previousCapture?.result?.url ?? ""
+                        cache: false
+                        mipmap: true
+                        smooth: true
+                    }
+
+                    Image {
+                        id: frontImage
+                        width: (markdownCapture.capture?.width ?? 0) * cardItem.contentZoom
+                        height: (markdownCapture.capture?.height ?? 0) * cardItem.contentZoom
+                        // Stays loaded while hidden, so the capture reappears without a blank frame.
+                        source: markdownCapture.capture?.result?.url ?? ""
+                        cache: false
+                        mipmap: true
+                        smooth: true
+
+                        NumberAnimation on opacity {
+                            id: frontFade
+                            running: false
+                            from: 0
+                            to: 1
+                            duration: 140
+                            easing.type: Easing.InOutQuad
+                            onFinished: markdownCapture.previousCapture = null
+                        }
+                    }
+                }
+
+                Item {
+                    id: markdownCaptureMask
+                    anchors.fill: markdownCapture
+                    visible: false
+                    layer.enabled: markdownCapture.layer.enabled
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: cardItem.contentInset
+                        radius: Math.max(0, cardBackground.radius - cardItem.contentInset)
+                        antialiasing: true
+                    }
+                }
+
                 Item {
                     id: inlineMarkdownClip
                     anchors.fill: parent
                     z: inlineMarkdown.enabled ? 1 : -1
-                    visible: inlineMarkdown.active && (cardItem.textCard || inlineMarkdown.enabled || inlineMarkdown.readableSize)
+                    visible: inlineMarkdown.active && (cardItem.textCard || inlineMarkdown.enabled
+                        || inlineMarkdown.readableSize || markdownCapture.usedByCard)
+                    // Loading only to be captured, the note stays hidden under the card's current capture.
+                    opacity: !markdownCapture.usedByCard || markdownCapture.liveVisible ? 1 : 0
                     clip: true
                     layer.enabled: visible && cardBackground.radius > 0 && GraphicsInfo.api !== GraphicsInfo.Software
                     layer.textureSize: root.snapshotTextureSize(width, height)
@@ -3724,7 +4089,9 @@ FocusScope {
                                 || (root.snapshotMode ? readableSize : (cardItem.inViewport || cardItem.hasEnteredViewport)))
                             : (cardItem.markdownCard
                                 && (cardItem.forceLoadEditor || cardItem.editingMarkdown
-                                    || (cardItem.inViewport && readableSize)))
+                                    || (root.snapshotMode ? readableSize
+                                        : (markdownCapture.live || markdownCapture.capturing
+                                            || markdownCapture.fadingIn))))
                         asynchronous: root.snapshotMode
                             || (!cardItem.forceLoadEditor && !cardItem.editingMarkdown && !cardItem.editingText)
                         enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
@@ -4199,7 +4566,7 @@ FocusScope {
             id: surface
 
             readonly property real cornerRadius: 10
-            readonly property real blurPadding: 12
+            readonly property real blurPadding: 24
 
             scale: button.visuallyPressed ? 0.92 : button.hovered && button.enabled ? 1.10 : 1
             Behavior on scale {
@@ -4219,6 +4586,11 @@ FocusScope {
                     const y = zoomControls.y + button.y + button.height / 2 - viewport.y
                     return Qt.rect(x - w / 2, y - h / 2, w, h)
                 }
+                // Capture at 1x logical size: cheaper, and the blur radius is in texture pixels,
+                // so a Retina-resolution capture would halve how strong the frosting looks.
+                textureSize: Qt.size(Math.max(1, Math.round(mask.width)), Math.max(1, Math.round(mask.height)))
+                smooth: true
+                wrapMode: ShaderEffectSource.ClampToEdge
             }
 
             Item {
@@ -4235,14 +4607,24 @@ FocusScope {
                 }
             }
 
+            // The canvas background is drawn by the window, outside the captured viewport, so the
+            // capture is transparent between cards. Without an opaque base, blurred text becomes a
+            // faint smear and the sharp text underneath shows straight through.
+            Rectangle {
+                anchors.fill: parent
+                radius: surface.cornerRadius
+                visible: button.blurAvailable
+                color: colors.window
+            }
+
             MultiEffect {
                 anchors.fill: mask
                 visible: button.blurAvailable
                 source: backdrop
                 autoPaddingEnabled: false
                 blurEnabled: true
-                blur: 0.8
-                blurMax: 16
+                blur: 1
+                blurMax: 32
                 maskEnabled: true
                 maskSource: mask
             }
