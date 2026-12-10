@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtMultimedia
 import Notes.Editor
 
 Item {
@@ -161,7 +162,8 @@ Item {
     property bool outlineJumpScrollActive: false
 
     readonly property bool inTable: editor.inTable
-    readonly property bool canFormat: !mediaViewer.opened && !editor.readOnly && !editor.inputMethodComposing
+    // A video playing in place has the keyboard, so menu shortcuts leave the text alone.
+    readonly property bool canFormat: !mediaViewer.opened && !inlineVideoId && !editor.readOnly && !editor.inputMethodComposing
     readonly property bool allowsFormattingToolbar: !embeddedInCanvas && !snapshotMode && !readingMode && !mediaViewer.opened
     readonly property bool formattingMenuOpen: formattingToolbar.menuOpen
     // Space taken by the formatting toolbar above the bottom edge. Toasts stay above it, and it
@@ -255,6 +257,113 @@ Item {
         paused: root.modalBlocked || root.diskWarning.length > 0
             || editor.inputMethodComposing || editor.activeTableIsComposing()
         writeDocument: showError => root.saveDocument(undefined, showError)
+    }
+
+    // The video preview playing in the note. One player serves it, and the preview draws its frames.
+    property string inlineVideoId: ""
+    property string inlineVideoUrl: ""
+    AudioOutput {
+        id: inlineVideoAudio
+        muted: true
+    }
+    MediaPlayer {
+        id: inlineVideoPlayer
+        audioOutput: inlineVideoAudio
+        onErrorOccurred: (error, errorString) => {
+            if (!root.inlineVideoId)
+                return
+            root.stopInlineVideo()
+            root.fileError(qsTr("Could not play video"), errorString || qsTr("Unable to play video."))
+        }
+    }
+
+    // Plays a video preview in place, muted at first, or resumes it when it is already loaded.
+    function playInlineVideo(occurrenceId, fileUrl) {
+        if (snapshotMode || !occurrenceId || !fileUrl)
+            return
+        if (inlineVideoId !== occurrenceId || inlineVideoUrl !== fileUrl) {
+            stopInlineVideo()
+            inlineVideoAudio.muted = true
+            inlineVideoAudio.volume = 1
+            inlineVideoId = occurrenceId
+            inlineVideoUrl = fileUrl
+            inlineVideoPlayer.source = fileUrl
+        } else if (inlineVideoPlayer.duration > 0
+            && inlineVideoPlayer.position >= inlineVideoPlayer.duration - 50) {
+            inlineVideoPlayer.position = 0
+        }
+        inlineVideoPlayer.play()
+    }
+
+    // Removes the inline player and releases its file. The preview shows its poster again.
+    function stopInlineVideo() {
+        if (!inlineVideoId)
+            return
+        inlineVideoPlayer.stop()
+        inlineVideoId = ""
+        inlineVideoUrl = ""
+        inlineVideoPlayer.source = ""
+    }
+
+    // Stops inline playback once its preview leaves the note or points at another file.
+    function syncInlineVideo() {
+        if (!inlineVideoId)
+            return
+        const playing = editor.renderedMedia.find(item => item && item.occurrenceId === inlineVideoId)
+        if (!playing || playing.fileUrl !== inlineVideoUrl)
+            stopInlineVideo()
+    }
+
+    // The preview delegate that shows an occurrence, or null when it has none.
+    function mediaPreviewItem(occurrenceId) {
+        for (let i = 0; i < mediaRepeater.count; ++i) {
+            const item = mediaRepeater.itemAt(i)
+            if (item && item.occurrenceId === occurrenceId)
+                return item
+        }
+        return null
+    }
+
+    // What the media viewer needs to draw a preview while it flies between the note and the viewer.
+    function mediaViewerCard(occurrenceId) {
+        const item = mediaPreviewItem(occurrenceId)
+        if (!item || !item.visible || item.mediaWidth <= 0 || item.mediaHeight <= 0)
+            return null
+        const cacheKey = item.remote || item.videoPlaceholder ? "" : item.cacheKey
+        const remoteUrl = item.remoteReady ? item.fileUrl : ""
+        if (!cacheKey && !remoteUrl)
+            return null
+        return {
+            id: occurrenceId,
+            kind: item.isVideo ? "video" : "image",
+            cacheKey: cacheKey,
+            remoteUrl: remoteUrl,
+            aspect: item.mediaWidth / item.mediaHeight
+        }
+    }
+
+    // Where a preview shows its media, in the viewer. Null when it is not on screen.
+    function mediaPreviewHome(card) {
+        const item = mediaPreviewItem(card.id)
+        const viewerItem = root.mediaViewer
+        if (!item || !item.visible || !item.isReady || !viewerItem)
+            return null
+        const topLeft = item.mapToItem(editorScrollView, 0, 0)
+        const bottomRight = item.mapToItem(editorScrollView, item.mediaWidth, item.mediaHeight)
+        if (bottomRight.y <= 0 || topLeft.y >= editorScrollView.height
+                || bottomRight.x <= 0 || topLeft.x >= editorScrollView.width)
+            return null
+        const start = item.mapToItem(viewerItem, 0, 0)
+        const end = item.mapToItem(viewerItem, item.mediaWidth, item.mediaHeight)
+        return {
+            x: (start.x + end.x) / 2,
+            y: (start.y + end.y) / 2,
+            width: end.x - start.x,
+            height: end.y - start.y,
+            rotation: 0,
+            lift: 0,
+            shadow: 0
+        }
     }
 
     MediaImageStore {
@@ -891,11 +1000,21 @@ Item {
             return
         if (mediaViewer.opened)
             mediaViewer.focusViewer()
-        else
+        else if (!focusInlineVideo())
             editor.forceActiveFocus()
     }
 
+    // Gives the keyboard back to the video playing in place. False when none plays.
+    function focusInlineVideo() {
+        const item = inlineVideoId ? mediaPreviewItem(inlineVideoId) : null
+        if (!item || !item.inlineVideo)
+            return false
+        item.forceActiveFocus()
+        return true
+    }
+
     function focusAt(point) {
+        stopInlineVideo()
         editor.refreshMarkdown()
         const local = editor.mapFromItem(root, point)
         editor.cursorPosition = editor.positionAt(local.x, local.y)
@@ -1601,8 +1720,10 @@ Item {
             Qt.callLater(editor.refreshMarkdown)
             Qt.callLater(root.refreshAttachments)
             Qt.callLater(root.refreshOutline)
-        } else if (codeLanguagePopup.opened) {
-            codeLanguagePopup.close()
+        } else {
+            inlineVideoPlayer.pause()
+            if (codeLanguagePopup.opened)
+                codeLanguagePopup.close()
         }
     }
 
@@ -1855,6 +1976,7 @@ Item {
                 property bool restoringViewerSelection: false
                 property bool repairingCollapsedCursor: false
                 property var renderedMedia: []
+                onRenderedMediaChanged: root.syncInlineVideo()
                 property var renderedMath: []
                 property var readingDecorations: []
                 // Flat [start, end, ...] marker ranges hidden while root.hidesMarkdownSyntax, valid for hiddenSyntaxText.
@@ -1943,16 +2065,33 @@ Item {
                 function openMediaViewer(item) {
                     if (!item)
                         return
+                    // The viewer plays the video itself.
+                    root.stopInlineVideo()
                     editorScrollView.cancelFlick()
                     savedViewerSelectionStart = selectionStart
                     savedViewerSelectionEnd = selectionEnd
                     savedViewerCursorPosition = cursorPosition
                     const sequence = inspector.documentMedia(text, item.start,
                                                              note.noteDirectory(), root.workspaceDirectory)
-                    if (sequence.index >= 0)
-                        root.mediaViewer.openMediaSequence(sequence.items, sequence.index)
-                    else
-                        root.mediaViewer.openMedia(item.fileUrl, item.alt, item.fileName, item.isVideo)
+                    // Media with a preview in the note zooms out of it, and back into it on close.
+                    const occurrences = new Map()
+                    for (const media of renderedMedia) {
+                        if (media && media.occurrenceId)
+                            occurrences.set(media.start, media.occurrenceId)
+                    }
+                    const items = sequence.items.map(entry => {
+                        const occurrenceId = occurrences.get(entry.start)
+                        const card = occurrenceId ? root.mediaViewerCard(occurrenceId) : null
+                        return card ? Object.assign({}, entry, { card }) : entry
+                    })
+                    if (sequence.index >= 0) {
+                        root.mediaViewer.openMediaSequence(items, sequence.index, root.mediaPreviewHome)
+                    } else {
+                        const card = item.occurrenceId ? root.mediaViewerCard(item.occurrenceId) : null
+                        root.mediaViewer.openMediaSequence([{ fileUrl: item.fileUrl, alt: item.alt,
+                            fileName: item.fileName, isVideo: item.isVideo, card }], 0,
+                            card ? root.mediaPreviewHome : null)
+                    }
                 }
 
                 function restoreSelectionAfterViewer() {
@@ -2746,7 +2885,19 @@ Item {
                                 }
                             }
 
+                            hiddenForViewer: !!occurrenceId && root.mediaViewer.homeCard?.id === occurrenceId
+                            inlineVideo: !!occurrenceId && root.inlineVideoId === occurrenceId
+                                && root.inlineVideoUrl === fileUrl
+                            videoPlayer: root.snapshotMode ? null : inlineVideoPlayer
+                            videoAudio: inlineVideoAudio
+
                             onActivateRequested: editor.openMediaViewer(media.currentMedia)
+                            onPlayInlineRequested: (occurrenceId, fileUrl) => root.playInlineVideo(occurrenceId, fileUrl)
+                            onInlineVideoDismissed: occurrenceId => {
+                                if (occurrenceId === root.inlineVideoId)
+                                    root.stopInlineVideo()
+                            }
+                            onFocusReturnRequested: root.focusEditor()
                         }
                     }
 
@@ -3882,6 +4033,9 @@ Item {
                 }
 
                 onActiveFocusChanged: {
+                    // The text takes the keyboard back from a video playing in place.
+                    if (activeFocus)
+                        root.stopInlineVideo()
                     if (root.finishingCanvasEdit)
                         return
                     if (activeFocus) {
@@ -4088,6 +4242,8 @@ Item {
         anchors.fill: parent
         readonly property bool opened: viewerLoader.item?.opened ?? false
         readonly property real topBlurOpacity: viewerLoader.item?.topBlurOpacity ?? 1
+        // The preview whose media is away from its place in the note.
+        readonly property var homeCard: viewerLoader.item?.homeCard ?? null
         visible: opened && root.isCurrentTab
 
         function ensureLoaded() {
@@ -4098,8 +4254,8 @@ Item {
         function openMedia(url, alt, name, isVideo) {
             ensureLoaded()?.openMedia(url, alt, name, isVideo)
         }
-        function openMediaSequence(items, index) {
-            ensureLoaded()?.openMediaSequence(items, index)
+        function openMediaSequence(items, index, home = null) {
+            ensureLoaded()?.openMediaSequence(items, index, home)
         }
         function close() {
             viewerLoader.item?.close()
@@ -4119,6 +4275,41 @@ Item {
                 rightInset: root.rightInset
                 activeTab: root.isCurrentTab
                 inputBlocked: root.modalBlocked
+                // Draws a note's media preview while it flies between the note and the viewer.
+                cardDelegate: Item {
+                    readonly property var card: parent?.shownCard ?? null
+                    // 1 shows the media like the viewer does, without round corners or play button.
+                    readonly property real stageBlend: parent?.stageBlend ?? 0
+                    readonly property bool showsMedia: !!card?.cacheKey || flightRemote.status === Image.Ready
+                    readonly property real mediaAspect: card?.aspect ?? 0
+
+                    RoundedMediaImage {
+                        anchors.fill: parent
+                        visible: !!parent.card?.cacheKey
+                        store: mediaStore
+                        cacheKey: parent.card?.cacheKey ?? ""
+                        revision: editor.mediaCacheRevision
+                        cornerRadius: 10 * (1 - parent.stageBlend)
+                        preserveAspectCrop: true
+                    }
+
+                    Image {
+                        id: flightRemote
+                        anchors.fill: parent
+                        visible: !parent.card?.cacheKey
+                        source: parent.card?.remoteUrl ?? ""
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: false
+                    }
+
+                    VideoPlayGlyph {
+                        anchors.centerIn: parent
+                        width: Math.min(72, Math.min(parent.width, parent.height) * 0.30)
+                        height: width
+                        opacity: 1 - parent.stageBlend
+                        visible: parent.card?.kind === "video" && parent.showsMedia
+                    }
+                }
                 onViewerClosed: editor.restoreSelectionAfterViewer()
             }
         }

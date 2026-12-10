@@ -4158,6 +4158,8 @@ fn document_media_sequence(
             QVariant::from(&QString::from(media.file_name.as_str())),
         );
         item.insert(QString::from("isVideo"), QVariant::from(&media.is_video));
+        // Lets the editor find the preview that the media zooms out of and back into.
+        item.insert(QString::from("start"), QVariant::from(&media.start));
         items.append(QVariant::from(&item));
     }
     let mut sequence = VariantMap::default();

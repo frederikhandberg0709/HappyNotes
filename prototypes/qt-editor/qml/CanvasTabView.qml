@@ -4859,10 +4859,10 @@ FocusScope {
         function openMedia(url, alt, name, isVideo) {
             ensureLoaded()?.openMedia(url, alt, name, isVideo)
         }
-        function openMediaSequence(items, index) {
+        function openMediaSequence(items, index, home = null) {
             // Media in a text card belongs to the canvas, so include the other cards too.
             if (!root.textEditingCard || !root.openCanvasMedia(item => item.fileUrl === items[index].fileUrl))
-                ensureLoaded()?.openMediaSequence(items, index)
+                ensureLoaded()?.openMediaSequence(items, index, home)
         }
         function close() {
             viewerLoader.item?.close()

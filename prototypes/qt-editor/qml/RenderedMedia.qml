@@ -1,8 +1,11 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
+import QtMultimedia
 import Notes.Editor
 
-Item {
+// Takes keyboard focus while its video plays in place, so keys control the video instead of editing text.
+FocusScope {
     id: root
     readonly property bool playGlyphReady: !playGlyph.visible || playGlyph.ready
 
@@ -34,8 +37,24 @@ Item {
     property Item viewportItem: null
     property bool interactionAllowed: true
     property int geometryVersion: 0
+    // The media viewer shows this preview, after zooming out of its place.
+    property bool hiddenForViewer: false
+    // Set while this video plays in place. The editor owns the one player that serves it.
+    property bool inlineVideo: false
+    property MediaPlayer videoPlayer: null
+    property AudioOutput videoAudio: null
+    readonly property bool inlineVideoPlaying: inlineVideo && !!videoPlayer
+        && videoPlayer.playbackState === MediaPlayer.PlayingState
+    readonly property bool canPlayInline: isVideo && !!fileUrl && !!videoPlayer
+    readonly property bool inlineVideoFocused: inlineVideo && activeFocus
+    property color focusRingColor: palette.highlight
 
     signal activateRequested(string occurrenceId, string fileUrl, string altText, string fileName, bool isVideo)
+    signal playInlineRequested(string occurrenceId, string fileUrl)
+    // Escape, or focus moving elsewhere in the window, removes the inline player.
+    signal inlineVideoDismissed(string occurrenceId)
+    // The preview still has focus after its video stopped playing in place.
+    signal focusReturnRequested()
 
     // Keep outer input bounds and reserved height fixed while the inner visual group animates.
     width: Math.max(0, mediaWidth)
@@ -59,6 +78,10 @@ Item {
     property real pressStartY: 0
     property real lastPressX: 0
     property real lastPressY: 0
+    // The press started on the play button, which plays the video in place.
+    property bool pressedPlay: false
+    // When the play button last started playback, so a double click on it opens nothing.
+    property real playClickedAt: 0
 
     // Exact AppKit spring parameters: 0.20s response, 0.60 damping ratio.
     readonly property real springResponse: 0.20
@@ -82,6 +105,7 @@ Item {
     }
 
     function cancelInteraction() {
+        pressedPlay = false
         pressOwned = false
         pressOccurrenceId = ""
         effectiveHovered = false
@@ -92,6 +116,7 @@ Item {
     }
 
     function cancelPressOnly() {
+        pressedPlay = false
         if (!pressOwned)
             return
         pressOwned = false
@@ -125,6 +150,118 @@ Item {
             if (pressOccurrenceId !== occurrenceId || !isLocalPointVisible(lastPressX, lastPressY)) {
                 cancelInteraction()
             }
+        }
+    }
+
+    function isPlayButtonAt(lx, ly) {
+        if (!canPlayInline || !playGlyph.visible)
+            return false
+        // Keep small glyphs easy to hit.
+        const radius = Math.max(playGlyph.width / 2, 22)
+        const dx = lx - (playGlyph.x + playGlyph.width / 2)
+        const dy = ly - (playGlyph.y + playGlyph.height / 2)
+        return dx * dx + dy * dy <= radius * radius
+    }
+
+    function playInline() {
+        if (!visible || !interactionAllowed || !canPlayInline)
+            return
+        playClickedAt = Date.now()
+        playInlineRequested(occurrenceId, fileUrl)
+        if (inlineVideo)
+            forceActiveFocus(Qt.MouseFocusReason)
+    }
+
+    function toggleInlinePlayback() {
+        if (!inlineVideo || !videoPlayer)
+            return
+        if (controlsLoader.item) {
+            controlsLoader.item.togglePlayPause()
+        } else if (videoPlayer.playbackState === MediaPlayer.PlayingState) {
+            videoPlayer.pause()
+        } else if (videoPlayer.error === MediaPlayer.NoError) {
+            if (videoPlayer.duration > 0 && videoPlayer.position >= videoPlayer.duration - 50)
+                videoPlayer.position = 0
+            videoPlayer.play()
+        }
+    }
+
+    function seekInline(deltaMs) {
+        if (!inlineVideo || !videoPlayer || videoPlayer.duration <= 0)
+            return
+        videoPlayer.position = Math.round(Math.max(0, Math.min(videoPlayer.duration, videoPlayer.position + deltaMs)))
+    }
+
+    function containsItem(item) {
+        for (let current = item; current; current = current.parent) {
+            if (current === root)
+                return true
+        }
+        return false
+    }
+
+    // Tab moves between the playback controls and wraps around, so focus stays on the video.
+    function moveFocusWithinPlayer(forward) {
+        const current = root.Window.activeFocusItem ?? root
+        const next = current.nextItemInFocusChain(forward)
+        if (next && next !== current && containsItem(next))
+            next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+        else
+            root.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
+
+    // Focus left for something else in the window, such as a click in the text.
+    // Switching windows or tabs, or a modal, keeps the player.
+    function dismissIfUnfocused() {
+        if (inlineVideo && !activeFocus && interactionAllowed && root.Window.active)
+            inlineVideoDismissed(occurrenceId)
+    }
+
+    onActiveFocusChanged: {
+        if (!activeFocus && inlineVideo)
+            Qt.callLater(dismissIfUnfocused)
+    }
+
+    onInlineVideoChanged: {
+        if (!inlineVideo && activeFocus)
+            focusReturnRequested()
+    }
+
+    // Keys never reach the text behind the preview while its video has focus.
+    Keys.onPressed: function(event) {
+        if (!inlineVideo) {
+            event.accepted = false
+            return
+        }
+        event.accepted = true
+        const mods = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)
+        switch (event.key) {
+        case Qt.Key_Escape:
+            inlineVideoDismissed(occurrenceId)
+            break
+        case Qt.Key_Space:
+            if (!event.isAutoRepeat && mods === 0)
+                toggleInlinePlayback()
+            break
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            if (!event.isAutoRepeat && mods === 0)
+                activateViewer()
+            break
+        case Qt.Key_Left:
+            if (mods === 0)
+                seekInline(-5000)
+            break
+        case Qt.Key_Right:
+            if (mods === 0)
+                seekInline(5000)
+            break
+        case Qt.Key_Tab:
+            moveFocusWithinPlayer(!(event.modifiers & Qt.ShiftModifier))
+            break
+        case Qt.Key_Backtab:
+            moveFocusWithinPlayer(false)
+            break
         }
     }
 
@@ -195,6 +332,7 @@ Item {
     Item {
         id: visualGroup
         anchors.fill: parent
+        visible: !root.hiddenForViewer
         transformOrigin: Item.Center
         scale: root.visualScale
 
@@ -229,6 +367,50 @@ Item {
             color: palette.mid
         }
 
+        // Frames of the video playing in place. The poster below shows until the first one.
+        Loader {
+            width: root.mediaWidth
+            height: root.mediaHeight
+            active: root.inlineVideo && !!root.videoPlayer
+
+            sourceComponent: Item {
+                VideoOutput {
+                    id: inlineVideoOutput
+                    anchors.fill: parent
+                    fillMode: VideoOutput.PreserveAspectCrop
+                    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.effect: MultiEffect {
+                        autoPaddingEnabled: false
+                        maskEnabled: true
+                        maskSource: inlineVideoMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1
+                    }
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: root.altText.length > 0 ? root.altText : root.fileName
+                }
+
+                Item {
+                    id: inlineVideoMask
+                    anchors.fill: parent
+                    visible: false
+                    layer.enabled: inlineVideoOutput.layer.enabled
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 10
+                        antialiasing: true
+                    }
+                }
+
+                Component.onCompleted: root.videoPlayer.videoOutput = inlineVideoOutput
+                Component.onDestruction: {
+                    if (root.videoPlayer && root.videoPlayer.videoOutput === inlineVideoOutput)
+                        root.videoPlayer.videoOutput = null
+                }
+            }
+        }
+
         Text {
             id: captionLabel
             visible: root.altText.length > 0 && root.captionHeight > 0
@@ -253,13 +435,30 @@ Item {
             anchors.fill: parent
             radius: 10
             antialiasing: true
-            visible: root.pressOwned || root.effectiveHovered
-            color: Qt.rgba(0, 0, 0, root.pressOwned ? 0.30 : (root.effectiveHovered ? 0.15 : 0.0))
+            // A video playing in place keeps its frames clear while the pointer is over it.
+            readonly property bool hoverTint: root.effectiveHovered && !root.inlineVideo
+            visible: root.pressOwned || hoverTint
+            color: Qt.rgba(0, 0, 0, root.pressOwned ? 0.30 : (hoverTint ? 0.15 : 0.0))
+        }
+
+        // Shows that the video, not the text, takes the keyboard.
+        Rectangle {
+            x: -4
+            y: -4
+            width: root.mediaWidth + 8
+            height: root.mediaHeight + 8
+            radius: 14
+            color: "transparent"
+            border.width: 2.5
+            border.color: root.focusRingColor
+            antialiasing: true
+            visible: root.inlineVideoFocused
         }
 
         VideoPlayGlyph {
             id: playGlyph
-            visible: root.isVideo
+            // Shown again when inline playback pauses or ends, to resume it.
+            visible: root.isVideo && !root.inlineVideoPlaying
             z: 2
             width: Math.min(72, Math.min(root.mediaWidth, root.mediaHeight) * 0.30)
             height: width
@@ -302,7 +501,10 @@ Item {
             root.lastPressY = mouse.y
             root.pressOccurrenceId = root.occurrenceId
             root.pressOwned = true
-            root.startSpringTo(0.97)
+            root.pressedPlay = root.isPlayButtonAt(mouse.x, mouse.y)
+            // The play button plays in place, so only the rest of the preview presses in.
+            if (!root.pressedPlay)
+                root.startSpringTo(0.97)
         }
 
         onPositionChanged: function(mouse) {
@@ -324,11 +526,20 @@ Item {
                                    && root.pressOccurrenceId === root.occurrenceId
                                    && root.interactionAllowed
                                    && root.isLocalPointVisible(mouse.x, mouse.y)
+            const pressedPlay = root.pressedPlay
+            root.pressedPlay = false
             root.pressOwned = false
             root.pressOccurrenceId = ""
             root.startSpringTo(1.0)
-            if (shouldActivate)
+            if (!shouldActivate)
+                return
+            if (pressedPlay) {
+                if (root.isPlayButtonAt(mouse.x, mouse.y))
+                    root.playInline()
+            } else if (!root.canPlayInline
+                       || Date.now() - root.playClickedAt >= Qt.styleHints.mouseDoubleClickInterval) {
                 root.activateViewer()
+            }
         }
 
         onCanceled: root.cancelInteraction()
@@ -337,6 +548,29 @@ Item {
             if (root.pressOwned)
                 root.cancelInteraction()
             wheel.accepted = false
+        }
+    }
+
+    // Controls for the video playing in place. Small previews play without them.
+    Loader {
+        id: controlsLoader
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: root.captionHeight + 10
+        width: Math.max(0, Math.min(560, root.mediaWidth - 20))
+        active: root.inlineVideo && !!root.videoPlayer && !!root.videoAudio
+            && root.mediaWidth >= 200 && root.mediaHeight >= 100
+        visible: !root.hiddenForViewer
+        enabled: root.interactionAllowed
+
+        sourceComponent: VideoControls {
+            player: root.videoPlayer
+            audio: root.videoAudio
+            expandable: true
+            shown: !playing || scrubbing || draggingVolume || hovered || hasFocus || pointerHover.hovered
+            // Left and Right seek through the preview's own keys.
+            horizontalKeysEnabled: false
+            onExpandRequested: root.activateViewer()
         }
     }
 }
