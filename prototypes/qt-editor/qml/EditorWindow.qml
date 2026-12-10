@@ -3853,28 +3853,20 @@ AppearanceWindow {
         }
     }
 
-    Dialog {
+    ModalDialog {
         id: unsavedDialog
         property int targetTabId: 0
         property string targetTitle: ""
         property var onProceed: null
         property var onCancel: null
 
-        anchors.centerIn: Overlay.overlay
-        implicitWidth: Math.min(420, Math.max(300, window.width - 64))
+        backdropSource: windowBackdropTarget
         title: qsTr("Save changes?")
-        modal: true
-        focus: true
-        standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
-        closePolicy: Popup.CloseOnEscape
-
-        contentItem: Label {
-            text: unsavedDialog.targetTitle.length > 0
-                ? qsTr("“%1” has unsaved changes.").arg(unsavedDialog.targetTitle)
-                : qsTr("This document has unsaved changes.")
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
+        message: targetTitle.length > 0
+            ? qsTr("“%1” has unsaved changes.").arg(targetTitle)
+            : qsTr("This document has unsaved changes.")
+        acceptText: qsTr("Save")
+        discardText: qsTr("Don't Save")
 
         onAccepted: {
             const tabId = targetTabId;
@@ -3901,29 +3893,14 @@ AppearanceWindow {
         }
     }
 
-    Dialog {
+    ModalDialog {
         id: closeWindowConfirmDialog
         property string messageText: ""
 
-        anchors.centerIn: Overlay.overlay
-        implicitWidth: Math.min(420, Math.max(300, window.width - 64))
+        backdropSource: windowBackdropTarget
         title: qsTr("Close window?")
-        modal: true
-        focus: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        closePolicy: Popup.CloseOnEscape
-
-        Component.onCompleted: {
-            const okButton = standardButton(Dialog.Ok);
-            if (okButton)
-                okButton.text = qsTr("Close Window");
-        }
-
-        Label {
-            width: parent.width
-            text: closeWindowConfirmDialog.messageText
-            wrapMode: Text.WordWrap
-        }
+        message: messageText
+        acceptText: qsTr("Close Window")
 
         onAccepted: {
             Qt.callLater(function () {
@@ -4043,32 +4020,20 @@ AppearanceWindow {
         }
     }
 
-    Dialog {
+    ModalDialog {
         id: trashConfirmDialog
         property string targetUrl: ""
         property string targetName: ""
         property bool isDir: false
 
-        anchors.centerIn: Overlay.overlay
-        implicitWidth: Math.min(420, Math.max(300, window.width - 64))
+        backdropSource: windowBackdropTarget
         title: qsTr("Move to Trash")
-        modal: true
-        focus: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        closePolicy: Popup.CloseOnEscape
-
-        Component.onCompleted: {
-            const okButton = standardButton(Dialog.Ok);
-            if (okButton)
-                okButton.text = qsTr("Move to Trash");
-        }
-
-        Label {
-            width: parent.width
-            text: trashConfirmDialog.isDir ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(trashConfirmDialog.targetName) : qsTr("Are you sure you want to move “%1” to the Trash?").arg(trashConfirmDialog.targetName)
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-        }
+        message: isDir
+            ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(targetName)
+            : qsTr("Are you sure you want to move “%1” to the Trash?").arg(targetName)
+        iconName: "trash-2"
+        destructive: true
+        acceptText: qsTr("Move to Trash")
 
         onAccepted: {
             const url = targetUrl;

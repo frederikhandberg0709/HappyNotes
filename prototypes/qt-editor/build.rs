@@ -186,6 +186,7 @@ fn main() {
             .qml_file("qml/LinkMouseArea.qml")
             .qml_file("qml/Main.qml")
             .qml_file("qml/MediaViewer.qml")
+            .qml_file("qml/ModalDialog.qml")
             .qml_file("qml/NavigationButton.qml")
             .qml_file("qml/NoteSidebar.qml")
             .qml_file("qml/NoteTabView.qml")
@@ -268,6 +269,7 @@ fn main() {
         "assets/lucide/text-align-end.svg",
         "assets/lucide/text-align-start.svg",
         "assets/lucide/text-quote.svg",
+        "assets/lucide/trash-2.svg",
         "assets/lucide/video.svg",
         "assets/lucide/x.svg",
         "assets/play-circle.svg",

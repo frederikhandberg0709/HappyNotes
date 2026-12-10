@@ -5039,21 +5039,13 @@ FocusScope {
         }
     }
 
-    Dialog {
+    ModalDialog {
         id: inlineSaveDialog
 
-        anchors.centerIn: Overlay.overlay
-        implicitWidth: Math.min(420, Math.max(300, root.width - 64))
         title: qsTr("Save changes?")
-        modal: true
-        focus: true
-        standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
-
-        contentItem: Label {
-            text: qsTr("“%1” has unsaved changes.").arg(root.markdownEditor?.fileName ?? "")
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
+        message: qsTr("“%1” has unsaved changes.").arg(root.markdownEditor?.fileName ?? "")
+        acceptText: qsTr("Save")
+        discardText: qsTr("Don't Save")
 
         onAccepted: {
             if (root.finishMarkdownEditing(true))
