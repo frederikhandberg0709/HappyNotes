@@ -5797,5 +5797,7 @@ AppearanceWindow {
         bottomOffset: diskWarningBanner.height
             + Math.max(22, (window.activeTabView?.bottomControlsHeight ?? 0) + 8)
         held: window.activeNoteView?.formattingMenuOpen ?? false
+        backdropSource: windowBackdropTarget
+        devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
     }
 }

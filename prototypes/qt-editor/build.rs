@@ -149,6 +149,7 @@ fn main() {
     let kde_backdrop = target_os == "linux" && cfg!(feature = "kde-backdrop");
     let mut builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("Notes.Editor")
+            .qml_file("qml/ActionButton.qml")
             .qml_file("qml/AppearanceWindow.qml")
             .qml_file("qml/AttachmentsPanel.qml")
             .qml_file("qml/BookmarksPanel.qml")
@@ -231,7 +232,9 @@ fn main() {
         "assets/lucide/chevron-right-thick.svg",
         "assets/lucide/chevrons-down-up.svg",
         "assets/lucide/chevrons-up-down.svg",
+        "assets/lucide/circle-alert.svg",
         "assets/lucide/code-xml.svg",
+        "assets/lucide/download.svg",
         "assets/lucide/file-search-corner.svg",
         "assets/lucide/file-text.svg",
         "assets/lucide/file.svg",

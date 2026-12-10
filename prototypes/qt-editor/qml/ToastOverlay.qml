@@ -1,11 +1,14 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as ControlsImpl
+import QtQuick.Effects
 import QtQuick.Layouts
+import Notes.Editor
 
 Item {
     id: root
 
-    property bool darkMode: palette.window.hslLightness < 0.5
+    property bool darkMode: AppearanceSettings.darkTheme
     property string heading: ""
     property string message: ""
     property bool isError: true
@@ -17,9 +20,16 @@ Item {
     property real bottomOffset: 22
     // Keeps the toast from expiring while something covers it.
     property bool held: false
+    // Live content blurred behind the card. It must not contain the toast itself.
+    property Item backdropSource: null
+    property real devicePixelRatio: 1.0
 
     readonly property bool hasAction: actionLabel.length > 0
     readonly property int autoHideMs: hasAction ? 10000 : (isError ? 5200 : 3200)
+    readonly property real cardRadius: 14
+    readonly property color errorColor: darkMode ? "#e5484d" : "#dc3e42"
+    readonly property color toneColor: isError ? errorColor : palette.highlight
+    readonly property string iconName: hasAction ? "download" : (isError ? "circle-alert" : "info")
 
     function clearPendingAction(invokeDismiss) {
         const cb = dismissCallback
@@ -72,7 +82,7 @@ Item {
     anchors.right: parent ? parent.right : undefined
     anchors.bottom: parent ? parent.bottom : undefined
     anchors.bottomMargin: bottomOffset
-    height: card.implicitHeight
+    height: card.height
     visible: card.opacity > 0.001
 
     Timer {
@@ -87,31 +97,33 @@ Item {
         }
     }
 
-    Rectangle {
+    Item {
         id: card
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(Math.max(root.hasAction ? 320 : 240, contentRow.implicitWidth + 28),
-                        Math.max(240, root.width - 48))
-        implicitHeight: contentRow.implicitHeight + 20
-        height: implicitHeight
-        radius: 12
-        antialiasing: true
-        opacity: root.showing ? 1.0 : 0.0
-        y: root.showing ? 0 : 10
 
-        color: root.darkMode
-            ? Qt.rgba(0.14, 0.145, 0.16, 0.92)
-            : Qt.rgba(0.985, 0.985, 0.99, 0.95)
-        border.width: 1
-        border.color: root.isError
-            ? Qt.alpha(root.darkMode ? "#ff6b6b" : "#d93838", toastHover.hovered ? 0.52 : 0.36)
-            : Qt.alpha(palette.windowText, toastHover.hovered ? 0.24 : 0.14)
+        // The card's top-left corner in backdropSource coordinates, for sampling the blur.
+        readonly property point backdropOrigin: {
+            void x; void y; void root.x; void root.y; void root.width; void root.height
+            return root.backdropSource && root.visible
+                ? card.mapToItem(root.backdropSource, 0, 0)
+                : Qt.point(0, 0)
+        }
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(Math.max(root.hasAction ? 360 : 260, contentRow.implicitWidth + 28),
+                        Math.min(560, Math.max(260, root.width - 48)))
+        height: contentRow.implicitHeight + 24
+        opacity: root.showing ? 1.0 : 0.0
+        y: root.showing ? 0 : 14
+        scale: root.showing ? 1.0 : 0.96
 
         Behavior on opacity {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
         Behavior on y {
-            NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+        }
+        Behavior on scale {
+            NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
         }
 
         Accessible.role: Accessible.AlertMessage
@@ -133,23 +145,97 @@ Item {
             onTapped: root.dismiss()
         }
 
+        Rectangle {
+            id: shadowEmitter
+            anchors.fill: parent
+            radius: root.cardRadius
+            color: root.darkMode ? "#121216" : "#ffffff"
+            antialiasing: true
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: shadowEmitter
+            source: shadowEmitter
+            autoPaddingEnabled: true
+            shadowEnabled: true
+            shadowColor: Qt.alpha("#000000", root.darkMode ? 0.55 : 0.2)
+            shadowOpacity: 1.0
+            shadowBlur: 1.0
+            blurMax: 40
+            shadowVerticalOffset: 10
+        }
+
+        SidebarBlurBackdrop {
+            anchors.fill: parent
+            active: root.visible
+            sourceItem: root.backdropSource
+            sourceX: card.backdropOrigin.x
+            sourceY: card.backdropOrigin.y
+            cornerRadius: root.cardRadius
+            blurRadius: 40
+            devicePixelRatio: root.devicePixelRatio
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: root.cardRadius
+            antialiasing: true
+            color: root.darkMode
+                ? Qt.alpha(Qt.tint(root.palette.window, Qt.alpha("#ffffff", 0.06)), root.backdropSource ? 0.78 : 0.95)
+                : Qt.alpha(root.palette.base, root.backdropSource ? 0.84 : 0.97)
+            border.width: 1
+            // Brighten the outline on hover, matching the floating sidebar cards.
+            border.color: root.isError
+                ? Qt.alpha(root.errorColor, toastHover.hovered ? 0.55 : 0.36)
+                : Qt.alpha(root.palette.windowText, toastHover.hovered
+                    ? (root.darkMode ? 0.24 : 0.18)
+                    : (root.darkMode ? 0.14 : 0.10))
+
+            Behavior on border.color {
+                ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
+            }
+
+            // Specular rim along the top edge.
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: root.cardRadius
+                anchors.rightMargin: root.cardRadius
+                anchors.topMargin: 1
+                height: 1
+                color: Qt.alpha("#ffffff", root.darkMode ? 0.09 : 0.6)
+            }
+        }
+
         RowLayout {
             id: contentRow
             anchors.fill: parent
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
-            anchors.topMargin: 10
-            anchors.bottomMargin: 10
-            spacing: 10
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.topMargin: 12
+            anchors.bottomMargin: 12
+            spacing: 12
 
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 8
-                Layout.preferredHeight: 8
-                radius: 4
-                color: root.isError
-                    ? (root.darkMode ? "#ff6b6b" : "#d93838")
-                    : palette.highlight
+                Layout.preferredWidth: 34
+                Layout.preferredHeight: 34
+                radius: 10
+                antialiasing: true
+                color: Qt.alpha(root.toneColor, root.darkMode ? 0.18 : 0.12)
+                border.width: 1
+                border.color: Qt.alpha(root.toneColor, root.darkMode ? 0.26 : 0.18)
+
+                ControlsImpl.ColorImage {
+                    anchors.centerIn: parent
+                    width: 17
+                    height: 17
+                    sourceSize: Qt.size(34, 34)
+                    source: "qrc:/qt/qml/Notes/Editor/assets/lucide/" + root.iconName + ".svg"
+                    color: root.toneColor
+                }
             }
 
             ColumnLayout {
@@ -162,91 +248,48 @@ Item {
                     visible: text.length > 0
                     text: root.heading
                     textFormat: Text.PlainText
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     font.weight: Font.DemiBold
-                    color: palette.windowText
+                    color: root.palette.windowText
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
                 }
 
+                // Action prompts usually show a URL, so keep it on one line and elide the middle.
                 Label {
                     Layout.fillWidth: true
                     visible: text.length > 0
                     text: root.message
                     textFormat: Text.PlainText
                     font.pixelSize: 12
-                    color: Qt.alpha(palette.windowText, 0.78)
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideMiddle
+                    color: Qt.alpha(root.palette.windowText, 0.62)
+                    wrapMode: root.hasAction ? Text.NoWrap : Text.Wrap
+                    maximumLineCount: root.hasAction ? 1 : 2
+                    elide: root.hasAction ? Text.ElideMiddle : Text.ElideRight
                 }
             }
 
             RowLayout {
                 visible: root.hasAction
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 6
+                Layout.leftMargin: 4
+                spacing: 8
 
-                Rectangle {
-                    id: actionBtn
-                    Layout.preferredWidth: actionBtnLabel.implicitWidth + 20
-                    Layout.preferredHeight: 28
-                    radius: 8
-                    antialiasing: true
-                    color: actionMouse.pressed
-                        ? Qt.darker(palette.highlight, 1.12)
-                        : actionMouse.containsMouse
-                            ? Qt.lighter(palette.highlight, 1.08)
-                            : palette.highlight
-
-                    Label {
-                        id: actionBtnLabel
-                        anchors.centerIn: parent
-                        text: root.actionLabel
-                        textFormat: Text.PlainText
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        color: palette.highlightedText
-                    }
-
-                    MouseArea {
-                        id: actionMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.triggerAction()
-                    }
+                ActionButton {
+                    text: qsTr("Cancel")
+                    darkMode: root.darkMode
+                    Layout.minimumWidth: 0
+                    onClicked: root.dismiss()
                 }
 
-                Rectangle {
-                    id: cancelBtn
-                    Layout.preferredWidth: cancelBtnLabel.implicitWidth + 16
-                    Layout.preferredHeight: 28
-                    radius: 8
-                    antialiasing: true
-                    color: cancelMouse.pressed
-                        ? Qt.alpha(palette.windowText, 0.16)
-                        : cancelMouse.containsMouse
-                            ? Qt.alpha(palette.windowText, 0.10)
-                            : Qt.alpha(palette.windowText, 0.05)
-
-                    Label {
-                        id: cancelBtnLabel
-                        anchors.centerIn: parent
-                        text: qsTr("Cancel")
-                        textFormat: Text.PlainText
-                        font.pixelSize: 12
-                        color: Qt.alpha(palette.windowText, 0.82)
-                    }
-
-                    MouseArea {
-                        id: cancelMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.dismiss()
-                    }
+                ActionButton {
+                    text: root.actionLabel
+                    primary: true
+                    glow: true
+                    darkMode: root.darkMode
+                    Layout.minimumWidth: 0
+                    onClicked: root.triggerAction()
                 }
             }
         }

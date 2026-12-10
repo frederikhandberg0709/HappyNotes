@@ -286,8 +286,10 @@ T.Dialog {
                 Layout.topMargin: 20
                 spacing: 8
 
-                ModalButton {
+                ActionButton {
                     visible: dialog.discardText.length > 0
+                    accentColor: dialog.accentColor
+                    darkMode: dialog.darkMode
                     text: dialog.discardText
                     onClicked: {
                         dialog.discarded()
@@ -297,158 +299,22 @@ T.Dialog {
 
                 Item { Layout.fillWidth: true }
 
-                ModalButton {
+                ActionButton {
                     visible: dialog.rejectText.length > 0
+                    accentColor: dialog.accentColor
+                    darkMode: dialog.darkMode
                     text: dialog.rejectText
                     onClicked: dialog.reject()
                 }
 
-                ModalButton {
+                ActionButton {
                     text: dialog.acceptText
                     primary: true
+                    glow: dialog.destructive
+                    accentColor: dialog.accentColor
+                    darkMode: dialog.darkMode
                     enabled: dialog.acceptEnabled
                     onClicked: dialog.accept()
-                }
-            }
-        }
-    }
-
-    component ModalButton: T.Button {
-        id: button
-
-        property bool primary: false
-        // HoverHandler tracks the pointer reliably inside modal popups.
-        readonly property bool pointerHovered: enabled && (pointer.hovered || hovered)
-
-        Layout.preferredHeight: 32
-        Layout.minimumWidth: 84
-        implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
-        implicitHeight: 32
-        leftPadding: 14
-        rightPadding: 14
-        focusPolicy: Qt.TabFocus
-        hoverEnabled: true
-        Accessible.role: Accessible.Button
-        Accessible.name: text
-
-        // Press in quickly, spring back on release.
-        scale: down ? 0.95 : 1.0
-        Behavior on scale {
-            NumberAnimation {
-                duration: button.down ? 70 : 200
-                easing.type: button.down ? Easing.OutCubic : Easing.OutBack
-                easing.overshoot: 2.0
-            }
-        }
-
-        HoverHandler {
-            id: pointer
-            cursorShape: button.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        }
-
-        Keys.onPressed: function(event) {
-            if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
-                return
-            event.accepted = true
-            if (button.enabled)
-                button.clicked()
-        }
-
-        contentItem: Label {
-            text: button.text
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            font.pixelSize: 13
-            font.weight: button.primary ? Font.DemiBold : Font.Medium
-            color: button.primary ? "#ffffff" : Qt.alpha(dialog.palette.windowText, 0.88)
-            opacity: button.enabled ? 1.0 : 0.45
-        }
-
-        background: Item {
-            // Soft coloured glow beneath destructive buttons, stronger on hover.
-            Rectangle {
-                id: glowEmitter
-                anchors.fill: parent
-                radius: 8
-                color: dialog.accentColor
-                antialiasing: true
-                visible: false
-            }
-
-            MultiEffect {
-                readonly property bool shown: button.primary && dialog.destructive && button.enabled
-                anchors.fill: glowEmitter
-                source: glowEmitter
-                visible: shown
-                autoPaddingEnabled: true
-                shadowEnabled: true
-                shadowColor: dialog.accentColor
-                shadowBlur: 0.7
-                blurMax: 20
-                shadowVerticalOffset: 2
-                shadowOpacity: button.down ? 0.25 : (button.pointerHovered ? 0.6 : 0.38)
-
-                Behavior on shadowOpacity {
-                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-                }
-            }
-
-            Rectangle {
-                // Keyboard focus ring.
-                anchors.fill: parent
-                anchors.margins: -3
-                radius: 11
-                color: "transparent"
-                border.width: 2
-                border.color: Qt.alpha(dialog.accentColor, 0.55)
-                visible: button.visualFocus
-                antialiasing: true
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 8
-                antialiasing: true
-                opacity: button.enabled ? 1.0 : 0.5
-                color: {
-                    if (button.primary) {
-                        const base = dialog.accentColor
-                        if (button.down)
-                            return Qt.darker(base, 1.14)
-                        return button.pointerHovered ? Qt.lighter(base, 1.12) : base
-                    }
-                    const alpha = button.down ? 0.17 : (button.pointerHovered ? 0.12 : 0.065)
-                    return Qt.alpha(dialog.palette.windowText, dialog.darkMode ? alpha : alpha * 0.8)
-                }
-                // Brighten the outline on hover, matching the floating sidebar cards.
-                border.width: 1
-                border.color: button.primary
-                    ? Qt.alpha("#ffffff", button.pointerHovered
-                        ? (dialog.darkMode ? 0.30 : 0.36)
-                        : (dialog.darkMode ? 0.12 : 0.18))
-                    : Qt.alpha(dialog.palette.windowText, button.pointerHovered
-                        ? (dialog.darkMode ? 0.24 : 0.18)
-                        : (dialog.darkMode ? 0.08 : 0.07))
-
-                Behavior on color {
-                    ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
-                }
-                Behavior on border.color {
-                    ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
-                }
-
-                // Soft top sheen on the filled button.
-                Rectangle {
-                    visible: button.primary
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    radius: 7
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.alpha("#ffffff", 0.12) }
-                        GradientStop { position: 0.6; color: Qt.alpha("#ffffff", 0.0) }
-                    }
                 }
             }
         }
