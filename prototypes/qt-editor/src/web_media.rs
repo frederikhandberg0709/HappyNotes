@@ -13,11 +13,45 @@ use notes_core::web_media::{
 
 use crate::local_note::{local_path, path_url};
 
-const MEDIA_FOLDER_NAME: &str = "Media";
+const DEFAULT_MEDIA_FOLDER_NAME: &str = "Media";
 const SNIFF_HEADER_BYTES: usize = 8192;
 const MAX_COLLISION_ATTEMPTS: usize = 10_000;
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MediaFolderMode {
+    SpaceSubfolder = 0,
+    SpaceRoot = 1,
+    CurrentFileFolder = 2,
+    CurrentFileSubfolder = 3,
+}
+
+impl MediaFolderMode {
+    fn from_i32(value: i32) -> Self {
+        match value {
+            1 => Self::SpaceRoot,
+            2 => Self::CurrentFileFolder,
+            3 => Self::CurrentFileSubfolder,
+            _ => Self::SpaceSubfolder,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MediaDestination {
+    mode: MediaFolderMode,
+    subfolder: String,
+}
+
+impl Default for MediaDestination {
+    fn default() -> Self {
+        Self {
+            mode: MediaFolderMode::SpaceSubfolder,
+            subfolder: DEFAULT_MEDIA_FOLDER_NAME.to_string(),
+        }
+    }
+}
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -33,6 +67,8 @@ mod ffi {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
+        #[qproperty(i32, media_folder_mode, cxx_name = "mediaFolderMode")]
+        #[qproperty(QString, media_folder_path, cxx_name = "mediaFolderPath")]
         type WebMediaStore = super::WebMediaStoreRust;
 
         #[qinvokable]
@@ -84,8 +120,19 @@ mod ffi {
     }
 }
 
-#[derive(Default)]
-pub struct WebMediaStoreRust;
+pub struct WebMediaStoreRust {
+    media_folder_mode: i32,
+    media_folder_path: QString,
+}
+
+impl Default for WebMediaStoreRust {
+    fn default() -> Self {
+        Self {
+            media_folder_mode: MediaFolderMode::SpaceSubfolder as i32,
+            media_folder_path: QString::from(DEFAULT_MEDIA_FOLDER_NAME),
+        }
+    }
+}
 
 struct SavedMediaResult {
     path: PathBuf,
@@ -95,6 +142,13 @@ struct SavedMediaResult {
 }
 
 impl ffi::WebMediaStore {
+    fn media_destination(&self) -> MediaDestination {
+        MediaDestination {
+            mode: MediaFolderMode::from_i32(*self.media_folder_mode()),
+            subfolder: String::from(self.media_folder_path()),
+        }
+    }
+
     fn extract_candidates(
         &self,
         html: &QString,
@@ -130,6 +184,7 @@ impl ffi::WebMediaStore {
         workspace_dir: &QString,
     ) -> QVariant {
         let temp = PathBuf::from(String::from(temp_path));
+        let destination = self.media_destination();
         let result = finalize_temp_file_impl(
             &temp,
             &String::from(target_root),
@@ -139,6 +194,7 @@ impl ffi::WebMediaStore {
             &String::from(alt),
             &String::from(note_dir),
             &String::from(workspace_dir),
+            &destination,
         );
         let _ = fs::remove_file(&temp);
         saved_result_to_variant(result)
@@ -152,12 +208,14 @@ impl ffi::WebMediaStore {
         note_dir: &QString,
         workspace_dir: &QString,
     ) -> QVariant {
+        let destination = self.media_destination();
         let result = save_data_uri_impl(
             &String::from(data_uri),
             &String::from(target_root),
             &String::from(alt),
             &String::from(note_dir),
             &String::from(workspace_dir),
+            &destination,
         );
         saved_result_to_variant(result)
     }
@@ -170,12 +228,14 @@ impl ffi::WebMediaStore {
         note_dir: &QString,
         workspace_dir: &QString,
     ) -> QVariant {
+        let destination = self.media_destination();
         let result = import_local_file_impl(
             &String::from(local_url),
             &String::from(target_root),
             &String::from(alt),
             &String::from(note_dir),
             &String::from(workspace_dir),
+            &destination,
         );
         saved_result_to_variant(result)
     }
@@ -216,9 +276,11 @@ fn finalize_temp_file_impl(
     alt: &str,
     note_dir: &str,
     workspace_dir: &str,
+    destination: &MediaDestination,
 ) -> Result<SavedMediaResult, String> {
     let root = resolve_directory_path(target_root)?
-        .ok_or_else(|| "Save the document or open a workspace before dropping web media.".to_string())?;
+        .ok_or_else(|| "Save the document or open a Space before dropping media.".to_string())?;
+    let document_dir = resolve_directory_path(note_dir).ok().flatten();
     let mut src = File::open(temp_path)
         .map_err(|err| format!("Could not read downloaded media: {err}"))?;
 
@@ -235,7 +297,14 @@ fn finalize_temp_file_impl(
     src.seek(SeekFrom::Start(0))
         .map_err(|err| format!("Could not rewind downloaded media: {err}"))?;
 
-    let saved_path = save_stream_to_media_folder(&root, preferred_name.as_deref(), format, &mut src)?;
+    let saved_path = save_stream_to_media_folder(
+        &root,
+        document_dir.as_deref(),
+        destination,
+        preferred_name.as_deref(),
+        format,
+        &mut src,
+    )?;
     build_saved_result(saved_path, format, alt, note_dir, workspace_dir)
 }
 
@@ -245,13 +314,22 @@ fn save_data_uri_impl(
     alt: &str,
     note_dir: &str,
     workspace_dir: &str,
+    destination: &MediaDestination,
 ) -> Result<SavedMediaResult, String> {
     let root = resolve_directory_path(target_root)?
-        .ok_or_else(|| "Save the document or open a workspace before dropping web media.".to_string())?;
+        .ok_or_else(|| "Save the document or open a Space before dropping media.".to_string())?;
+    let document_dir = resolve_directory_path(note_dir).ok().flatten();
     let decoded = decode_data_uri(data_uri)?;
     let format = validate_media_bytes(&decoded.bytes, Some(&decoded.mime_type), None)?;
     let mut cursor = io::Cursor::new(&decoded.bytes);
-    let saved_path = save_stream_to_media_folder(&root, None, format, &mut cursor)?;
+    let saved_path = save_stream_to_media_folder(
+        &root,
+        document_dir.as_deref(),
+        destination,
+        None,
+        format,
+        &mut cursor,
+    )?;
     build_saved_result(saved_path, format, alt, note_dir, workspace_dir)
 }
 
@@ -261,9 +339,11 @@ fn import_local_file_impl(
     alt: &str,
     note_dir: &str,
     workspace_dir: &str,
+    destination: &MediaDestination,
 ) -> Result<SavedMediaResult, String> {
     let root = resolve_directory_path(target_root)?
-        .ok_or_else(|| "Save the document or open a workspace before dropping web media.".to_string())?;
+        .ok_or_else(|| "Save the document or open a Space before dropping media.".to_string())?;
+    let document_dir = resolve_directory_path(note_dir).ok().flatten();
     let source_path = resolve_file_path(local_url)?;
     let mut src = File::open(&source_path)
         .map_err(|err| format!("Could not open dropped file: {err}"))?;
@@ -288,7 +368,14 @@ fn import_local_file_impl(
 
     src.seek(SeekFrom::Start(0))
         .map_err(|err| format!("Could not read dropped file: {err}"))?;
-    let saved_path = save_stream_to_media_folder(&root, preferred_name.as_deref(), format, &mut src)?;
+    let saved_path = save_stream_to_media_folder(
+        &root,
+        document_dir.as_deref(),
+        destination,
+        preferred_name.as_deref(),
+        format,
+        &mut src,
+    )?;
     build_saved_result(saved_path, format, alt, note_dir, workspace_dir)
 }
 
@@ -320,35 +407,117 @@ fn build_saved_result(
     })
 }
 
-fn ensure_media_folder(root: &Path) -> Result<PathBuf, String> {
-    if !root.is_dir() {
-        return Err("The target workspace folder could not be found.".into());
+fn parse_media_subfolder(raw: &str) -> Result<Vec<String>, String> {
+    let normalized = raw.replace('\\', "/");
+    let mut segments = Vec::new();
+    for raw_part in normalized.split('/') {
+        let part = raw_part.trim();
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err("Media folder path cannot contain \"..\".".into());
+        }
+        if part.ends_with('.') {
+            return Err("Media folder names cannot end with a period.".into());
+        }
+        if part
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        {
+            return Err("Media folder name contains unsupported characters.".into());
+        }
+        segments.push(part.to_string());
     }
-    let media_dir = root.join(MEDIA_FOLDER_NAME);
-    match fs::symlink_metadata(&media_dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.is_dir() {
-                return Err("Could not use /Media because a non-folder item already exists there.".into());
+    if segments.is_empty() {
+        return Ok(vec![DEFAULT_MEDIA_FOLDER_NAME.to_string()]);
+    }
+    if segments[0].eq_ignore_ascii_case(".happynotes") {
+        return Err("The .happynotes folder is reserved by HappyNotes.".into());
+    }
+    Ok(segments)
+}
+
+fn resolve_media_target_dir<'a>(
+    root: &'a Path,
+    document_dir: Option<&'a Path>,
+    destination: &MediaDestination,
+) -> Result<(&'a Path, Vec<String>, String), String> {
+    let valid_document_dir = document_dir.filter(|dir| dir.is_dir());
+    match destination.mode {
+        MediaFolderMode::SpaceSubfolder => {
+            let segments = parse_media_subfolder(&destination.subfolder)?;
+            let label = format!("/{}", segments.join("/"));
+            Ok((root, segments, label))
+        }
+        MediaFolderMode::SpaceRoot => Ok((root, Vec::new(), "the Space folder".to_string())),
+        MediaFolderMode::CurrentFileFolder => {
+            let base = valid_document_dir.unwrap_or(root);
+            let label = if valid_document_dir.is_some() {
+                "the current file's folder".to_string()
+            } else {
+                "the Space folder".to_string()
+            };
+            Ok((base, Vec::new(), label))
+        }
+        MediaFolderMode::CurrentFileSubfolder => {
+            let segments = parse_media_subfolder(&destination.subfolder)?;
+            let base = valid_document_dir.unwrap_or(root);
+            let label = if valid_document_dir.is_some() {
+                format!("./{}", segments.join("/"))
+            } else {
+                format!("/{}", segments.join("/"))
+            };
+            Ok((base, segments, label))
+        }
+    }
+}
+
+fn ensure_media_folder(
+    base_dir: &Path,
+    segments: &[String],
+    display_label: &str,
+) -> Result<PathBuf, String> {
+    if !base_dir.is_dir() {
+        return Err("The target folder could not be found.".into());
+    }
+    let mut current = base_dir.to_path_buf();
+    for segment in segments {
+        current.push(segment);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(format!(
+                        "Could not use {display_label} because a non-folder item already exists there."
+                    ));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|err| {
+                    format!("Could not create the media folder ({display_label}): {err}")
+                })?;
+            }
+            Err(err) => {
+                return Err(format!(
+                    "Could not access the media folder ({display_label}): {err}"
+                ));
             }
         }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&media_dir)
-                .map_err(|err| format!("Could not create the Media folder: {err}"))?;
-        }
-        Err(err) => {
-            return Err(format!("Could not access the Media folder: {err}"));
-        }
     }
-    Ok(media_dir)
+    Ok(current)
 }
 
 fn save_stream_to_media_folder<R: Read>(
     root: &Path,
+    document_dir: Option<&Path>,
+    destination: &MediaDestination,
     preferred_name: Option<&str>,
     format: MediaFormat,
     reader: &mut R,
 ) -> Result<PathBuf, String> {
-    let media_dir = ensure_media_folder(root)?;
+    let (base_dir, segments, display_label) =
+        resolve_media_target_dir(root, document_dir, destination)?;
+    let media_dir = ensure_media_folder(base_dir, &segments, &display_label)?;
     let (stem, ext) = build_sanitized_filename(preferred_name, format);
 
     for suffix in 0..MAX_COLLISION_ATTEMPTS {
@@ -376,7 +545,9 @@ fn save_stream_to_media_folder<R: Read>(
         }
     }
 
-    Err("Could not choose a unique filename in /Media.".into())
+    Err(format!(
+        "Could not choose a unique filename in {display_label}."
+    ))
 }
 
 fn compute_relative_markdown_path(target: &Path, base_dir: Option<&Path>) -> String {
@@ -499,6 +670,7 @@ mod tests {
             "Hero shot",
             root.to_str().unwrap(),
             root.to_str().unwrap(),
+            &MediaDestination::default(),
         )
         .unwrap();
         assert_eq!(r1.file_name, "hero.png");
@@ -514,6 +686,7 @@ mod tests {
             "",
             sub_note_dir.to_str().unwrap(),
             root.to_str().unwrap(),
+            &MediaDestination::default(),
         )
         .unwrap();
         assert_eq!(r2.file_name, "hero-1.png");
@@ -529,6 +702,7 @@ mod tests {
             "Third",
             "",
             root.to_str().unwrap(),
+            &MediaDestination::default(),
         )
         .unwrap();
         assert_eq!(r3.file_name, "hero-2.png");
@@ -553,6 +727,7 @@ mod tests {
             "Vector icon",
             root.to_str().unwrap(),
             root.to_str().unwrap(),
+            &MediaDestination::default(),
         )
         .unwrap();
         assert_eq!(saved.file_name, "image.svg");
@@ -570,6 +745,7 @@ mod tests {
             "",
             root.to_str().unwrap(),
             root.to_str().unwrap(),
+            &MediaDestination::default(),
         )
         .err()
         .unwrap();
@@ -593,6 +769,7 @@ mod tests {
             "Demo",
             root.to_str().unwrap(),
             root.to_str().unwrap(),
+            &MediaDestination::default(),
         )
         .unwrap();
         assert!(saved.is_video);
@@ -614,5 +791,149 @@ mod tests {
         assert!(crate::local_note::same_path(&resolved, &saved.path));
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn respects_configured_media_folder_modes_and_nested_paths() {
+        let root = temp_workspace("modes");
+        let note_dir = root.join("Projects").join("Specs");
+        fs::create_dir_all(&note_dir).unwrap();
+        let png_bytes = b"\x89PNG\r\n\x1a\nfake-png-payload";
+
+        let write_tmp = |name: &str| {
+            let path = root.join(name);
+            fs::write(&path, png_bytes).unwrap();
+            path
+        };
+
+        // 1. Nested subfolder in Space
+        let nested_dest = MediaDestination {
+            mode: MediaFolderMode::SpaceSubfolder,
+            subfolder: "/Assets/Images/".to_string(),
+        };
+        let nested = finalize_temp_file_impl(
+            &write_tmp("t1.tmp"),
+            root.to_str().unwrap(),
+            "https://example.com/diagram.png",
+            "",
+            "image/png",
+            "Diagram",
+            note_dir.to_str().unwrap(),
+            root.to_str().unwrap(),
+            &nested_dest,
+        )
+        .unwrap();
+        assert!(root.join("Assets/Images/diagram.png").is_file());
+        assert_eq!(nested.markdown_embed, "![Diagram](../../Assets/Images/diagram.png)");
+
+        // 2. Space root directly
+        let root_dest = MediaDestination {
+            mode: MediaFolderMode::SpaceRoot,
+            subfolder: String::new(),
+        };
+        let at_root = finalize_temp_file_impl(
+            &write_tmp("t2.tmp"),
+            root.to_str().unwrap(),
+            "https://example.com/cover.png",
+            "",
+            "image/png",
+            "",
+            note_dir.to_str().unwrap(),
+            root.to_str().unwrap(),
+            &root_dest,
+        )
+        .unwrap();
+        assert!(root.join("cover.png").is_file());
+        assert_eq!(at_root.markdown_embed, "![](../../cover.png)");
+
+        // 3. Same folder as current file
+        let same_dir_dest = MediaDestination {
+            mode: MediaFolderMode::CurrentFileFolder,
+            subfolder: String::new(),
+        };
+        let same_dir = finalize_temp_file_impl(
+            &write_tmp("t3.tmp"),
+            root.to_str().unwrap(),
+            "https://example.com/local.png",
+            "",
+            "image/png",
+            "",
+            note_dir.to_str().unwrap(),
+            root.to_str().unwrap(),
+            &same_dir_dest,
+        )
+        .unwrap();
+        assert!(note_dir.join("local.png").is_file());
+        assert_eq!(same_dir.markdown_embed, "![](local.png)");
+
+        // 4. Same folder as current file falls back to Space root when note is unsaved
+        let untitled_same_dir = finalize_temp_file_impl(
+            &write_tmp("t4.tmp"),
+            root.to_str().unwrap(),
+            "https://example.com/untitled.png",
+            "",
+            "image/png",
+            "",
+            "",
+            root.to_str().unwrap(),
+            &same_dir_dest,
+        )
+        .unwrap();
+        assert!(root.join("untitled.png").is_file());
+        assert_eq!(untitled_same_dir.markdown_embed, "![](untitled.png)");
+
+        // 5. Subfolder in current file's folder
+        let local_sub_dest = MediaDestination {
+            mode: MediaFolderMode::CurrentFileSubfolder,
+            subfolder: "attachments".to_string(),
+        };
+        let local_sub = finalize_temp_file_impl(
+            &write_tmp("t5.tmp"),
+            root.to_str().unwrap(),
+            "https://example.com/sketch.png",
+            "",
+            "image/png",
+            "Sketch",
+            note_dir.to_str().unwrap(),
+            root.to_str().unwrap(),
+            &local_sub_dest,
+        )
+        .unwrap();
+        assert!(note_dir.join("attachments/sketch.png").is_file());
+        assert_eq!(local_sub.markdown_embed, "![Sketch](attachments/sketch.png)");
+
+        // 6. Subfolder in current file's folder falls back to Space subfolder when unsaved
+        let untitled_sub = finalize_temp_file_impl(
+            &write_tmp("t6.tmp"),
+            root.to_str().unwrap(),
+            "https://example.com/fallback.png",
+            "",
+            "image/png",
+            "",
+            "",
+            root.to_str().unwrap(),
+            &local_sub_dest,
+        )
+        .unwrap();
+        assert!(root.join("attachments/fallback.png").is_file());
+        assert_eq!(untitled_sub.markdown_embed, "![](attachments/fallback.png)");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn validates_and_rejects_unsafe_media_subfolders() {
+        assert_eq!(parse_media_subfolder("").unwrap(), vec!["Media"]);
+        assert_eq!(parse_media_subfolder(" /./Media/ ").unwrap(), vec!["Media"]);
+        assert_eq!(
+            parse_media_subfolder(r"Assets\Images\2026").unwrap(),
+            vec!["Assets", "Images", "2026"]
+        );
+        assert!(parse_media_subfolder("../escape").is_err());
+        assert!(parse_media_subfolder("Assets/../escape").is_err());
+        assert!(parse_media_subfolder(".happynotes/media").is_err());
+        assert!(parse_media_subfolder(".HappyNotes").is_err());
+        assert!(parse_media_subfolder("bad:name").is_err());
+        assert!(parse_media_subfolder("trailing.").is_err());
     }
 }

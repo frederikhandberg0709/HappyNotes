@@ -145,6 +145,10 @@ mod ffi {
         fn reference_folder(self: &CanvasFile) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "fileDirectory"]
+        fn file_directory(self: &CanvasFile) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "isModified"]
         fn is_modified(self: &CanvasFile) -> bool;
 
@@ -730,6 +734,14 @@ impl ffi::CanvasFile {
         self.disk
             .as_ref()
             .and_then(|disk| path_url(&disk.reference_root))
+            .unwrap_or_default()
+    }
+
+    fn file_directory(&self) -> QString {
+        self.disk
+            .as_ref()
+            .and_then(|disk| disk.path.parent())
+            .and_then(path_url)
             .unwrap_or_default()
     }
 

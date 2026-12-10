@@ -20,6 +20,7 @@ QtObject {
 
     readonly property SettingsWindow settingsWindow: SettingsWindow {
         editorLayoutMode: app.editorLayoutMode
+        activeWorkspaceFolder: app.activeWorkspaceFolder
         onEditorLayoutModeRequested: mode => app.setEditorLayoutMode(mode)
     }
     readonly property Connections settingsRequests: Connections {
@@ -111,6 +112,7 @@ QtObject {
     property var editorWindowOrder: []
     property var launchWindow: null
     property string editorLayoutMode: "page"
+    property string activeWorkspaceFolder: ""
     property var windowMenuEntries: []
     property bool quitPromptActive: false
     property var tabDropSource: null
@@ -310,9 +312,16 @@ QtObject {
         win.requestActivate()
     }
 
+    function syncActiveWorkspaceFolder() {
+        const win = activeEditorWindow()
+        const folder = win ? (win.workspaceFolder || "") : ""
+        activeWorkspaceFolder = folder.toString()
+    }
+
     function openSettings(page) {
         if (quitPromptActive)
             return
+        syncActiveWorkspaceFolder()
         if (page !== undefined)
             settingsWindow.showPage(page)
         restoreAndActivateWindow(settingsWindow)
@@ -656,11 +665,13 @@ QtObject {
             editorWindowOrder = editorWindowOrder.filter(function(otherId) { return otherId !== id })
             editorWindowOrder.push(id)
             windowManager.setActiveWindow(id)
+            app.syncActiveWorkspaceFolder()
         })
         win.folderChanged.connect(function(id, url) {
             windowManager.setWindowFolder(id, url)
             if (url.toString().length > 0)
                 app.spaceRegistry.noteOpened(url)
+            app.syncActiveWorkspaceFolder()
         })
         win.spaceLeaving.connect(function(id, spaceUrl, tabsJson) {
             app.spaceRegistry.rememberTabs(spaceUrl, tabsJson)
@@ -713,6 +724,7 @@ QtObject {
             delete editorWindows[id]
             editorWindowOrder = editorWindowOrder.filter(function(otherId) { return otherId !== id })
             windowManager.unregisterWindow(id)
+            app.syncActiveWorkspaceFolder()
             Qt.callLater(function() { win.destroy() })
         })
 
@@ -728,6 +740,7 @@ QtObject {
             if (!win.openFolder(registeredFolder))
                 windowManager.setWindowFolder(windowId, "")
         }
+        syncActiveWorkspaceFolder()
 
         if (opts.transferTabId) {
             if (!opts.sourceWindow.moveTabTo(win, opts.transferTabId, 0)) {

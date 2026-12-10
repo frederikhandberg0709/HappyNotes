@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.impl as ControlsImpl
+import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Notes.Editor
@@ -18,6 +19,8 @@ AppearanceWindow {
     hideNativeTitle: true
 
     required property string editorLayoutMode
+    property string activeWorkspaceFolder: ""
+    property string mediaFolderError: ""
     signal editorLayoutModeRequested(string mode)
 
     enum Page { General, Appearance, MarkdownEditor, Canvas, Experimental, About }
@@ -59,6 +62,7 @@ AppearanceWindow {
     readonly property color selectedPageInk: AppearanceSettings.usesGrayscale ? "white" : accent
     readonly property color rule: Qt.alpha(ink, 0.12)
     readonly property color controlFill: Qt.alpha(ink, 0.055)
+    readonly property color errorInk: dark ? "#e5484d" : "#dc3e42"
     // Shared column widths so resettable slider rows line up vertically.
     readonly property int defaultButtonWidth: 58
     readonly property int resettableValueWidth: 56
@@ -68,6 +72,33 @@ AppearanceWindow {
     function showPage(page) {
         searchField.clear()
         currentPage = page
+    }
+
+    function commitMediaFolderField() {
+        const raw = mediaFolderField.text.trim()
+        if (!raw.length) {
+            mediaFolderError = ""
+            GeneralSettings.mediaFolderPath = GeneralSettings.defaultMediaFolderPath
+            mediaFolderField.text = GeneralSettings.mediaFolderPath
+            return
+        }
+        const validation = GeneralSettings.validateMediaFolderPath(mediaFolderField.text)
+        if (validation.ok) {
+            mediaFolderError = ""
+            GeneralSettings.mediaFolderPath = validation.normalized
+            mediaFolderField.text = GeneralSettings.mediaFolderPath
+        } else {
+            mediaFolderError = validation.error || qsTr("Invalid folder path.")
+        }
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            mediaFolderError = ""
+            mediaFolderField.text = GeneralSettings.mediaFolderPath
+        } else {
+            commitMediaFolderField()
+        }
     }
 
     onCurrentPageChanged: scroller.contentY = 0
@@ -606,7 +637,39 @@ AppearanceWindow {
                 if (active && searchField.activeFocus
                         && !searchField.contains(searchField.mapFromItem(null, point.scenePosition)))
                     searchField.focus = false
+                if (active && mediaFolderField.activeFocus
+                        && !mediaFolderField.contains(mediaFolderField.mapFromItem(null, point.scenePosition)))
+                    mediaFolderField.focus = false
             }
+        }
+    }
+
+    NativeDialogs.FolderDialog {
+        id: mediaFolderDialog
+        title: qsTr("Choose Media Folder")
+        onAccepted: {
+            const result = GeneralSettings.resolveChosenMediaFolder(
+                window.activeWorkspaceFolder, selectedFolder)
+            if (!result.ok) {
+                window.mediaFolderError = result.error || qsTr("Choose a folder inside the current Space.")
+                return
+            }
+            window.mediaFolderError = ""
+            if (result.isSpaceRoot) {
+                GeneralSettings.mediaFolderMode = GeneralSettings.SpaceRoot
+            } else {
+                GeneralSettings.mediaFolderMode = GeneralSettings.SpaceSubfolder
+                GeneralSettings.mediaFolderPath = result.relativePath
+                mediaFolderField.text = GeneralSettings.mediaFolderPath
+            }
+        }
+    }
+
+    Connections {
+        target: GeneralSettings
+        function onMediaFolderPathChanged() {
+            if (!mediaFolderField.activeFocus)
+                mediaFolderField.text = GeneralSettings.mediaFolderPath
         }
     }
 
@@ -861,6 +924,148 @@ AppearanceWindow {
                                     checked: GeneralSettings.autoSave
                                     Accessible.name: autoSaveRow.title
                                     onToggled: GeneralSettings.autoSave = checked
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.General
+                            title: qsTr("Media")
+
+                            SettingRow {
+                                id: mediaLocationRow
+                                title: qsTr("Save media to")
+                                description: qsTr("Choose where dropped, pasted, and imported images and videos are saved.")
+                                searchKeywords: qsTr("media attachments images videos folder location save path space root subfolder")
+                                                + " " + mediaLocationChoices.labels.join(" ")
+
+                                ChoiceMenu {
+                                    id: mediaLocationChoices
+                                    label: mediaLocationRow.title
+                                    labels: [
+                                        qsTr("Subfolder in Space"),
+                                        qsTr("Space folder"),
+                                        qsTr("Same folder as current file"),
+                                        qsTr("Subfolder in current file's folder")
+                                    ]
+                                    currentIndex: GeneralSettings.mediaFolderMode
+                                    onActivated: index => {
+                                        window.mediaFolderError = ""
+                                        GeneralSettings.mediaFolderMode = index
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                id: mediaFolderPathRow
+                                title: qsTr("Media folder")
+                                description: GeneralSettings.mediaFolderMode === GeneralSettings.SpaceSubfolder
+                                    ? qsTr("Folder inside your Space (for example, Media or Assets/Images). Created automatically when needed.")
+                                    : qsTr("Subfolder created next to the current note or canvas (for example, Media or Assets).")
+                                searchKeywords: qsTr("media folder path attachments images videos subfolder directory choose browse reset default")
+                                available: GeneralSettings.mediaFolderMode === GeneralSettings.SpaceSubfolder
+                                           || GeneralSettings.mediaFolderMode === GeneralSettings.CurrentFileSubfolder
+                                controlWidth: window.resettableSliderWidth
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Basic.TextField {
+                                            id: mediaFolderField
+
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            implicitHeight: 32
+                                            leftPadding: 10
+                                            rightPadding: 10
+                                            font.pixelSize: 13
+                                            color: window.ink
+                                            hoverEnabled: true
+                                            selectByMouse: true
+                                            placeholderText: GeneralSettings.defaultMediaFolderPath
+                                            placeholderTextColor: window.secondaryInk
+                                            Accessible.name: mediaFolderPathRow.title
+                                            Component.onCompleted: text = GeneralSettings.mediaFolderPath
+
+                                            background: Rectangle {
+                                                radius: 6
+                                                color: mediaFolderField.hovered
+                                                       ? Qt.alpha(window.ink, 0.10) : window.controlFill
+                                                border.color: window.mediaFolderError.length > 0 ? window.errorInk
+                                                    : mediaFolderField.activeFocus ? window.accent : window.rule
+
+                                                Behavior on color {
+                                                    ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
+                                                }
+                                            }
+
+                                            onTextEdited: {
+                                                const raw = text.trim()
+                                                if (!raw.length) {
+                                                    window.mediaFolderError = ""
+                                                    return
+                                                }
+                                                const validation = GeneralSettings.validateMediaFolderPath(text)
+                                                if (validation.ok) {
+                                                    window.mediaFolderError = ""
+                                                    GeneralSettings.mediaFolderPath = validation.normalized
+                                                } else {
+                                                    window.mediaFolderError = validation.error || qsTr("Invalid folder path.")
+                                                }
+                                            }
+
+                                            onEditingFinished: window.commitMediaFolderField()
+                                            onActiveFocusChanged: {
+                                                if (!activeFocus)
+                                                    window.commitMediaFolderField()
+                                            }
+                                            Keys.onEscapePressed: {
+                                                window.mediaFolderError = ""
+                                                text = GeneralSettings.mediaFolderPath
+                                                focus = false
+                                            }
+                                        }
+
+                                        SettingsButton {
+                                            id: chooseMediaFolderButton
+                                            visible: GeneralSettings.mediaFolderMode === GeneralSettings.SpaceSubfolder
+                                                     && window.activeWorkspaceFolder.length > 0
+                                            text: qsTr("Choose…")
+                                            Accessible.name: qsTr("Choose media folder in current Space")
+                                            onClicked: {
+                                                window.mediaFolderError = ""
+                                                mediaFolderDialog.currentFolder = window.activeWorkspaceFolder
+                                                mediaFolderDialog.open()
+                                            }
+                                        }
+
+                                        DefaultButton {
+                                            Layout.alignment: Qt.AlignVCenter
+                                            label: mediaFolderPathRow.title
+                                            enabled: GeneralSettings.mediaFolderPath !== GeneralSettings.defaultMediaFolderPath
+                                                     || mediaFolderField.text !== GeneralSettings.defaultMediaFolderPath
+                                                     || window.mediaFolderError.length > 0
+                                            onClicked: {
+                                                window.mediaFolderError = ""
+                                                GeneralSettings.mediaFolderPath = GeneralSettings.defaultMediaFolderPath
+                                                mediaFolderField.text = GeneralSettings.mediaFolderPath
+                                            }
+                                        }
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: window.mediaFolderError.length > 0
+                                        text: window.mediaFolderError
+                                        color: window.errorInk
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
                                 }
                             }
                         }

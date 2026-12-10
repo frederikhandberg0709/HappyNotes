@@ -242,7 +242,11 @@ Item {
 
     SpanInspector { id: inspector }
     LocalNote { id: note }
-    WebMediaStore { id: webMediaStore }
+    WebMediaStore {
+        id: webMediaStore
+        mediaFolderMode: GeneralSettings.mediaFolderMode
+        mediaFolderPath: GeneralSettings.mediaFolderPath
+    }
     DocumentDiskMonitor {
         id: diskMonitor
         fileUrl: root.canvasPreview || root.snapshotMode ? "" : root.fileUrl
@@ -1240,8 +1244,8 @@ Item {
             if (directPayloadId)
                 webMediaDropArea.releaseDirectPayload(directPayloadId)
             toastRequested(
-                qsTr("Cannot save web media"),
-                qsTr("Save this note or open a workspace so dropped media can be saved to /Media."),
+                qsTr("Cannot save media"),
+                qsTr("Save this note or open a Space before dropping media."),
                 true)
             return
         }

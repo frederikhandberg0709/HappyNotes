@@ -3,12 +3,17 @@
 
 #include <QObject>
 #include <QSettings>
+#include <QUrl>
+#include <QVariantMap>
 
 void registerGeneralSettingsQmlType();
 
 class GeneralSettings : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool autoSave READ autoSave WRITE setAutoSave NOTIFY autoSaveChanged)
+    Q_PROPERTY(MediaFolderMode mediaFolderMode READ mediaFolderMode WRITE setMediaFolderMode NOTIFY mediaFolderModeChanged)
+    Q_PROPERTY(QString mediaFolderPath READ mediaFolderPath WRITE setMediaFolderPath NOTIFY mediaFolderPathChanged)
+    Q_PROPERTY(QString defaultMediaFolderPath READ defaultMediaFolderPath CONSTANT)
     Q_PROPERTY(bool fullWidthToolbar READ fullWidthToolbar WRITE setFullWidthToolbar NOTIFY fullWidthToolbarChanged)
     Q_PROPERTY(bool floatingSidebars READ floatingSidebars WRITE setFloatingSidebars NOTIFY floatingSidebarsChanged)
     // Blurs the content behind floating sidebars.
@@ -23,10 +28,28 @@ class GeneralSettings : public QObject {
     Q_PROPERTY(bool canvasNameLabels READ canvasNameLabels WRITE setCanvasNameLabels NOTIFY canvasNameLabelsChanged)
 
 public:
+    enum MediaFolderMode {
+        SpaceSubfolder,
+        SpaceRoot,
+        CurrentFileFolder,
+        CurrentFileSubfolder,
+    };
+    Q_ENUM(MediaFolderMode)
+
     explicit GeneralSettings(QObject *parent = nullptr);
 
     bool autoSave() const { return autoSave_; }
     void setAutoSave(bool enabled);
+
+    MediaFolderMode mediaFolderMode() const { return mediaFolderMode_; }
+    void setMediaFolderMode(MediaFolderMode mode);
+
+    QString mediaFolderPath() const { return mediaFolderPath_; }
+    void setMediaFolderPath(const QString &path);
+    QString defaultMediaFolderPath() const;
+
+    Q_INVOKABLE QVariantMap validateMediaFolderPath(const QString &rawPath) const;
+    Q_INVOKABLE QVariantMap resolveChosenMediaFolder(const QUrl &workspaceUrl, const QUrl &chosenFolderUrl) const;
 
     bool fullWidthToolbar() const { return fullWidthToolbar_; }
     void setFullWidthToolbar(bool enabled);
@@ -51,6 +74,8 @@ public:
 
 signals:
     void autoSaveChanged();
+    void mediaFolderModeChanged();
+    void mediaFolderPathChanged();
     void fullWidthToolbarChanged();
     void floatingSidebarsChanged();
     void sidebarBlurChanged();
@@ -61,6 +86,8 @@ signals:
 private:
     QSettings settings_;
     bool autoSave_;
+    MediaFolderMode mediaFolderMode_;
+    QString mediaFolderPath_;
     bool fullWidthToolbar_;
     bool floatingSidebars_;
     bool sidebarBlur_;

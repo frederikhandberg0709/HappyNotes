@@ -220,7 +220,11 @@ FocusScope {
         target: GeneralSettings
         function onCanvasNameLabelsChanged() { root.scheduleCoveredLabelsUpdate() }
     }
-    WebMediaStore { id: webMediaStore }
+    WebMediaStore {
+        id: webMediaStore
+        mediaFolderMode: GeneralSettings.mediaFolderMode
+        mediaFolderPath: GeneralSettings.mediaFolderPath
+    }
     DocumentDiskMonitor {
         id: diskMonitor
         fileUrl: root.fileUrl
@@ -1332,7 +1336,7 @@ FocusScope {
             return false
         const result = webMediaStore.finalizeDownloadedFile(
             tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
-            job.alt || "", "", root.workspaceDirectory)
+            job.alt || "", file.fileDirectory(), root.workspaceDirectory)
         if (result && result.ok)
             return commitCanvasWebMediaCard(job, result.fileUrl)
         return false
@@ -1369,7 +1373,7 @@ FocusScope {
         }
         const result = webMediaStore.finalizeDownloadedFile(
             tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
-            job.alt || "", "", root.workspaceDirectory)
+            job.alt || "", file.fileDirectory(), root.workspaceDirectory)
         finishCanvasWebMediaResult(jobId, result, false)
     }
 
@@ -1438,13 +1442,13 @@ FocusScope {
             } else if (cand.kind === "data_uri") {
                 Qt.callLater(() => {
                     const res = webMediaStore.saveDataUri(
-                        cand.url, job.targetRoot, cand.alt || "", "", root.workspaceDirectory)
+                        cand.url, job.targetRoot, cand.alt || "", file.fileDirectory(), root.workspaceDirectory)
                     root.finishCanvasWebMediaResult(job.id, res, false)
                 })
             } else if (cand.kind === "local_file") {
                 Qt.callLater(() => {
                     const res = webMediaStore.importLocalFile(
-                        cand.url, job.targetRoot, cand.alt || "", "", root.workspaceDirectory)
+                        cand.url, job.targetRoot, cand.alt || "", file.fileDirectory(), root.workspaceDirectory)
                     root.finishCanvasWebMediaResult(job.id, res, false)
                 })
             } else if (cand.kind === "direct") {
@@ -4553,7 +4557,7 @@ FocusScope {
                     return
                 const result = webMediaStore.finalizeDownloadedFile(
                     tempPath, job.targetRoot, finalUrl, contentDisposition, contentType,
-                    job.alt || "", "", root.workspaceDirectory)
+                    job.alt || "", file.fileDirectory(), root.workspaceDirectory)
                 root.finishCanvasWebMediaResult(jobId, result, true)
             }
             onDownloadFailed: function(jobId, errorMessage, httpStatus) {
