@@ -52,6 +52,22 @@ mod ffi {
         #[cxx_name = "search"]
         fn search(self: &QuickOpenController, query: &QString, limit: i32) -> QVariant;
 
+        /// Index the files under a local folder path, without tabs or recent files.
+        #[qinvokable]
+        #[cxx_name = "refreshDirectoryIndex"]
+        fn refresh_directory_index(self: Pin<&mut QuickOpenController>, directory: &QString) -> i32;
+
+        /// Search only entries of one file kind (e.g. `"markdown"`), excluding `exclude_url`.
+        #[qinvokable]
+        #[cxx_name = "searchKind"]
+        fn search_kind(
+            self: &QuickOpenController,
+            query: &QString,
+            kind: &QString,
+            exclude_url: &QString,
+            limit: i32,
+        ) -> QVariant;
+
         #[qinvokable]
         #[cxx_name = "clearIndex"]
         fn clear_index(self: Pin<&mut QuickOpenController>);
@@ -100,7 +116,7 @@ struct RecentInput {
 
 impl ffi::QuickOpenController {
     fn refresh_index(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         workspace_url: &QUrl,
         open_tabs_json: &QString,
         recent_files_json: &QString,
@@ -119,9 +135,21 @@ impl ffi::QuickOpenController {
             active_tab_id,
             &active_url_str,
         );
+        self.store_index(entries)
+    }
+
+    fn refresh_directory_index(self: Pin<&mut Self>, directory: &QString) -> i32 {
+        let directory = String::from(directory);
+        let root = (!directory.is_empty())
+            .then(|| PathBuf::from(directory))
+            .filter(|path| path.is_dir());
+        let entries = build_index(root.as_deref(), &[], &[], -1, "");
+        self.store_index(entries)
+    }
+
+    fn store_index(mut self: Pin<&mut Self>, entries: Vec<IndexedEntry>) -> i32 {
         let candidates: Vec<QuickOpenCandidate> = entries.iter().map(to_candidate).collect();
         let count = entries.len().min(i32::MAX as usize) as i32;
-
         {
             let mut rust = self.as_mut().rust_mut();
             rust.entries = entries;
@@ -132,19 +160,62 @@ impl ffi::QuickOpenController {
     }
 
     fn search(&self, query: &QString, limit: i32) -> QVariant {
+        let indices: Vec<usize> = (0..self.entries.len()).collect();
+        self.search_entries(&indices, &self.candidates, query, limit)
+    }
+
+    fn search_kind(
+        &self,
+        query: &QString,
+        kind: &QString,
+        exclude_url: &QString,
+        limit: i32,
+    ) -> QVariant {
+        let kind = String::from(kind);
+        let excluded = String::from(exclude_url);
+        let excluded = (!excluded.is_empty())
+            .then(|| local_path(&QUrl::from(&excluded)).ok())
+            .flatten()
+            .map(|path| canonical_key(&path));
+        let indices: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.kind == kind)
+            .filter(|(_, entry)| {
+                excluded.as_ref().is_none_or(|excluded| {
+                    local_path(&QUrl::from(&entry.url))
+                        .map_or(true, |path| canonical_key(&path) != *excluded)
+                })
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let candidates: Vec<QuickOpenCandidate> =
+            indices.iter().map(|&index| self.candidates[index].clone()).collect();
+        self.search_entries(&indices, &candidates, query, limit)
+    }
+
+    /// Rank `candidates`, whose positions map to `self.entries` through `indices`.
+    fn search_entries(
+        &self,
+        indices: &[usize],
+        candidates: &[QuickOpenCandidate],
+        query: &QString,
+        limit: i32,
+    ) -> QVariant {
         let max_results = if limit <= 0 {
             DEFAULT_SEARCH_LIMIT
         } else {
             (limit as usize).min(200)
         };
         let query_str = String::from(query);
-        let result = search_quick_open(&self.candidates, &query_str, max_results);
+        let result = search_quick_open(candidates, &query_str, max_results);
 
         let items: QList<QVariant> = result
             .matches
             .into_iter()
             .filter_map(|m| {
-                let entry = self.entries.get(m.candidate_index)?;
+                let entry = self.entries.get(*indices.get(m.candidate_index)?)?;
                 let mut map = VariantMap::default();
                 map.insert(QString::from("key"), QVariant::from(&QString::from(&entry.key)));
                 map.insert(QString::from("url"), QVariant::from(&QString::from(&entry.url)));

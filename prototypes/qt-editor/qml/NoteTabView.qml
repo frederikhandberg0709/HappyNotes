@@ -43,7 +43,8 @@ Item {
     readonly property bool canvasTextHasFocus: {
         if (!canvasTextObject)
             return false
-        if (editorContextMenu.visible || codeLanguagePopup.visible || slashCommandPopup.visible || mediaViewer.opened)
+        if (editorContextMenu.visible || codeLanguagePopup.visible || slashCommandPopup.visible
+                || noteLinkPopup.visible || mediaViewer.opened)
             return true
         for (let item = root.Window.window?.activeFocusItem; item; item = item.parent) {
             if (item === root)
@@ -120,6 +121,7 @@ Item {
         && !editor.inputMethodComposing
         && !editorContextMenu.visible
         && !slashCommandPopup.visible
+        && !noteLinkPopup.visible
         && !codeLanguagePopup.visible
         && !editorScrollView.moving
         && !editorTap.pressed
@@ -762,6 +764,7 @@ Item {
         editor.renderedHeadings = []
         editor.renderedCodeBlocks = []
         slashCommandPopup.dismiss()
+        noteLinkPopup.dismiss()
         if (codeLanguagePopup.opened)
             codeLanguagePopup.close()
         editor.mediaHeights = ({})
@@ -1335,6 +1338,7 @@ Item {
         if (codeLanguagePopup.opened)
             codeLanguagePopup.close()
         slashCommandPopup.dismiss()
+        noteLinkPopup.dismiss()
         editor.clearActiveTableCell()
         displayMode = mode
         const previewCell = mode === "live" ? inspector.prepareLivePreview(editor.text, start, end) : null
@@ -1836,6 +1840,7 @@ Item {
             root.outlineJumpScrollActive = false
             root.dismissSourceMediaHover(false, true)
             slashCommandPopup.dismiss()
+            noteLinkPopup.dismiss()
         }
 
         NumberAnimation {
@@ -3264,9 +3269,33 @@ Item {
                         const result = inspector.applySlashCommand(editor.textDocument, start, end, command)
                         if (command === "table")
                             editor.applyInsertedTable(result)
-                        else
-                            editor.applyEditResult(result, false)
+                        else if (editor.applyEditResult(result, false) && command === "note")
+                            Qt.callLater(editor.startNoteLinkBeforeCursor)
                     }
+                }
+
+                NoteLinkPopup {
+                    id: noteLinkPopup
+                    textEditor: editor
+                    viewport: editorScrollView
+                    available: editor.canUseSlashCommands
+                    noteUrl: root.noteUrl
+                    palette: editor.palette
+                    darkMode: editor.isDarkMode
+                    onNoteSelected: function(url, label, start, end) {
+                        editor.applyEditResult(inspector.insertNoteLink(
+                            editor.textDocument, start, end, note.noteDirectory(), url, label), false)
+                    }
+                }
+
+                // Open the note picker for a `[[` that ends at the cursor.
+                function startNoteLinkBeforeCursor() {
+                    if (cursorPosition < 2 || text.slice(cursorPosition - 2, cursorPosition) !== "[[")
+                        return
+                    noteLinkPopup.searchDirectory = root.workspaceDirectory.length > 0
+                        ? root.workspaceDirectory
+                        : note.noteDirectory()
+                    noteLinkPopup.startAfterTyping(cursorPosition - 2)
                 }
 
                 function handleContextMenu(localX, localY, sceneX, sceneY, fromPointer) {
@@ -3404,8 +3433,9 @@ Item {
                         return
                     if (action === "table")
                         applyInsertedTable(inspector.applyFormat(textDocument, selectionStart, selectionEnd, action))
-                    else
-                        applyTextEdit(() => inspector.applyFormat(textDocument, selectionStart, selectionEnd, action))
+                    else if (applyTextEdit(() => inspector.applyFormat(textDocument, selectionStart, selectionEnd, action))
+                             && action === "note")
+                        Qt.callLater(startNoteLinkBeforeCursor)
                 }
 
                 function toggleBulletList() {
@@ -3601,6 +3631,19 @@ Item {
                     if (slashCommandPopup.handleKey(event, modifiers)) {
                         event.accepted = true
                         return
+                    }
+
+                    if (noteLinkPopup.handleKey(event, modifiers)) {
+                        event.accepted = true
+                        return
+                    }
+
+                    // A second `[` after a word boundary opens the note picker once it is typed.
+                    if (canUseSlashCommands && noteLinkPopup.triggerPosition < 0 && !event.isAutoRepeat
+                            && event.text === "[" && selectionStart === selectionEnd
+                            && cursorPosition > 0 && text.charAt(cursorPosition - 1) === "["
+                            && (cursorPosition === 1 || /[\s(]/.test(text.charAt(cursorPosition - 2)))) {
+                        Qt.callLater(startNoteLinkBeforeCursor)
                     }
 
                     if (canUseSlashCommands && slashCommandPopup.triggerPosition < 0 && !event.isAutoRepeat
@@ -4189,7 +4232,7 @@ Item {
         x: Math.round(root.leftInset + (root.contentAreaWidth - width) / 2)
         availableWidth: root.contentAreaWidth - 32
         shown: root.allowsFormattingToolbar && root.isCurrentTab && !root.modalBlocked
-            && (menuOpen || (root.editorHasFocus && !slashCommandPopup.visible
+            && (menuOpen || (root.editorHasFocus && !slashCommandPopup.visible && !noteLinkPopup.visible
                 && !editor.inputMethodComposing
                 && (!root.typing || editor.selectionStart !== editor.selectionEnd)))
         inTable: editor.activeTableIndex >= 0

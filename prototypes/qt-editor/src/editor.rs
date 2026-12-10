@@ -21,13 +21,13 @@ use notes_core::{
     table_append_row, table_arrow_entry,
     table_delete_column, table_delete_row, table_enter, table_insert_line_break,
     table_move_column, table_set_cell, table_tab, toggle_checkbox_at_line, toggle_inline_format,
-    insert_block, set_block_type, toggle_link, toggle_list, toggle_task_completion, BlockType, unescape_cell_text, unescaped_cell_chars, ArrowDirection,
+    insert_block, insert_note_link, set_block_type, toggle_link, toggle_list, toggle_task_completion, BlockType, unescape_cell_text, unescaped_cell_chars, ArrowDirection,
     AttachmentSyntax, CollapseArrowDirection, ColumnSide, CodeBlockSpan, ContextMenuTarget,
     DocumentSpans, HeadingId, HeadingSection, HeadingSpan, InlineFormat, InlineKind, InlineSpan,
     LineInsertPosition, ListKind, ListTabResult, ListToggleKind, MathSpan, MediaSpan, MediaSyntax,
     OutlineHeading, ParagraphDuplicateDirection, ParagraphMoveDirection, ReadingSpans, SearchMatch,
     SearchOptions, SyntaxToken, TableLocation, TableNavigation, TableSearchHighlight, TextEdit,
-    SUPPORTED_LANGUAGES,
+    NOTE_LINK_TRIGGER, SUPPORTED_LANGUAGES,
 };
 
 use crate::{
@@ -40,6 +40,7 @@ use crate::{
         is_image_extension, is_video_extension, is_video_path, local_path, path_url,
         resolve_attachment_reference, resolve_local_media_path, AttachmentResolution,
     },
+    web_media::relative_posix_path,
 };
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
@@ -782,6 +783,18 @@ mod ffi {
             document: &QVariant,
             start: i32,
             end: i32,
+        ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "insertNoteLink"]
+        fn insert_note_link(
+            self: &SpanInspector,
+            document: &QVariant,
+            start: i32,
+            end: i32,
+            note_directory: &QString,
+            target_url: &QString,
+            label: &QString,
         ) -> QVariant;
 
         #[qinvokable]
@@ -1894,6 +1907,15 @@ impl ffi::SpanInspector {
                     return toggle_inline_format(source, selection, InlineFormat::Highlight)
                 }
                 "link" => return toggle_link(source, selection),
+                // Type the picker trigger at the caret; QML opens the note picker after it.
+                "note" => {
+                    let caret = selection.start + NOTE_LINK_TRIGGER.len();
+                    return Some(TextEdit {
+                        range: selection,
+                        replacement: NOTE_LINK_TRIGGER.to_string(),
+                        selection: caret..caret,
+                    });
+                }
                 "text" => BlockType::Paragraph,
                 "h1" => BlockType::Heading(1),
                 "h2" => BlockType::Heading(2),
@@ -2632,6 +2654,26 @@ impl ffi::SpanInspector {
         })
     }
 
+    fn insert_note_link(
+        &self,
+        document: &QVariant,
+        start: i32,
+        end: i32,
+        note_directory: &QString,
+        target_url: &QString,
+        label: &QString,
+    ) -> QVariant {
+        let target_url = QUrl::from(target_url);
+        let Some(destination) = note_link_destination(&String::from(note_directory), &target_url)
+        else {
+            return QVariant::default();
+        };
+        let label = String::from(label);
+        apply_text_edit(document, start, end, |source, range| {
+            insert_note_link(source, range, &label, &destination)
+        })
+    }
+
     fn code_block_tab(
         &self,
         document: &QVariant,
@@ -3328,6 +3370,23 @@ impl ffi::SpanInspector {
             QString::from(&labels.join(" · "))
         }
     }
+}
+
+/// Link to `target_url` relative to the note's folder, or by file URL when the note is unsaved.
+fn note_link_destination(note_directory: &str, target_url: &QUrl) -> Option<String> {
+    let target = local_path(target_url).ok()?;
+    if !note_directory.is_empty() {
+        let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Some(relative) =
+            relative_posix_path(&canonical(Path::new(note_directory)), &canonical(&target))
+        {
+            return Some(relative);
+        }
+    }
+    // Leave the URL unencoded; the Markdown formatter encodes the destination once.
+    let path = target.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+    let separator = if path.starts_with('/') { "" } else { "/" };
+    Some(format!("file://{separator}{path}"))
 }
 
 fn resolved_link_url(note_url: &QString, url: &QUrl) -> QString {
@@ -6627,6 +6686,49 @@ mod tests {
             context_menu_selection_utf16(source, 0, 0, 0, 0, false, true, 1),
             None
         );
+    }
+
+    #[test]
+    fn links_notes_relative_to_the_note_folder_or_by_file_url() {
+        use cxx_qt_lib::{QString, QUrl};
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("notes_editor_note_link_{stamp}"));
+        fs::create_dir_all(dir.join("Daily")).unwrap();
+        fs::create_dir_all(dir.join("Projects/Q1 plans")).unwrap();
+        let target = dir.join("Projects/Q1 plans/Road map.md");
+        fs::write(&target, b"# Road map").unwrap();
+        let target_url = QUrl::from_local_file(&QString::from(target.to_str().unwrap()));
+
+        let daily = dir.join("Daily");
+        assert_eq!(
+            super::note_link_destination(daily.to_str().unwrap(), &target_url).as_deref(),
+            Some("../Projects/Q1 plans/Road map.md")
+        );
+        assert_eq!(
+            super::note_link_destination(dir.to_str().unwrap(), &target_url).as_deref(),
+            Some("Projects/Q1 plans/Road map.md")
+        );
+        let unsaved = super::note_link_destination("", &target_url).unwrap();
+        assert!(unsaved.starts_with("file:///"));
+        assert!(unsaved.ends_with("/Projects/Q1 plans/Road map.md"));
+
+        // The inserted destination must resolve back to the target from the linking note.
+        let note_url = QUrl::from_local_file(&QString::from(daily.join("Today.md").to_str().unwrap()));
+        let link = notes_core::format_markdown_link("Road map", "../Projects/Q1 plans/Road map.md");
+        let parsed = super::collect_link_targets(&link);
+        let (_, url) = parsed.links.first().expect("link span");
+        let resolved = super::resolved_link_url(&note_url.to_qstring(), &QUrl::from(url));
+        assert_eq!(String::from(&resolved), String::from(&target_url.to_encoded().to_string()));
+
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

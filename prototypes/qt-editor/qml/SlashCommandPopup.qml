@@ -25,7 +25,8 @@ DropdownMenu {
         { id: "callout", icon: "info", name: qsTr("Callout"), syntax: "> [!NOTE]", aliases: "note alert admonition" },
         { id: "table", icon: "table", name: qsTr("Table"), syntax: "| |", aliases: "grid" },
         { id: "image", icon: "image-play", name: qsTr("Image / Video"), syntax: "![]()", aliases: "img picture photo media movie clip" },
-        { id: "link", icon: "link", name: qsTr("Link"), syntax: "[]()", aliases: "url hyperlink" }
+        { id: "link", icon: "link", name: qsTr("Link"), syntax: "[]()", aliases: "url hyperlink" },
+        { id: "note", icon: "file-text", name: qsTr("Link to Note"), syntax: "[[", aliases: "note page file wiki internal" }
     ]
     readonly property int edgeMargin: 8
     readonly property rect caret: parent && (visible || triggerPosition >= 0)

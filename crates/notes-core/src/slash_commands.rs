@@ -46,6 +46,8 @@ pub fn apply_slash_command(source: &str, range: Range<usize>, command: &str) -> 
                 label.len()..label.len() + destination.len(),
             )
         }
+        // Open the note link picker, which completes `[[` into a Markdown link.
+        "note" => (crate::NOTE_LINK_TRIGGER.to_string(), 2..2),
         "divider" => {
             // Separate the rule from preceding prose so it cannot become a Setext heading.
             let previous_line = before
@@ -121,6 +123,11 @@ mod tests {
         let updated = link.apply(source);
         assert_eq!(updated, "Prose [Link text](https://) suffix");
         assert_eq!(&updated[link.selection], "https://");
+
+        let note = apply_slash_command(source, 6..11, "note").unwrap();
+        let updated = note.apply(source);
+        assert_eq!(updated, "Prose [[ suffix");
+        assert_eq!(note.selection, 8..8);
 
         let code = apply_slash_command("/code", 0..5, "code").unwrap();
         assert_eq!(code.apply("/code"), "```\n\n```");

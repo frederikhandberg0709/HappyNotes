@@ -1329,28 +1329,7 @@ pub fn format_markdown_media_embed(relative_path: &str, alt: &str) -> String {
         .replace('[', "\\[")
         .replace(']', "\\]");
 
-    let needs_angle_brackets = relative_path.is_empty()
-        || relative_path.chars().any(|c| {
-            c.is_whitespace() || c.is_control() || matches!(c, '(' | ')' | '<' | '>' | '#' | '%' | '&')
-        });
-
-    if !needs_angle_brackets {
-        return format!("![{clean_alt}]({relative_path})");
-    }
-
-    let mut encoded = String::with_capacity(relative_path.len() + 8);
-    for ch in relative_path.chars() {
-        match ch {
-            '%' => encoded.push_str("%25"),
-            '#' => encoded.push_str("%23"),
-            '&' => encoded.push_str("%26"),
-            '<' => encoded.push_str("%3C"),
-            '>' => encoded.push_str("%3E"),
-            ' ' => encoded.push_str("%20"),
-            _ => encoded.push(ch),
-        }
-    }
-    format!("![{clean_alt}](<{encoded}>)")
+    format!("![{clean_alt}]({})", crate::markdown_destination(relative_path))
 }
 
 fn default_label(is_video: bool) -> String {

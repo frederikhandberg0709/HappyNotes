@@ -392,7 +392,7 @@ fn compute_relative_markdown_path(target: &Path, base_dir: Option<&Path>) -> Str
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
-fn relative_posix_path(from_dir: &Path, to_file: &Path) -> Option<String> {
+pub(crate) fn relative_posix_path(from_dir: &Path, to_file: &Path) -> Option<String> {
     let from_comps: Vec<_> = from_dir.components().collect();
     let to_comps: Vec<_> = to_file.components().collect();
 

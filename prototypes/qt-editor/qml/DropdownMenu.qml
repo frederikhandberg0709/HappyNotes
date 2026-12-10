@@ -358,6 +358,8 @@ T.Popup {
 
                 readonly property bool isCurrent:
                     modelData.id === popup.selectedId
+                readonly property bool isFile: !!modelData && modelData.visibleExtension !== undefined
+                readonly property bool hasDetail: !!modelData && !!modelData.detail
 
                 width: listView.width
                 height: popup.rowHeight
@@ -394,6 +396,7 @@ T.Popup {
                         }
 
                         Text {
+                            visible: !rowItem.isFile
                             Layout.fillWidth: true
                             text: rowItem.modelData ? (rowItem.modelData.name || "") : ""
                             textFormat: Text.PlainText
@@ -403,6 +406,35 @@ T.Popup {
                                 ? popup.palette.highlight
                                 : popup.palette.text
                             elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        // File entries fade their extension and show their folder after the name.
+                        FileDisplayNameLabel {
+                            visible: rowItem.isFile
+                            Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                            Layout.preferredWidth: implicitWidth
+                            Layout.maximumWidth: implicitWidth
+                            Layout.minimumWidth: Math.min(implicitWidth, 60)
+                            Layout.fillHeight: true
+                            baseName: rowItem.isFile ? rowItem.modelData.baseName : ""
+                            visibleExtension: rowItem.isFile ? rowItem.modelData.visibleExtension : ""
+                            elideMode: Text.ElideMiddle
+                            font.pixelSize: 13
+                            baseColor: popup.palette.text
+                            extensionColor: Qt.alpha(popup.palette.text, 0.42)
+                        }
+
+                        // Always present for files, so it takes the spare width and the name stays left.
+                        Text {
+                            visible: rowItem.isFile
+                            Layout.fillWidth: true
+                            text: rowItem.hasDetail ? rowItem.modelData.detail : ""
+                            textFormat: Text.PlainText
+                            font.pixelSize: 12
+                            color: popup.palette.placeholderText
+                            elide: Text.ElideLeft
+                            horizontalAlignment: Text.AlignRight
                             verticalAlignment: Text.AlignVCenter
                         }
                     }

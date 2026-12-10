@@ -14,6 +14,7 @@ mod global_search;
 mod headings;
 mod lists;
 mod media;
+mod note_links;
 mod quick_open;
 mod reading;
 mod search;
@@ -50,6 +51,9 @@ pub use lists::{
     ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
 pub use media::{MediaSpan, MediaSyntax};
+pub use note_links::{
+    escape_link_label, format_markdown_link, insert_note_link, markdown_destination, NOTE_LINK_TRIGGER,
+};
 pub use quick_open::{
     rank_quick_open, search_quick_open, QuickOpenCandidate, QuickOpenMatch, QuickOpenSearchResult,
 };
