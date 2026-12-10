@@ -5,6 +5,7 @@ import QtQuick.Dialogs as NativeDialogs
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtMultimedia
 import Notes.Editor
 
 FocusScope {
@@ -77,7 +78,52 @@ FocusScope {
     onSelectedIdsChanged: {
         if (openFolderId && !selectedIds.has(openFolderId))
             openFolderId = ""
+        // A video plays inline only while its card is selected.
+        if (inlineVideoId && !selectedIds.has(inlineVideoId))
+            stopInlineVideo()
         updateHoverMeasurements()
+    }
+    // The video card playing in the canvas. One player serves it, and the card draws its frames.
+    property string inlineVideoId: ""
+    AudioOutput {
+        id: inlineVideoAudio
+        muted: true
+    }
+    MediaPlayer {
+        id: inlineVideoPlayer
+        audioOutput: inlineVideoAudio
+        onErrorOccurred: (error, errorString) => {
+            if (!root.inlineVideoId)
+                return
+            root.stopInlineVideo()
+            root.fileError(qsTr("Could not play video"), errorString || qsTr("Unable to play video."))
+        }
+    }
+
+    // Plays a video card in place, muted at first, or resumes it when it is already loaded.
+    function playInlineVideo(card) {
+        if (snapshotMode || !card.referenceUrl)
+            return
+        if (inlineVideoId !== card.modelData.id) {
+            stopInlineVideo()
+            inlineVideoAudio.muted = true
+            inlineVideoAudio.volume = 1
+            inlineVideoId = card.modelData.id
+            inlineVideoPlayer.source = card.referenceUrl
+        } else if (inlineVideoPlayer.duration > 0
+            && inlineVideoPlayer.position >= inlineVideoPlayer.duration - 50) {
+            inlineVideoPlayer.position = 0
+        }
+        inlineVideoPlayer.play()
+    }
+
+    // Removes the inline player and releases its file. The card shows its poster again.
+    function stopInlineVideo() {
+        if (!inlineVideoId)
+            return
+        inlineVideoPlayer.stop()
+        inlineVideoId = ""
+        inlineVideoPlayer.source = ""
     }
     readonly property var selectedCard: selectedIds.size === 1
         ? cards.find(card => selectedIds.has(card.id)) || null : null
@@ -328,6 +374,8 @@ FocusScope {
         if (snapshotMode)
             snapshotBounds = contentBounds(nextCards)
         const nextIds = new Set(nextCards.map(card => card.id))
+        if (inlineVideoId && !nextIds.has(inlineVideoId))
+            stopInlineVideo()
         const previous = new Map()
         if (reset) {
             cardModel.clear()
@@ -1549,6 +1597,8 @@ FocusScope {
     }
 
     function openMediaViewer(card) {
+        // The viewer plays the video itself.
+        stopInlineVideo()
         const url = file.referenceUrl(card.reference)
         if (!url) {
             fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
@@ -1562,6 +1612,7 @@ FocusScope {
     // Opens the matching attachment with the rest of the canvas media to switch between.
     // With `homeCardId`, media zooms out of its card on the canvas and back into it on close.
     function openCanvasMedia(matches, homeCardId = "") {
+        stopInlineVideo()
         refreshAttachments()
         let items = documentAttachments.filter(item => item.canPreview)
         if (homeCardId) {
@@ -2044,6 +2095,7 @@ FocusScope {
             Qt.callLater(focusEditor)
             attachmentsRefreshTimer.restart()
         } else {
+            inlineVideoPlayer.pause()
             finishCardRename()
             finishTextEditing()
             finishWebEditing()
@@ -2557,6 +2609,9 @@ FocusScope {
                 readonly property bool markdownCard: modelData.kind === "markdown"
                 readonly property bool editingMarkdown: root.markdownEditingId === modelData.id
                 readonly property bool videoCard: modelData.kind === "video"
+                readonly property bool inlineVideo: videoCard && root.inlineVideoId === modelData.id
+                readonly property bool inlineVideoPlaying: inlineVideo
+                    && inlineVideoPlayer.playbackState === MediaPlayer.PlayingState
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
                 readonly property bool linkCard: modelData.kind === "link"
                 readonly property bool folderCard: modelData.kind === "folder"
@@ -2952,6 +3007,50 @@ FocusScope {
                     cornerRadius: Math.max(0, cardItem.cornerRadius - inset)
                 }
 
+                // Frames of the video playing inline. The poster below shows until the first one.
+                Loader {
+                    anchors.fill: mediaImage
+                    active: cardItem.inlineVideo
+                    visible: !cardItem.mediaFlight && !cardItem.inMediaViewer
+
+                    sourceComponent: Item {
+                        VideoOutput {
+                            id: inlineVideoOutput
+                            anchors.fill: parent
+                            fillMode: VideoOutput.PreserveAspectCrop
+                            layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                            layer.effect: MultiEffect {
+                                autoPaddingEnabled: false
+                                maskEnabled: true
+                                maskSource: inlineVideoMask
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 1
+                            }
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: cardItem.heading
+                        }
+
+                        Item {
+                            id: inlineVideoMask
+                            anchors.fill: parent
+                            visible: false
+                            layer.enabled: inlineVideoOutput.layer.enabled
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: mediaImage.cornerRadius
+                                antialiasing: true
+                            }
+                        }
+
+                        Component.onCompleted: inlineVideoPlayer.videoOutput = inlineVideoOutput
+                        Component.onDestruction: {
+                            if (inlineVideoPlayer.videoOutput === inlineVideoOutput)
+                                inlineVideoPlayer.videoOutput = null
+                        }
+                    }
+                }
+
                 Rectangle {
                     anchors.fill: moveArea
                     opacity: cardItem.selectionAmount
@@ -3182,7 +3281,8 @@ FocusScope {
                     id: playGlyph
                     anchors.centerIn: parent
                     active: cardItem.videoCard && !!cardItem.referenceUrl
-                    visible: active && !cardItem.mediaFlight && !cardItem.inMediaViewer
+                    // Shown again when inline playback pauses or ends, to resume it.
+                    visible: active && !cardItem.mediaFlight && !cardItem.inMediaViewer && !cardItem.inlineVideoPlaying
                     sourceComponent: VideoPlayGlyph {}
                     width: Math.min(72, Math.min(cardItem.visibleSize.width, cardItem.visibleSize.height) * 0.30)
                     height: width
@@ -3480,6 +3580,8 @@ FocusScope {
                     property point dragPoint
                     readonly property bool dragging: viewport.cardMoveArea === moveArea
                     property bool pressedPlay: false
+                    // When the play button last started playback, so its double click opens nothing.
+                    property real playClickedAt: 0
                     property bool pressedTwice: false
                     readonly property bool resizing: root.resizeTarget === moveArea
                     property point resizeEdge
@@ -3732,7 +3834,8 @@ FocusScope {
                         }
                         root.editingPointer = false
                         if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
-                            root.activateCard(cardItem.modelData)
+                            playClickedAt = Date.now()
+                            root.playInlineVideo(cardItem)
                         } else if (cardItem.folderCard && mouse.y < folder.item.labelTop) {
                             // A double click opens the folder once.
                             if (pressedTwice || !contains(Qt.point(mouse.x, mouse.y)))
@@ -3757,9 +3860,35 @@ FocusScope {
                                 root.editingPointer = false
                                 root.renameFolder(cardItem.modelData.id)
                             }
+                        } else if (cardItem.videoCard && (isPlayButtonAt(mouse.x, mouse.y)
+                            || Date.now() - playClickedAt < Qt.styleHints.mouseDoubleClickInterval)) {
+                            // The play button only plays in place; the rest of the card opens the viewer.
+                            pressedTwice = true
                         } else {
                             root.activateCard(cardItem.modelData, Qt.point(mouse.x, mouse.y), true)
                         }
+                    }
+                }
+
+                // Controls for the video playing inline, at screen size whatever the zoom.
+                // Cards too small on screen play without them.
+                Loader {
+                    id: inlineVideoControls
+                    anchors.horizontalCenter: moveArea.horizontalCenter
+                    anchors.bottom: moveArea.bottom
+                    anchors.bottomMargin: 10
+                    width: Math.max(0, Math.min(560, moveArea.width - 20))
+                    active: cardItem.inlineVideo && moveArea.width >= 200 && moveArea.height >= 100
+                    visible: !cardItem.mediaFlight && !cardItem.inMediaViewer
+                    enabled: root.inputEnabled && !cardItem.departing
+
+                    sourceComponent: VideoControls {
+                        player: inlineVideoPlayer
+                        audio: inlineVideoAudio
+                        expandable: true
+                        shown: !playing || scrubbing || draggingVolume || hovered || hasFocus
+                            || moveArea.containsMouse
+                        onExpandRequested: root.openMediaViewer(cardItem.modelData)
                     }
                 }
 
