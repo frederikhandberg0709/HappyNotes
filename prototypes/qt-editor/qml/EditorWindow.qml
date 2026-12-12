@@ -4333,6 +4333,15 @@ AppearanceWindow {
             }
         }
 
+        // Translucent window styles show the desktop through the sidebar, so blur it natively too.
+        NativeBlurRegion {
+            anchors.fill: parent
+            active: window.sidebarBlur && AppearanceSettings.translucent
+            cornerRadius: window.floatingSidebarRadius
+            blurRadius: GeneralSettings.sidebarBlurRadius
+            dark: AppearanceSettings.darkTheme
+        }
+
         MouseArea {
             anchors.fill: parent
             z: 1
@@ -5068,6 +5077,15 @@ AppearanceWindow {
                 duration: 260
                 easing.type: Easing.OutCubic
             }
+        }
+
+        // Translucent window styles show the desktop through the sidebar, so blur it natively too.
+        NativeBlurRegion {
+            anchors.fill: parent
+            active: window.sidebarBlur && AppearanceSettings.translucent
+            cornerRadius: window.floatingSidebarRadius
+            blurRadius: GeneralSettings.sidebarBlurRadius
+            dark: AppearanceSettings.darkTheme
         }
 
         MouseArea {

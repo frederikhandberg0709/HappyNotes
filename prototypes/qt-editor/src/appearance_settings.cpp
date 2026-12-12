@@ -1,4 +1,5 @@
 #include "appearance_settings.h"
+#include "native_blur_region.h"
 #include "window_backdrop.h"
 
 #include <QGuiApplication>
@@ -251,12 +252,19 @@ void registerAppearanceSettingsQmlType()
             appearanceSettings = new AppearanceSettings;
             return appearanceSettings;
         });
+    qmlRegisterType<NativeBlurRegion>("Notes.Editor", 1, 0, "NativeBlurRegion");
 }
 
 void requestAppearanceSettings()
 {
     if (appearanceSettings)
         appearanceSettings->requestOpen();
+}
+
+void requestAppearanceAbout()
+{
+    if (appearanceSettings)
+        appearanceSettings->requestOpenAbout();
 }
 
 AppearanceSettings::AppearanceSettings(QObject *parent)

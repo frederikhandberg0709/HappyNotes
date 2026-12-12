@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QInputEvent>
+#include <QMetaObject>
+#include <QPointer>
 #include <QtQml/qqml.h>
 
 #ifndef Q_OS_WIN
@@ -65,17 +67,65 @@ void installTerminationSignalHandlers()
 } // namespace
 #endif
 
+namespace {
+
+QPointer<AppLifecycle> gAppLifecycle;
+
+template <typename Signal>
+void queueAppLifecycleSignal(Signal signal)
+{
+    if (!gAppLifecycle)
+        return;
+    QPointer<AppLifecycle> target = gAppLifecycle;
+    QMetaObject::invokeMethod(target, [target, signal]() {
+        if (target)
+            (target.data()->*signal)();
+    }, Qt::QueuedConnection);
+}
+
+} // namespace
+
 void registerAppLifecycleQmlTypes()
 {
 #ifndef Q_OS_WIN
     installTerminationSignalHandlers();
 #endif
+#ifdef Q_OS_MACOS
+    if (QGuiApplication::platformName() == QLatin1String("cocoa"))
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+#endif
     qmlRegisterType<AppLifecycle>("Notes.Editor", 1, 0, "AppLifecycle");
+}
+
+void requestAppReopen()
+{
+    queueAppLifecycleSignal(&AppLifecycle::reopenRequested);
+}
+
+void requestAppNewWindow()
+{
+    queueAppLifecycleSignal(&AppLifecycle::newWindowRequested);
+}
+
+void requestAppShowAllSpaces()
+{
+    queueAppLifecycleSignal(&AppLifecycle::showAllSpacesRequested);
+}
+
+void requestAppOpenFile()
+{
+    queueAppLifecycleSignal(&AppLifecycle::openFileRequested);
+}
+
+void requestAppOpenFolder()
+{
+    queueAppLifecycleSignal(&AppLifecycle::openFolderRequested);
 }
 
 AppLifecycle::AppLifecycle(QObject *parent)
     : QObject(parent)
 {
+    gAppLifecycle = this;
     quitRecoveryTimer_.setSingleShot(true);
     quitRecoveryTimer_.setInterval(1000);
     connect(&quitRecoveryTimer_, &QTimer::timeout,
@@ -96,6 +146,8 @@ AppLifecycle::AppLifecycle(QObject *parent)
 
 AppLifecycle::~AppLifecycle()
 {
+    if (gAppLifecycle == this)
+        gAppLifecycle.clear();
     if (auto *app = QCoreApplication::instance())
         app->removeEventFilter(this);
 }

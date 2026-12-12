@@ -303,6 +303,8 @@ fn main() {
         "src/media_image.cpp",
         "src/media_viewer_scroll.h",
         "src/media_viewer_scroll.cpp",
+        "src/native_blur_region.h",
+        "src/native_blur_region.cpp",
         "src/trackpad_horizontal_swipe.h",
         "src/trackpad_horizontal_swipe.cpp",
         "src/web_engine.h",
@@ -332,6 +334,7 @@ fn main() {
             println!("cargo:rustc-link-lib=framework=AVFoundation");
             println!("cargo:rustc-link-lib=framework=CoreMedia");
             println!("cargo:rustc-link-lib=framework=CoreGraphics");
+            println!("cargo:rustc-link-lib=framework=QuartzCore");
         }
         "windows" => println!("cargo:rustc-link-lib=dwmapi"),
         _ => {}

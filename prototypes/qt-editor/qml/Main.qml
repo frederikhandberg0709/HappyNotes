@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs as NativeDialogs
 import Notes.Editor
 
 QtObject {
@@ -9,6 +10,31 @@ QtObject {
     readonly property AppLifecycle appLifecycle: AppLifecycle {
         onQuitRequested: app.handleOsQuitRequested()
         onQuitAborted: app.handleOsQuitAborted()
+        onReopenRequested: app.handleReopenRequested()
+        onNewWindowRequested: app.handleAppNewWindowRequested()
+        onShowAllSpacesRequested: app.handleAppShowAllSpacesRequested()
+        onOpenFileRequested: app.handleAppOpenFileRequested()
+        onOpenFolderRequested: app.handleAppOpenFolderRequested()
+    }
+    readonly property NativeDialogs.FileDialog appOpenFileDialog: NativeDialogs.FileDialog {
+        title: qsTr("Open File")
+        nameFilters: [qsTr("Notes and canvases (*.md *.markdown *.canvas.json)"), qsTr("All files (*)")]
+        onAccepted: {
+            const error = app.openFileFromLaunch(selectedFile)
+            if (error.length > 0)
+                app.showAppError(qsTr("Could not open file"), error)
+        }
+    }
+    readonly property NativeDialogs.FolderDialog appOpenFolderDialog: NativeDialogs.FolderDialog {
+        title: qsTr("Open Folder as Space")
+        onAccepted: {
+            const error = app.openSpace(selectedFolder.toString(), {})
+            if (error.length > 0)
+                app.showAppError(qsTr("Could not open Space"), error)
+        }
+    }
+    readonly property NativeDialogs.MessageDialog appErrorDialog: NativeDialogs.MessageDialog {
+        buttons: NativeDialogs.MessageDialog.Ok
     }
     readonly property Timer geometryPersistTimer: Timer {
         interval: 250
@@ -325,6 +351,53 @@ QtObject {
         if (page !== undefined)
             settingsWindow.showPage(page)
         restoreAndActivateWindow(settingsWindow)
+    }
+
+    function showAppError(heading, message) {
+        appErrorDialog.title = heading
+        appErrorDialog.text = message
+        appErrorDialog.open()
+    }
+
+    function hasAnyOpenWindow() {
+        return sortedEditorWindowIds().length > 0
+            || launchWindow !== null
+            || settingsWindow.visible
+    }
+
+    function handleReopenRequested() {
+        if (quitPromptActive || windowManager.isQuitting())
+            return
+        if (hasAnyOpenWindow())
+            return
+        openLaunchWindow()
+    }
+
+    function handleAppNewWindowRequested() {
+        if (quitPromptActive || windowManager.isQuitting())
+            return
+        if (sortedEditorWindowIds().length > 0)
+            openNewWindowForSource(0)
+        else
+            openLaunchWindow()
+    }
+
+    function handleAppShowAllSpacesRequested() {
+        if (quitPromptActive || windowManager.isQuitting())
+            return
+        openLaunchWindow()
+    }
+
+    function handleAppOpenFileRequested() {
+        if (quitPromptActive || windowManager.isQuitting())
+            return
+        appOpenFileDialog.open()
+    }
+
+    function handleAppOpenFolderRequested() {
+        if (quitPromptActive || windowManager.isQuitting())
+            return
+        appOpenFolderDialog.open()
     }
 
     function activateWindow(targetWindowId, isLaunch) {
@@ -715,6 +788,9 @@ QtObject {
         win.activateWindowRequested.connect(function(targetId, isLaunch) {
             app.activateWindow(targetId, isLaunch)
         })
+        win.Component.destruction.connect(function() {
+            windowManager.syncNativeWindowMenu()
+        })
         win.windowClosed.connect(function(id) {
             app.clearTabDrop(win)
             if (tabDropTarget === win) {
@@ -725,7 +801,10 @@ QtObject {
             editorWindowOrder = editorWindowOrder.filter(function(otherId) { return otherId !== id })
             windowManager.unregisterWindow(id)
             app.syncActiveWorkspaceFolder()
-            Qt.callLater(function() { win.destroy() })
+            Qt.callLater(function() {
+                win.destroy()
+                windowManager.syncNativeWindowMenu()
+            })
         })
 
         windowManager.setWindowTitle(windowId, win.title)
@@ -907,11 +986,17 @@ QtObject {
                 win.close()
         })
 
+        win.Component.destruction.connect(function() {
+            windowManager.syncNativeWindowMenu()
+        })
         win.windowClosed.connect(function() {
             if (launchWindow === win)
                 launchWindow = null
             windowManager.setLaunchWindowOpen(false)
-            Qt.callLater(function() { win.destroy() })
+            Qt.callLater(function() {
+                win.destroy()
+                windowManager.syncNativeWindowMenu()
+            })
         })
 
         syncWindowMenu()

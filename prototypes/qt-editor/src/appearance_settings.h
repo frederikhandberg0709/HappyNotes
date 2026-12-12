@@ -16,6 +16,7 @@ class QWindow;
 
 void registerAppearanceSettingsQmlType();
 void requestAppearanceSettings();
+void requestAppearanceAbout();
 
 class AppearanceSettings : public QObject {
     Q_OBJECT

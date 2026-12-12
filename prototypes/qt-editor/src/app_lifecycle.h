@@ -9,6 +9,11 @@
 #endif
 
 void registerAppLifecycleQmlTypes();
+void requestAppReopen();
+void requestAppNewWindow();
+void requestAppShowAllSpaces();
+void requestAppOpenFile();
+void requestAppOpenFolder();
 
 class AppLifecycle : public QObject {
     Q_OBJECT
@@ -29,6 +34,11 @@ signals:
     void quitRequested();
     void quitAborted();
     void linkModifierHeldChanged();
+    void reopenRequested();
+    void newWindowRequested();
+    void showAllSpacesRequested();
+    void openFileRequested();
+    void openFolderRequested();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
