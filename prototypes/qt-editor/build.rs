@@ -53,6 +53,8 @@ fn compile_shaders(out_dir: &Path) -> PathBuf {
         "shaders/rounded_media_image.vert",
         "shaders/rounded_media_image.frag",
         "shaders/soft_shadow.frag",
+        "shaders/window_cutout.vert",
+        "shaders/window_cutout.frag",
     ];
     let mut qrc_entries = String::new();
 
@@ -211,6 +213,7 @@ fn main() {
             .qml_file("qml/SpaceSwitcherOverlay.qml")
             .qml_file("qml/SettingsWindow.qml")
             .qml_file("qml/SidebarBackground.qml")
+            .qml_file("qml/FloatingCardShadow.qml")
             .qml_file("qml/SidebarBlurBackdrop.qml")
             .qml_file("qml/SidebarToggleButton.qml")
             .qml_file("qml/SlashCommandPopup.qml")

@@ -1624,10 +1624,9 @@ AppearanceWindow {
 
                             SettingRow {
                                 id: sidebarBlurRadiusRow
-                                title: qsTr("Sidebar blur radius")
-                                description: qsTr("How strongly content behind floating sidebars is blurred.")
-                                searchKeywords: qsTr("experimental sidebar floating blur radius strength amount frosted glass reset default")
-                                available: GeneralSettings.floatingSidebars && GeneralSettings.sidebarBlur
+                                title: qsTr("Blur intensity")
+                                description: qsTr("How strongly content behind floating sidebars and canvas zoom buttons is blurred.")
+                                searchKeywords: qsTr("experimental sidebar floating blur radius intensity strength amount frosted glass translucent zoom buttons canvas reset default")
                                 controlWidth: window.resettableSliderWidth
 
                                 ValueSlider {

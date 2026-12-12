@@ -4391,29 +4391,18 @@ AppearanceWindow {
             id: leftSidebarHover
         }
 
-        Rectangle {
-            id: leftSidebarShadowEmitter
+        // Translucent window styles keep the card area empty so the desktop shows through.
+        FloatingCardShadow {
             anchors.fill: parent
-            radius: window.floatingSidebarRadius
-            color: AppearanceSettings.darkTheme ? "#121216" : "#ffffff"
-            antialiasing: true
-            visible: false
-        }
-
-        MultiEffect {
-            anchors.fill: leftSidebarShadowEmitter
-            source: leftSidebarShadowEmitter
             visible: window.floatingSidebars && sidebarViewport.openProgress > 0.05
             opacity: sidebarViewport.openProgress
-            autoPaddingEnabled: true
-            shadowEnabled: true
+            cornerRadius: window.floatingSidebarRadius
+            fillColor: AppearanceSettings.darkTheme ? "#121216" : "#ffffff"
+            hollow: AppearanceSettings.translucent
             shadowColor: Qt.alpha("#000000", AppearanceSettings.darkTheme ? 0.42 : 0.14)
-            shadowOpacity: 1.0
             shadowBlur: 0.78
             blurMax: 24
-            shadowHorizontalOffset: 0
             shadowVerticalOffset: 6
-            shadowScale: 1.0
         }
 
         SidebarBlurBackdrop {
@@ -5148,29 +5137,18 @@ AppearanceWindow {
             id: rightSidebarHover
         }
 
-        Rectangle {
-            id: rightSidebarShadowEmitter
+        // Translucent window styles keep the card area empty so the desktop shows through.
+        FloatingCardShadow {
             anchors.fill: parent
-            radius: window.floatingSidebarRadius
-            color: AppearanceSettings.darkTheme ? "#121216" : "#ffffff"
-            antialiasing: true
-            visible: false
-        }
-
-        MultiEffect {
-            anchors.fill: rightSidebarShadowEmitter
-            source: rightSidebarShadowEmitter
             visible: window.floatingSidebars && rightSidebarViewport.openProgress > 0.05
             opacity: rightSidebarViewport.openProgress
-            autoPaddingEnabled: true
-            shadowEnabled: true
+            cornerRadius: window.floatingSidebarRadius
+            fillColor: AppearanceSettings.darkTheme ? "#121216" : "#ffffff"
+            hollow: AppearanceSettings.translucent
             shadowColor: Qt.alpha("#000000", AppearanceSettings.darkTheme ? 0.42 : 0.14)
-            shadowOpacity: 1.0
             shadowBlur: 0.78
             blurMax: 24
-            shadowHorizontalOffset: 0
             shadowVerticalOffset: 6
-            shadowScale: 1.0
         }
 
         SidebarBlurBackdrop {

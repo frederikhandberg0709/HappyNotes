@@ -6,6 +6,8 @@
 
 // Blurs what is behind the window under this item's visible area, so translucent
 // window styles blur the desktop behind floating chrome and not only the app's own content.
+// While active it also erases whatever the window drew beneath it, so sharp content
+// under translucent chrome doesn't show through the blurred copy drawn above it.
 class NativeBlurRegion : public QQuickItem
 {
     Q_OBJECT
@@ -35,6 +37,8 @@ signals:
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
 
 private:
     void attach(QQuickWindow *window);

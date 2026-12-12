@@ -4740,13 +4740,23 @@ FocusScope {
                 }
             }
 
+            // Translucent window styles show the desktop through the button, so blur it natively.
+            NativeBlurRegion {
+                anchors.fill: parent
+                active: AppearanceSettings.translucent && button.visible
+                cornerRadius: surface.cornerRadius
+                blurRadius: GeneralSettings.sidebarBlurRadius
+                dark: AppearanceSettings.darkTheme
+            }
+
             // The canvas background is drawn by the window, outside the captured viewport, so the
             // capture is transparent between cards. Without an opaque base, blurred text becomes a
-            // faint smear and the sharp text underneath shows straight through.
+            // faint smear and the sharp text underneath shows straight through. Translucent window
+            // styles skip it so the button shows what is behind the window, like the sidebar.
             Rectangle {
                 anchors.fill: parent
                 radius: surface.cornerRadius
-                visible: button.blurAvailable
+                visible: button.blurAvailable && !AppearanceSettings.translucent
                 color: colors.window
             }
 
@@ -4757,7 +4767,9 @@ FocusScope {
                 autoPaddingEnabled: false
                 blurEnabled: true
                 blur: 1
-                blurMax: 32
+                // The capture is at 1x while sidebars blur a half-resolution capture,
+                // so two thirds of the setting keeps the default at the original 32.
+                blurMax: Math.max(4, Math.round(GeneralSettings.sidebarBlurRadius * 2 / 3))
                 maskEnabled: true
                 maskSource: mask
             }
