@@ -7,16 +7,21 @@
 
 #include "window_backdrop.h"
 
-// Behind-window blur under one region of the window. Its blur radius follows the
-// in-app blur it sits beneath, which AppKit only exposes through the backdrop layer.
-@interface HappyNotesBlurRegionView : NSVisualEffectView
+// Behind-window blur that AppKit's material layers can be tuned on. AppKit only
+// exposes them through the private layer tree, so each adjustment is best effort and
+// leaves the stock material in place when the tree looks different.
+@interface HappyNotesBlurView : NSVisualEffectView
+// Gaussian blur radius in points; 0 keeps the material's own radius.
 @property(nonatomic) CGFloat happyNotesBlurRadius;
+// Hides the material's fill and tone layers so only the blur remains and the
+// window color drawn by Qt alone decides how light or dark the window is.
+@property(nonatomic) BOOL happyNotesBlurOnly;
 @property(nonatomic) CGFloat happyNotesCornerRadius;
-- (void)happyNotesApplyBlurRadius;
-- (void)happyNotesScheduleBlurRadius;
+- (void)happyNotesApplyAdjustments;
+- (void)happyNotesScheduleAdjustments;
 @end
 
-@implementation HappyNotesBlurRegionView
+@implementation HappyNotesBlurView
 
 - (void)dealloc
 {
@@ -37,13 +42,10 @@
     return nil;
 }
 
-- (void)happyNotesApplyBlurRadius
+- (void)happyNotesApplyBlurRadius:(CALayer *)backdrop
 {
-    if (self.happyNotesBlurRadius <= 0 || !self.layer)
-        return;
-    CALayer *backdrop = [self happyNotesBackdropLayer:self.layer depth:0];
     NSArray *filters = backdrop.filters;
-    if (!filters.count)
+    if (self.happyNotesBlurRadius <= 0 || !filters.count)
         return;
 
     NSNumber *radius = @(self.happyNotesBlurRadius);
@@ -51,8 +53,8 @@
     @try {
         for (NSUInteger i = 0; i < filters.count; ++i) {
             id filter = filters[i];
-            if (![filter respondsToSelector:@selector(name)]
-                || ![[filter valueForKey:@"name"] isEqual:@"gaussianBlur"])
+            // AppKit renames the filter ("gaussianBlur 2") when it rebuilds it.
+            if (![[filter valueForKey:@"type"] isEqual:@"gaussianBlur"])
                 continue;
             if ([[filter valueForKey:@"inputRadius"] isEqual:radius])
                 continue;
@@ -65,39 +67,59 @@
     } @catch (NSException *) {
         return;
     }
-    if (updated) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
+    if (updated)
         backdrop.filters = updated;
-        [CATransaction commit];
+}
+
+- (void)happyNotesApplyTint:(CALayer *)backdrop
+{
+    // The fill, tone (lighten blend) and desktop tint layers sit beside the backdrop.
+    // The lighten blend keeps the window from ever getting darker than its gray tone.
+    for (CALayer *sibling in backdrop.superlayer.sublayers) {
+        if (sibling != backdrop && sibling.hidden != self.happyNotesBlurOnly)
+            sibling.hidden = self.happyNotesBlurOnly;
     }
 }
 
-- (void)happyNotesScheduleBlurRadius
+- (void)happyNotesApplyAdjustments
 {
-    // AppKit rebuilds the material's filters after these changes.
-    [self happyNotesApplyBlurRadius];
+    if (!self.layer)
+        return;
+    CALayer *backdrop = [self happyNotesBackdropLayer:self.layer depth:0];
+    if (!backdrop)
+        return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self happyNotesApplyBlurRadius:backdrop];
+    [self happyNotesApplyTint:backdrop];
+    [CATransaction commit];
+}
+
+- (void)happyNotesScheduleAdjustments
+{
+    // AppKit rebuilds the material's layers after these changes.
+    [self happyNotesApplyAdjustments];
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self happyNotesApplyBlurRadius];
+        [self happyNotesApplyAdjustments];
     });
 }
 
 - (void)updateLayer
 {
     [super updateLayer];
-    [self happyNotesApplyBlurRadius];
+    [self happyNotesApplyAdjustments];
 }
 
 - (void)layout
 {
     [super layout];
-    [self happyNotesApplyBlurRadius];
+    [self happyNotesApplyAdjustments];
 }
 
 - (void)viewDidChangeEffectiveAppearance
 {
     [super viewDidChangeEffectiveAppearance];
-    [self happyNotesScheduleBlurRadius];
+    [self happyNotesScheduleAdjustments];
 }
 
 - (void)viewDidMoveToWindow
@@ -113,20 +135,20 @@
             [center addObserver:self selector:@selector(happyNotesWindowChanged:) name:name
                          object:window];
         }
-        [self happyNotesScheduleBlurRadius];
+        [self happyNotesScheduleAdjustments];
     }
 }
 
 - (void)happyNotesWindowChanged:(NSNotification *)notification
 {
-    [self happyNotesScheduleBlurRadius];
+    [self happyNotesScheduleAdjustments];
 }
 
 @end
 
 // Matches the Qt content view so regions use its top-left logical coordinates.
 @interface HappyNotesBlurRegionContainer : NSView
-@property(nonatomic, readonly) NSMutableDictionary<NSValue *, HappyNotesBlurRegionView *> *regions;
+@property(nonatomic, readonly) NSMutableDictionary<NSValue *, HappyNotesBlurView *> *regions;
 @end
 
 @implementation HappyNotesBlurRegionContainer
@@ -273,7 +295,7 @@ void applyNativeWindowBackdrop(QWindow *window, WindowBackdrop backdrop, qreal g
             } else
 #endif
             {
-                auto *effect = [[[NSVisualEffectView alloc] initWithFrame:frameView.bounds] autorelease];
+                auto *effect = [[[HappyNotesBlurView alloc] initWithFrame:frameView.bounds] autorelease];
                 effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
                 effect.state = NSVisualEffectStateActive;
                 material = effect;
@@ -299,9 +321,16 @@ void applyNativeWindowBackdrop(QWindow *window, WindowBackdrop backdrop, qreal g
             }
         }
 #endif
-        auto *effect = (NSVisualEffectView *)material;
+        auto *effect = (HappyNotesBlurView *)material;
         effect.material = backdrop == WindowBackdrop::FrostedGlass
             ? NSVisualEffectMaterialWindowBackground : NSVisualEffectMaterialUnderWindowBackground;
+        // In Blur style the backdrop opacity setting alone tints the window, so the
+        // window color can stay dark however transparent it is.
+        const BOOL blurOnly = backdrop == WindowBackdrop::Blur;
+        if (effect.happyNotesBlurOnly != blurOnly) {
+            effect.happyNotesBlurOnly = blurOnly;
+            [effect happyNotesScheduleAdjustments];
+        }
     }
 }
 
@@ -325,13 +354,15 @@ void setNativeBlurRegion(QWindow *window, const void *key, const QRectF &rect, q
         placeBlurRegions(host);
 
         NSValue *regionKey = [NSValue valueWithPointer:key];
-        HappyNotesBlurRegionView *region = container.regions[regionKey];
+        HappyNotesBlurView *region = container.regions[regionKey];
         if (!region) {
-            region = [[[HappyNotesBlurRegionView alloc] initWithFrame:NSZeroRect] autorelease];
+            region = [[[HappyNotesBlurView alloc] initWithFrame:NSZeroRect] autorelease];
             region.blendingMode = NSVisualEffectBlendingModeBehindWindow;
             region.material = NSVisualEffectMaterialUnderWindowBackground;
             region.state = NSVisualEffectStateActive;
             region.happyNotesCornerRadius = -1;
+            // The sidebar draws its own tint, controlled by the Sidebar opacity setting.
+            region.happyNotesBlurOnly = YES;
             container.regions[regionKey] = region;
             [container addSubview:region];
         }
@@ -349,7 +380,7 @@ void setNativeBlurRegion(QWindow *window, const void *key, const QRectF &rect, q
             region.appearance = appearance;
         if (region.happyNotesBlurRadius != blurRadius) {
             region.happyNotesBlurRadius = blurRadius;
-            [region happyNotesScheduleBlurRadius];
+            [region happyNotesScheduleAdjustments];
         }
     }
 }

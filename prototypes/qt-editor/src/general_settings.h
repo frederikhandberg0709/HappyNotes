@@ -23,6 +23,9 @@ class GeneralSettings : public QObject {
     Q_PROPERTY(int defaultSidebarBlurRadius READ defaultSidebarBlurRadius CONSTANT)
     Q_PROPERTY(int minimumSidebarBlurRadius READ minimumSidebarBlurRadius CONSTANT)
     Q_PROPERTY(int maximumSidebarBlurRadius READ maximumSidebarBlurRadius CONSTANT)
+    // How much of the window color covers floating sidebars, from 0 (clear) to 1 (opaque).
+    Q_PROPERTY(qreal sidebarOpacity READ sidebarOpacity WRITE setSidebarOpacity NOTIFY sidebarOpacityChanged)
+    Q_PROPERTY(qreal defaultSidebarOpacity READ defaultSidebarOpacity CONSTANT)
     Q_PROPERTY(bool spaceSwitcherInSidebar READ spaceSwitcherInSidebar WRITE setSpaceSwitcherInSidebar NOTIFY spaceSwitcherInSidebarChanged)
     // Shows names below every object on the canvas, like folders do.
     Q_PROPERTY(bool canvasNameLabels READ canvasNameLabels WRITE setCanvasNameLabels NOTIFY canvasNameLabelsChanged)
@@ -66,6 +69,10 @@ public:
     int minimumSidebarBlurRadius() const;
     int maximumSidebarBlurRadius() const;
 
+    qreal sidebarOpacity() const { return sidebarOpacity_; }
+    void setSidebarOpacity(qreal opacity);
+    qreal defaultSidebarOpacity() const;
+
     bool spaceSwitcherInSidebar() const { return spaceSwitcherInSidebar_; }
     void setSpaceSwitcherInSidebar(bool enabled);
 
@@ -80,6 +87,7 @@ signals:
     void floatingSidebarsChanged();
     void sidebarBlurChanged();
     void sidebarBlurRadiusChanged();
+    void sidebarOpacityChanged();
     void spaceSwitcherInSidebarChanged();
     void canvasNameLabelsChanged();
 
@@ -92,6 +100,7 @@ private:
     bool floatingSidebars_;
     bool sidebarBlur_;
     int sidebarBlurRadius_;
+    qreal sidebarOpacity_;
     bool spaceSwitcherInSidebar_;
     bool canvasNameLabels_;
 };

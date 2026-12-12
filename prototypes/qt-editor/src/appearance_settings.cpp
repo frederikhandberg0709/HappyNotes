@@ -508,7 +508,8 @@ QVariantList AppearanceSettings::primaryColorPresets() const
 
 qreal AppearanceSettings::defaultBlurBackgroundOpacity() const
 {
-    return nativeBlurAvailable_ ? 0.36 : 0.86;
+    // The native Blur material is blur only, so this alone sets how dark the window is.
+    return nativeBlurAvailable_ ? 0.6 : 0.86;
 }
 
 qreal AppearanceSettings::blurBackgroundOpacity() const

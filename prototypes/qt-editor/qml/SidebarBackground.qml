@@ -21,12 +21,10 @@ Rectangle {
 
     radius: cornerRadius
     antialiasing: cornerRadius > 0
+    // Floating cards use the Sidebar opacity setting whenever something shows through
+    // them. Without blur in the solid style they stay near-opaque to keep text legible.
     color: Qt.alpha(baseColor, floatingStyle
-        ? (blurBehind
-            ? (AppearanceSettings.darkTheme ? 0.70 : 0.74)
-            : AppearanceSettings.translucent
-            ? (AppearanceSettings.darkTheme ? 0.84 : 0.86)
-            : 0.98)
+        ? (blurBehind || AppearanceSettings.translucent ? GeneralSettings.sidebarOpacity : 0.98)
         : 0.64)
     border.width: floatingStyle ? 1 : 0
     border.color: Qt.alpha(palette.windowText, floatingStyle && hovered

@@ -1647,6 +1647,27 @@ AppearanceWindow {
                             }
 
                             SettingRow {
+                                id: sidebarOpacityRow
+                                title: qsTr("Sidebar opacity")
+                                description: qsTr("Adjust how much window color covers floating sidebars. Lower values let more of the blurred content behind them show through.")
+                                searchKeywords: qsTr("experimental sidebar floating opacity transparency translucent background tint reset default")
+                                available: GeneralSettings.floatingSidebars
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: sidebarOpacityRow.title
+                                    value: GeneralSettings.sidebarOpacity
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: GeneralSettings.defaultSidebarOpacity
+                                    onMoved: GeneralSettings.sidebarOpacity = value
+                                    onResetRequested: GeneralSettings.sidebarOpacity = defaultValue
+                                }
+                            }
+
+                            SettingRow {
                                 id: spaceSwitcherInSidebarRow
                                 title: qsTr("Space switcher in sidebar")
                                 description: qsTr("Move the Space switcher to the bottom of the left sidebar, below any docked panels. It returns to the toolbar while the left sidebar is closed.")
