@@ -2638,8 +2638,9 @@ FocusScope {
                     if (needsLinkDetails)
                         Qt.callLater(loadMissingLinkDetails)
                 }
-                readonly property bool hovered: moveArea.containsMouse && moveArea.enabled
-                    && !panArea.pressed && !editingMarkdown && !editingText && !interactiveWeb
+                // The inline video controls take the hover from the move area while the pointer is over them.
+                readonly property bool hovered: (moveArea.containsMouse || inlineVideoControls.item?.hovered === true)
+                    && moveArea.enabled && !panArea.pressed && !editingMarkdown && !editingText && !interactiveWeb
                 onHoveredChanged: {
                     if (hovered)
                         viewport.rawHoveredCard = cardItem
