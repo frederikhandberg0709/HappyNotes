@@ -1,5 +1,6 @@
 #include "appearance_settings.h"
 #include "native_blur_region.h"
+#include "window_title_bar.h"
 #include "window_backdrop.h"
 
 #include <QGuiApplication>
@@ -253,6 +254,7 @@ void registerAppearanceSettingsQmlType()
             return appearanceSettings;
         });
     qmlRegisterType<NativeBlurRegion>("Notes.Editor", 1, 0, "NativeBlurRegion");
+    qmlRegisterType<WindowTitleBar>("Notes.Editor", 1, 0, "WindowTitleBar");
 }
 
 void requestAppearanceSettings()

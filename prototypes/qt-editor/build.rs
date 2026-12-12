@@ -219,6 +219,7 @@ fn main() {
             .qml_file("qml/VideoControls.qml")
             .qml_file("qml/VideoPlayGlyph.qml")
             .qml_file("qml/VideoTabView.qml")
+            .qml_file("qml/WindowDragArea.qml")
             .qml_file("qml/WindowMenu.qml"),
     )
     .qrc(shaders_qrc)
@@ -311,6 +312,8 @@ fn main() {
         "src/web_engine.cpp",
         "src/web_media_drop.h",
         "src/web_media_drop.cpp",
+        "src/window_title_bar.h",
+        "src/window_title_bar.cpp",
         "src/workspace_watcher.h",
         "src/workspace_watcher.cpp",
     ])

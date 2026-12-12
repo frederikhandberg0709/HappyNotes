@@ -398,3 +398,71 @@ void removeNativeBlurRegion(QWindow *window, const void *key)
         [container.regions removeObjectForKey:regionKey];
     }
 }
+
+void setNativeTitleBarToolbar(QWindow *window, bool enabled, bool tall)
+{
+    if (!nativeWindowBlurAvailable() || !window->handle())
+        return;
+
+    @autoreleasepool {
+        NSWindow *nativeWindow = nativeView(window).window;
+        if (!nativeWindow)
+            return;
+        if (!enabled) {
+            nativeWindow.toolbar = nil;
+            return;
+        }
+        // An empty toolbar only sets the title bar height; clicks still reach Qt below it.
+        if (!nativeWindow.toolbar) {
+            auto *toolbar = [[[NSToolbar alloc] initWithIdentifier:@"HappyNotesTitleBar"] autorelease];
+            toolbar.allowsUserCustomization = NO;
+            nativeWindow.toolbar = toolbar;
+        }
+        nativeWindow.toolbarStyle = tall ? NSWindowToolbarStyleUnified : NSWindowToolbarStyleUnifiedCompact;
+        nativeWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        nativeWindow.titleVisibility = NSWindowTitleHidden;
+        [nativeWindow layoutIfNeeded];
+    }
+}
+
+QRectF nativeWindowControlsRect(QWindow *window)
+{
+    if (!nativeWindowBlurAvailable() || !window->handle())
+        return {};
+
+    @autoreleasepool {
+        NSView *host = nativeView(window);
+        NSWindow *nativeWindow = host.window;
+        if (!nativeWindow)
+            return {};
+        NSRect bounds = NSZeroRect;
+        for (NSWindowButton kind : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+            NSButton *button = [nativeWindow standardWindowButton:kind];
+            if (!button || button.hidden || !button.superview)
+                continue;
+            const NSRect rect = [host convertRect:button.bounds fromView:button];
+            bounds = NSIsEmptyRect(bounds) ? rect : NSUnionRect(bounds, rect);
+        }
+        if (NSIsEmptyRect(bounds))
+            return {};
+        // QNSView is flipped, so this is already top-left based.
+        return QRectF(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
+    }
+}
+
+void performNativeTitleBarDoubleClick(QWindow *window)
+{
+    if (!nativeWindowBlurAvailable() || !window->handle())
+        return;
+
+    @autoreleasepool {
+        NSWindow *nativeWindow = nativeView(window).window;
+        NSString *action = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+        if ([action isEqualToString:@"None"])
+            return;
+        if ([action isEqualToString:@"Minimize"])
+            [nativeWindow performMiniaturize:nil];
+        else
+            [nativeWindow performZoom:nil];
+    }
+}

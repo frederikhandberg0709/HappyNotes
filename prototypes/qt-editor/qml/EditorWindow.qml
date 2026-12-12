@@ -10,6 +10,15 @@ AppearanceWindow {
     width: 860
     height: 480
     visible: false
+    // On macOS the content runs under a transparent title bar and the tab bar takes its place.
+    flags: macTitleBar ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    hideNativeTitle: macTitleBar
+    // ApplicationWindow insets its content by the title bar's safe area; the layout keeps
+    // clear of the traffic lights itself instead.
+    topPadding: 0
+    leftPadding: 0
+    rightPadding: 0
+    bottomPadding: 0
     title: {
         const wsSuffix = (workspace && workspace.name) ? " — " + workspace.name : "";
         let prefix = qsTr("Home");
@@ -31,6 +40,15 @@ AppearanceWindow {
     readonly property bool spaceSwitcherInSidebar: GeneralSettings.spaceSwitcherInSidebar && leftSidebarAvailable
     readonly property bool spaceSwitcherInSidebarFooter: spaceSwitcherInSidebar && sidebarOpen
     readonly property int floatingSidebarInset: floatingSidebars ? 8 : 0
+    readonly property bool macTitleBar: Qt.platform.os === "osx"
+    // Floating sidebars beside the tab bar put their 40 point header 6 points down, so the
+    // top row and the traffic lights center 26 points down instead of 20.
+    readonly property bool tallTitleBar: macTitleBar && floatingSidebars && !fullWidthToolbar
+    readonly property int sidebarTopInset: floatingSidebars ? (tallTitleBar ? 6 : floatingSidebarInset) : 0
+    // Leading space in the top row that keeps clear of the traffic lights, in window coordinates.
+    readonly property real titleBarControlsReserve: macTitleBar && visibility !== Window.FullScreen
+        && titleBarIntegration.controlsRect.width > 0
+        ? titleBarIntegration.controlsRect.x + titleBarIntegration.controlsRect.width + 10 : 0
     readonly property real floatingSidebarRadius: floatingSidebars ? 12 : 0
     readonly property bool sidebarBlur: floatingSidebars && GeneralSettings.sidebarBlur
         && GraphicsInfo.api !== GraphicsInfo.Software
@@ -2553,6 +2571,9 @@ AppearanceWindow {
     // A left sidebar's toggle sits at its trailing (right) edge, a right sidebar's at its
     // leading (left) edge, so docked panel titlebars leave room on that side.
     function sidebarToggleTitleInset(dockSide, edge) {
+        // A left sidebar beside the tab bar holds the traffic lights in its header row.
+        if (edge === "leading" && dockSide === "left" && !fullWidthToolbar)
+            return Math.max(0, titleBarControlsReserve - floatingSidebarInset - 12);
         if (!sidebarTogglesInsideSidebars)
             return 0;
         if (edge === "trailing" && dockSide === "left")
@@ -4291,6 +4312,13 @@ AppearanceWindow {
         }
     }
 
+    WindowTitleBar {
+        id: titleBarIntegration
+        window: window
+        enabled: window.macTitleBar
+        tall: window.tallTitleBar
+    }
+
     // Backdrop container wrapping the main window chrome so floating glass overlays
     // (such as Open Quickly) can sample and blur the live content behind them.
     Item {
@@ -4313,7 +4341,7 @@ AppearanceWindow {
         anchors.top: parent.top
         anchors.topMargin: window.fullWidthToolbar
             ? (window.floatingSidebars ? tabBar.height + 4 : tabBar.height)
-            : window.floatingSidebarInset
+            : window.sidebarTopInset
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.floatingSidebarInset
         width: window.leftSidebarWidth * openProgress
@@ -4489,6 +4517,15 @@ AppearanceWindow {
                     }
                 }
             }
+        }
+
+        // The traffic lights sit in this corner of the header; the space around them drags the window.
+        WindowDragArea {
+            visible: window.macTitleBar && !window.fullWidthToolbar && width > 0
+            width: Math.max(0, Math.min(parent.width, window.titleBarControlsReserve - window.floatingSidebarInset))
+            height: 40
+            z: 2
+            titleBar: titleBarIntegration
         }
 
         // Hide toggle in the top-right corner, aligned with the docked panel titlebar.
@@ -4907,7 +4944,9 @@ AppearanceWindow {
         width: window.fullWidthToolbar
             ? windowBackdropTarget.width
             : Math.max(0, windowBackdropTarget.width - window.leftSidebarOccupiedWidth - window.rightSidebarOccupiedWidth)
-        height: 40
+        height: window.tallTitleBar ? 52 : 40
+        leadingInset: Math.max(0, window.titleBarControlsReserve - x)
+        titleBar: window.macTitleBar ? titleBarIntegration : null
         z: 10
         sidebarAction: toggleSidebarAction
         showLeftSidebarToggle: window.leftSidebarAvailable
@@ -5063,7 +5102,7 @@ AppearanceWindow {
         anchors.top: parent.top
         anchors.topMargin: window.fullWidthToolbar
             ? (window.floatingSidebars ? tabBar.height + 4 : tabBar.height)
-            : window.floatingSidebarInset
+            : window.sidebarTopInset
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.floatingSidebarInset
         width: rightSidebarContainer.width * openProgress

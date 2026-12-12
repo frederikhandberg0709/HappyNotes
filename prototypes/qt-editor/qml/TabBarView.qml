@@ -38,6 +38,10 @@ Item {
         || forwardButton.historyOpen || spaceSwitcherOpen
 
     property var editorHost
+    // Space kept clear at the leading edge, such as for the macOS traffic lights.
+    property real leadingInset: 0
+    // Set when the bar sits in the window's title bar area, so its empty space drags the window.
+    property WindowTitleBar titleBar: null
     property int incomingTabIndex: -1
 
     property int dragPressedTabId: 0
@@ -683,10 +687,18 @@ Item {
         Qt.callLater(revealSelectedTab)
     }
 
+    // Empty bar space behaves like the title bar it replaces.
+    WindowDragArea {
+        anchors.fill: parent
+        z: -1
+        enabled: root.titleBar !== null
+        titleBar: root.titleBar
+    }
+
     Row {
         id: navigationControls
         anchors.left: parent.left
-        anchors.leftMargin: 10
+        anchors.leftMargin: Math.max(10, root.leadingInset)
         y: tabRow.y
         z: 1
 
@@ -896,7 +908,7 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 16 + navigationControls.width
+        anchors.leftMargin: navigationControls.anchors.leftMargin + 6 + navigationControls.width
         anchors.rightMargin: 10 + trailingControls.width
         anchors.topMargin: 0
         anchors.bottomMargin: 0
@@ -946,10 +958,20 @@ Item {
             }
         }
 
+        // The Flickable takes presses in the strip, so it needs its own drag area behind the tabs.
+        WindowDragArea {
+            width: tabFlickable.contentWidth
+            height: tabFlickable.height
+            z: -1
+            enabled: root.titleBar !== null
+            titleBar: root.titleBar
+        }
+
         Row {
             id: tabRow
             x: Math.max(0, (tabFlickable.width - tabRow.width) / 2)
-            y: 5
+            // Centered in the bar: 40 points tall normally, 52 beside a tall title bar.
+            y: Math.floor((root.height - height) / 2)
             height: 29
             spacing: 0
 
