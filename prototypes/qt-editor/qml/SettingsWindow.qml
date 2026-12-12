@@ -1289,6 +1289,27 @@ AppearanceWindow {
                             }
 
                             SettingRow {
+                                id: sidebarBorderOpacityRow
+                                title: qsTr("Sidebar border opacity")
+                                description: qsTr("Adjust how visible the outline of floating sidebars is. It brightens a little while the pointer is over a sidebar.")
+                                searchKeywords: qsTr("sidebar floating border outline stroke edge opacity hover reset default")
+                                available: GeneralSettings.floatingSidebars
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: sidebarBorderOpacityRow.title
+                                    value: GeneralSettings.sidebarBorderOpacity
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: GeneralSettings.defaultSidebarBorderOpacity
+                                    onMoved: GeneralSettings.sidebarBorderOpacity = value
+                                    onResetRequested: GeneralSettings.sidebarBorderOpacity = defaultValue
+                                }
+                            }
+
+                            SettingRow {
                                 id: sidebarBlurRadiusRow
                                 title: qsTr("Blur intensity")
                                 description: qsTr("How strongly content behind sidebars and canvas zoom buttons is blurred.")

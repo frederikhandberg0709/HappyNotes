@@ -20,6 +20,8 @@ constexpr int minimumSidebarBlurRadiusValue = 4;
 constexpr int maximumSidebarBlurRadiusValue = 64;
 constexpr auto sidebarOpacityKey = "experimental/sidebarOpacity";
 constexpr qreal defaultSidebarOpacityValue = 0.72;
+constexpr auto sidebarBorderOpacityKey = "appearance/sidebarBorderOpacity";
+constexpr qreal defaultSidebarBorderOpacityValue = 0.14;
 constexpr auto spaceSwitcherInSidebarKey = "experimental/spaceSwitcherInSidebar";
 constexpr auto canvasNameLabelsKey = "experimental/canvasNameLabels";
 
@@ -128,6 +130,8 @@ GeneralSettings::GeneralSettings(QObject *parent)
           settings_.value(sidebarBlurRadiusKey, defaultSidebarBlurRadiusValue).toInt(),
           maximumSidebarBlurRadiusValue)),
       sidebarOpacity_(qBound(0.0, settings_.value(sidebarOpacityKey, defaultSidebarOpacityValue).toDouble(), 1.0)),
+      sidebarBorderOpacity_(qBound(0.0,
+          settings_.value(sidebarBorderOpacityKey, defaultSidebarBorderOpacityValue).toDouble(), 1.0)),
       spaceSwitcherInSidebar_(settings_.value(spaceSwitcherInSidebarKey, false).toBool()),
       canvasNameLabels_(settings_.value(canvasNameLabelsKey, false).toBool())
 {
@@ -286,6 +290,18 @@ void GeneralSettings::setSidebarOpacity(qreal opacity)
 }
 
 qreal GeneralSettings::defaultSidebarOpacity() const { return defaultSidebarOpacityValue; }
+
+void GeneralSettings::setSidebarBorderOpacity(qreal opacity)
+{
+    opacity = qBound(0.0, opacity, 1.0);
+    if (qFuzzyCompare(sidebarBorderOpacity_, opacity))
+        return;
+    sidebarBorderOpacity_ = opacity;
+    settings_.setValue(sidebarBorderOpacityKey, opacity);
+    emit sidebarBorderOpacityChanged();
+}
+
+qreal GeneralSettings::defaultSidebarBorderOpacity() const { return defaultSidebarBorderOpacityValue; }
 
 void GeneralSettings::setSpaceSwitcherInSidebar(bool enabled)
 {

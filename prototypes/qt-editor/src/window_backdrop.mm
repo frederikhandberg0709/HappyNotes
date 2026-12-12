@@ -17,6 +17,9 @@
 // window color drawn by Qt alone decides how light or dark the window is.
 @property(nonatomic) BOOL happyNotesBlurOnly;
 @property(nonatomic) CGFloat happyNotesCornerRadius;
+// Sidebar regions must not move the window. The window material keeps AppKit's default
+// so a window's transparent standard title bar, which shows it, stays draggable.
+@property(nonatomic) BOOL happyNotesKeepsWindowStill;
 - (void)happyNotesApplyAdjustments;
 - (void)happyNotesScheduleAdjustments;
 @end
@@ -106,9 +109,7 @@
 
 - (BOOL)mouseDownCanMoveWindow
 {
-    // Effect views move the window by default, which would take presses meant for the
-    // content above them in the title bar area.
-    return NO;
+    return self.happyNotesKeepsWindowStill ? NO : [super mouseDownCanMoveWindow];
 }
 
 - (void)updateLayer
@@ -393,6 +394,7 @@ void setNativeBlurRegion(QWindow *window, const void *key, const QRectF &rect, q
             region.happyNotesCornerRadius = -1;
             // The sidebar draws its own tint, controlled by the Sidebar opacity setting.
             region.happyNotesBlurOnly = YES;
+            region.happyNotesKeepsWindowStill = YES;
             container.regions[regionKey] = region;
             [container addSubview:region];
         }

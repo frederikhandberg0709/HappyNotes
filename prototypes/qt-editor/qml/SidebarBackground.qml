@@ -28,9 +28,13 @@ Rectangle {
         ? GeneralSettings.sidebarOpacity
         : (floatingStyle ? 0.98 : 0.64))
     border.width: floatingStyle ? 1 : 0
-    border.color: Qt.alpha(palette.windowText, floatingStyle && hovered
-        ? (AppearanceSettings.darkTheme ? 0.24 : 0.18)
-        : (AppearanceSettings.darkTheme ? 0.14 : 0.10))
+    // The Sidebar border setting is tuned for the dark theme; the light theme's darker
+    // text needs less of it. Hovering adds a fixed step so it reads at any setting.
+    readonly property real borderOpacity: GeneralSettings.sidebarBorderOpacity
+        * (AppearanceSettings.darkTheme ? 1.0 : 0.72)
+    readonly property real hoverBorderBoost: AppearanceSettings.darkTheme ? 0.10 : 0.08
+    border.color: Qt.alpha(palette.windowText, Math.min(1.0,
+        borderOpacity + (floatingStyle && hovered ? hoverBorderBoost : 0)))
 
     Behavior on border.color {
         ColorAnimation {

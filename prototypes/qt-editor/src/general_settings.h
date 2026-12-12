@@ -26,6 +26,10 @@ class GeneralSettings : public QObject {
     // How much of the window color covers floating sidebars, from 0 (clear) to 1 (opaque).
     Q_PROPERTY(qreal sidebarOpacity READ sidebarOpacity WRITE setSidebarOpacity NOTIFY sidebarOpacityChanged)
     Q_PROPERTY(qreal defaultSidebarOpacity READ defaultSidebarOpacity CONSTANT)
+    // Outline of floating sidebars in the dark theme; hovering raises it a little and
+    // the light theme scales it down.
+    Q_PROPERTY(qreal sidebarBorderOpacity READ sidebarBorderOpacity WRITE setSidebarBorderOpacity NOTIFY sidebarBorderOpacityChanged)
+    Q_PROPERTY(qreal defaultSidebarBorderOpacity READ defaultSidebarBorderOpacity CONSTANT)
     Q_PROPERTY(bool spaceSwitcherInSidebar READ spaceSwitcherInSidebar WRITE setSpaceSwitcherInSidebar NOTIFY spaceSwitcherInSidebarChanged)
     // Shows names below every object on the canvas, like folders do.
     Q_PROPERTY(bool canvasNameLabels READ canvasNameLabels WRITE setCanvasNameLabels NOTIFY canvasNameLabelsChanged)
@@ -72,6 +76,9 @@ public:
     qreal sidebarOpacity() const { return sidebarOpacity_; }
     void setSidebarOpacity(qreal opacity);
     qreal defaultSidebarOpacity() const;
+    qreal sidebarBorderOpacity() const { return sidebarBorderOpacity_; }
+    void setSidebarBorderOpacity(qreal opacity);
+    qreal defaultSidebarBorderOpacity() const;
 
     bool spaceSwitcherInSidebar() const { return spaceSwitcherInSidebar_; }
     void setSpaceSwitcherInSidebar(bool enabled);
@@ -88,6 +95,7 @@ signals:
     void sidebarBlurChanged();
     void sidebarBlurRadiusChanged();
     void sidebarOpacityChanged();
+    void sidebarBorderOpacityChanged();
     void spaceSwitcherInSidebarChanged();
     void canvasNameLabelsChanged();
 
@@ -101,6 +109,7 @@ private:
     bool sidebarBlur_;
     int sidebarBlurRadius_;
     qreal sidebarOpacity_;
+    qreal sidebarBorderOpacity_;
     bool spaceSwitcherInSidebar_;
     bool canvasNameLabels_;
 };
