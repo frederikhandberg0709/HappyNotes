@@ -15,8 +15,17 @@ AppearanceWindow {
     height: 610
     minimumWidth: 660
     minimumHeight: 380
-    flags: Qt.Dialog
+    flags: macTitleBar ? (Qt.Dialog | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Dialog
     hideNativeTitle: true
+    // On macOS the content runs under a transparent title bar, so the window color
+    // reaches the top edge. ApplicationWindow would inset the content by the title
+    // bar's safe area; the layout below keeps clear of it with titleBarInset instead.
+    readonly property bool macTitleBar: Qt.platform.os === "osx"
+    readonly property real titleBarInset: titleBarProbe.SafeArea.margins.top
+    topPadding: 0
+    leftPadding: 0
+    rightPadding: 0
+    bottomPadding: 0
 
     required property string editorLayoutMode
     property string activeWorkspaceFolder: ""
@@ -673,10 +682,35 @@ AppearanceWindow {
         }
     }
 
+    // Spans the whole window, so its top safe area margin is the title bar's height.
+    Item {
+        id: titleBarProbe
+        anchors.fill: parent
+    }
+
+    WindowTitleBar {
+        id: titleBarIntegration
+        window: window
+        // Keeps the native title bar height; only the double-click action is used.
+        enabled: false
+    }
+
+    // The empty title bar strip moves the window and zooms it on double-click.
+    WindowDragArea {
+        visible: window.macTitleBar && window.titleBarInset > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: window.titleBarInset
+        z: 2
+        titleBar: titleBarIntegration
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
 
+        // Runs up under the title bar; its contents start below it.
         SidebarBackground {
             id: settingsSidebarBackground
 
@@ -695,7 +729,7 @@ AppearanceWindow {
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 16
-                anchors.topMargin: 22
+                anchors.topMargin: window.titleBarInset + 22
                 spacing: 16
 
                 Label {
@@ -860,6 +894,7 @@ AppearanceWindow {
 
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: window.titleBarInset
             clip: true
 
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff

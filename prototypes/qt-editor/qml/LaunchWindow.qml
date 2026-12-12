@@ -15,6 +15,16 @@ AppearanceWindow {
     minimumHeight: 360
     visible: false
     title: qsTr("HappyNotes")
+    flags: macTitleBar ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    // On macOS the content runs under a transparent title bar, so the window color
+    // reaches the top edge. ApplicationWindow would inset the content by the title
+    // bar's safe area; the layout below keeps clear of it with titleBarInset instead.
+    readonly property bool macTitleBar: Qt.platform.os === "osx"
+    readonly property real titleBarInset: titleBarProbe.SafeArea.margins.top
+    topPadding: 0
+    leftPadding: 0
+    rightPadding: 0
+    bottomPadding: 0
 
     property bool closedNotified: false
     property var windowMenuEntries: []
@@ -539,8 +549,33 @@ AppearanceWindow {
         }
     }
 
+    // Spans the whole window, so its top safe area margin is the title bar's height.
+    Item {
+        id: titleBarProbe
+        anchors.fill: parent
+    }
+
+    WindowTitleBar {
+        id: titleBarIntegration
+        window: window
+        // Keeps the native title bar height; only the double-click action is used.
+        enabled: false
+    }
+
+    // The empty title bar strip moves the window and zooms it on double-click.
+    WindowDragArea {
+        visible: window.macTitleBar && window.titleBarInset > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: window.titleBarInset
+        z: 2
+        titleBar: titleBarIntegration
+    }
+
     Item {
         anchors.fill: parent
+        anchors.topMargin: window.titleBarInset
         focus: true
 
         Keys.onEscapePressed: window.close()
