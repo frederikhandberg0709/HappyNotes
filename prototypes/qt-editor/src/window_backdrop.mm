@@ -104,6 +104,13 @@
     });
 }
 
+- (BOOL)mouseDownCanMoveWindow
+{
+    // Effect views move the window by default, which would take presses meant for the
+    // content above them in the title bar area.
+    return NO;
+}
+
 - (void)updateLayer
 {
     [super updateLayer];
@@ -176,6 +183,11 @@
     return nil;
 }
 
+- (BOOL)mouseDownCanMoveWindow
+{
+    return NO;
+}
+
 @end
 
 namespace {
@@ -187,6 +199,24 @@ char blurRegionsKey;
 NSView *nativeView(QWindow *window)
 {
     return reinterpret_cast<NSView *>(window->winId());
+}
+
+BOOL cannotMoveWindow(id, SEL)
+{
+    return NO;
+}
+
+// Content drawn under a transparent title bar must not move the window on its own:
+// AppKit lets any view that is not opaque, such as Qt's in a translucent window, drag
+// the window from the title bar area before Qt sees the press, so tabs could not be
+// dragged there. Window drags start from WindowDragArea instead.
+void keepContentFromMovingWindow(NSView *host)
+{
+    Class viewClass = host.class;
+    SEL selector = @selector(mouseDownCanMoveWindow);
+    Method method = class_getInstanceMethod(viewClass, selector);
+    if (method && method_getImplementation(method) != (IMP)cannotMoveWindow)
+        class_replaceMethod(viewClass, selector, (IMP)cannotMoveWindow, method_getTypeEncoding(method));
 }
 
 NSImage *roundedMask(CGFloat radius)
@@ -405,13 +435,15 @@ void setNativeTitleBarToolbar(QWindow *window, bool enabled, bool tall)
         return;
 
     @autoreleasepool {
-        NSWindow *nativeWindow = nativeView(window).window;
+        NSView *host = nativeView(window);
+        NSWindow *nativeWindow = host.window;
         if (!nativeWindow)
             return;
         if (!enabled) {
             nativeWindow.toolbar = nil;
             return;
         }
+        keepContentFromMovingWindow(host);
         // An empty toolbar only sets the title bar height; clicks still reach Qt below it.
         if (!nativeWindow.toolbar) {
             auto *toolbar = [[[NSToolbar alloc] initWithIdentifier:@"HappyNotesTitleBar"] autorelease];
