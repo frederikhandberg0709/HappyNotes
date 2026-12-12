@@ -75,8 +75,9 @@ void WindowTitleBar::apply()
 
 void WindowTitleBar::refreshControlsRect()
 {
-    const QRectF rect = window_ && window_->handle() && enabled_
-        ? nativeWindowControlsRect(window_) : QRectF();
+    // Reported even while disabled, for windows that keep the native title bar height
+    // but draw their own title beside the traffic lights.
+    const QRectF rect = window_ && window_->handle() ? nativeWindowControlsRect(window_) : QRectF();
     if (rect == controlsRect_)
         return;
     controlsRect_ = rect;

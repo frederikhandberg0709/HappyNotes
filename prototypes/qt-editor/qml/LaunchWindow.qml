@@ -16,6 +16,9 @@ AppearanceWindow {
     visible: false
     title: qsTr("HappyNotes")
     flags: macTitleBar ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    // AppKit's title label sits above the content and takes presses without moving the
+    // window, so the title is drawn in the drag area below instead.
+    hideNativeTitle: macTitleBar
     // On macOS the content runs under a transparent title bar, so the window color
     // reaches the top edge. ApplicationWindow would inset the content by the title
     // bar's safe area; the layout below keeps clear of it with titleBarInset instead.
@@ -571,6 +574,20 @@ AppearanceWindow {
         height: window.titleBarInset
         z: 2
         titleBar: titleBarIntegration
+
+        // Stands in for the hidden native title; presses on it move the window.
+        Text {
+            readonly property rect controls: titleBarIntegration.controlsRect
+            x: controls.width > 0 ? controls.x + controls.width + 14 : 78
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, parent.width - x - 12)
+            text: window.title
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font.pixelSize: 13
+            font.weight: Font.Bold
+            color: Qt.alpha(window.palette.windowText, window.active ? 0.55 : 0.3)
+        }
     }
 
     Item {
