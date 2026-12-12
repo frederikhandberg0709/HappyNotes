@@ -21,11 +21,12 @@ Rectangle {
 
     radius: cornerRadius
     antialiasing: cornerRadius > 0
-    // Floating cards use the Sidebar opacity setting whenever something shows through
-    // them. Without blur in the solid style they stay near-opaque to keep text legible.
-    color: Qt.alpha(baseColor, floatingStyle
-        ? (blurBehind || AppearanceSettings.translucent ? GeneralSettings.sidebarOpacity : 0.98)
-        : 0.64)
+    // Sidebars use the Sidebar opacity setting whenever something shows through them.
+    // In the solid style, floating cards without blur stay near-opaque to keep text
+    // legible and docked sidebars keep a light tint over the window color.
+    color: Qt.alpha(baseColor, AppearanceSettings.translucent || (floatingStyle && blurBehind)
+        ? GeneralSettings.sidebarOpacity
+        : (floatingStyle ? 0.98 : 0.64))
     border.width: floatingStyle ? 1 : 0
     border.color: Qt.alpha(palette.windowText, floatingStyle && hovered
         ? (AppearanceSettings.darkTheme ? 0.24 : 0.18)

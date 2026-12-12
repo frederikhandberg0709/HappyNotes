@@ -1263,6 +1263,53 @@ AppearanceWindow {
                                     onResetRequested: AppearanceSettings.panelBackgroundOpacity = defaultValue
                                 }
                             }
+
+                            SettingRow {
+                                id: sidebarOpacityRow
+                                title: qsTr("Sidebar opacity")
+                                description: qsTr("Adjust how much window color covers sidebars. Lower values let more of the backdrop and blurred content behind them show through.")
+                                searchKeywords: qsTr("sidebar docked floating opacity transparency translucent background tint reset default")
+                                // Sidebars have something to show through them in translucent window
+                                // styles, or with floating sidebar blur; otherwise they stay near-opaque.
+                                available: AppearanceSettings.translucent
+                                    || (GeneralSettings.floatingSidebars && GeneralSettings.sidebarBlur)
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: sidebarOpacityRow.title
+                                    value: GeneralSettings.sidebarOpacity
+                                    stepSize: 0.01
+                                    snapMode: Slider.SnapAlways
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: GeneralSettings.defaultSidebarOpacity
+                                    onMoved: GeneralSettings.sidebarOpacity = value
+                                    onResetRequested: GeneralSettings.sidebarOpacity = defaultValue
+                                }
+                            }
+
+                            SettingRow {
+                                id: sidebarBlurRadiusRow
+                                title: qsTr("Blur intensity")
+                                description: qsTr("How strongly content behind sidebars and canvas zoom buttons is blurred.")
+                                searchKeywords: qsTr("sidebar floating blur radius intensity strength amount frosted glass translucent zoom buttons canvas reset default")
+                                controlWidth: window.resettableSliderWidth
+
+                                ValueSlider {
+                                    label: sidebarBlurRadiusRow.title
+                                    from: GeneralSettings.minimumSidebarBlurRadius
+                                    to: GeneralSettings.maximumSidebarBlurRadius
+                                    stepSize: 1
+                                    snapMode: Slider.SnapAlways
+                                    value: GeneralSettings.sidebarBlurRadius
+                                    valueText: qsTr("%1 px").arg(Math.round(value))
+                                    valueTextWidth: window.resettableValueWidth
+                                    resettable: true
+                                    defaultValue: GeneralSettings.defaultSidebarBlurRadius
+                                    onMoved: GeneralSettings.sidebarBlurRadius = Math.round(value)
+                                    onResetRequested: GeneralSettings.sidebarBlurRadius = defaultValue
+                                }
+                            }
                         }
 
                         SettingsGroup {
@@ -1619,50 +1666,6 @@ AppearanceWindow {
                                     checked: GeneralSettings.sidebarBlur
                                     onToggled: GeneralSettings.sidebarBlur = checked
                                     Accessible.name: sidebarBlurRow.title
-                                }
-                            }
-
-                            SettingRow {
-                                id: sidebarBlurRadiusRow
-                                title: qsTr("Blur intensity")
-                                description: qsTr("How strongly content behind floating sidebars and canvas zoom buttons is blurred.")
-                                searchKeywords: qsTr("experimental sidebar floating blur radius intensity strength amount frosted glass translucent zoom buttons canvas reset default")
-                                controlWidth: window.resettableSliderWidth
-
-                                ValueSlider {
-                                    label: sidebarBlurRadiusRow.title
-                                    from: GeneralSettings.minimumSidebarBlurRadius
-                                    to: GeneralSettings.maximumSidebarBlurRadius
-                                    stepSize: 1
-                                    snapMode: Slider.SnapAlways
-                                    value: GeneralSettings.sidebarBlurRadius
-                                    valueText: qsTr("%1 px").arg(Math.round(value))
-                                    valueTextWidth: window.resettableValueWidth
-                                    resettable: true
-                                    defaultValue: GeneralSettings.defaultSidebarBlurRadius
-                                    onMoved: GeneralSettings.sidebarBlurRadius = Math.round(value)
-                                    onResetRequested: GeneralSettings.sidebarBlurRadius = defaultValue
-                                }
-                            }
-
-                            SettingRow {
-                                id: sidebarOpacityRow
-                                title: qsTr("Sidebar opacity")
-                                description: qsTr("Adjust how much window color covers floating sidebars. Lower values let more of the blurred content behind them show through.")
-                                searchKeywords: qsTr("experimental sidebar floating opacity transparency translucent background tint reset default")
-                                available: GeneralSettings.floatingSidebars
-                                controlWidth: window.resettableSliderWidth
-
-                                ValueSlider {
-                                    label: sidebarOpacityRow.title
-                                    value: GeneralSettings.sidebarOpacity
-                                    stepSize: 0.01
-                                    snapMode: Slider.SnapAlways
-                                    valueTextWidth: window.resettableValueWidth
-                                    resettable: true
-                                    defaultValue: GeneralSettings.defaultSidebarOpacity
-                                    onMoved: GeneralSettings.sidebarOpacity = value
-                                    onResetRequested: GeneralSettings.sidebarOpacity = defaultValue
                                 }
                             }
 
