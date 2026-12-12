@@ -1,0 +1,8 @@
+[bindings.swift]
+module_name = "NotesFFI"
+ffi_module_name = "NotesFFIInternal"
+ffi_module_filename = "notes_ffiFFI"
+
+[bindings.kotlin]
+package_name = "org.happynotes.ffi"
+cdylib_name = "notes_ffi"

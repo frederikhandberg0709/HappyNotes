@@ -5,23 +5,38 @@ use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEn
 mod attachments;
 mod autolinks;
 mod block_formatting;
+pub mod bookmarks;
 pub mod canvas;
 pub mod canvas_guides;
+pub mod canvas_store;
 mod code_blocks;
+pub mod controller;
 mod editing;
 mod formatting;
 mod global_search;
+pub mod heading_collapse;
 mod headings;
+pub mod link_preview;
 mod lists;
 mod media;
+pub mod note_file;
 mod note_links;
+pub mod platform;
 mod quick_open;
+pub mod quick_open_service;
 mod reading;
 mod search;
+pub mod search_service;
+pub mod session;
+pub mod settings;
 mod slash_commands;
+pub mod spaces;
+pub mod storage;
 mod syntax;
 mod tables;
+pub mod tabs;
 pub mod web_media;
+pub mod workspace;
 
 pub use attachments::{document_attachments, AttachmentOccurrence, AttachmentSyntax};
 
@@ -77,6 +92,11 @@ pub use tables::{
     TableAlignment, TableCell, TableEntry, TableLocation, TableNavigation, TableRow,
     TableSearchHighlight, TableSpan,
 };
+
+/// Returns the semantic version of `notes-core`.
+pub fn core_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineKind {

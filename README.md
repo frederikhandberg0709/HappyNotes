@@ -13,21 +13,23 @@ A beautiful, free & open-source notes app to write what's on your mind and brain
 
 ---
 
-A local-first Markdown and Infinite Canvas notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. The app will use a native UI and is designed for zero-spend development and distribution. The candidate stack is Rust and Qt Quick. The editor milestone includes a decision on Qt after hands-on testing on iOS and Android, with Makepad as the fallback.
+A local-first Markdown and Infinite Canvas notes app for Linux, macOS, Windows, iOS, and Android. Markdown files are the source of truth. HappyNotes pairs a shared pure-Rust core (`crates/notes-core`) and thin UniFFI facade (`crates/notes-ffi`) with native UI shells: Qt Quick/QML on desktop (`apps/desktop`), UIKit on iOS (`apps/ios`), and Jetpack Compose on Android (`apps/android`). Development and distribution are designed for a zero-spend budget.
 
 The editor prototype styles `#` headings, bulleted, numbered, and checklist/checkbox lists (including nested lists), bold, italic, `==highlight==`, `~~strikethrough~~`, links, and GitHub Flavored Markdown tables on the editable surface. It hides syntax until the caret enters the span or the selection overlaps it. In `[example](https://example.com)`, the label stays visible and the destination appears for editing when the link is active. The editor also recognizes reference links, angle-bracket autolinks, and GitHub Flavored Markdown autolinks such as `www.example.com`. To link another note, type `[[` (or use the **Link to Note** slash command), pick a Markdown file from the workspace, and the editor inserts a relative link such as `[Roadmap](../Projects/Roadmap.md)`. `Cmd`/`Ctrl`-click the link to open the note. Tables stay rendered as interactive left-aligned grids (Obsidian-style) with in-cell live Markdown editing, arrow-key navigation into and out of cells, hover `+` buttons along the right and bottom edges to append columns and rows, and drag handles above each column to reorder columns.
 
 ## Run locally
 
-Use a current stable Rust toolchain. The desktop prototype also requires a C++ toolchain and Qt 6.5 or later with Qt Quick and Qt Quick Controls. Set `QMAKE` to the Qt 6 `qmake` executable if it is missing from `PATH` or points to another installation.
+Use a current stable Rust toolchain. The desktop app (`apps/desktop`) also requires a C++ toolchain and Qt 6.5 or later with Qt Quick and Qt Quick Controls. Set `QMAKE` to the Qt 6 `qmake` executable if it is missing from `PATH` or points to another installation.
 
 ```sh
-cargo test --locked                            # Rust parser tests, no Qt required
-cargo test --workspace --locked               # Include the Qt adapter tests
-cargo run --locked -p notes-qt-editor          # Launch the desktop prototype
+cargo test --locked                            # Rust core + FFI tests, no Qt required
+cargo test --workspace --locked                # Include the desktop Qt adapter tests
+cargo run --locked -p notes-desktop            # Launch the desktop app
+./scripts/build-ffi-apple.sh --sim-only        # Build iOS simulator XCFramework + Swift bindings
+./scripts/build-ffi-android.sh --bindings-only # Generate Android Kotlin bindings
 ```
 
-Open **Settings → Appearance** with `Cmd+,` on macOS or `Ctrl+,` on Windows and Linux. Blur and Liquid Glass use AppKit on macOS and Desktop Acrylic on supported Windows 11 versions. On Linux, install the KDE Frameworks 6 WindowSystem development package and build with `--features notes-qt-editor/kde-backdrop` to enable blur on a compositor that advertises it. Liquid Glass uses Apple's native material on macOS 26 or later, and a frosted backdrop on other supported desktops.
+Open **Settings → Appearance** with `Cmd+,` on macOS or `Ctrl+,` on Windows and Linux. Blur and Liquid Glass use AppKit on macOS and Desktop Acrylic on supported Windows 11 versions. On Linux, install the KDE Frameworks 6 WindowSystem development package and build with `--features notes-desktop/kde-backdrop` to enable blur on a compositor that advertises it. Liquid Glass uses Apple's native material on macOS 26 or later, and a frosted backdrop on other supported desktops.
 
 Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdown files. Saving an unchanged note leaves the original file untouched. Save As makes a byte-for-byte copy of an unchanged note. Edited notes retain their UTF-8 BOM, if present, and use the first line ending found in the original file.
 
@@ -39,13 +41,9 @@ Use **File → Open Launch Window…** (`Cmd+Shift+N` / `Ctrl+Shift+N`) to open 
 
 Use **Format → Bold** (`Cmd+B` / `Ctrl+B`), **Format → Italic** (`Cmd+I` / `Ctrl+I`), **Format → Bulleted List** (`Cmd+Shift+8` / `Ctrl+Shift+8`), **Format → Numbered List** (`Cmd+Shift+7` / `Ctrl+Shift+7`), **Format → Checklist** (`Cmd+Shift+9` / `Ctrl+Shift+9`), and **Format → Toggle Checkbox** (`Cmd+L` / `Ctrl+L`) to format text and lists. Inside lists, click checkboxes directly to toggle them, press `Enter` to continue or exit the list, `Shift+Enter` for an aligned continuation line, `Tab` / `Shift+Tab` to indent or outdent (with automatic renumbering for ordered lists), and `Backspace` at the start of an item to outdent or remove its marker. Use **Table → Insert Table** (`Cmd+Option+T` / `Ctrl+Alt+T`) to insert a table, arrow keys or `Tab` / `Shift+Tab` to move across cells (and enter/exit tables), `Enter` to move down or add a row, `Shift+Enter` for a line break inside a cell, hover `+` buttons on the right/bottom edges to add columns/rows, drag handles above columns to reorder them, and the **Table** menu for additional row/column actions. Use `Cmd+Enter` / `Ctrl+Enter` to insert a new line below, `Cmd+Shift+Enter` / `Ctrl+Shift+Enter` to insert a new line above, `Option+Up` / `Option+Down` (`Alt+Up` / `Alt+Down`) to move the current paragraph(s) up or down, `Cmd+Option+Up` / `Cmd+Option+Down` (`Ctrl+Alt+Up` / `Ctrl+Alt+Down`) to duplicate the current paragraph(s) above or below, and `Cmd+X` / `Ctrl+X` with no selection to cut the current paragraph.
 
-`crates/notes-core` exposes app-owned Markdown span types and activation rules. `prototypes/qt-editor` contains the QML entry point, CXX-Qt bridge, UTF-16 conversion, and local file handling in `src/local_note.rs`.
+`crates/notes-core` owns the toolkit-independent Rust backend (Markdown parsing, editing, canvas, search, and activation rules). `crates/notes-ffi` exposes the UniFFI facade for Swift (iOS) and Kotlin (Android). `apps/desktop` contains the Qt Quick/QML desktop shell and `cxx-qt` bridge.
 
-The prototype uses Qt's native text layout and undo history. Hidden syntax retains its source positions for editing and clipboard operations. Milestone 1 still needs touch and IME validation on physical phones.
-
-The target architecture puts application rules and authoritative state in a toolkit-independent Rust backend, including document editing, undo/redo, Markdown presentation rules, and workspace persistence. The frontend handles rendering, input, and platform integration through the backend API so the UI toolkit can be replaced.
-
-See the [architecture](docs/architecture.md), [component boundaries](docs/responsibilities.md), and [milestones](docs/milestones.md) for the implementation and release criteria.
+See the [architecture](docs/architecture.md), [backend decoupling plan](docs/backend-decoupling-plan.md), [component boundaries](docs/responsibilities.md), and [milestones](docs/milestones.md) for the implementation roadmap and release criteria.
 
 ## License
 

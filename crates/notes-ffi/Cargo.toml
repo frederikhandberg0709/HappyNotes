@@ -1,0 +1,21 @@
+[package]
+name = "notes-ffi"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "notes_ffi"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+
+[dependencies]
+notes-core = { path = "../notes-core" }
+uniffi = "0.33"

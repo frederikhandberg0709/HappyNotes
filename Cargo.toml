@@ -1,4 +1,7 @@
 [workspace]
-members = ["crates/notes-core", "prototypes/qt-editor"]
-default-members = ["crates/notes-core"]
+members = ["crates/notes-core", "crates/notes-ffi", "apps/desktop"]
+default-members = ["crates/notes-core", "crates/notes-ffi"]
 resolver = "2"
+
+[profile.dev.package."*"]
+opt-level = 2
