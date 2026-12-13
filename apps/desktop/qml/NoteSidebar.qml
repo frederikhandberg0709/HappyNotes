@@ -1549,7 +1549,7 @@ Pane {
         }
         MenuSeparator {}
         MenuItem {
-            text: qsTr("Close Explorer")
+            text: qsTr("Close Files")
             onTriggered: sidebar.closeRequested()
         }
     }
@@ -1732,7 +1732,7 @@ Pane {
                         spacing: 6
 
                         Label {
-                            text: qsTr("Explorer")
+                            text: qsTr("Files")
                             textFormat: Text.PlainText
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
@@ -1785,7 +1785,7 @@ Pane {
                             padding: 0
                             hoverEnabled: true
                             focusPolicy: Qt.TabFocus
-                            Accessible.name: qsTr("Hide Explorer")
+                            Accessible.name: qsTr("Hide Files")
                             onClicked: sidebar.closeRequested()
 
                             HoverHandler {

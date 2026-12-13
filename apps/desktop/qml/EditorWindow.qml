@@ -111,7 +111,7 @@ AppearanceWindow {
     readonly property bool outlineDocked: outlineDockSide !== "none"
     readonly property bool globalSearchDocked: globalSearchDockSide !== "none"
 
-    // Floating & symmetric left/right dockable panels (Explorer + Attachments + Document Search + Global Search + Outline + Bookmarks).
+    // Floating & symmetric left/right dockable panels (Files + Attachments + Document Search + Global Search + Outline + Bookmarks).
     property bool restoringPanels: false
     property bool restoringSessionTabs: false
     property double lastFolderRefreshMs: 0
@@ -1260,7 +1260,7 @@ AppearanceWindow {
         if (!attachment)
             return;
         const hasFile = !attachment.isMissing && !!(attachment.fileUrl && attachment.fileUrl.length > 0);
-        // Notes and canvases preview from their snapshot, like in the Explorer.
+        // Notes and canvases preview from their snapshot, like in the Files panel.
         const documentKind = hasFile && !attachment.isRemote && !attachment.isImage && !attachment.isVideo
             ? workspaceNote.fileKind(attachment.fileUrl) : "";
         const isDocument = documentKind === "markdown" || documentKind === "canvas";
@@ -2500,7 +2500,7 @@ AppearanceWindow {
     function ensureBookmarksFloatingPosition() {
         if (bookmarksPosInitialized)
             return;
-        // Mirror the Explorer: bookmarks are a navigation panel, so default to the left edge.
+        // Mirror the Files panel: bookmarks are a navigation panel, so default to the left edge.
         const pt = clampFloatingPosition("bookmarks", 16 + (explorerFloatingVisible ? 24 : 0),
             tabBar.height + 12 + (explorerFloatingVisible ? 24 : 0));
         bookmarksFloatX = pt.x;
@@ -3716,7 +3716,7 @@ AppearanceWindow {
             MenuSeparator {}
             Action {
                 id: toggleExplorerAction
-                text: qsTr("Show &Explorer")
+                text: qsTr("Show &Files")
                 checkable: true
                 checked: window.explorerShownInUi
                 enabled: window.active && !window.modalBlocked && window.workspace !== null

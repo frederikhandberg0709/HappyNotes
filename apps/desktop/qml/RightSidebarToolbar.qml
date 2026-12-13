@@ -55,7 +55,7 @@ Item {
 
     function panelTitle(panelId) {
         if (panelId === "explorer")
-            return qsTr("Explorer")
+            return qsTr("Files")
         if (panelId === "search")
             return qsTr("Document Search")
         if (panelId === "globalSearch")
@@ -83,7 +83,7 @@ Item {
 
     function panelCloseLabel(panelId) {
         if (panelId === "explorer")
-            return qsTr("Close Explorer")
+            return qsTr("Close Files")
         if (panelId === "search")
             return qsTr("Close Search")
         if (panelId === "globalSearch")

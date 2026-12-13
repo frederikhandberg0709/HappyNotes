@@ -11,6 +11,8 @@
 		A00000090000000000000002 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000007 /* AppDelegate.swift */; };
 		A00000090000000000000003 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000008 /* SceneDelegate.swift */; };
 		A00000090000000000000004 /* MainSplitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000009 /* MainSplitViewController.swift */; };
+		A0000009000000000000001C /* RootTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000021 /* RootTabBarController.swift */; };
+		A0000009000000000000001D /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000022 /* SearchViewController.swift */; };
 		A00000090000000000000005 /* NotesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000A /* NotesStore.swift */; };
 		A00000090000000000000006 /* URLSessionHttpFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000B /* URLSessionHttpFetcher.swift */; };
 		A00000090000000000000007 /* FileManagerTrashProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000C /* FileManagerTrashProvider.swift */; };
@@ -56,6 +58,8 @@
 		A00000080000000000000007 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A00000080000000000000008 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		A00000080000000000000009 /* MainSplitViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainSplitViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000021 /* RootTabBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabBarController.swift; sourceTree = "<group>"; };
+		A00000080000000000000022 /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
 		A0000008000000000000000A /* NotesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesStore.swift; sourceTree = "<group>"; };
 		A0000008000000000000000B /* URLSessionHttpFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLSessionHttpFetcher.swift; sourceTree = "<group>"; };
 		A0000008000000000000000C /* FileManagerTrashProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileManagerTrashProvider.swift; sourceTree = "<group>"; };
@@ -143,6 +147,7 @@
 				A00000070000000000000006 /* App */,
 				A0000007000000000000000B /* Browser */,
 				A0000007000000000000000C /* Editor */,
+				A0000007000000000000000D /* Search */,
 				A0000007000000000000000A /* Storage */,
 				A00000070000000000000007 /* Store */,
 				A00000070000000000000008 /* Generated */,
@@ -156,6 +161,7 @@
 				A00000080000000000000007 /* AppDelegate.swift */,
 				A00000080000000000000008 /* SceneDelegate.swift */,
 				A00000080000000000000009 /* MainSplitViewController.swift */,
+				A00000080000000000000021 /* RootTabBarController.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -223,6 +229,14 @@
 				A0000008000000000000001F /* NoteEditorViewController.swift */,
 			);
 			path = Editor;
+			sourceTree = "<group>";
+		};
+		A0000007000000000000000D /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				A00000080000000000000022 /* SearchViewController.swift */,
+			);
+			path = Search;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -359,6 +373,8 @@
 				A00000090000000000000002 /* AppDelegate.swift in Sources */,
 				A00000090000000000000003 /* SceneDelegate.swift in Sources */,
 				A00000090000000000000004 /* MainSplitViewController.swift in Sources */,
+				A0000009000000000000001C /* RootTabBarController.swift in Sources */,
+				A0000009000000000000001D /* SearchViewController.swift in Sources */,
 				A00000090000000000000005 /* NotesStore.swift in Sources */,
 				A00000090000000000000006 /* URLSessionHttpFetcher.swift in Sources */,
 				A00000090000000000000007 /* FileManagerTrashProvider.swift in Sources */,

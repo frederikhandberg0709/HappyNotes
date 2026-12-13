@@ -89,8 +89,16 @@ final class NoteEditorViewController: UIViewController {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.refreshPresentation()
         }
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
+            self.updateRootTabBarVisibility(documentVisible: self.view.window != nil, animated: false)
+        }
 
         openNoteFromDisk()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateRootTabBarVisibility(documentVisible: true, animated: animated)
     }
 
     override func viewDidLayoutSubviews() {
@@ -106,6 +114,7 @@ final class NoteEditorViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        updateRootTabBarVisibility(documentVisible: false, animated: animated)
         triggerAutosaveImmediately()
     }
 

@@ -1870,7 +1870,7 @@ protected:
         const Qt::ScrollPhase phase = wheel->phase();
 
         // Leave discrete scroll wheels (NoScrollPhase) to QQuickFlickable when interactive.
-        // Non-interactive desktop flickables (e.g. Explorer file list, where click-drag is
+        // Non-interactive desktop flickables (e.g. Files panel list, where click-drag is
         // reserved for drag-and-drop) still need discrete wheel scrolling handled here.
         if (phase == Qt::NoScrollPhase) {
             if (isRebounding() || isOverscrolled()) {

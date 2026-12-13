@@ -52,6 +52,9 @@ final class DocumentDetailViewController: UIViewController {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.updateBorderAppearance()
         }
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
+            self.updateRootTabBarVisibility(documentVisible: self.view.window != nil, animated: false)
+        }
 
         changeObserver = store.notificationCenter.addObserver(
             forName: NotesStore.didChangeNotification,
@@ -80,6 +83,16 @@ final class DocumentDetailViewController: UIViewController {
         if isViewLoaded {
             refreshContent()
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateRootTabBarVisibility(documentVisible: true, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        updateRootTabBarVisibility(documentVisible: false, animated: animated)
     }
 
     private func configureLayout() {

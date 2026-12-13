@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Controls
 
 // Lists recent Spaces (current one checked) for switching. Used as the File ▸ Switch Space
-// submenu and as the Explorer's Space switcher popup.
+// submenu and as the Files panel's Space switcher popup.
 //
 // Every item is created in rebuild(): native menus don't honor `visible` on static items, so
 // optional items are added or left out instead of being hidden.

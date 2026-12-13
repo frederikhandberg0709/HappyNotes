@@ -11,8 +11,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        let rootController = MainSplitViewController(store: .shared)
-        self.mainSplitController = rootController
+        let rootController = RootTabBarController(store: .shared)
+        self.mainSplitController = rootController.filesController
 
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = rootController

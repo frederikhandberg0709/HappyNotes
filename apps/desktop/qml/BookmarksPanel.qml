@@ -528,7 +528,7 @@ Pane {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
                         text: panel.hasWorkspace
-                            ? qsTr("Right-click a file in the Explorer and choose Bookmark.")
+                            ? qsTr("Right-click a file in Files and choose Bookmark.")
                             : qsTr("Open a folder to bookmark its files.")
                         textFormat: Text.PlainText
                         font.pixelSize: 12

@@ -1,0 +1,176 @@
+import UIKit
+
+/// App root: a system tab bar controller that hosts the main navigation sections.
+///
+/// On iOS 26 and later UIKit renders the tab bar as floating Liquid Glass chrome and
+/// always places the search tab at the trailing end. The bar minimizes while content
+/// scrolls down so file lists stay in focus, and documents opened on iPhone hide it.
+///
+/// - Files: the adaptive Spaces → folder contents → document split view.
+/// - Search: Global and Document scopes (`SearchViewController`).
+/// - Bookmarks, Settings: placeholders until Milestone 5 lands.
+///
+/// Section names must match the desktop panels (Files, Global/Document Search,
+/// Bookmarks, Settings).
+final class RootTabBarController: UITabBarController {
+    private enum TabID: String {
+        case files
+        case bookmarks
+        case settings
+    }
+
+    let filesController: MainSplitViewController
+    private let searchController: UINavigationController
+    private let bookmarksController: UINavigationController
+    private let settingsController: UINavigationController
+
+    init(store: NotesStore) {
+        self.filesController = MainSplitViewController(store: store)
+        self.searchController = Self.makeNavigation(root: SearchViewController())
+        self.bookmarksController = Self.makePlaceholder(
+            title: "Bookmarks",
+            systemImage: "bookmark",
+            message: "Notes and folders you bookmark will appear here."
+        )
+        self.settingsController = Self.makePlaceholder(
+            title: "Settings",
+            systemImage: "gearshape",
+            message: "Theme, editor, and media preferences will live here."
+        )
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        if #available(iOS 18.0, *) {
+            configureTabs()
+        } else {
+            configureLegacyTabs()
+        }
+
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior = .onScrollDown
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private func configureTabs() {
+        let files = UITab(
+            title: "Files",
+            image: UIImage(systemName: "folder.fill"),
+            identifier: TabID.files.rawValue
+        ) { [filesController] _ in filesController }
+
+        let search = UISearchTab { [searchController] _ in searchController }
+
+        let bookmarks = UITab(
+            title: "Bookmarks",
+            image: UIImage(systemName: "bookmark.fill"),
+            identifier: TabID.bookmarks.rawValue
+        ) { [bookmarksController] _ in bookmarksController }
+
+        let settings = UITab(
+            title: "Settings",
+            image: UIImage(systemName: "gearshape.fill"),
+            identifier: TabID.settings.rawValue
+        ) { [settingsController] _ in settingsController }
+
+        // The Files split view already provides its own sidebar on iPad, so keep a
+        // plain tab bar there instead of the tab sidebar.
+        mode = .tabBar
+        tabs = [files, search, bookmarks, settings]
+    }
+
+    private func configureLegacyTabs() {
+        filesController.tabBarItem = UITabBarItem(
+            title: "Files",
+            image: UIImage(systemName: "folder"),
+            selectedImage: UIImage(systemName: "folder.fill")
+        )
+        searchController.tabBarItem = UITabBarItem(tabBarSystemItem: .search, tag: 0)
+        bookmarksController.tabBarItem = UITabBarItem(
+            title: "Bookmarks",
+            image: UIImage(systemName: "bookmark"),
+            selectedImage: UIImage(systemName: "bookmark.fill")
+        )
+        settingsController.tabBarItem = UITabBarItem(
+            title: "Settings",
+            image: UIImage(systemName: "gearshape"),
+            selectedImage: UIImage(systemName: "gearshape.fill")
+        )
+        viewControllers = [filesController, searchController, bookmarksController, settingsController]
+    }
+
+    private static func makePlaceholder(
+        title: String,
+        systemImage: String,
+        message: String
+    ) -> UINavigationController {
+        makeNavigation(root: TabPlaceholderViewController(
+            title: title,
+            systemImage: systemImage,
+            message: message
+        ))
+    }
+
+    private static func makeNavigation(root: UIViewController) -> UINavigationController {
+        let navigation = UINavigationController(rootViewController: root)
+        navigation.navigationBar.prefersLargeTitles = true
+        return navigation
+    }
+}
+
+/// Empty-state screen for tabs whose feature has not been built yet.
+private final class TabPlaceholderViewController: UIViewController {
+    private let systemImage: String
+    private let message: String
+
+    init(title: String, systemImage: String, message: String) {
+        self.systemImage = systemImage
+        self.message = message
+        super.init(nibName: nil, bundle: nil)
+        self.title = title
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        navigationItem.largeTitleDisplayMode = .always
+
+        var configuration = UIContentUnavailableConfiguration.empty()
+        configuration.image = UIImage(systemName: systemImage)
+        configuration.text = "Coming Soon"
+        configuration.secondaryText = message
+        contentUnavailableConfiguration = configuration
+    }
+}
+
+extension UIViewController {
+    /// Documents get the whole screen on iPhone. Hides the root tab bar while a
+    /// document is on screen in a collapsed split view and brings it back when the
+    /// document leaves. Expanded (iPad) layouts always keep the tab bar visible.
+    ///
+    /// `hidesBottomBarWhenPushed` can't do this because the collapsed split view
+    /// pushes the document's column, not the document itself.
+    func updateRootTabBarVisibility(documentVisible: Bool, animated: Bool) {
+        guard let tabBarController else { return }
+        let hide = documentVisible && (splitViewController?.isCollapsed ?? false)
+        if #available(iOS 18.0, *) {
+            guard tabBarController.isTabBarHidden != hide else { return }
+            tabBarController.setTabBarHidden(hide, animated: animated)
+        } else {
+            tabBarController.tabBar.isHidden = hide
+        }
+    }
+}
