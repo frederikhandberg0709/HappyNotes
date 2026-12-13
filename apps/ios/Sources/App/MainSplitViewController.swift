@@ -1,8 +1,9 @@
 import UIKit
 
-/// Universal 3-column adaptive split view controller:
-/// - `.primary`: Spaces sidebar (`SpacesSidebarViewController`)
-/// - `.supplementary`: Folder contents browser (`FileBrowserViewController`)
+/// Universal 2-column adaptive split view controller:
+/// - `.primary`: Active Space's folder contents browser (`FileBrowserViewController`
+///   inside a large-title navigation stack, with a Space switcher menu on the Space
+///   title and native push navigation for subfolders)
 /// - `.secondary`: Active document (`NoteEditorViewController` for Markdown notes,
 ///   `MediaViewerViewController` for images and videos,
 ///   `DocumentDetailViewController` for other items / empty selection)
@@ -11,22 +12,23 @@ import UIKit
 /// and adapts across iPad Split View, Slide Over, and Stage Manager.
 final class MainSplitViewController: UISplitViewController {
     private let store: NotesStore
-    private let spacesSidebar: SpacesSidebarViewController
-    private let fileBrowser: FileBrowserViewController
+    private let spaceActionCoordinator: SpaceActionCoordinator
+    let fileBrowser: FileBrowserViewController
+    let filesNavigation: UINavigationController
     private let documentDetail: DocumentDetailViewController
 
     private var activeSpace: SpaceDto?
     private var activeNoteEditor: NoteEditorViewController?
     private var activeMediaViewer: MediaViewerViewController?
-    private var hasSelectedSpace = false
-    private var lastWideLayout: Bool?
 
     init(store: NotesStore) {
         self.store = store
-        self.spacesSidebar = SpacesSidebarViewController(store: store)
+        self.spaceActionCoordinator = SpaceActionCoordinator(store: store)
         self.fileBrowser = FileBrowserViewController(store: store)
+        self.filesNavigation = UINavigationController(rootViewController: fileBrowser)
+        self.filesNavigation.navigationBar.prefersLargeTitles = true
         self.documentDetail = DocumentDetailViewController(store: store)
-        super.init(style: .tripleColumn)
+        super.init(style: .doubleColumn)
     }
 
     @available(*, unavailable)
@@ -38,21 +40,23 @@ final class MainSplitViewController: UISplitViewController {
         super.viewDidLoad()
 
         delegate = self
-        preferredDisplayMode = .twoBesideSecondary
+        preferredDisplayMode = .oneBesideSecondary
         preferredSplitBehavior = .tile
         presentsWithGesture = true
-        minimumPrimaryColumnWidth = 220
-        maximumPrimaryColumnWidth = 270
-        preferredPrimaryColumnWidthFraction = 0.22
-        minimumSupplementaryColumnWidth = 260
-        maximumSupplementaryColumnWidth = 320
-        preferredSupplementaryColumnWidthFraction = 0.28
+        minimumPrimaryColumnWidth = 280
+        maximumPrimaryColumnWidth = 380
+        preferredPrimaryColumnWidthFraction = 0.32
 
-        spacesSidebar.delegate = self
         fileBrowser.delegate = self
 
-        setViewController(spacesSidebar, for: .primary)
-        setViewController(fileBrowser, for: .supplementary)
+        spaceActionCoordinator.onSelectSpace = { [weak self] space in
+            self?.selectSpace(space)
+        }
+        spaceActionCoordinator.onSpacesUpdated = { [weak self] in
+            self?.fileBrowser.refreshSpaceHeader()
+        }
+
+        setViewController(filesNavigation, for: .primary)
         setViewController(documentDetail, for: .secondary)
 
         restoreInitialSpace()
@@ -66,34 +70,63 @@ final class MainSplitViewController: UISplitViewController {
         #endif
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        updateAdaptiveDisplayMode(forWidth: view.bounds.width)
-    }
-
     /// Saves the currently open note if it has unsaved modifications (invoked
     /// when backgrounding, resigning active, or disconnecting a scene).
     func saveOpenNoteIfNeeded() {
         activeNoteEditor?.triggerAutosaveImmediately()
     }
 
-    private func updateAdaptiveDisplayMode(forWidth width: CGFloat) {
-        guard traitCollection.horizontalSizeClass == .regular else { return }
-        let isWide = width >= 1020
-        guard isWide != lastWideLayout else { return }
-        lastWideLayout = isWide
-        preferredDisplayMode = isWide ? .twoBesideSecondary : .oneBesideSecondary
+    /// Pops any pushed subfolder back to the active Space root.
+    func popFilesToRoot(animated: Bool) {
+        filesNavigation.popToRootViewController(animated: animated)
     }
 
     private func restoreInitialSpace() {
         let spaces = store.spaces()
-        guard let initialSpace = spaces.first(where: { store.spaceAccessState(for: $0) == .accessible }) ?? spaces.first else {
+        let activePath = store.activeWorkspace().map(BookmarkManager.normalizePath)
+        let initialSpace = spaces.first(where: {
+            activePath != nil
+                && BookmarkManager.normalizePath($0.path) == activePath
+                && store.spaceAccessState(for: $0) == .accessible
+        })
+            ?? spaces.first(where: { store.spaceAccessState(for: $0) == .accessible })
+            ?? spaces.first
+
+        guard let initialSpace else {
             return
         }
         activeSpace = initialSpace
-        hasSelectedSpace = true
-        spacesSidebar.setSelectedSpacePath(initialSpace.path)
         fileBrowser.showSpace(initialSpace)
+    }
+
+    private func selectSpace(_ space: SpaceDto) {
+        activeSpace = space
+        filesNavigation.popToRootViewController(animated: false)
+        fileBrowser.showSpace(space)
+        showPlaceholderDetail()
+    }
+
+    private func handleRemovedSpace(path: String) {
+        let wasActive = activeSpace.map {
+            BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(path)
+        } ?? false
+
+        fileBrowser.clearSpaceIfMatching(path)
+
+        guard wasActive else {
+            fileBrowser.refreshSpaceHeader()
+            return
+        }
+
+        let remaining = store.spaces()
+        if let next = remaining.first(where: { store.spaceAccessState(for: $0) == .accessible }) ?? remaining.first {
+            selectSpace(next)
+        } else {
+            activeSpace = nil
+            filesNavigation.popToRootViewController(animated: false)
+            fileBrowser.clearSpace()
+            showPlaceholderDetail()
+        }
     }
 
     private func openMarkdownNote(at path: String, inSpace space: SpaceDto?) {
@@ -155,35 +188,18 @@ extension MainSplitViewController: UISplitViewControllerDelegate {
         if activeNoteEditor != nil || activeMediaViewer != nil {
             return .secondary
         }
-        return hasSelectedSpace ? .supplementary : .primary
+        return .primary
     }
 }
 
 extension MainSplitViewController: SpacesSidebarDelegate {
     func spacesSidebar(_ controller: SpacesSidebarViewController, didSelectSpace space: SpaceDto) {
-        activeSpace = space
-        hasSelectedSpace = true
-        fileBrowser.showSpace(space)
-        showPlaceholderDetail()
-        show(.supplementary)
+        selectSpace(space)
+        controller.dismiss(animated: true)
     }
 
     func spacesSidebar(_ controller: SpacesSidebarViewController, didRemoveSpace path: String) {
-        fileBrowser.clearSpaceIfMatching(path)
-        let remaining = store.spaces()
-        if let next = remaining.first {
-            activeSpace = next
-            hasSelectedSpace = true
-            spacesSidebar.setSelectedSpacePath(next.path)
-            fileBrowser.showSpace(next)
-            showPlaceholderDetail()
-        } else {
-            activeSpace = nil
-            hasSelectedSpace = false
-            spacesSidebar.setSelectedSpacePath(nil)
-            fileBrowser.clearSpace()
-            showPlaceholderDetail()
-        }
+        handleRemovedSpace(path: path)
     }
 }
 
@@ -209,21 +225,37 @@ extension MainSplitViewController: FileBrowserDelegate {
         }
     }
 
+    func fileBrowser(_ controller: FileBrowserViewController, didSelectSpace space: SpaceDto) {
+        selectSpace(space)
+    }
+
     func fileBrowserDidRequestOpenSpace(_ controller: FileBrowserViewController) {
-        spacesSidebar.presentOpenFolderPicker()
+        spaceActionCoordinator.presentOpenFolderPicker(from: self)
+    }
+
+    func fileBrowserDidRequestNewSpaceInFolder(_ controller: FileBrowserViewController) {
+        spaceActionCoordinator.presentNewSpaceInFolderPicker(from: self)
     }
 
     func fileBrowserDidRequestCreateLocalSpace(_ controller: FileBrowserViewController) {
-        spacesSidebar.presentNewLocalSpacePrompt()
+        spaceActionCoordinator.presentNewLocalSpacePrompt(from: self)
+    }
+
+    func fileBrowserDidRequestManageSpaces(_ controller: FileBrowserViewController) {
+        let manager = SpacesSidebarViewController(store: store, selectedSpacePath: activeSpace?.path)
+        manager.delegate = self
+        let nav = UINavigationController(rootViewController: manager)
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
     }
 
     func fileBrowser(_ controller: FileBrowserViewController, didRequestReauthorizeSpace space: SpaceDto) {
-        spacesSidebar.presentReauthorizePicker(for: space)
+        spaceActionCoordinator.presentReauthorizePicker(for: space, from: self)
     }
 
     func fileBrowser(_ controller: FileBrowserViewController, didRequestRemoveSpace space: SpaceDto) {
         store.removeSpace(path: space.path)
-        spacesSidebar(spacesSidebar, didRemoveSpace: space.path)
+        handleRemovedSpace(path: space.path)
     }
 }
 

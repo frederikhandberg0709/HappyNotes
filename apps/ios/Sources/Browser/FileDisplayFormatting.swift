@@ -111,22 +111,6 @@ enum FileDisplayFormatting {
         }
     }
 
-    static func folderStatsSummary(_ stats: FolderStatsDto) -> String {
-        let folders = stats.folderCount
-        let files = stats.fileCount
-        if folders == 0 && files == 0 {
-            return "Empty folder"
-        }
-        var parts: [String] = []
-        if folders > 0 {
-            parts.append(folders == 1 ? "1 folder" : "\(folders) folders")
-        }
-        if files > 0 {
-            parts.append(files == 1 ? "1 file" : "\(files) files")
-        }
-        return parts.joined(separator: " · ")
-    }
-
     /// Loads a Space's image icon if present on disk, guarded by security-scoped
     /// bookmark access.
     static func loadSpaceImage(path: String, bookmarkManager: BookmarkManager) -> UIImage? {

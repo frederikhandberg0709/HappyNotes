@@ -6,7 +6,7 @@ import UIKit
 /// always places the search tab at the trailing end. The bar minimizes while content
 /// scrolls down so file lists stay in focus, and documents opened on iPhone hide it.
 ///
-/// - Files: the adaptive Spaces → folder contents → document split view.
+/// - Files: the adaptive Space folder contents → document split view.
 /// - Search: Global and Document scopes (`SearchViewController`).
 /// - Bookmarks, Settings: placeholders until Milestone 5 lands.
 ///
@@ -47,6 +47,7 @@ final class RootTabBarController: UITabBarController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        delegate = self
 
         if #available(iOS 18.0, *) {
             configureTabs()
@@ -123,6 +124,23 @@ final class RootTabBarController: UITabBarController {
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.prefersLargeTitles = true
         return navigation
+    }
+}
+
+extension RootTabBarController: UITabBarControllerDelegate {
+    @available(iOS 18.0, *)
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        if tab.identifier == TabID.files.rawValue && selectedTab?.identifier == TabID.files.rawValue {
+            filesController.popFilesToRoot(animated: true)
+        }
+        return true
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        if viewController === filesController && selectedViewController === filesController {
+            filesController.popFilesToRoot(animated: true)
+        }
+        return true
     }
 }
 

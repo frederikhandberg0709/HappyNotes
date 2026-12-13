@@ -2,14 +2,373 @@ import os
 import UIKit
 import UniformTypeIdentifiers
 
+// MARK: - Space Icon Rendering
+
+/// Shared icon renderer for Spaces (custom image, emoji badge, or SF Symbol fallback).
+enum SpaceIconRenderer {
+    static func render(
+        _ icon: SpaceIconDto,
+        accessState: SpaceAccessState,
+        bookmarkManager: BookmarkManager,
+        size: CGSize = CGSize(width: 28, height: 28),
+        cornerRadius: CGFloat = 7
+    ) -> UIImage {
+        switch icon {
+        case .image(let imagePath):
+            if let loaded = FileDisplayFormatting.loadSpaceImage(
+                path: imagePath,
+                bookmarkManager: bookmarkManager
+            ) {
+                let renderer = UIGraphicsImageRenderer(size: size)
+                return renderer.image { _ in
+                    let rect = CGRect(origin: .zero, size: size)
+                    UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius).addClip()
+                    let scale = max(size.width / loaded.size.width, size.height / loaded.size.height)
+                    let drawSize = CGSize(width: loaded.size.width * scale, height: loaded.size.height * scale)
+                    let origin = CGPoint(
+                        x: (size.width - drawSize.width) * 0.5,
+                        y: (size.height - drawSize.height) * 0.5
+                    )
+                    loaded.draw(in: CGRect(origin: origin, size: drawSize))
+                }.withRenderingMode(.alwaysOriginal)
+            }
+        case .emoji(let emoji):
+            let renderer = UIGraphicsImageRenderer(size: size)
+            return renderer.image { context in
+                let rect = CGRect(origin: .zero, size: size)
+                UIColor.tertiarySystemFill.setFill()
+                UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius).fill()
+
+                let fontSize = round(size.height * 0.6)
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: fontSize),
+                ]
+                let textSize = (emoji as NSString).size(withAttributes: attributes)
+                let drawOrigin = CGPoint(
+                    x: (size.width - textSize.width) * 0.5,
+                    y: (size.height - textSize.height) * 0.5
+                )
+                (emoji as NSString).draw(at: drawOrigin, withAttributes: attributes)
+                _ = context
+            }.withRenderingMode(.alwaysOriginal)
+        case .none:
+            break
+        }
+
+        let symbolName = accessState == .accessible ? "folder.fill" : "folder.badge.questionmark"
+        let config = UIImage.SymbolConfiguration(pointSize: round(size.height * 0.57), weight: .medium)
+        return UIImage(systemName: symbolName, withConfiguration: config) ?? UIImage()
+    }
+}
+
+// MARK: - Space Action Coordinator
+
+/// Coordinates document pickers and alerts for opening, creating, re-authorizing,
+/// and customizing Spaces from any presenter (the Space switcher menu or the
+/// Manage Spaces sheet).
+@MainActor
+final class SpaceActionCoordinator: NSObject {
+    private enum PickerMode {
+        case openExistingFolder
+        case pickParentForNewSpace
+        case reauthorizeSpace(SpaceDto)
+        case chooseSpaceImage(SpaceDto)
+    }
+
+    var onSelectSpace: ((SpaceDto) -> Void)?
+    var onSpacesUpdated: (() -> Void)?
+
+    private let store: NotesStore
+    private let logger = Logger(subsystem: "world.happydiamond.happynotes", category: "spaces")
+    private var activePickerMode: PickerMode?
+    private weak var activePresenter: UIViewController?
+
+    init(store: NotesStore) {
+        self.store = store
+        super.init()
+    }
+
+    func presentOpenFolderPicker(from presenter: UIViewController) {
+        activePresenter = presenter
+        activePickerMode = .openExistingFolder
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        presentFromAnchor(picker, root: presenter)
+    }
+
+    func presentNewSpaceInFolderPicker(from presenter: UIViewController) {
+        activePresenter = presenter
+        activePickerMode = .pickParentForNewSpace
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        presentFromAnchor(picker, root: presenter)
+    }
+
+    func presentNewLocalSpacePrompt(from presenter: UIViewController) {
+        activePresenter = presenter
+        let documentsURL = NotesStore.localDocumentsDirectoryURL()
+        promptForSpaceName(
+            inParent: documentsURL,
+            locationHint: "On This Device",
+            accessToken: nil,
+            presenter: presenter
+        )
+    }
+
+    func presentReauthorizePicker(for space: SpaceDto, from presenter: UIViewController) {
+        activePresenter = presenter
+        activePickerMode = .reauthorizeSpace(space)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        presentFromAnchor(picker, root: presenter)
+    }
+
+    func presentImagePicker(for space: SpaceDto, from presenter: UIViewController) {
+        activePresenter = presenter
+        activePickerMode = .chooseSpaceImage(space)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image])
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        presentFromAnchor(picker, root: presenter)
+    }
+
+    func promptForSpaceEmoji(space: SpaceDto, from presenter: UIViewController) {
+        activePresenter = presenter
+        let alert = UIAlertController(
+            title: "Space Emoji",
+            message: "Enter an emoji to display for \"\(space.name)\".",
+            preferredStyle: .alert
+        )
+        alert.addTextField { textField in
+            textField.placeholder = "e.g. 📓"
+            if case .emoji(let current) = space.icon {
+                textField.text = current
+            }
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak presenter] _ in
+            guard let self, let emoji = alert.textFields?.first?.text else { return }
+            Task { @MainActor [weak self, weak presenter] in
+                guard let self else { return }
+                do {
+                    try await self.store.setSpaceEmoji(folder: space.path, emoji: emoji)
+                    self.onSpacesUpdated?()
+                } catch {
+                    if let presenter {
+                        self.presentError(error, from: presenter)
+                    }
+                }
+            }
+        })
+        presentFromAnchor(alert, root: presenter)
+    }
+
+    func clearIcon(for space: SpaceDto, from presenter: UIViewController) {
+        Task { @MainActor [weak self, weak presenter] in
+            guard let self else { return }
+            do {
+                try await self.store.clearSpaceIcon(folder: space.path)
+                self.onSpacesUpdated?()
+            } catch {
+                if let presenter {
+                    self.presentError(error, from: presenter)
+                }
+            }
+        }
+    }
+
+    private func promptForSpaceName(
+        inParent parentURL: URL,
+        locationHint: String,
+        accessToken: ScopedAccessToken?,
+        presenter: UIViewController
+    ) {
+        let alert = UIAlertController(
+            title: "New Space",
+            message: "Create a new Space folder inside \(locationHint).",
+            preferredStyle: .alert
+        )
+        alert.addTextField { textField in
+            textField.placeholder = "Space name"
+            textField.autocapitalizationType = .words
+            textField.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+            accessToken?.invalidate()
+        })
+        alert.addAction(UIAlertAction(title: "Create", style: .default) { [weak self, weak presenter] _ in
+            guard let self else {
+                accessToken?.invalidate()
+                return
+            }
+            let name = alert.textFields?.first?.text ?? ""
+            Task { @MainActor [weak self, weak presenter] in
+                guard let self else {
+                    accessToken?.invalidate()
+                    return
+                }
+                do {
+                    let space = try await self.store.createSpace(
+                        inParent: parentURL,
+                        name: name,
+                        accessToken: accessToken
+                    )
+                    self.onSpacesUpdated?()
+                    self.onSelectSpace?(space)
+                } catch {
+                    if let presenter {
+                        self.presentError(error, from: presenter)
+                    }
+                }
+            }
+        })
+        presentFromAnchor(alert, root: presenter)
+    }
+
+    private func presentationAnchor(from root: UIViewController) -> UIViewController {
+        var host = root
+        while let presented = host.presentedViewController, !presented.isBeingDismissed {
+            host = presented
+        }
+        return host
+    }
+
+    private func presentFromAnchor(_ viewController: UIViewController, root: UIViewController) {
+        let host = presentationAnchor(from: root)
+        if let presented = host.presentedViewController, presented.isBeingDismissed {
+            if let coordinator = presented.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak host] _ in
+                    host?.present(viewController, animated: true)
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak host] in
+                    host?.present(viewController, animated: true)
+                }
+            }
+            return
+        }
+        host.present(viewController, animated: true)
+    }
+
+    private func presentError(_ error: Error, from presenter: UIViewController) {
+        logger.error("Space operation failed: \(error.localizedDescription, privacy: .public)")
+        let alert = UIAlertController(
+            title: "Unable to Complete Action",
+            message: error.localizedDescription,
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        presentFromAnchor(alert, root: presenter)
+    }
+}
+
+extension SpaceActionCoordinator: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first, let mode = activePickerMode else {
+            activePickerMode = nil
+            return
+        }
+        activePickerMode = nil
+
+        // Start security-scoped access synchronously before returning from the
+        // delegate callback so iOS does not revoke the temporary File Provider
+        // grant before our async Task runs.
+        let accessToken = ScopedAccessToken.begin(for: url)
+        logger.info("Picked URL from document picker: \(url.path, privacy: .public)")
+
+        let presenter = activePresenter
+
+        switch mode {
+        case .openExistingFolder:
+            Task { @MainActor [weak self, weak presenter] in
+                guard let self else {
+                    accessToken.invalidate()
+                    return
+                }
+                do {
+                    let space = try await self.store.openSpace(at: url, accessToken: accessToken)
+                    self.onSpacesUpdated?()
+                    self.onSelectSpace?(space)
+                } catch {
+                    if let presenter {
+                        self.presentError(error, from: presenter)
+                    }
+                }
+            }
+
+        case .pickParentForNewSpace:
+            guard let presenter else {
+                accessToken.invalidate()
+                return
+            }
+            promptForSpaceName(
+                inParent: url,
+                locationHint: url.lastPathComponent,
+                accessToken: accessToken,
+                presenter: presenter
+            )
+
+        case .reauthorizeSpace(let oldSpace):
+            Task { @MainActor [weak self, weak presenter] in
+                guard let self else {
+                    accessToken.invalidate()
+                    return
+                }
+                do {
+                    let space = try await self.store.reauthorizeSpace(
+                        oldSpace,
+                        with: url,
+                        accessToken: accessToken
+                    )
+                    self.onSpacesUpdated?()
+                    self.onSelectSpace?(space)
+                } catch {
+                    if let presenter {
+                        self.presentError(error, from: presenter)
+                    }
+                }
+            }
+
+        case .chooseSpaceImage(let space):
+            Task { @MainActor [weak self, weak presenter] in
+                guard let self else {
+                    accessToken.invalidate()
+                    return
+                }
+                do {
+                    try await self.store.setSpaceImage(
+                        folder: space.path,
+                        imageURL: url,
+                        imageAccessToken: accessToken
+                    )
+                    self.onSpacesUpdated?()
+                } catch {
+                    if let presenter {
+                        self.presentError(error, from: presenter)
+                    }
+                }
+            }
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        activePickerMode = nil
+    }
+}
+
+// MARK: - Manage Spaces Sheet
+
 @MainActor
 protocol SpacesSidebarDelegate: AnyObject {
     func spacesSidebar(_ controller: SpacesSidebarViewController, didSelectSpace space: SpaceDto)
     func spacesSidebar(_ controller: SpacesSidebarViewController, didRemoveSpace path: String)
 }
 
-/// Primary sidebar column displaying all registered Spaces (pinned and recent)
-/// using UIKit's native `UICollectionLayoutListConfiguration(appearance: .sidebar)`.
+/// Modal management sheet displaying all registered Spaces (pinned and recent)
+/// for pinning, customizing icons, locating/re-authorizing, and removing Spaces.
 final class SpacesSidebarViewController: UIViewController {
     private enum Section: Int, Hashable {
         case pinned
@@ -29,26 +388,30 @@ final class SpacesSidebarViewController: UIViewController {
         let isActive: Bool
     }
 
-    private enum PickerMode {
-        case openExistingFolder
-        case pickParentForNewSpace
-        case reauthorizeSpace(SpaceDto)
-        case chooseSpaceImage(SpaceDto)
-    }
-
     weak var delegate: SpacesSidebarDelegate?
 
     private let store: NotesStore
-    private let logger = Logger(subsystem: "world.happydiamond.happynotes", category: "spaces")
+    private let coordinator: SpaceActionCoordinator
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, SpaceRow>!
     private var observers: [NSObjectProtocol] = []
-    private var activePickerMode: PickerMode?
     private var selectedSpacePath: String?
 
-    init(store: NotesStore) {
+    init(store: NotesStore, selectedSpacePath: String? = nil) {
         self.store = store
+        self.coordinator = SpaceActionCoordinator(store: store)
+        self.selectedSpacePath = selectedSpacePath.map(BookmarkManager.normalizePath)
         super.init(nibName: nil, bundle: nil)
+
+        coordinator.onSelectSpace = { [weak self] space in
+            guard let self else { return }
+            self.selectedSpacePath = BookmarkManager.normalizePath(space.path)
+            self.reloadData(animated: true)
+            self.delegate?.spacesSidebar(self, didSelectSpace: space)
+        }
+        coordinator.onSpacesUpdated = { [weak self] in
+            self?.reloadData(animated: true)
+        }
     }
 
     @available(*, unavailable)
@@ -81,83 +444,37 @@ final class SpacesSidebarViewController: UIViewController {
         }
     }
 
-    // MARK: - Public Picker Entry Points
-
-    func presentOpenFolderPicker() {
-        activePickerMode = .openExistingFolder
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
-        picker.allowsMultipleSelection = false
-        picker.delegate = self
-        presentFromAnchor(picker)
-    }
-
-    func presentNewSpaceInFolderPicker() {
-        activePickerMode = .pickParentForNewSpace
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
-        picker.allowsMultipleSelection = false
-        picker.delegate = self
-        presentFromAnchor(picker)
-    }
-
-    func presentNewLocalSpacePrompt() {
-        let documentsURL = NotesStore.localDocumentsDirectoryURL()
-        promptForSpaceName(inParent: documentsURL, locationHint: "On This Device", accessToken: nil)
-    }
-
-    func presentReauthorizePicker(for space: SpaceDto) {
-        activePickerMode = .reauthorizeSpace(space)
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
-        picker.allowsMultipleSelection = false
-        picker.delegate = self
-        presentFromAnchor(picker)
-    }
-
-    private func presentationAnchor() -> UIViewController {
-        var host: UIViewController = splitViewController ?? view.window?.rootViewController ?? self
-        while let presented = host.presentedViewController, !presented.isBeingDismissed {
-            host = presented
-        }
-        return host
-    }
-
-    private func presentFromAnchor(_ viewController: UIViewController) {
-        let host = presentationAnchor()
-        if let presented = host.presentedViewController, presented.isBeingDismissed {
-            if let coordinator = presented.transitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { [weak host] _ in
-                    host?.present(viewController, animated: true)
-                }
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak host] in
-                    host?.present(viewController, animated: true)
-                }
-            }
-            return
-        }
-        host.present(viewController, animated: true)
-    }
-
     // MARK: - Setup
 
     private func configureNavigationBar() {
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            systemItem: .done,
+            primaryAction: UIAction { [weak self] _ in
+                self?.dismiss(animated: true)
+            }
+        )
+
         let menu = UIMenu(children: [
             UIAction(
                 title: "Open Folder…",
                 image: UIImage(systemName: "folder.badge.plus")
             ) { [weak self] _ in
-                self?.presentOpenFolderPicker()
+                guard let self else { return }
+                self.coordinator.presentOpenFolderPicker(from: self)
             },
             UIAction(
                 title: "New Space in Folder…",
                 image: UIImage(systemName: "plus.rectangle.on.folder")
             ) { [weak self] _ in
-                self?.presentNewSpaceInFolderPicker()
+                guard let self else { return }
+                self.coordinator.presentNewSpaceInFolderPicker(from: self)
             },
             UIAction(
                 title: "New Space on This Device…",
                 image: UIImage(systemName: "iphone")
             ) { [weak self] _ in
-                self?.presentNewLocalSpacePrompt()
+                guard let self else { return }
+                self.coordinator.presentNewLocalSpacePrompt(from: self)
             },
         ])
 
@@ -170,8 +487,8 @@ final class SpacesSidebarViewController: UIViewController {
     }
 
     private func configureCollectionView() {
-        let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
-            var config = UICollectionLayoutListConfiguration(appearance: .sidebar)
+        let layout = UICollectionViewCompositionalLayout { [weak self] _, environment in
+            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
             let snapshot = self?.dataSource?.snapshot()
             let hasMultipleSections = (snapshot?.sectionIdentifiers.count ?? 0) > 1
             config.headerMode = hasMultipleSections ? .supplementary : .none
@@ -196,7 +513,7 @@ final class SpacesSidebarViewController: UIViewController {
 
         let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, SpaceRow> { [weak self] cell, _, row in
             guard let self else { return }
-            var content = UIListContentConfiguration.sidebarCell()
+            var content = cell.defaultContentConfiguration()
             content.text = row.space.name
             content.textProperties.numberOfLines = 1
 
@@ -211,7 +528,11 @@ final class SpacesSidebarViewController: UIViewController {
                 content.secondaryTextProperties.color = .systemOrange
             }
 
-            content.image = self.renderSpaceIcon(row.space.icon, accessState: row.accessState)
+            content.image = SpaceIconRenderer.render(
+                row.space.icon,
+                accessState: row.accessState,
+                bookmarkManager: self.store.bookmarkManager
+            )
             content.imageProperties.reservedLayoutSize = CGSize(width: 28, height: 28)
             content.imageProperties.maximumSize = CGSize(width: 28, height: 28)
             content.imageProperties.cornerRadius = 7
@@ -233,6 +554,9 @@ final class SpacesSidebarViewController: UIViewController {
                 pin.tintColor = .tertiaryLabel
                 accessories.append(.customView(configuration: .init(customView: pin, placement: .trailing())))
             }
+            if row.isActive {
+                accessories.append(.checkmark())
+            }
             cell.accessories = accessories
         }
 
@@ -240,7 +564,7 @@ final class SpacesSidebarViewController: UIViewController {
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] headerView, _, indexPath in
             let section = self?.dataSource.snapshot().sectionIdentifiers[indexPath.section]
-            var content = UIListContentConfiguration.sidebarHeader()
+            var content = UIListContentConfiguration.groupedHeader()
             content.text = section?.headerTitle
             headerView.contentConfiguration = content
         }
@@ -318,24 +642,21 @@ final class SpacesSidebarViewController: UIViewController {
             primaryButton.title = "Open Folder…"
             empty.button = primaryButton
             empty.buttonProperties.primaryAction = UIAction { [weak self] _ in
-                self?.presentOpenFolderPicker()
+                guard let self else { return }
+                self.coordinator.presentOpenFolderPicker(from: self)
             }
 
             var secondaryButton = UIButton.Configuration.tinted()
             secondaryButton.title = "New Local Space"
             empty.secondaryButton = secondaryButton
             empty.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in
-                self?.presentNewLocalSpacePrompt()
+                guard let self else { return }
+                self.coordinator.presentNewLocalSpacePrompt(from: self)
             }
 
             contentUnavailableConfiguration = empty
         } else {
             contentUnavailableConfiguration = nil
-            if let activeRow = rows.first(where: { $0.isActive }),
-               let indexPath = dataSource.indexPath(for: activeRow)
-            {
-                collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-            }
         }
     }
 
@@ -374,7 +695,8 @@ final class SpacesSidebarViewController: UIViewController {
                     title: row.accessState == .missing ? "Locate Folder…" : "Re-authorize Folder…",
                     image: UIImage(systemName: "lock.open")
                 ) { [weak self] _ in
-                    self?.presentReauthorizePicker(for: space)
+                    guard let self else { return }
+                    self.coordinator.presentReauthorizePicker(for: space, from: self)
                 }
             )
         }
@@ -393,13 +715,15 @@ final class SpacesSidebarViewController: UIViewController {
                 title: "Set Emoji Icon…",
                 image: UIImage(systemName: "face.smiling")
             ) { [weak self] _ in
-                self?.promptForSpaceEmoji(space: space)
+                guard let self else { return }
+                self.coordinator.promptForSpaceEmoji(space: space, from: self)
             },
             UIAction(
                 title: "Choose Image Icon…",
                 image: UIImage(systemName: "photo")
             ) { [weak self] _ in
-                self?.presentImagePicker(for: space)
+                guard let self else { return }
+                self.coordinator.presentImagePicker(for: space, from: self)
             },
         ]
         if space.icon != .none {
@@ -408,7 +732,8 @@ final class SpacesSidebarViewController: UIViewController {
                     title: "Clear Icon",
                     image: UIImage(systemName: "xmark.circle")
                 ) { [weak self] _ in
-                    self?.clearIcon(for: space)
+                    guard let self else { return }
+                    self.coordinator.clearIcon(for: space, from: self)
                 }
             )
         }
@@ -431,166 +756,11 @@ final class SpacesSidebarViewController: UIViewController {
         store.removeSpace(path: space.path)
         delegate?.spacesSidebar(self, didRemoveSpace: space.path)
     }
-
-    private func promptForSpaceName(
-        inParent parentURL: URL,
-        locationHint: String,
-        accessToken: ScopedAccessToken?
-    ) {
-        let alert = UIAlertController(
-            title: "New Space",
-            message: "Create a new Space folder inside \(locationHint).",
-            preferredStyle: .alert
-        )
-        alert.addTextField { textField in
-            textField.placeholder = "Space name"
-            textField.autocapitalizationType = .words
-            textField.clearButtonMode = .whileEditing
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
-            accessToken?.invalidate()
-        })
-        alert.addAction(UIAlertAction(title: "Create", style: .default) { [weak self] _ in
-            guard let self else {
-                accessToken?.invalidate()
-                return
-            }
-            let name = alert.textFields?.first?.text ?? ""
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    accessToken?.invalidate()
-                    return
-                }
-                do {
-                    let space = try await self.store.createSpace(
-                        inParent: parentURL,
-                        name: name,
-                        accessToken: accessToken
-                    )
-                    self.selectedSpacePath = BookmarkManager.normalizePath(space.path)
-                    self.reloadData(animated: true)
-                    self.delegate?.spacesSidebar(self, didSelectSpace: space)
-                } catch {
-                    self.presentError(error)
-                }
-            }
-        })
-        presentFromAnchor(alert)
-    }
-
-    private func promptForSpaceEmoji(space: SpaceDto) {
-        let alert = UIAlertController(
-            title: "Space Emoji",
-            message: "Enter an emoji to display for \"\(space.name)\".",
-            preferredStyle: .alert
-        )
-        alert.addTextField { textField in
-            textField.placeholder = "e.g. 📓"
-            if case .emoji(let current) = space.icon {
-                textField.text = current
-            }
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak self] _ in
-            guard let self, let emoji = alert.textFields?.first?.text else { return }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    try await self.store.setSpaceEmoji(folder: space.path, emoji: emoji)
-                    self.reloadData(animated: true)
-                } catch {
-                    self.presentError(error)
-                }
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    private func presentImagePicker(for space: SpaceDto) {
-        activePickerMode = .chooseSpaceImage(space)
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image])
-        picker.allowsMultipleSelection = false
-        picker.delegate = self
-        presentFromAnchor(picker)
-    }
-
-    private func clearIcon(for space: SpaceDto) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try await self.store.clearSpaceIcon(folder: space.path)
-                self.reloadData(animated: true)
-            } catch {
-                self.presentError(error)
-            }
-        }
-    }
-
-    private func presentError(_ error: Error) {
-        logger.error("Space operation failed: \(error.localizedDescription, privacy: .public)")
-        let alert = UIAlertController(
-            title: "Unable to Complete Action",
-            message: error.localizedDescription,
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        presentFromAnchor(alert)
-    }
-
-    // MARK: - Icon Rendering
-
-    private func renderSpaceIcon(_ icon: SpaceIconDto, accessState: SpaceAccessState) -> UIImage {
-        let size = CGSize(width: 28, height: 28)
-
-        switch icon {
-        case .image(let imagePath):
-            if let loaded = FileDisplayFormatting.loadSpaceImage(
-                path: imagePath,
-                bookmarkManager: store.bookmarkManager
-            ) {
-                let renderer = UIGraphicsImageRenderer(size: size)
-                return renderer.image { _ in
-                    let rect = CGRect(origin: .zero, size: size)
-                    UIBezierPath(roundedRect: rect, cornerRadius: 7).addClip()
-                    let scale = max(size.width / loaded.size.width, size.height / loaded.size.height)
-                    let drawSize = CGSize(width: loaded.size.width * scale, height: loaded.size.height * scale)
-                    let origin = CGPoint(
-                        x: (size.width - drawSize.width) * 0.5,
-                        y: (size.height - drawSize.height) * 0.5
-                    )
-                    loaded.draw(in: CGRect(origin: origin, size: drawSize))
-                }.withRenderingMode(.alwaysOriginal)
-            }
-        case .emoji(let emoji):
-            let renderer = UIGraphicsImageRenderer(size: size)
-            return renderer.image { context in
-                let rect = CGRect(origin: .zero, size: size)
-                UIColor.tertiarySystemFill.setFill()
-                UIBezierPath(roundedRect: rect, cornerRadius: 7).fill()
-
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 17),
-                ]
-                let textSize = (emoji as NSString).size(withAttributes: attributes)
-                let drawOrigin = CGPoint(
-                    x: (size.width - textSize.width) * 0.5,
-                    y: (size.height - textSize.height) * 0.5
-                )
-                (emoji as NSString).draw(at: drawOrigin, withAttributes: attributes)
-                _ = context
-            }.withRenderingMode(.alwaysOriginal)
-        case .none:
-            break
-        }
-
-        let symbolName = accessState == .accessible ? "folder.fill" : "folder.badge.questionmark"
-        let config = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-        return UIImage(systemName: symbolName, withConfiguration: config) ?? UIImage()
-    }
 }
 
 extension SpacesSidebarViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
         guard let row = dataSource.itemIdentifier(for: indexPath) else { return }
         selectedSpacePath = BookmarkManager.normalizePath(row.space.path)
         delegate?.spacesSidebar(self, didSelectSpace: row.space)
@@ -609,88 +779,5 @@ extension SpacesSidebarViewController: UICollectionViewDelegate {
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.makeContextMenu(for: row)
         }
-    }
-}
-
-extension SpacesSidebarViewController: UIDocumentPickerDelegate {
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first, let mode = activePickerMode else {
-            activePickerMode = nil
-            return
-        }
-        activePickerMode = nil
-
-        // Start security-scoped access synchronously before returning from the
-        // delegate callback so iOS does not revoke the temporary File Provider
-        // grant before our async Task runs.
-        let accessToken = ScopedAccessToken.begin(for: url)
-        logger.info("Picked URL from document picker: \(url.path, privacy: .public)")
-
-        switch mode {
-        case .openExistingFolder:
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    accessToken.invalidate()
-                    return
-                }
-                do {
-                    let space = try await self.store.openSpace(at: url, accessToken: accessToken)
-                    self.selectedSpacePath = BookmarkManager.normalizePath(space.path)
-                    self.reloadData(animated: true)
-                    self.delegate?.spacesSidebar(self, didSelectSpace: space)
-                } catch {
-                    self.presentError(error)
-                }
-            }
-
-        case .pickParentForNewSpace:
-            promptForSpaceName(
-                inParent: url,
-                locationHint: url.lastPathComponent,
-                accessToken: accessToken
-            )
-
-        case .reauthorizeSpace(let oldSpace):
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    accessToken.invalidate()
-                    return
-                }
-                do {
-                    let space = try await self.store.reauthorizeSpace(
-                        oldSpace,
-                        with: url,
-                        accessToken: accessToken
-                    )
-                    self.selectedSpacePath = BookmarkManager.normalizePath(space.path)
-                    self.reloadData(animated: true)
-                    self.delegate?.spacesSidebar(self, didSelectSpace: space)
-                } catch {
-                    self.presentError(error)
-                }
-            }
-
-        case .chooseSpaceImage(let space):
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    accessToken.invalidate()
-                    return
-                }
-                do {
-                    try await self.store.setSpaceImage(
-                        folder: space.path,
-                        imageURL: url,
-                        imageAccessToken: accessToken
-                    )
-                    self.reloadData(animated: true)
-                } catch {
-                    self.presentError(error)
-                }
-            }
-        }
-    }
-
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        activePickerMode = nil
     }
 }

@@ -191,6 +191,110 @@ final class WorkspaceOperationsTests: XCTestCase {
         )
     }
 
+    func testFilesScreenStartsOnActiveSpaceWithSwitcherMenuAndSubfolderNavigation() async throws {
+        let dataDir = tempDir.appendingPathComponent("AppData", isDirectory: true)
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+
+        let store = makeStore(dataDir: dataDir)
+        let spaceA = try await store.createSpace(inParent: spacesParent, name: "HAPPYDIAMOND")
+        let spaceB = try await store.createSpace(inParent: spacesParent, name: "Personal")
+        let appsDir = URL(fileURLWithPath: spaceA.path).appendingPathComponent("Apps", isDirectory: true)
+        try FileManager.default.createDirectory(at: appsDir, withIntermediateDirectories: true)
+        let noteURL = appsDir.appendingPathComponent("Ideas.md")
+        try "# Ideas\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let split = MainSplitViewController(store: store)
+        split.loadViewIfNeeded()
+        split.fileBrowser.loadViewIfNeeded()
+
+        XCTAssertEqual(split.style, .doubleColumn)
+        XCTAssertTrue(split.viewController(for: .primary) === split.filesNavigation)
+        XCTAssertTrue(split.filesNavigation.viewControllers.first === split.fileBrowser)
+        XCTAssertEqual(split.filesNavigation.viewControllers.count, 1)
+
+        // Verify Space switcher menu lists both Spaces and marks the active Space.
+        let menu = split.fileBrowser.makeSpacesMenuForTesting()
+        let actions = flattenMenuActions(menu)
+        let titles = actions.map(\.title)
+        XCTAssertTrue(titles.contains("HAPPYDIAMOND"))
+        XCTAssertTrue(titles.contains("Personal"))
+        XCTAssertTrue(titles.contains("Open Folder…"))
+        XCTAssertTrue(titles.contains("Manage Spaces…"))
+
+        let activeAction = try XCTUnwrap(actions.first(where: { $0.state == .on }))
+        XCTAssertTrue(activeAction.title == "HAPPYDIAMOND" || activeAction.title == "Personal")
+
+        // Select HAPPYDIAMOND explicitly and push into a subfolder.
+        split.fileBrowser(split.fileBrowser, didSelectSpace: spaceA)
+        XCTAssertEqual(split.fileBrowser.navigationItem.backButtonTitle, "HAPPYDIAMOND")
+
+        split.fileBrowser.openSubfolder(appsDir.path)
+        XCTAssertEqual(split.filesNavigation.viewControllers.count, 2)
+        let childBrowser = try XCTUnwrap(split.filesNavigation.topViewController as? FileBrowserViewController)
+        childBrowser.loadViewIfNeeded()
+        XCTAssertEqual(childBrowser.title, "Apps")
+
+        // Switching to another Space pops back to Space root.
+        split.fileBrowser(split.fileBrowser, didSelectSpace: spaceB)
+        XCTAssertEqual(split.filesNavigation.viewControllers.count, 1)
+        XCTAssertEqual(split.fileBrowser.navigationItem.backButtonTitle, "Personal")
+    }
+
+    func testCollapsedSubfolderToNoteEditorPreservesSubfolderOnBack() async throws {
+        let dataDir = tempDir.appendingPathComponent("AppData", isDirectory: true)
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+
+        let store = makeStore(dataDir: dataDir)
+        let space = try await store.createSpace(inParent: spacesParent, name: "HAPPYDIAMOND")
+        let appsURL = URL(fileURLWithPath: space.path).appendingPathComponent("Apps", isDirectory: true)
+        try FileManager.default.createDirectory(at: appsURL, withIntermediateDirectories: true)
+        let appsNoteURL = appsURL.appendingPathComponent("Roadmap.md")
+        try "# Roadmap\n".write(to: appsNoteURL, atomically: true, encoding: .utf8)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let rootTab = RootTabBarController(store: store)
+        window.rootViewController = rootTab
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        rootTab.filesController.fileBrowser(rootTab.filesController.fileBrowser, didSelectSpace: space)
+        try await Task.sleep(for: .milliseconds(150))
+
+        rootTab.filesController.fileBrowser.openSubfolder(appsURL.path)
+        try await Task.sleep(for: .milliseconds(250))
+
+        let entries = try await store.listDirectory(folder: appsURL.path)
+        let roadmap = try XCTUnwrap(entries.first(where: { $0.name == "Roadmap.md" }))
+        let appsBrowser = try XCTUnwrap(rootTab.filesController.filesNavigation.topViewController as? FileBrowserViewController)
+        rootTab.filesController.fileBrowser(appsBrowser, didSelectFile: roadmap, inSpace: space)
+        try await Task.sleep(for: .milliseconds(250))
+
+        // On collapsed iPhone split view, popping the document should land back on Apps (count == 2).
+        if rootTab.filesController.isCollapsed {
+            rootTab.filesController.filesNavigation.popViewController(animated: false)
+            XCTAssertEqual(rootTab.filesController.filesNavigation.viewControllers.count, 2)
+            XCTAssertEqual(rootTab.filesController.filesNavigation.topViewController?.title, "Apps")
+        }
+    }
+
+    private func flattenMenuActions(_ menu: UIMenu) -> [UIAction] {
+        var result: [UIAction] = []
+        for child in menu.children {
+            if let action = child as? UIAction {
+                result.append(action)
+            } else if let submenu = child as? UIMenu {
+                result.append(contentsOf: flattenMenuActions(submenu))
+            }
+        }
+        return result
+    }
+
     private func makeStore(
         dataDir: URL,
         notificationCenter: NotificationCenter = NotificationCenter()

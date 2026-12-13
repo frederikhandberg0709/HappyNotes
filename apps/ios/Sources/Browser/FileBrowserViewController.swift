@@ -4,22 +4,35 @@ import UniformTypeIdentifiers
 @MainActor
 protocol FileBrowserDelegate: AnyObject {
     func fileBrowser(_ controller: FileBrowserViewController, didSelectFile entry: FileEntryDto, inSpace space: SpaceDto)
+    func fileBrowser(_ controller: FileBrowserViewController, didSelectSpace space: SpaceDto)
     func fileBrowserDidRequestOpenSpace(_ controller: FileBrowserViewController)
+    func fileBrowserDidRequestNewSpaceInFolder(_ controller: FileBrowserViewController)
     func fileBrowserDidRequestCreateLocalSpace(_ controller: FileBrowserViewController)
+    func fileBrowserDidRequestManageSpaces(_ controller: FileBrowserViewController)
     func fileBrowser(_ controller: FileBrowserViewController, didRequestReauthorizeSpace space: SpaceDto)
     func fileBrowser(_ controller: FileBrowserViewController, didRequestRemoveSpace space: SpaceDto)
 }
 
-/// Supplementary column displaying the active Space's folder contents,
-/// breadcrumbs, folder statistics, CRUD actions, context menus, and drag-and-drop
-/// moves with automatic closed-canvas reference rewriting.
+/// Primary column displaying the active Space's folder contents, CRUD actions,
+/// context menus, and drag-and-drop moves with automatic closed-canvas reference
+/// rewriting.
+///
+/// The root instance displays the active Space with its name as a large title
+/// button that opens a menu to switch or add Spaces. Tapping a subfolder pushes
+/// a child `FileBrowserViewController` onto the navigation stack for native back
+/// navigation.
 final class FileBrowserViewController: UIViewController {
+    private static let spaceHeaderElementKind = "SpaceTitleHeader"
+    private static let inlineTitleRevealOffset: CGFloat = 44
+
     weak var delegate: FileBrowserDelegate?
 
     private let store: NotesStore
-    private let breadcrumbBar = BreadcrumbBarView()
+    private let isSpaceRoot: Bool
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, FileEntryDto>!
+    private let emptyStateView = UIContentUnavailableView(configuration: .empty())
+    private weak var spaceHeaderView: SpaceTitleHeaderView?
     private var observers: [NSObjectProtocol] = []
 
     private var currentSpace: SpaceDto?
@@ -27,10 +40,25 @@ final class FileBrowserViewController: UIViewController {
     private var currentEntries: [FileEntryDto] = []
     private var selectedFilePath: String?
     private var loadTask: Task<Void, Never>?
-    private var statsTask: Task<Void, Never>?
+    private var isShowingInlineTitle = false
 
+    private var currentSpaceTitleText: String {
+        currentSpace?.name ?? "Files"
+    }
+
+    /// Creates the root file browser for the Files tab (Space root + Space switcher).
     init(store: NotesStore) {
         self.store = store
+        self.isSpaceRoot = true
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    /// Creates a pushed subfolder browser inside `space`.
+    init(store: NotesStore, space: SpaceDto, directoryPath: String) {
+        self.store = store
+        self.isSpaceRoot = false
+        self.currentSpace = space
+        self.currentDirectoryPath = directoryPath
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -41,7 +69,6 @@ final class FileBrowserViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
-        statsTask?.cancel()
         for observer in observers {
             store.notificationCenter.removeObserver(observer)
         }
@@ -49,17 +76,42 @@ final class FileBrowserViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Files"
-        navigationItem.largeTitleDisplayMode = .never
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .systemGroupedBackground
+        navigationItem.largeTitleDisplayMode = isSpaceRoot ? .never : .always
 
         configureNavigationBar()
-        configureLayout()
+        configureCollectionView()
+        configureEmptyStateView()
         registerObservers()
-        if let pendingSpace = currentSpace {
-            showSpace(pendingSpace)
+
+        if isSpaceRoot {
+            if let pendingSpace = currentSpace {
+                showSpace(pendingSpace)
+            } else {
+                showNoSpaceState()
+            }
         } else {
-            showNoSpaceState()
+            loadCurrentDirectory(animated: false)
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.navigationBar.prefersLargeTitles = true
+
+        if splitViewController?.isCollapsed == true,
+           let selectedIndexPaths = collectionView?.indexPathsForSelectedItems
+        {
+            for indexPath in selectedIndexPaths {
+                collectionView.deselectItem(at: indexPath, animated: animated)
+            }
+        }
+
+        if let space = currentSpace,
+           let directoryPath = currentDirectoryPath,
+           store.spaceAccessState(for: space) == .accessible
+        {
+            store.monitorWorkspace(spaceRoot: space.path, directoryPath: directoryPath)
         }
     }
 
@@ -71,6 +123,8 @@ final class FileBrowserViewController: UIViewController {
         selectedFilePath = nil
 
         guard isViewLoaded else { return }
+        resetScrollToTop()
+        refreshSpaceHeader()
         updateNewItemButtonState()
 
         let accessState = store.spaceAccessState(for: space)
@@ -112,7 +166,6 @@ final class FileBrowserViewController: UIViewController {
 
     func clearSpace() {
         loadTask?.cancel()
-        statsTask?.cancel()
         currentSpace = nil
         currentDirectoryPath = nil
         currentEntries = []
@@ -121,6 +174,24 @@ final class FileBrowserViewController: UIViewController {
         if isViewLoaded {
             showNoSpaceState()
         }
+    }
+
+    func refreshSpaceHeader() {
+        guard isSpaceRoot, isViewLoaded else { return }
+        if let currentSpace {
+            let normalized = BookmarkManager.normalizePath(currentSpace.path)
+            if let refreshed = store.spaces().first(where: { BookmarkManager.normalizePath($0.path) == normalized }) {
+                self.currentSpace = refreshed
+            }
+        }
+
+        let displayTitle = currentSpaceTitleText
+        navigationItem.backButtonTitle = displayTitle
+        navigationItem.title = isShowingInlineTitle ? displayTitle : nil
+        navigationItem.titleMenuProvider = { [weak self] _ in
+            self?.makeSpacesMenu()
+        }
+        spaceHeaderView?.configure(title: displayTitle, menu: makeDeferredSpacesMenu())
     }
 
     // MARK: - Setup
@@ -153,28 +224,48 @@ final class FileBrowserViewController: UIViewController {
         )
         addButton.accessibilityLabel = "Create Note, Canvas, or Folder"
         navigationItem.rightBarButtonItem = addButton
+
+        if isSpaceRoot {
+            refreshSpaceHeader()
+        }
         updateNewItemButtonState()
     }
 
-    private func configureLayout() {
-        breadcrumbBar.translatesAutoresizingMaskIntoConstraints = false
-        breadcrumbBar.onSelectPath = { [weak self] path in
-            self?.navigate(toDirectory: path)
-        }
-        breadcrumbBar.onDropEntry = { [weak self] entry, destinationPath in
-            self?.move(entry: entry, to: destinationPath)
-        }
-        view.addSubview(breadcrumbBar)
-
-        var listConfig = UICollectionLayoutListConfiguration(appearance: .sidebarPlain)
+    private func configureCollectionView() {
+        var listConfig = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         listConfig.showsSeparators = true
         listConfig.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
             self?.makeSwipeActions(at: indexPath)
         }
-        let layout = UICollectionViewCompositionalLayout.list(using: listConfig)
+
+        let layoutConfig = UICollectionViewCompositionalLayoutConfiguration()
+        if isSpaceRoot {
+            let headerSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(56)
+            )
+            let headerItem = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: headerSize,
+                elementKind: Self.spaceHeaderElementKind,
+                alignment: .top
+            )
+            layoutConfig.boundarySupplementaryItems = [headerItem]
+        }
+
+        let layout = UICollectionViewCompositionalLayout(
+            sectionProvider: { _, environment in
+                let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
+                if self.isSpaceRoot {
+                    section.contentInsets.top = 8
+                }
+                return section
+            },
+            configuration: layoutConfig
+        )
 
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = .systemGroupedBackground
         collectionView.alwaysBounceVertical = true
         collectionView.delegate = self
         collectionView.dragDelegate = self
@@ -183,11 +274,7 @@ final class FileBrowserViewController: UIViewController {
         view.addSubview(collectionView)
 
         NSLayoutConstraint.activate([
-            breadcrumbBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            breadcrumbBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            breadcrumbBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
-            collectionView.topAnchor.constraint(equalTo: breadcrumbBar.bottomAnchor),
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -211,39 +298,221 @@ final class FileBrowserViewController: UIViewController {
             cell.accessories = entry.isDir ? [.disclosureIndicator()] : []
         }
 
+        let headerRegistration = UICollectionView.SupplementaryRegistration<SpaceTitleHeaderView>(
+            elementKind: Self.spaceHeaderElementKind
+        ) { [weak self] headerView, _, _ in
+            guard let self else { return }
+            self.spaceHeaderView = headerView
+            headerView.configure(
+                title: self.currentSpaceTitleText,
+                menu: self.makeDeferredSpacesMenu()
+            )
+        }
+
         dataSource = UICollectionViewDiffableDataSource<Int, FileEntryDto>(
             collectionView: collectionView
         ) { collectionView, indexPath, entry in
             collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: entry)
         }
+
+        if isSpaceRoot {
+            dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
+                guard kind == Self.spaceHeaderElementKind else { return nil }
+                return collectionView.dequeueConfiguredReusableSupplementary(
+                    using: headerRegistration,
+                    for: indexPath
+                )
+            }
+        }
+    }
+
+    private func configureEmptyStateView() {
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
+        view.addSubview(emptyStateView)
+
+        let topOffset: CGFloat = isSpaceRoot ? 64 : 0
+        NSLayoutConstraint.activate([
+            emptyStateView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: topOffset),
+            emptyStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            emptyStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            emptyStateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func setEmptyState(_ configuration: UIContentUnavailableConfiguration?) {
+        if let configuration {
+            emptyStateView.configuration = configuration
+            emptyStateView.isHidden = false
+        } else {
+            emptyStateView.isHidden = true
+        }
+    }
+
+    private func resetScrollToTop() {
+        isShowingInlineTitle = false
+        if isSpaceRoot {
+            navigationItem.title = nil
+        }
+        let topY = -collectionView.adjustedContentInset.top
+        if collectionView.contentOffset.y > topY {
+            collectionView.setContentOffset(CGPoint(x: 0, y: topY), animated: false)
+        }
     }
 
     private func registerObservers() {
-        let names: [Notification.Name] = [
+        var names: [Notification.Name] = [
             NotesStore.workspaceDidChangeNotification,
             NotesStore.externalDirectoryChangeNotification,
         ]
+        if isSpaceRoot {
+            names.append(NotesStore.spacesDidChangeNotification)
+        }
         for name in names {
             let token = store.notificationCenter.addObserver(
                 forName: name,
                 object: store,
                 queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] notification in
                 Task { @MainActor [weak self] in
-                    self?.handleWorkspaceUpdated()
+                    guard let self else { return }
+                    if notification.name == NotesStore.spacesDidChangeNotification {
+                        self.refreshSpaceHeader()
+                    } else {
+                        self.handleWorkspaceUpdated()
+                    }
                 }
             }
             observers.append(token)
         }
     }
 
+    // MARK: - Spaces Menu
+
+    private func makeDeferredSpacesMenu() -> UIMenu {
+        UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self else {
+                    completion([])
+                    return
+                }
+                completion(self.makeSpacesMenuElements())
+            },
+        ])
+    }
+
+    private func makeSpacesMenu() -> UIMenu {
+        UIMenu(children: makeSpacesMenuElements())
+    }
+
+    private func makeSpacesMenuElements() -> [UIMenuElement] {
+        let spaces = store.spaces()
+        let activeNormalized = currentSpace.map { BookmarkManager.normalizePath($0.path) }
+
+        let pinned = spaces.filter(\.pinned)
+        let regular = spaces.filter { !$0.pinned }
+
+        func makeSpaceAction(_ space: SpaceDto) -> UIAction {
+            let accessState = store.spaceAccessState(for: space)
+            let isCurrent = BookmarkManager.normalizePath(space.path) == activeNormalized
+            let image = SpaceIconRenderer.render(
+                space.icon,
+                accessState: accessState,
+                bookmarkManager: store.bookmarkManager,
+                size: CGSize(width: 20, height: 20),
+                cornerRadius: 5
+            )
+            let action = UIAction(
+                title: space.name,
+                image: image,
+                state: isCurrent ? .on : .off
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.fileBrowser(self, didSelectSpace: space)
+            }
+            switch accessState {
+            case .accessible:
+                break
+            case .missing:
+                action.subtitle = "Folder not found"
+            case .permissionRevoked:
+                action.subtitle = "Access needed"
+            }
+            return action
+        }
+
+        var sections: [UIMenuElement] = []
+
+        if !pinned.isEmpty {
+            sections.append(UIMenu(
+                title: "Pinned",
+                options: .displayInline,
+                children: pinned.map(makeSpaceAction)
+            ))
+        }
+        if !regular.isEmpty {
+            sections.append(UIMenu(
+                title: pinned.isEmpty ? "" : "Spaces",
+                options: .displayInline,
+                children: regular.map(makeSpaceAction)
+            ))
+        }
+
+        let addActions: [UIMenuElement] = [
+            UIAction(
+                title: "Open Folder…",
+                image: UIImage(systemName: "folder.badge.plus")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.fileBrowserDidRequestOpenSpace(self)
+            },
+            UIAction(
+                title: "New Space in Folder…",
+                image: UIImage(systemName: "plus.rectangle.on.folder")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.fileBrowserDidRequestNewSpaceInFolder(self)
+            },
+            UIAction(
+                title: "New Space on This Device…",
+                image: UIImage(systemName: "iphone")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.fileBrowserDidRequestCreateLocalSpace(self)
+            },
+        ]
+        sections.append(UIMenu(options: .displayInline, children: addActions))
+
+        if !spaces.isEmpty {
+            sections.append(UIMenu(options: .displayInline, children: [
+                UIAction(
+                    title: "Manage Spaces…",
+                    image: UIImage(systemName: "slider.horizontal.3")
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    self.delegate?.fileBrowserDidRequestManageSpaces(self)
+                },
+            ]))
+        }
+
+        return sections
+    }
+
+    func makeSpacesMenuForTesting() -> UIMenu {
+        makeSpacesMenu()
+    }
+
     // MARK: - Navigation & Loading
 
-    private func navigate(toDirectory path: String) {
-        guard let currentSpace else { return }
-        currentDirectoryPath = path
-        store.monitorWorkspace(spaceRoot: currentSpace.path, directoryPath: path)
-        loadCurrentDirectory(animated: true)
+    func openSubfolder(_ folderPath: String) {
+        guard let space = currentSpace else { return }
+        let child = FileBrowserViewController(
+            store: store,
+            space: space,
+            directoryPath: folderPath
+        )
+        child.delegate = delegate
+        navigationController?.pushViewController(child, animated: true)
     }
 
     private func handleWorkspaceUpdated() {
@@ -252,6 +521,10 @@ final class FileBrowserViewController: UIViewController {
         switch state {
         case .accessible:
             if let dir = currentDirectoryPath, !isDirectoryAccessible(dir) {
+                if !isSpaceRoot {
+                    navigationController?.popViewController(animated: true)
+                    return
+                }
                 currentDirectoryPath = space.path
                 store.monitorWorkspace(spaceRoot: space.path, directoryPath: space.path)
             }
@@ -276,15 +549,14 @@ final class FileBrowserViewController: UIViewController {
             return
         }
 
-        title = currentFolderTitle(space: space, directoryPath: directoryPath)
-        breadcrumbBar.isHidden = false
+        if isSpaceRoot {
+            refreshSpaceHeader()
+        } else {
+            title = currentFolderTitle(space: space, directoryPath: directoryPath)
+        }
         updateNewItemButtonState()
 
-        let crumbs = buildBreadcrumbs(space: space, directoryPath: directoryPath)
-        breadcrumbBar.update(crumbs: crumbs, statsText: "Loading…")
-
         loadTask?.cancel()
-        statsTask?.cancel()
 
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -293,30 +565,7 @@ final class FileBrowserViewController: UIViewController {
                 guard !Task.isCancelled else { return }
 
                 self.currentEntries = entries
-                let directFolders = UInt64(entries.filter(\.isDir).count)
-                let directFiles = UInt64(entries.count) - directFolders
-                self.breadcrumbBar.update(
-                    crumbs: crumbs,
-                    statsText: FileDisplayFormatting.folderStatsSummary(
-                        FolderStatsDto(fileCount: directFiles, folderCount: directFolders)
-                    )
-                )
                 self.applyEntries(entries, animated: animated)
-
-                // Compute recursive folder stats asynchronously so deep iCloud Drive
-                // trees never delay displaying the current folder's contents.
-                self.statsTask = Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    guard let stats = try? await self.store.folderStats(folder: directoryPath),
-                          !Task.isCancelled
-                    else {
-                        return
-                    }
-                    self.breadcrumbBar.update(
-                        crumbs: crumbs,
-                        statsText: FileDisplayFormatting.folderStatsSummary(stats)
-                    )
-                }
             } catch let accessError as SpaceAccessError {
                 guard !Task.isCancelled else { return }
                 self.showAccessErrorState(for: space, error: accessError)
@@ -325,6 +574,14 @@ final class FileBrowserViewController: UIViewController {
                 self.showLoadErrorState(for: space, error: error)
             }
         }
+    }
+
+    private func applyEmptySnapshot() {
+        var snapshot = NSDiffableDataSourceSnapshot<Int, FileEntryDto>()
+        if isSpaceRoot {
+            snapshot.appendSections([0])
+        }
+        dataSource.apply(snapshot, animatingDifferences: false)
     }
 
     private func applyEntries(_ entries: [FileEntryDto], animated: Bool) {
@@ -353,55 +610,17 @@ final class FileBrowserViewController: UIViewController {
                 self?.createFolder()
             }
 
-            contentUnavailableConfiguration = empty
+            setEmptyState(empty)
         } else {
-            contentUnavailableConfiguration = nil
-            if let selectedFilePath,
+            setEmptyState(nil)
+            if splitViewController?.isCollapsed == false,
+               let selectedFilePath,
                let match = entries.first(where: { $0.path == selectedFilePath }),
                let indexPath = dataSource.indexPath(for: match)
             {
                 collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
             }
         }
-    }
-
-    private func buildBreadcrumbs(space: SpaceDto, directoryPath: String) -> [BreadcrumbBarView.Crumb] {
-        let normalizedRoot = BookmarkManager.normalizePath(space.path)
-        let normalizedCurrent = BookmarkManager.normalizePath(directoryPath)
-
-        if normalizedRoot == normalizedCurrent {
-            return [
-                BreadcrumbBarView.Crumb(title: space.name, path: space.path, isCurrent: true),
-            ]
-        }
-
-        var crumbs: [BreadcrumbBarView.Crumb] = [
-            BreadcrumbBarView.Crumb(title: space.name, path: space.path, isCurrent: false),
-        ]
-
-        let ancestors = store.ancestorFolders(path: directoryPath)
-        for ancestor in ancestors {
-            let normalizedAncestor = BookmarkManager.normalizePath(ancestor)
-            if normalizedAncestor == normalizedRoot || normalizedAncestor == normalizedCurrent {
-                continue
-            }
-            crumbs.append(
-                BreadcrumbBarView.Crumb(
-                    title: URL(fileURLWithPath: ancestor).lastPathComponent,
-                    path: ancestor,
-                    isCurrent: false
-                )
-            )
-        }
-
-        crumbs.append(
-            BreadcrumbBarView.Crumb(
-                title: URL(fileURLWithPath: directoryPath).lastPathComponent,
-                path: directoryPath,
-                isCurrent: true
-            )
-        )
-        return crumbs
     }
 
     private func currentFolderTitle(space: SpaceDto, directoryPath: String) -> String {
@@ -424,17 +643,18 @@ final class FileBrowserViewController: UIViewController {
     // MARK: - Empty & Error States
 
     private func showNoSpaceState() {
-        title = "Files"
-        breadcrumbBar.isHidden = true
+        if isSpaceRoot {
+            refreshSpaceHeader()
+        } else {
+            title = "Files"
+        }
         updateNewItemButtonState()
-
-        let snapshot = NSDiffableDataSourceSnapshot<Int, FileEntryDto>()
-        dataSource.apply(snapshot, animatingDifferences: false)
+        applyEmptySnapshot()
 
         var empty = UIContentUnavailableConfiguration.empty()
-        empty.image = UIImage(systemName: "sidebar.left")
-        empty.text = "No Space Selected"
-        empty.secondaryText = "Choose a Space from the sidebar or open a folder to browse your notes and canvases."
+        empty.image = UIImage(systemName: "folder.badge.plus")
+        empty.text = "No Spaces Yet"
+        empty.secondaryText = "Open an existing folder or create a new Space to start writing."
 
         var primaryButton = UIButton.Configuration.filled()
         primaryButton.title = "Open Folder…"
@@ -452,16 +672,17 @@ final class FileBrowserViewController: UIViewController {
             self.delegate?.fileBrowserDidRequestCreateLocalSpace(self)
         }
 
-        contentUnavailableConfiguration = empty
+        setEmptyState(empty)
     }
 
     private func showAccessErrorState(for space: SpaceDto, error: SpaceAccessError) {
-        title = space.name
-        breadcrumbBar.isHidden = true
+        if isSpaceRoot {
+            refreshSpaceHeader()
+        } else {
+            title = space.name
+        }
         updateNewItemButtonState()
-
-        let snapshot = NSDiffableDataSourceSnapshot<Int, FileEntryDto>()
-        dataSource.apply(snapshot, animatingDifferences: false)
+        applyEmptySnapshot()
 
         var config = UIContentUnavailableConfiguration.empty()
         switch error {
@@ -498,16 +719,17 @@ final class FileBrowserViewController: UIViewController {
             self.delegate?.fileBrowser(self, didRequestRemoveSpace: space)
         }
 
-        contentUnavailableConfiguration = config
+        setEmptyState(config)
     }
 
     private func showLoadErrorState(for space: SpaceDto, error: Error) {
-        title = space.name
-        breadcrumbBar.isHidden = true
+        if isSpaceRoot {
+            refreshSpaceHeader()
+        } else {
+            title = space.name
+        }
         updateNewItemButtonState()
-
-        let snapshot = NSDiffableDataSourceSnapshot<Int, FileEntryDto>()
-        dataSource.apply(snapshot, animatingDifferences: false)
+        applyEmptySnapshot()
 
         var config = UIContentUnavailableConfiguration.empty()
         config.image = UIImage(systemName: "exclamationmark.triangle")
@@ -518,7 +740,7 @@ final class FileBrowserViewController: UIViewController {
         retry.title = "Try Again"
         config.button = retry
         config.buttonProperties.primaryAction = UIAction { [weak self] _ in
-            self?.showSpace(space)
+            self?.loadCurrentDirectory(animated: false)
         }
 
         var reauth = UIButton.Configuration.tinted()
@@ -529,7 +751,7 @@ final class FileBrowserViewController: UIViewController {
             self.delegate?.fileBrowser(self, didRequestReauthorizeSpace: space)
         }
 
-        contentUnavailableConfiguration = config
+        setEmptyState(config)
     }
 
     // MARK: - CRUD Operations
@@ -733,15 +955,86 @@ final class FileBrowserViewController: UIViewController {
     }
 }
 
-// MARK: - UICollectionViewDelegate
+// MARK: - Space Title Header
+
+/// Large bold Space title button positioned at the top of the Files list (matching
+/// the Bookmarks large-title aesthetic) that opens the Spaces switcher menu on tap.
+private final class SpaceTitleHeaderView: UICollectionReusableView {
+    private let titleButton = UIButton(type: .system)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configureViews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    private func configureViews() {
+        backgroundColor = .clear
+
+        titleButton.translatesAutoresizingMaskIntoConstraints = false
+        titleButton.showsMenuAsPrimaryAction = true
+        titleButton.contentHorizontalAlignment = .leading
+        titleButton.accessibilityHint = "Shows available Spaces"
+        addSubview(titleButton)
+
+        NSLayoutConstraint.activate([
+            titleButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            titleButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            titleButton.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            titleButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+    }
+
+    func configure(title: String, menu: UIMenu) {
+        let baseFont = UIFont.systemFont(ofSize: 34, weight: .bold)
+        let scaledFont = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: baseFont)
+
+        let chevronConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+            .applying(UIImage.SymbolConfiguration(paletteColors: [.secondaryLabel]))
+        let chevron = UIImage(systemName: "chevron.down", withConfiguration: chevronConfig)
+
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        config.title = title
+        config.titleLineBreakMode = .byTruncatingTail
+        config.baseForegroundColor = .label
+        config.image = chevron
+        config.imagePlacement = .trailing
+        config.imagePadding = 8
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = scaledFont
+            return out
+        }
+
+        titleButton.configuration = config
+        titleButton.menu = menu
+        titleButton.accessibilityLabel = "\(title), Switch Space"
+    }
+}
+
+// MARK: - UICollectionViewDelegate & Scroll Collapse
 
 extension FileBrowserViewController: UICollectionViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard isSpaceRoot else { return }
+        let scrolledOffset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let shouldShowInline = scrolledOffset > Self.inlineTitleRevealOffset
+        guard shouldShowInline != isShowingInlineTitle else { return }
+        isShowingInlineTitle = shouldShowInline
+        navigationItem.title = shouldShowInline ? currentSpaceTitleText : nil
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let entry = dataSource.itemIdentifier(for: indexPath), let space = currentSpace else { return }
 
         if entry.isDir {
             collectionView.deselectItem(at: indexPath, animated: true)
-            navigate(toDirectory: entry.path)
+            openSubfolder(entry.path)
         } else {
             selectedFilePath = entry.path
             delegate?.fileBrowser(self, didSelectFile: entry, inSpace: space)
