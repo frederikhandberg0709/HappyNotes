@@ -1255,9 +1255,18 @@ final class SearchViewController: UIViewController {
         return button
     }
 
+    /// The results list is the root view (its background view hosts the empty
+    /// state), so it is never hidden: hiding it would blank the whole screen.
+    /// Instead, states without results make sure no stale rows remain.
+    private func setResultsVisible(_ visible: Bool) {
+        guard !visible, dataSource.snapshot().numberOfSections > 0 else { return }
+        dataSource.apply(NSDiffableDataSourceSnapshot<SearchSection, SearchRow>(), animatingDifferences: false)
+        refreshStickySpaceHeaderAfterDataChange()
+    }
+
     private func updateEmptyState() {
         if scope == .document {
-            collectionView.isHidden = true
+            setResultsVisible(false)
             emptyStateView.isHidden = false
             var configuration = UIContentUnavailableConfiguration.empty()
             configuration.image = UIImage(systemName: "doc.text.magnifyingglass")
@@ -1269,14 +1278,14 @@ final class SearchViewController: UIViewController {
 
         // Global scope
         if searchQuery.isEmpty {
-            collectionView.isHidden = true
+            setResultsVisible(false)
             emptyStateView.isHidden = false
             emptyStateView.configuration = makeIdleGlobalEmptyConfiguration()
             return
         }
 
         if let error = latestResponse?.error {
-            collectionView.isHidden = true
+            setResultsVisible(false)
             emptyStateView.isHidden = false
             var configuration = UIContentUnavailableConfiguration.empty()
             configuration.image = UIImage(systemName: "exclamationmark.triangle")
@@ -1287,13 +1296,13 @@ final class SearchViewController: UIViewController {
         }
 
         if let response = latestResponse, !response.spaces.isEmpty {
-            collectionView.isHidden = false
+            setResultsVisible(true)
             emptyStateView.isHidden = true
             return
         }
 
         if isSearching {
-            collectionView.isHidden = true
+            setResultsVisible(false)
             emptyStateView.isHidden = false
             var configuration = UIContentUnavailableConfiguration.loading()
             configuration.text = "Searching Spaces…"
@@ -1302,7 +1311,7 @@ final class SearchViewController: UIViewController {
         }
 
         // No results
-        collectionView.isHidden = true
+        setResultsVisible(false)
         emptyStateView.isHidden = false
         var configuration = UIContentUnavailableConfiguration.search()
         configuration.text = "No Results for \"\(searchQuery)\""
