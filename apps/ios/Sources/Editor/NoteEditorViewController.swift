@@ -5,6 +5,7 @@ import UIKit
 protocol NoteEditorDelegate: AnyObject {
     func noteEditor(_ controller: NoteEditorViewController, didRequestOpenLinkedNoteAt path: String)
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String)
+    func noteEditor(_ controller: NoteEditorViewController, didRenameTo path: String)
 }
 
 /// Pure-UIKit live Markdown editor backed by TextKit 1 (`MarkdownTextStorage` +
@@ -436,7 +437,8 @@ final class NoteEditorViewController: UIViewController {
         }
 
         NSLayoutConstraint.activate([
-            textView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            // Under the navigation bar; `adjustedContentInset` keeps the first line clear of it.
+            textView.topAnchor.constraint(equalTo: view.topAnchor),
             textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             textView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
@@ -459,7 +461,25 @@ final class NoteEditorViewController: UIViewController {
         statusBarButton.primaryAction = saveAction
         moreBarButton.image = UIImage(systemName: "ellipsis.circle")
         moreBarButton.accessibilityLabel = "Note Options"
-        navigationItem.rightBarButtonItems = [moreBarButton, statusBarButton]
+        // Mobile notes only auto-save, so there is no Save button.
+        navigationItem.rightBarButtonItems = [moreBarButton]
+
+        // The note scrolls under the header, which matches the page background at
+        // the top and blurs the text once it scrolls beneath.
+        setContentScrollView(textView, for: .top)
+        if #available(iOS 26.0, *) {
+            // Liquid Glass bars are clear; the scroll edge effect blurs content under them.
+            textView.topEdgeEffect.style = .soft
+        } else {
+            let clear = UINavigationBarAppearance()
+            clear.configureWithTransparentBackground()
+            let blurred = UINavigationBarAppearance()
+            blurred.configureWithTransparentBackground()
+            blurred.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+            navigationItem.scrollEdgeAppearance = clear
+            navigationItem.standardAppearance = blurred
+            navigationItem.compactAppearance = blurred
+        }
         updateMoreMenu()
         updateStatusIndicator()
     }
@@ -481,6 +501,11 @@ final class NoteEditorViewController: UIViewController {
                 self?.setReadingMode(true)
             },
         ])
+        let file = UIMenu(title: "", options: .displayInline, children: [
+            UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
+                self?.promptRename()
+            },
+        ])
         let panels = UIMenu(title: "", options: .displayInline, children: [
             UIAction(title: "Find…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
                 self?.presentFind(showingReplace: false)
@@ -492,7 +517,7 @@ final class NoteEditorViewController: UIViewController {
                 self?.presentAttachments()
             },
         ])
-        moreBarButton.menu = UIMenu(children: [displayMode, panels])
+        moreBarButton.menu = UIMenu(children: [displayMode, panels, file])
     }
 
     private func configureRichBlocks() {
@@ -1529,6 +1554,48 @@ extension NoteEditorViewController {
     }
 
     /// Copies Reading-mode selections as rendered text rather than Markdown source.
+    /// Renames the note's file (desktop's "Rename File"), saving pending edits first.
+    func promptRename() {
+        let currentPath = ((try? session?.path()) ?? nil) ?? notePath
+        let url = URL(fileURLWithPath: currentPath)
+        let name = url.lastPathComponent
+        let ext = url.pathExtension.isEmpty ? "" : "." + url.pathExtension
+        let entry = FileEntryDto(
+            name: name,
+            baseName: String(name.dropLast(ext.count)),
+            visibleExtension: ext,
+            path: currentPath,
+            fileUrl: url.absoluteString,
+            isDir: false,
+            kind: .markdown
+        )
+        let alert = UIAlertController(title: "Rename File", message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = entry.baseName
+            field.clearButtonMode = .whileEditing
+            field.autocapitalizationType = .sentences
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Rename", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let newName = FileDisplayFormatting.renamedFileName(for: entry, userInput: alert.textFields?.first?.text ?? "")
+            guard !newName.isEmpty, newName != entry.name else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.saveIfNeeded(forcePromptOnConflict: true)
+                do {
+                    let result = try await self.store.renameItem(entry: entry, newName: newName)
+                    self.delegate?.noteEditor(self, didRenameTo: result.newPath)
+                } catch {
+                    let failure = UIAlertController(title: "Unable to Rename", message: error.localizedDescription, preferredStyle: .alert)
+                    failure.addAction(UIAlertAction(title: "OK", style: .default))
+                    self.present(failure, animated: true)
+                }
+            }
+        })
+        present(alert, animated: true)
+    }
+
     fileprivate func copyReadingSelection() -> Bool {
         guard isReadingMode, let session else { return false }
         let sel = textView.selectedRange

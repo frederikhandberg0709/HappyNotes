@@ -393,6 +393,21 @@ extension MainSplitViewController: NoteEditorDelegate {
         openMarkdownNote(at: path, inSpace: activeSpace)
     }
 
+    func noteEditor(_ controller: NoteEditorViewController, didRenameTo path: String) {
+        // Reopen the note at its new path and refresh the browser listing.
+        if activeNoteEditor === controller {
+            activeNoteEditor = nil
+        }
+        openMarkdownNote(at: path, inSpace: activeSpace)
+        store.notificationCenter.post(
+            name: NotesStore.externalDirectoryChangeNotification,
+            object: store,
+            userInfo: [
+                NotesStore.changedDirectoryPathKey: URL(fileURLWithPath: path).deletingLastPathComponent().path,
+            ]
+        )
+    }
+
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String) {
         // Trigger a workspace refresh so the newly saved copy appears in the browser.
         store.notificationCenter.post(
