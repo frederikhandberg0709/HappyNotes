@@ -1,6 +1,6 @@
 # Milestones
 
-Each milestone ends in something runnable or testable across the shared Rust core and native frontends. See [backend-decoupling-plan.md](backend-decoupling-plan.md) for the detailed backend extraction phases.
+Each milestone ends in something runnable or testable across the shared Rust core and native frontends. See [backend-decoupling-plan.md](backend-decoupling-plan.md) for the detailed backend extraction phases and [ios-app-milestones.md](ios-app-milestones.md) for the iOS & iPadOS app breakdown of Milestone 4.
 
 | Milestone | Deliverable | Exit criteria |
 | --- | --- | --- |

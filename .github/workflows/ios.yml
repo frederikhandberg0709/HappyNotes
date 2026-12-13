@@ -1,0 +1,54 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/notes-core/**"
+      - "crates/notes-ffi/**"
+      - "scripts/build-ffi-apple.sh"
+      - "apps/ios/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/notes-core/**"
+      - "crates/notes-ffi/**"
+      - "scripts/build-ffi-apple.sh"
+      - "apps/ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ios-simulator:
+    name: Build iOS Simulator
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & iOS Simulator target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust core & FFI tests
+        run: cargo test --locked
+
+      - name: Build HappyNotes for iOS Simulator (no signing)
+        run: |
+          xcodebuild \
+            -project apps/ios/HappyNotes.xcodeproj \
+            -scheme HappyNotes \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify generated Swift bindings are up to date
+        run: git diff --exit-code apps/ios/Sources/Generated/NotesFFI.swift

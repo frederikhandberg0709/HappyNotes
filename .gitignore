@@ -2,6 +2,7 @@
 .DS_Store
 
 # Generated mobile FFI binaries & build outputs
+apps/ios/Config/Local.xcconfig
 apps/ios/Frameworks/
 apps/ios/build/
 apps/ios/DerivedData/

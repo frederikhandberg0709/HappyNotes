@@ -29,6 +29,37 @@ cargo run --locked -p notes-desktop            # Launch the desktop app
 ./scripts/build-ffi-android.sh --bindings-only # Generate Android Kotlin bindings
 ```
 
+### Build and run on iOS & iPadOS
+
+The iOS and iPadOS app (`apps/ios/HappyNotes.xcodeproj`) is a universal pure-UIKit target targeting iOS/iPadOS 17.0+. It builds `crates/notes-ffi` automatically during the Xcode build via `scripts/build-ffi-apple.sh`.
+
+**Prerequisites**
+
+- macOS with Xcode (iOS 17.0+ SDK)
+- Stable Rust toolchain with Apple iOS targets installed:
+  ```sh
+  rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+  ```
+
+**Run on Simulator**
+
+Open [apps/ios/HappyNotes.xcodeproj](apps/ios/HappyNotes.xcodeproj) in Xcode, select any iPhone or iPad simulator, and press **Run** (`Cmd+R`), or build from the command line:
+
+```sh
+xcodebuild -project apps/ios/HappyNotes.xcodeproj -scheme HappyNotes -destination 'generic/platform=iOS Simulator' build
+```
+
+**Install on a physical iPhone or iPad with a free Personal Team**
+
+No paid Apple Developer Program membership is required:
+
+1. Sign in with your free Apple Account in **Xcode → Settings → Accounts**.
+2. Copy `apps/ios/Config/Local.xcconfig.example` to `apps/ios/Config/Local.xcconfig` (gitignored) and set a unique `PRODUCT_BUNDLE_IDENTIFIER` plus your `DEVELOPMENT_TEAM` ID (or override **Team** and **Bundle Identifier** locally under **Signing & Capabilities** in Xcode).
+3. Connect your iPhone or iPad, enable **Settings → Privacy & Security → Developer Mode** on the device, select it as the run destination in Xcode, and press **Run** (`Cmd+R`). The **Build Rust FFI** build phase automatically builds the `aarch64-apple-ios` slice (`--device-only`).
+4. On first install, trust your personal certificate on the device under **Settings → General → VPN & Device Management**.
+
+> **Seven-day provisioning limit:** Apps signed with a free Apple Personal Team expire after **7 days** (and Apple limits free accounts to 3 active locally signed apps per device). When a build expires, reconnect the device and press **Run** in Xcode to re-sign it; your local notes and app data remain intact.
+
 Open **Settings → Appearance** with `Cmd+,` on macOS or `Ctrl+,` on Windows and Linux. Blur and Liquid Glass use AppKit on macOS and Desktop Acrylic on supported Windows 11 versions. On Linux, install the KDE Frameworks 6 WindowSystem development package and build with `--features notes-desktop/kde-backdrop` to enable blur on a compositor that advertises it. Liquid Glass uses Apple's native material on macOS 26 or later, and a frosted backdrop on other supported desktops.
 
 Use **File → Open**, **Save**, and **Save As** to work with local UTF-8 Markdown files. Saving an unchanged note leaves the original file untouched. Save As makes a byte-for-byte copy of an unchanged note. Edited notes retain their UTF-8 BOM, if present, and use the first line ending found in the original file.

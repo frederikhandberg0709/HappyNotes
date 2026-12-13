@@ -1,0 +1,168 @@
+# iOS & iPadOS app milestones
+
+HappyNotes for iPhone and iPad is a universal, pure-UIKit app in `apps/ios`. It calls the shared Rust core through the UniFFI facade in `crates/notes-ffi` (Swift module `NotesFFI`, built by `scripts/build-ffi-apple.sh`). It is the iOS half of [Milestone 4](milestones.md) and follows [Phase 5](backend-decoupling-plan.md#phase-5--native-mobile-shells-appsios--appsandroid) of the backend decoupling plan.
+
+Read [AGENT.md](AGENT.md) (UI design, backward compatibility), [responsibilities.md](responsibilities.md) (Rust vs. frontend boundary), and [architecture.md](architecture.md) before starting work.
+
+## Ground rules
+
+- **No business logic in Swift.** Markdown parsing, reveal rules, list/table/code-block editing, canvas edits, undo for canvases, search, quick open, conflict checks, and byte-preserving saves all live in `notes-core`. Swift translates UIKit input into FFI calls and applies the returned state. If a feature needs logic that the desktop also has, move it into `notes-core` and expose it through `notes-ffi` rather than reimplementing it in Swift.
+- **UIKit only.** No SwiftUI, no WebView shell. `WKWebView` is used only for web cards on the canvas.
+- **Universal from day one.** Every screen works on iPhone (compact) and iPad (regular, Split View, Slide Over, Stage Manager). iPad-specific productivity features are layered on top and never fork the code path.
+- **Zero spend.** Builds use Xcode's free Personal Team. No paid services, SDKs, or signing requirements in the default build. App Store/TestFlight stays out of scope until a fee-waiver or funding exists ([milestones.md](milestones.md#distribution-within-budget)).
+- **Minimum OS:** iOS/iPadOS 17.0, matching `IPHONEOS_DEPLOYMENT_TARGET` in `scripts/build-ffi-apple.sh`.
+- **No backward compatibility** with earlier prototypes ([AGENT.md](AGENT.md)).
+
+## What the FFI already provides
+
+Phase 4 is complete. The Swift surface (see `crates/notes-ffi/src`) covers:
+
+| Object | Covers |
+| --- | --- |
+| `NotesController` | Construction with `dataDir` plus optional `PlatformHttpFetcher` / `PlatformTrashProvider` callbacks; `revisions()` counters (`spaces`, `workspace`, `bookmarks`, `settings`, `tabs`); spaces (create, open, pin, remove, emoji/image icons); directory listing, folder stats, create Markdown/canvas/folder, rename, move, duplicate, trash, closed-canvas reference rewriting; bookmarks; settings; workspace search; quick open; link previews; opening and closing note and canvas sessions. |
+| `NoteSession` | Source get/set, `applyUtf16Edit`, document revision, modified/disk-changed state, save/save-as, `sourceFormatting` and `livePresentation` (UTF-16 ranges for reveal/hidden syntax, headings, lists, tables, code blocks, math, media), outline, attachments, media sequence, link hit-testing, heading collapse, in-note search/replace, inline and block formatting, list/table/code-block key handling, paragraph move/duplicate/cut, slash commands, note-link insertion. |
+| `CanvasSession` | Full board state, insert/move/resize/remove/duplicate/reorder cards, text/web/Markdown card updates, rename/relink, folders (group, add, take out, ungroup), undo/redo, copy/paste payloads, attachments, note excerpts, reference resolution, alignment/spacing guide sessions and snapping. |
+
+All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `NSRange` and `NSString` indices.
+
+## Milestones
+
+| Milestone | Deliverable | Exit criteria |
+| --- | --- | --- |
+| 1. Project scaffold & FFI pipeline | Xcode project, Rust build integration for simulator and device, app/scene lifecycle, `NotesController` owned by an app-level `NotesStore`. | A clean checkout builds and runs on the simulator and a physical device with a Personal Team using documented steps. The app shows the core version. Changing a Rust source file and rebuilding in Xcode picks up the change. |
+| 2. Spaces, files & storage access | Folder picker, security-scoped bookmarks, spaces list, file browser with CRUD, adaptive split view, external change detection. | Spaces survive relaunch and device reboot. Create, rename, move, duplicate, and trash work inside iCloud Drive, On My iPhone/iPad, and a third-party File Provider. Edits made in the Files app appear without manual refresh. |
+| 3. Live Markdown editor | `UITextView` adapter that applies `livePresentation`, revision-checked edits, inline formatting, lists, headings, links, save/conflict flow, undo. | Caret movement reveals only the active syntax. IME composition (Japanese, Chinese, Korean), dictation, autocorrect, and touch selection work through reveal transitions. Unchanged saves leave bytes untouched. External changes are detected before overwrite. |
+| 4. Rich blocks | Tables, code blocks with highlighting, math, inline images/video, note links (`[[`), slash commands, outline, heading collapse, in-note search/replace, attachments list. | Every block type renders and round-trips through edit/save with the same source as the desktop app. Media and math overlays stay aligned while typing, rotating, and resizing the window. |
+| 5. Search, quick open, bookmarks & settings | Workspace search, quick open, bookmarks, settings screens backed by `SettingsDto`. | Search and quick open stay responsive on a 5,000-note workspace without stalling typing in an open note. Settings changes apply live and persist. |
+| 6. Infinite canvas | Touch-first canvas renderer for all card types, gestures, folders, guides, clipboard, web cards, media import, autosave. | Pan and pinch stay at display refresh rate on a 500-card board on a mid-range device. Each gesture is one undo entry. Boards round-trip byte-for-byte when unchanged and interoperate with boards created on desktop. |
+| 7. iPadOS productivity | Multiple windows, hardware keyboard shortcuts, pointer hover, drag and drop across apps, Stage Manager sizing. | Two windows can edit different notes in the same space without stale state. Desktop keyboard shortcuts work with a hardware keyboard. Pointer hover effects match the desktop design guidance. |
+| 8. Device validation & accessibility | VoiceOver, Dynamic Type, Reduce Motion/Transparency, performance and memory passes, build-from-source docs. | All [Milestone 4](milestones.md) iOS exit criteria pass on physical iPhone and iPad hardware. VoiceOver reads notes as rendered text, not raw Markdown. |
+
+---
+
+## 1. Project scaffold & FFI pipeline
+
+**Deliverables**
+
+- `apps/ios/HappyNotes.xcodeproj` (checked in) with one universal app target, bundle ID placeholder that contributors override locally, and a shared scheme.
+- A build phase that runs `scripts/build-ffi-apple.sh` for the active SDK (`--sim-only` for simulator, `--device-only` for device, `--release` for Release), with declared input/output files so Xcode skips it when Rust is unchanged. Generated `NotesFFI.swift` stays where the script writes it today; the xcframework stays untracked.
+- `AppDelegate` + `SceneDelegate` (scene-based lifecycle, multiple-scene support declared from the start even if Milestone 7 enables it).
+- `NotesStore`: the single owner of `NotesController`, created with `dataDir` under `Application Support/HappyNotes`. It caches `ControllerRevisionsDto` and posts change notifications only when a counter moves, so views refresh on revision changes instead of polling.
+- A Swift `PlatformHttpFetcher` (synchronous wrapper over `URLSession`, respecting `maxBytes`) and `PlatformTrashProvider` (`FileManager.trashItem`, falling back to an error the UI can present) passed to `NotesController.withPlatformHooks`.
+- An FFI dispatch policy: one serial `DispatchQueue` for slow calls (search, quick-open refresh, link previews, large directory listings), main thread for interactive editor and canvas calls. Document this in code so later milestones follow it.
+- README section: build and install on a device with a free Personal Team, including the seven-day provisioning limit.
+
+**Notes**
+
+- `NotesController` serializes every call behind one `Mutex` in `crates/notes-ffi/src/lib.rs`. A slow call on the background queue blocks the next main-thread editor call. Milestone 5 measures this; see [FFI follow-ups](#ffi-follow-ups).
+- `PlatformHttpFetcher.get` is called synchronously from Rust. It must never be reached from the main thread, or the app can deadlock waiting on a `URLSession` callback.
+- CI: add an `xcodebuild build` job for the simulator on GitHub Actions' macOS runners (free for public repositories). No signing in CI.
+
+## 2. Spaces, files & storage access
+
+**Deliverables**
+
+- **Storage access:** `BookmarkManager` stores security-scoped bookmark data per space root (keyed by the path Rust knows), resolves stale bookmarks, and wraps every FFI call that touches a space in `startAccessingSecurityScopedResource`/`stop…`. Rust only sees plain paths.
+- **Space picker:** `UIDocumentPickerViewController` in folder mode, then `createSpace` / `openWorkspace`. Space icons (emoji and image) from `SpaceDto`.
+- **Layout:** `UISplitViewController` with three columns on iPad (spaces → folder contents → document) that collapses into a navigation stack on iPhone. Sidebar uses `UICollectionView` list layout with the system sidebar appearance.
+- **File browser:** `listDirectory`, `folderStats`, `ancestorFolders` for breadcrumbs. Create note/canvas/folder, rename, move (including drag within the list), duplicate, trash, with `UIContextMenuInteraction` menus. Faded file extensions on every displayed file name, matching desktop.
+- **Moves keep canvases intact:** after `moveItems`/`renameItem`, call `rewriteClosedCanvases` with the relocations, the same way desktop does.
+- **External changes:** an `NSFilePresenter` (or `DispatchSource` on the expanded folders when presenters are unavailable) triggers `reloadSpaces`/re-listing. Changes from the Files app, iCloud sync, and other apps update the browser.
+- **Empty and error states:** no spaces yet, space folder missing or permission revoked (offer to re-pick).
+
+**Open decision: file coordination.** Rust performs its own reads and writes. iCloud Drive and File Provider extensions expect `NSFileCoordinator` and may expose files that are not yet downloaded. Decide in this milestone whether to (a) coordinate in Swift around FFI calls, (b) add a coordination hook to `notes-ffi`, or (c) restrict supported locations. Record the decision in [architecture.md](architecture.md).
+
+## 3. Live Markdown editor
+
+**Deliverables**
+
+- `NoteEditorViewController` hosting a `UITextView` backed by an `NSTextStorage` adapter. Rust owns the source; Swift owns the caret, selection, scroll position, and composition state ([responsibilities.md](responsibilities.md)).
+- **Edit loop:** user edits arrive through `UITextViewDelegate`/`NSTextStorage` → `applyUtf16Edit` with the edit's UTF-16 range. Keystroke handlers that need Rust rules (`listEnter`, `listBackspace`, `listTab`, `insertLine`, paragraph move/duplicate/cut) return a `Utf16TextEditDto`, which Swift applies and selects.
+- **Presentation:** on selection or source change, call `livePresentation` with the current selection, text width, display scale, link color, and math size. Apply `MarkdownFormattingDto` ranges as attributes: heading levels, bold/italic/highlight/strikethrough, links and broken links, checked tasks, list markers, and `hidden` vs `revealed` syntax.
+- **Hidden syntax:** spike TextKit 1 (`NSLayoutManagerDelegate` null/control glyphs) vs. TextKit 2 at the start of the milestone. The winner must keep UTF-16 indices stable, place the caret correctly across hidden markers, and not reset composition. Record the choice and why in [architecture.md](architecture.md).
+- **Composition safety:** never replace attributes or text inside the marked-text range. Defer presentation updates until `markedTextRange` is nil.
+- **Formatting UI:** an input accessory bar (bold, italic, list, checklist, heading, link, undo/redo, keyboard dismiss) using `activeFormats`, `toggleInlineFormat`, `toggleList`, `applyFormatAction`. Checkbox taps go through `toggleCheckboxAt`.
+- **Links:** tap a link (from `linkAtPosition`) to open URLs in Safari or relative note links in the editor.
+- **Save & conflicts:** debounced save plus save on background/scene disconnect. `diskChanged` before save; on conflict, present Keep Mine (Save As) / Reload / Cancel. Same byte-preservation guarantees as desktop.
+- **Undo:** note history is frontend-owned today (desktop uses `QTextDocument`'s stack; `NoteSession` has no undo API). Register every applied edit, including Rust-returned edits, with the text view's `UndoManager` as one group per user action. See [FFI follow-ups](#ffi-follow-ups) for moving this into Rust.
+
+## 4. Rich blocks
+
+**Deliverables**
+
+- **Tables:** rendered grids from `RenderedTableDto` as overlay views reserving height via `tableHeights`. In-cell editing, `tableTab`/`tableEnter`/arrow entry, add/delete row and column, column reorder by drag, `formatTable`.
+- **Code blocks:** syntax highlight spans, language picker (`supportedCodeLanguages`, `setCodeBlockLanguage`), `codeBlockEnter`/`codeBlockTab`, copy button.
+- **Math:** `RenderedMathOverlayDto` overlays with `mathSize`/`mathInkColor` from the current trait collection; tap to reveal source.
+- **Media:** `RenderedMediaDto` images and videos (`AVPlayerLayer`) with `mediaHeights` reservations, a full-screen viewer that pages through `documentMedia`, and `mediaLinkAtPosition` hit-testing.
+- **Note links & slash commands:** `[[` picker over quick open, `insertNoteLink`, slash-command menu backed by `applySlashCommand`.
+- **Outline & collapse:** outline panel from `documentOutline`, heading collapse via `toggleHeadingCollapse` and related caret repair calls.
+- **In-note search & replace:** `UIFindInteraction` driving `updateSearch`, `navigateSearch`, `replaceActiveMatch`, `replaceAllMatches`.
+- **Attachments panel** from `documentAttachments`.
+- **Reading mode** toggle (`readingMode` in `PresentationRequestDto`, `readingSelectedText` for copy).
+
+## 5. Search, quick open, bookmarks & settings
+
+**Deliverables**
+
+- Workspace search screen (`searchWorkspace` with `SearchOptionsDto`) grouped by file, jumping to the match in the editor.
+- Quick open (`refreshQuickOpen`, `searchQuickOpen`) as a sheet on iPhone and a centered popover on iPad. iOS supplies recents from its own state restoration data.
+- Bookmarks section in the sidebar (`bookmarks`, `addBookmark`, `removeBookmark`, `isBookmarked`).
+- Settings screens for the `SettingsDto` sections that apply on iOS (theme mode, editor and media settings). Desktop-only options (window style, backdrop) are hidden, not stubbed.
+- **Lock contention check:** measure main-thread latency of `livePresentation` and `applyUtf16Edit` while a workspace search runs. If it exceeds one frame, do the related [FFI follow-up](#ffi-follow-ups) before closing the milestone.
+
+## 6. Infinite canvas
+
+**Deliverables**
+
+- `CanvasViewController` rendering `CanvasStateDto` cards as CoreAnimation-backed views in world coordinates with a view transform. Viewport culling from the start. Metal only if profiling shows CoreAnimation cannot hit the frame budget.
+- **Gestures:** two-finger pan, pinch zoom around the centroid, one-finger drag on a card to move, corner handle to resize, tap to select, long-press for context menu, long-press-drag on empty space for marquee, plus trackpad and mouse scroll/zoom on iPad. Each gesture commits through `moveCards`/`setGeometry` once at the end (one undo entry).
+- **Guides:** `beginGuideSession`, `setGuideViewport`, `snapMove`, `snapFreeResize`, `snapUniformResize`, `measureDistances` during drags, with light haptics on snap.
+- **Card types:** `text` (inline Markdown editing reuses the Milestone 3 editor), `image`, `video`, `markdown` (excerpt via `noteExcerpt`, opens the editor), `link` (`fetchLinkPreview`, user-initiated only), `web` (click-to-load `WKWebView`), `folder` (group, fan out, add, take out, ungroup).
+- **Clipboard:** `buildCopyPayload`/`pasteCards` via `UIPasteboard` with a private type, plus plain text and URLs from other apps.
+- **Media import:** Photos picker, Files, camera, and drag and drop into the board. Requires the media-import [FFI follow-up](#ffi-follow-ups).
+- **Missing assets:** missing-reference cards with relink (`relinkCard`) through the document picker.
+- **Autosave** on top of `diskChanged` conflict checks, the same policy as desktop. Undo/redo via `undo`/`redo` mapped to the scene's `UndoManager` and keyboard shortcuts.
+- **Attachments panel** (`collectAttachments`) that scrolls to the card.
+
+## 7. iPadOS productivity
+
+**Deliverables**
+
+- **Multiple windows:** each `UIScene` owns its navigation and open sessions. The shared `NotesStore` and revision notifications keep the browser and bookmarks in sync across windows. Opening a note that is already open in another window focuses or shares that session rather than creating a conflicting one.
+- **State restoration** through `stateRestorationActivity` (space, folder, open document, scroll position, canvas viewport).
+- **Hardware keyboard:** `UIKeyCommand`s mirroring the desktop shortcuts in the README (formatting, lists, tables, paragraph move/duplicate, quick open, search, new note, close). Shortcuts appear in the iPadOS menu bar.
+- **Pointer:** `UIPointerInteraction` and hover effects on buttons, list rows, cards, and floating chrome, following the hover guidance in [AGENT.md](AGENT.md).
+- **Drag and drop:** files from other apps into the browser and editor (media import), notes out to other apps as files, cards and notes between windows.
+- **Stage Manager and Split View:** layouts adapt at every size class transition without losing editor selection or canvas viewport.
+- **Apple Pencil:** verify Scribble works in the editor. Canvas ink is out of scope.
+
+## 8. Device validation & accessibility
+
+**Deliverables**
+
+- **VoiceOver:** the editor exposes rendered text (hidden syntax excluded) with headings, links, list items, and checkboxes as accessibility elements. Canvas cards are reachable in reading order with actions for move, open, and delete.
+- **Dynamic Type** in all chrome and as the editor's base size. **Reduce Motion** and **Reduce Transparency** respected for translucent chrome.
+- **Performance:** cold launch, opening a 10,000-line note, typing latency, canvas frame rate, and memory on the oldest supported iPhone and iPad models.
+- **Robustness:** low storage, permission revoked mid-session, iCloud file evicted while open, app killed during save.
+- **Docs:** README build-from-source instructions for iOS, updated [architecture.md](architecture.md), and this file marked complete.
+
+---
+
+## FFI follow-ups
+
+Gaps between `notes-core` and the current `notes-ffi` surface, found while planning. Add each one to `notes-ffi` (with a `round_trip.rs` test) in the milestone that first needs it, not ahead of time.
+
+| Gap | Needed by | Notes |
+| --- | --- | --- |
+| Media import | 4, 6 | `notes-core::web_media` has `import_local_file`, `save_data_uri`, `finalize_downloaded_file`, and `MediaDestination` from settings, but none are exported. Expose an import call that takes a file path or bytes plus the target note/canvas and returns the relative reference to insert. |
+| Web card snapshots | 6 | `CanvasStore::save_web_preview_bytes` is not exported, so iOS cannot persist `WKWebView` snapshots for web cards. |
+| Controller lock granularity | 5 | Every call takes the single controller `Mutex`. `fetchLinkPreview` holds it across a network request, and `searchWorkspace` holds it for the whole scan. Snapshot the inputs and release the lock before slow work so editor calls on the main thread never wait. |
+| Note undo history in Rust | 3 (optional) | [responsibilities.md](responsibilities.md) puts document history in Rust, but notes currently rely on the frontend's undo stack. Moving it into `NoteSession` would give iOS, Android, and desktop identical undo grouping. Decide during Milestone 3; `UndoManager` is the fallback. |
+| Change callbacks | 2 (optional) | Revisions are pull-only. If polling `revisions()` after every call proves noisy, add a `callback_interface` that Rust invokes when a counter changes. |
+
+## Verification per change
+
+- `cargo test` passes (core + FFI, no Qt).
+- `./scripts/build-ffi-apple.sh` regenerates bindings without diffs you did not intend, and the app compiles against them.
+- `xcodebuild -project apps/ios/HappyNotes.xcodeproj -scheme HappyNotes -destination 'generic/platform=iOS Simulator' build` succeeds.
+- UI changes are checked on an iPhone simulator and an iPad simulator, in light and dark appearance, before being marked done. Milestones 3, 6, and 8 also require physical-device checks.
