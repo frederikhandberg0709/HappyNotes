@@ -200,14 +200,15 @@ impl NotesController {
     // -------------------------------------------------------------------------
 
     pub fn list_directory(&self, folder: String) -> Result<Vec<FileEntryDto>, NotesError> {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entries = guard.list_directory(Path::new(&folder))?;
+        let entries = notes_core::workspace::directory_entries(Path::new(&folder))
+            .map_err(|err| NotesError::from(err.to_string()))?;
         Ok(entries.into_iter().map(Into::into).collect())
     }
 
     pub fn folder_stats(&self, folder: String) -> Result<FolderStatsDto, NotesError> {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard.folder_stats(Path::new(&folder))?.into())
+        let stats = notes_core::workspace::count_folder_contents(Path::new(&folder))
+            .map_err(|err| NotesError::from(err.to_string()))?;
+        Ok(stats.into())
     }
 
     pub fn ancestor_folders(&self, path: String) -> Vec<String> {

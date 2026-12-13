@@ -106,7 +106,7 @@ enum FileCoordinatorHelper {
         var intents: [NSFileAccessIntent] = sources.map {
             NSFileAccessIntent.writingIntent(with: $0, options: .forMoving)
         }
-        intents.append(NSFileAccessIntent.writingIntent(with: destinationFolder, options: .forMerging))
+        intents.append(NSFileAccessIntent.readingIntent(with: destinationFolder, options: .withoutChanges))
 
         let semaphore = DispatchSemaphore(value: 0)
         let box = ResultBox<T>()

@@ -27,6 +27,7 @@ final class FileBrowserViewController: UIViewController {
     private var currentEntries: [FileEntryDto] = []
     private var selectedFilePath: String?
     private var loadTask: Task<Void, Never>?
+    private var statsTask: Task<Void, Never>?
 
     init(store: NotesStore) {
         self.store = store
@@ -40,6 +41,7 @@ final class FileBrowserViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        statsTask?.cancel()
         for observer in observers {
             store.notificationCenter.removeObserver(observer)
         }
@@ -77,7 +79,11 @@ final class FileBrowserViewController: UIViewController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
-                    try await self.store.openExistingSpace(space)
+                    let alreadyActive = self.store.activeWorkspace().map(BookmarkManager.normalizePath)
+                        == BookmarkManager.normalizePath(space.path)
+                    if !alreadyActive {
+                        try await self.store.openExistingSpace(space)
+                    }
                     self.store.monitorWorkspace(spaceRoot: space.path, directoryPath: space.path)
                     self.loadCurrentDirectory(animated: false)
                 } catch let accessError as SpaceAccessError {
@@ -106,6 +112,7 @@ final class FileBrowserViewController: UIViewController {
 
     func clearSpace() {
         loadTask?.cancel()
+        statsTask?.cancel()
         currentSpace = nil
         currentDirectoryPath = nil
         currentEntries = []
@@ -277,20 +284,39 @@ final class FileBrowserViewController: UIViewController {
         breadcrumbBar.update(crumbs: crumbs, statsText: "Loading…")
 
         loadTask?.cancel()
+        statsTask?.cancel()
+
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                async let entriesTask = self.store.listDirectory(folder: directoryPath)
-                async let statsTask = self.store.folderStats(folder: directoryPath)
-                let (entries, stats) = try await (entriesTask, statsTask)
-
+                let entries = try await self.store.listDirectory(folder: directoryPath)
                 guard !Task.isCancelled else { return }
+
                 self.currentEntries = entries
+                let directFolders = UInt64(entries.filter(\.isDir).count)
+                let directFiles = UInt64(entries.count) - directFolders
                 self.breadcrumbBar.update(
                     crumbs: crumbs,
-                    statsText: FileDisplayFormatting.folderStatsSummary(stats)
+                    statsText: FileDisplayFormatting.folderStatsSummary(
+                        FolderStatsDto(fileCount: directFiles, folderCount: directFolders)
+                    )
                 )
                 self.applyEntries(entries, animated: animated)
+
+                // Compute recursive folder stats asynchronously so deep iCloud Drive
+                // trees never delay displaying the current folder's contents.
+                self.statsTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    guard let stats = try? await self.store.folderStats(folder: directoryPath),
+                          !Task.isCancelled
+                    else {
+                        return
+                    }
+                    self.breadcrumbBar.update(
+                        crumbs: crumbs,
+                        statsText: FileDisplayFormatting.folderStatsSummary(stats)
+                    )
+                }
             } catch let accessError as SpaceAccessError {
                 guard !Task.isCancelled else { return }
                 self.showAccessErrorState(for: space, error: accessError)

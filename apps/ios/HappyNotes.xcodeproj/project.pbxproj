@@ -323,7 +323,6 @@
 /* Begin PBXShellScriptBuildPhase section */
 		A00000060000000000000001 /* Build Rust FFI */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 0;
 			buildActionMask = 2147483647;
 			dependencyFile = "$(DERIVED_FILE_DIR)/notes-ffi.d";
 			files = (
@@ -467,6 +466,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4LDNDTSSC7;
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -488,10 +488,7 @@
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_INCLUDE_PATHS = (
-					"$(inherited)",
-					"$(FFI_SLICE_DIR)/Headers",
-				);
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(FFI_SLICE_DIR)/Headers";
 			};
 			name = Debug;
 		};
@@ -501,6 +498,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4LDNDTSSC7;
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -522,10 +520,7 @@
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_INCLUDE_PATHS = (
-					"$(inherited)",
-					"$(FFI_SLICE_DIR)/Headers",
-				);
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(FFI_SLICE_DIR)/Headers";
 			};
 			name = Release;
 		};
@@ -542,10 +537,7 @@
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.happynotes.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_INCLUDE_PATHS = (
-					"$(inherited)",
-					"$(FFI_SLICE_DIR)/Headers",
-				);
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(FFI_SLICE_DIR)/Headers";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HappyNotes.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HappyNotes";
 			};
 			name = Debug;
@@ -563,10 +555,7 @@
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.happynotes.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_INCLUDE_PATHS = (
-					"$(inherited)",
-					"$(FFI_SLICE_DIR)/Headers",
-				);
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(FFI_SLICE_DIR)/Headers";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HappyNotes.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HappyNotes";
 			};
 			name = Release;

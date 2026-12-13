@@ -291,8 +291,10 @@ impl NotesController {
         self.spaces.note_opened(&folder);
         self.bookmarks.set_workspace(Some(folder.clone()));
         self.search_service.clear_cache();
-        self.quick_open_service
-            .refresh_directory_index(Some(&folder));
+        // Clear stale quick-open entries without blocking workspace open on a
+        // full recursive filesystem crawl (especially expensive on iCloud Drive).
+        // Callers populate Quick Open on demand via `refresh_quick_open`.
+        self.quick_open_service.clear_index();
         self.active_workspace = Some(folder);
         self.workspace_revision = self.workspace_revision.wrapping_add(1);
         Ok(())

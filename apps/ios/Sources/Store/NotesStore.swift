@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Single app-level owner of `NotesController`, its cached revision counters,
 /// security-scoped Space bookmarks, file coordination, and the FFI threading
@@ -74,10 +75,19 @@ final class NotesStore {
     let notificationCenter: NotificationCenter
     let bookmarkManager: BookmarkManager
 
+    private let logger = Logger(subsystem: "world.happydiamond.happynotes", category: "store")
+
     /// Single serial background queue for slow FFI calls (see FFI Dispatch Policy).
     private let backgroundQueue = DispatchQueue(
         label: "world.happydiamond.happynotes.ffi.background",
         qos: .userInitiated
+    )
+
+    /// Dedicated lower-priority queue for recursive folder statistics so counting
+    /// large iCloud Drive trees never stalls directory listings or file opens.
+    private let statsQueue = DispatchQueue(
+        label: "world.happydiamond.happynotes.ffi.stats",
+        qos: .utility
     )
 
     private let controller: NotesController
@@ -316,29 +326,53 @@ final class NotesStore {
 
     /// Opens a user-picked folder as a Space, persisting its security-scoped
     /// bookmark keyed by the canonical path Rust stores.
+    ///
+    /// Callers receiving a `URL` from `UIDocumentPickerDelegate` should begin
+    /// security-scoped access synchronously in the delegate callback and pass
+    /// the resulting `ScopedAccessToken` here so iOS does not revoke the
+    /// temporary grant before the background task runs.
     @discardableResult
-    func openSpace(at folderURL: URL) async throws -> SpaceDto {
+    func openSpace(
+        at folderURL: URL,
+        accessToken: ScopedAccessToken? = nil
+    ) async throws -> SpaceDto {
         let bookmarkManager = self.bookmarkManager
         let presenter = workspaceMonitor.activeFilePresenter
+        let logger = self.logger
 
         let openedPath: String = try await performBackground { controller in
-            let started = folderURL.startAccessingSecurityScopedResource()
-            defer {
-                if started {
-                    folderURL.stopAccessingSecurityScopedResource()
-                }
+            let token = accessToken ?? ScopedAccessToken.begin(for: folderURL)
+            defer { token.invalidate() }
+
+            // Persist the security-scoped bookmark BEFORE opening the workspace so
+            // `spaces.json` can never record a Space without its bookmark saved.
+            do {
+                try bookmarkManager.saveBookmark(for: folderURL, underSpacePath: folderURL.path)
+            } catch {
+                logger.warning("Persistent bookmark failed for \(folderURL.path, privacy: .public); retaining session access.")
+                bookmarkManager.retainSessionAccess(for: folderURL, underSpacePath: folderURL.path)
             }
 
-            try FileCoordinatorHelper.coordinateWriting(
+            // Use lightweight `.withoutChanges` directory read coordination rather
+            // than `.forMerging` write coordination, which can hang or fail on
+            // iCloud Drive and File Provider folders.
+            try FileCoordinatorHelper.coordinateReading(
                 at: folderURL,
-                options: .forMerging,
+                options: .withoutChanges,
                 presenter: presenter
             ) { coordinatedURL in
                 try controller.openWorkspace(folder: coordinatedURL.path)
             }
 
             let canonicalPath = controller.activeWorkspace() ?? BookmarkManager.normalizePath(folderURL.path)
-            _ = try? bookmarkManager.saveBookmark(for: folderURL, underSpacePath: canonicalPath)
+            if BookmarkManager.normalizePath(canonicalPath) != BookmarkManager.normalizePath(folderURL.path) {
+                do {
+                    try bookmarkManager.saveBookmark(for: folderURL, underSpacePath: canonicalPath)
+                } catch {
+                    bookmarkManager.retainSessionAccess(for: folderURL, underSpacePath: canonicalPath)
+                }
+            }
+            logger.info("Opened Space at \(canonicalPath, privacy: .public)")
             return canonicalPath
         }
 
@@ -359,31 +393,37 @@ final class NotesStore {
     /// persistent security-scoped bookmark (falling back to the parent folder's
     /// bookmark if the File Provider disallows child bookmarks).
     @discardableResult
-    func createSpace(inParent parentURL: URL, name: String) async throws -> SpaceDto {
+    func createSpace(
+        inParent parentURL: URL,
+        name: String,
+        accessToken: ScopedAccessToken? = nil
+    ) async throws -> SpaceDto {
         let bookmarkManager = self.bookmarkManager
         let presenter = workspaceMonitor.activeFilePresenter
 
         let createdPath: String = try await performBackground { controller in
-            let started = parentURL.startAccessingSecurityScopedResource()
-            defer {
-                if started {
-                    parentURL.stopAccessingSecurityScopedResource()
-                }
-            }
+            let token = accessToken ?? ScopedAccessToken.begin(for: parentURL)
+            defer { token.invalidate() }
 
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetURL = parentURL.appendingPathComponent(trimmedName.isEmpty ? "Space" : trimmedName, isDirectory: true)
             let path = try FileCoordinatorHelper.coordinateWriting(
-                at: parentURL,
-                options: .forMerging,
+                at: targetURL,
+                options: [],
                 presenter: presenter
-            ) { coordinatedParent in
-                try controller.createSpace(parentDir: coordinatedParent.path, name: name)
+            ) { _ in
+                try controller.createSpace(parentDir: parentURL.path, name: name)
             }
 
             let createdURL = URL(fileURLWithPath: path)
             do {
                 try bookmarkManager.saveBookmark(for: createdURL, underSpacePath: path)
             } catch {
-                try? bookmarkManager.associateBookmark(from: parentURL, withSpacePath: path)
+                do {
+                    try bookmarkManager.associateBookmark(from: parentURL, withSpacePath: path)
+                } catch {
+                    bookmarkManager.retainSessionAccess(for: parentURL, underSpacePath: path)
+                }
             }
             return path
         }
@@ -434,9 +474,13 @@ final class NotesStore {
     /// Re-authorizes a missing or permission-revoked Space with a newly picked
     /// folder URL, removing the stale entry if the path changed.
     @discardableResult
-    func reauthorizeSpace(_ oldSpace: SpaceDto, with newURL: URL) async throws -> SpaceDto {
+    func reauthorizeSpace(
+        _ oldSpace: SpaceDto,
+        with newURL: URL,
+        accessToken: ScopedAccessToken? = nil
+    ) async throws -> SpaceDto {
         let wasPinned = oldSpace.pinned
-        let opened = try await openSpace(at: newURL)
+        let opened = try await openSpace(at: newURL, accessToken: accessToken)
         if BookmarkManager.normalizePath(oldSpace.path) != BookmarkManager.normalizePath(opened.path) {
             removeSpace(path: oldSpace.path)
         }
@@ -461,10 +505,12 @@ final class NotesStore {
 
         try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: folder) {
-                let url = URL(fileURLWithPath: folder)
+                let metadataURL = URL(fileURLWithPath: folder)
+                    .appendingPathComponent(".happynotes", isDirectory: true)
+                    .appendingPathComponent("space.json", isDirectory: false)
                 try FileCoordinatorHelper.coordinateWriting(
-                    at: url,
-                    options: .forMerging,
+                    at: metadataURL,
+                    options: [],
                     presenter: presenter
                 ) { _ in
                     try controller.setSpaceEmoji(folder: folder, emoji: emoji)
@@ -473,23 +519,25 @@ final class NotesStore {
         }
     }
 
-    func setSpaceImage(folder: String, imageURL: URL) async throws {
+    func setSpaceImage(
+        folder: String,
+        imageURL: URL,
+        imageAccessToken: ScopedAccessToken? = nil
+    ) async throws {
         let bookmarkManager = self.bookmarkManager
         let presenter = workspaceMonitor.activeFilePresenter
 
         try await performBackground { controller in
-            let imageAccessStarted = imageURL.startAccessingSecurityScopedResource()
-            defer {
-                if imageAccessStarted {
-                    imageURL.stopAccessingSecurityScopedResource()
-                }
-            }
+            let token = imageAccessToken ?? ScopedAccessToken.begin(for: imageURL)
+            defer { token.invalidate() }
 
             try bookmarkManager.withAccess(toPath: folder) {
-                let folderURL = URL(fileURLWithPath: folder)
+                let metadataURL = URL(fileURLWithPath: folder)
+                    .appendingPathComponent(".happynotes", isDirectory: true)
+                    .appendingPathComponent("space.json", isDirectory: false)
                 try FileCoordinatorHelper.coordinateWriting(
-                    at: folderURL,
-                    options: .forMerging,
+                    at: metadataURL,
+                    options: [],
                     presenter: presenter
                 ) { _ in
                     try controller.setSpaceImage(folder: folder, imagePath: imageURL.path)
@@ -504,10 +552,12 @@ final class NotesStore {
 
         try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: folder) {
-                let folderURL = URL(fileURLWithPath: folder)
+                let metadataURL = URL(fileURLWithPath: folder)
+                    .appendingPathComponent(".happynotes", isDirectory: true)
+                    .appendingPathComponent("space.json", isDirectory: false)
                 try FileCoordinatorHelper.coordinateWriting(
-                    at: folderURL,
-                    options: .forMerging,
+                    at: metadataURL,
+                    options: [],
                     presenter: presenter
                 ) { _ in
                     try controller.clearSpaceIcon(folder: folder)
@@ -547,20 +597,21 @@ final class NotesStore {
 
     func folderStats(folder: String) async throws -> FolderStatsDto {
         let bookmarkManager = self.bookmarkManager
-        let presenter = workspaceMonitor.activeFilePresenter
+        let controller = self.controller
 
-        return try await performBackground { controller in
-            try bookmarkManager.withAccess(toPath: folder) {
-                let url = URL(fileURLWithPath: folder)
-                return try FileCoordinatorHelper.coordinateReading(
-                    at: url,
-                    options: .withoutChanges,
-                    presenter: presenter
-                ) { coordinatedURL in
-                    try controller.folderStats(folder: coordinatedURL.path)
+        let result: Result<FolderStatsDto, Error> = await withCheckedContinuation { continuation in
+            statsQueue.async {
+                do {
+                    let stats = try bookmarkManager.withAccess(toPath: folder) {
+                        try controller.folderStats(folder: folder)
+                    }
+                    continuation.resume(returning: .success(stats))
+                } catch {
+                    continuation.resume(returning: .failure(error))
                 }
             }
         }
+        return try result.get()
     }
 
     @discardableResult
@@ -571,9 +622,9 @@ final class NotesStore {
         return try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: folder) {
                 let url = URL(fileURLWithPath: folder)
-                return try FileCoordinatorHelper.coordinateWriting(
+                return try FileCoordinatorHelper.coordinateReading(
                     at: url,
-                    options: .forMerging,
+                    options: .withoutChanges,
                     presenter: presenter
                 ) { coordinatedURL in
                     try controller.createMarkdownFile(folder: coordinatedURL.path)
@@ -590,9 +641,9 @@ final class NotesStore {
         return try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: folder) {
                 let url = URL(fileURLWithPath: folder)
-                return try FileCoordinatorHelper.coordinateWriting(
+                return try FileCoordinatorHelper.coordinateReading(
                     at: url,
-                    options: .forMerging,
+                    options: .withoutChanges,
                     presenter: presenter
                 ) { coordinatedURL in
                     try controller.createCanvasFile(folder: coordinatedURL.path)
@@ -609,9 +660,9 @@ final class NotesStore {
         return try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: parent) {
                 let url = URL(fileURLWithPath: parent)
-                return try FileCoordinatorHelper.coordinateWriting(
+                return try FileCoordinatorHelper.coordinateReading(
                     at: url,
-                    options: .forMerging,
+                    options: .withoutChanges,
                     presenter: presenter
                 ) { coordinatedURL in
                     try controller.createFolder(parent: coordinatedURL.path)
@@ -713,13 +764,13 @@ final class NotesStore {
     func duplicateItem(path: String) async throws -> FileEntryDto {
         let bookmarkManager = self.bookmarkManager
         let presenter = workspaceMonitor.activeFilePresenter
-        let parentURL = URL(fileURLWithPath: path).deletingLastPathComponent()
+        let itemURL = URL(fileURLWithPath: path)
 
         return try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: path) {
-                try FileCoordinatorHelper.coordinateWriting(
-                    at: parentURL,
-                    options: .forMerging,
+                try FileCoordinatorHelper.coordinateReading(
+                    at: itemURL,
+                    options: [],
                     presenter: presenter
                 ) { _ in
                     try controller.duplicateItem(sourcePath: path)
