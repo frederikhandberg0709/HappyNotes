@@ -14,8 +14,9 @@ use notes_core::{
         PathSearchMatch, SpaceSearchResult,
     },
     settings::{
-        AppSettings, AppearanceSettings, BackgroundShades, GeneralSettings, MarkdownEditorSettings,
-        MediaAlignment, MediaFolderModeSetting, ThemeMode, WindowStyle,
+        AppSettings, AppearanceSettings, BackgroundShades, ChosenMediaFolder, GeneralSettings,
+        MarkdownEditorSettings, MediaAlignment, MediaFolderModeSetting, PrimaryColorPreset,
+        ThemeMode, ValidatedMediaFolder, WindowStyle,
     },
     spaces::{display_path, folder_name, load_space_icon, SpaceEntry, SpaceIcon},
     workspace::{
@@ -652,6 +653,62 @@ impl From<SettingsDto> for AppSettings {
             markdown_editor: value.markdown_editor.into(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrimaryColorPresetDto {
+    pub name: String,
+    pub hex: String,
+}
+
+impl From<&PrimaryColorPreset> for PrimaryColorPresetDto {
+    fn from(value: &PrimaryColorPreset) -> Self {
+        Self {
+            name: value.name.to_string(),
+            hex: value.hex.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ValidatedMediaFolderDto {
+    pub normalized: String,
+    pub used_default: bool,
+}
+
+impl From<ValidatedMediaFolder> for ValidatedMediaFolderDto {
+    fn from(value: ValidatedMediaFolder) -> Self {
+        Self {
+            normalized: value.normalized,
+            used_default: value.used_default,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChosenMediaFolderDto {
+    pub is_space_root: bool,
+    pub relative_path: String,
+}
+
+impl From<ChosenMediaFolder> for ChosenMediaFolderDto {
+    fn from(value: ChosenMediaFolder) -> Self {
+        Self {
+            is_space_root: value.is_space_root,
+            relative_path: value.relative_path,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingsConstantsDto {
+    pub default_media_folder_path: String,
+    pub default_primary_color_hex: String,
+    pub grayscale_primary_color_hex: String,
+    pub default_text_scale: f64,
+    pub min_text_scale: f64,
+    pub max_text_scale: f64,
+    pub text_scale_step: f64,
 }
 
 // -----------------------------------------------------------------------------

@@ -24,7 +24,12 @@ use notes_core::{
     controller::NotesController as CoreNotesController,
     platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
     search_service::SearchService,
+    settings::{
+        self, DEFAULT_PRIMARY_COLOR_HEX, DEFAULT_TEXT_SCALE, GRAYSCALE_PRIMARY_COLOR_HEX,
+        MAX_TEXT_SCALE, MIN_TEXT_SCALE, PRIMARY_COLOR_PRESETS, TEXT_SCALE_STEP,
+    },
     storage::StoragePaths,
+    web_media::DEFAULT_MEDIA_FOLDER_NAME,
     workspace::EntryKind,
     SUPPORTED_LANGUAGES,
 };
@@ -38,15 +43,15 @@ pub use canvas_dto::{
 pub use canvas_session::CanvasSession;
 pub use dto::{
     AppearanceSettingsDto, AttachmentOccurrenceDto, BackgroundShadesDto, BookmarkDto,
-    CachedLinkPreviewDto, ClosedCanvasRewriteReportDto, ControllerRevisionsDto, EntryKindDto,
-    FileEntryDto, FileSearchGroupDto, FolderStatsDto, GeneralSettingsDto,
-    GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto, MarkdownEditorSettingsDto,
-    MediaAlignmentDto, MediaFolderModeDto, MoveItemsOutcomeDto, MovedItemDto,
-    MultiSpaceSearchResponseDto, OpenTabSearchInputDto, PathSearchMatchDto, PlatformHttpFetcher,
-    PlatformTrashProvider, QuickOpenHitDto, QuickOpenRecentInputDto, QuickOpenResponseDto,
-    QuickOpenTabInputDto, ReferenceRelocationDto, SearchOptionsDto, SearchResponseDto,
-    SettingsDto, SpaceDto, SpaceIconDto, SpaceSearchResultDto, TextRangeDto, ThemeModeDto,
-    WindowStyleDto,
+    CachedLinkPreviewDto, ChosenMediaFolderDto, ClosedCanvasRewriteReportDto,
+    ControllerRevisionsDto, EntryKindDto, FileEntryDto, FileSearchGroupDto, FolderStatsDto,
+    GeneralSettingsDto, GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto,
+    MarkdownEditorSettingsDto, MediaAlignmentDto, MediaFolderModeDto, MoveItemsOutcomeDto,
+    MovedItemDto, MultiSpaceSearchResponseDto, OpenTabSearchInputDto, PathSearchMatchDto,
+    PlatformHttpFetcher, PlatformTrashProvider, PrimaryColorPresetDto, QuickOpenHitDto,
+    QuickOpenRecentInputDto, QuickOpenResponseDto, QuickOpenTabInputDto, ReferenceRelocationDto,
+    SearchOptionsDto, SearchResponseDto, SettingsConstantsDto, SettingsDto, SpaceDto, SpaceIconDto,
+    SpaceSearchResultDto, TextRangeDto, ThemeModeDto, ValidatedMediaFolderDto, WindowStyleDto,
 };
 pub use editor_dto::{
     ActiveFormatsDto, BlockTypeDto, CodeBlockFormatDto, CodeLanguageInfoDto, ColumnSideDto,
@@ -89,6 +94,46 @@ pub fn compute_media_layout(
         true,
     )
     .into()
+}
+
+/// Canonical settings defaults and bounds from `notes-core`.
+#[uniffi::export]
+pub fn settings_constants() -> SettingsConstantsDto {
+    SettingsConstantsDto {
+        default_media_folder_path: DEFAULT_MEDIA_FOLDER_NAME.to_string(),
+        default_primary_color_hex: DEFAULT_PRIMARY_COLOR_HEX.to_string(),
+        grayscale_primary_color_hex: GRAYSCALE_PRIMARY_COLOR_HEX.to_string(),
+        default_text_scale: DEFAULT_TEXT_SCALE,
+        min_text_scale: MIN_TEXT_SCALE,
+        max_text_scale: MAX_TEXT_SCALE,
+        text_scale_step: TEXT_SCALE_STEP,
+    }
+}
+
+/// Canonical accent-color presets shared across desktop and mobile.
+#[uniffi::export]
+pub fn primary_color_presets() -> Vec<PrimaryColorPresetDto> {
+    PRIMARY_COLOR_PRESETS.iter().map(Into::into).collect()
+}
+
+/// Validates and normalizes a relative media subfolder path using `notes-core` rules.
+#[uniffi::export]
+pub fn validate_media_folder_path(raw: String) -> Result<ValidatedMediaFolderDto, NotesError> {
+    settings::validate_media_folder_path(&raw)
+        .map(Into::into)
+        .map_err(NotesError::from)
+}
+
+/// Resolves a user-chosen existing folder inside `workspace_dir` to a Space-relative
+/// media subfolder path (or indicates that the Space root itself was chosen).
+#[uniffi::export]
+pub fn resolve_chosen_media_folder(
+    workspace_dir: String,
+    chosen_dir: String,
+) -> Result<ChosenMediaFolderDto, NotesError> {
+    settings::resolve_chosen_media_folder(Path::new(&workspace_dir), Path::new(&chosen_dir))
+        .map(Into::into)
+        .map_err(NotesError::from)
 }
 
 /// Top-level UniFFI facade coordinating storage, spaces, workspace CRUD, bookmarks,

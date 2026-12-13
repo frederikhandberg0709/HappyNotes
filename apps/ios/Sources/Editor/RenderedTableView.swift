@@ -83,6 +83,7 @@ final class RenderedTableView: UIView {
     private var columnWidths: [CGFloat] = []
     private var rowHeights: [CGFloat] = []
     private var lastLayoutKey: String?
+    private var currentTextScale: CGFloat = 1.0
     private(set) var measuredHeight: CGFloat = 0
 
     private let cellEditor = TableCellTextView()
@@ -163,20 +164,33 @@ final class RenderedTableView: UIView {
         }
     }
 
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateColors()
+    }
+
     private func updateColors() {
         gridView.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
-        cellEditor.layer.borderColor = UIColor.tintColor.resolvedColor(with: traitCollection).cgColor
+        cellEditor.layer.borderColor = tintColor.resolvedColor(with: traitCollection).cgColor
+        dropIndicator.backgroundColor = tintColor
     }
 
     // MARK: - Content
 
     /// Updates the grid for a new snapshot and returns the grid's height.
     @discardableResult
-    func update(table: RenderedTableDto, tableIndex: Int, availableWidth: CGFloat, traitCollection: UITraitCollection) -> CGFloat {
+    func update(
+        table: RenderedTableDto,
+        tableIndex: Int,
+        availableWidth: CGFloat,
+        traitCollection: UITraitCollection,
+        textScale: CGFloat = 1.0
+    ) -> CGFloat {
         self.table = table
         self.tableIndex = tableIndex
-        let font = MarkdownPresentationApplier.bodyFont(for: traitCollection)
-        let codeFont = MarkdownPresentationApplier.codeFont(for: traitCollection)
+        self.currentTextScale = textScale
+        let font = MarkdownPresentationApplier.bodyFont(for: traitCollection, textScale: textScale)
+        let codeFont = MarkdownPresentationApplier.codeFont(for: traitCollection, textScale: textScale)
         let key = "\(table.cells.map { "\($0.row),\($0.col):\($0.html)" }.joined(separator: "|"))#\(availableWidth)#\(font.pointSize)#\(traitCollection.userInterfaceStyle.rawValue)"
         if key != lastLayoutKey {
             lastLayoutKey = key
@@ -315,7 +329,7 @@ final class RenderedTableView: UIView {
         editingCell = (row, column)
         isSyncingEditor = true
         if switchingCell || cellEditor.isHidden {
-            cellEditor.font = MarkdownPresentationApplier.bodyFont(for: traitCollection)
+            cellEditor.font = MarkdownPresentationApplier.bodyFont(for: traitCollection, textScale: currentTextScale)
             cellEditor.textColor = .label
             cellEditor.text = cell.rawText
         }
@@ -369,6 +383,7 @@ final class RenderedTableView: UIView {
             return
         }
         cellEditor.frame = frame.insetBy(dx: -1, dy: -1)
+        cellEditor.font = font
         gridView.bringSubviewToFront(cellEditor)
         // Rust's text is authoritative unless the user is mid-composition.
         if cellEditor.markedTextRange == nil,

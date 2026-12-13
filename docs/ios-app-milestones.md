@@ -35,7 +35,7 @@ Last updated 2026-12-13. Legend: ✅ implemented · 🟡 partly implemented · �
 | 2 | Spaces, files & storage access | ✅ | `ecd4491`, `0da7a28` | `BookmarkManagerTests`, `WorkspaceOperationsTests` | — |
 | 3 | Live Markdown editor | ✅ | `ecd4491` | `LiveMarkdownEditorTests` | Physical-device IME/dictation pass is not recorded here. |
 | 4 | Rich blocks | ✅ | This change (see [Milestone 4 status](#milestone-4-status)) | `RichBlocksEditorTests`, `round_trip.rs::rich_block_editing_round_trips_through_the_ffi` | Rotation/resize alignment, cell editing, pickers and Find on hardware; see the checklist below. |
-| 5 | Search, quick open, bookmarks & settings | 🟡 | `bc6472a`, `0efd235`, bookmarks in this change | `GlobalSearchTests`, `BookmarksTests`, `bookmarks.rs::refresh_picks_up_outside_changes_and_keeps_list_when_unreadable` | Workspace search and bookmarks are done. Quick open sheet, settings screens, and the lock-contention measurement are open. Bookmark sync from desktop over iCloud Drive has not been tried on a device. |
+| 5 | Search, quick open, bookmarks & settings | 🟡 | `bc6472a`, `0efd235`, bookmarks & settings in this milestone | `GlobalSearchTests`, `BookmarksTests`, `SettingsTests`, `bookmarks.rs::refresh_picks_up_outside_changes_and_keeps_list_when_unreadable`, `round_trip.rs::settings_helpers_and_persistence_round_trip_through_ffi` | Workspace search, bookmarks, and settings screens are done. Quick open sheet and the lock-contention measurement are open. Bookmark sync from desktop over iCloud Drive has not been tried on a device. |
 | 6 | Infinite canvas | ⬜ | — | — | — |
 | 7 | iPadOS productivity | ⬜ | — | — | The editor already has hardware shortcuts (formatting, paragraph moves, ⌘S, ⌘F), but no Milestone 7 deliverable is complete. |
 | 8 | Device validation & accessibility | ⬜ | — | — | — |
@@ -160,7 +160,7 @@ Each deliverable, the code that implements it, and how it was checked. "Sim" mea
 
 ## 5. Search, quick open, bookmarks & settings
 
-**Status:** 🟡 Workspace search (Search tab, global across Spaces) is implemented in `bc6472a` / `0efd235`. Document Search is the editor's Find (Milestone 4), so the Search tab has no Document scope. Bookmarks are implemented (see below). Quick open, settings, and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
+**Status:** 🟡 Workspace search (Search tab, global across Spaces) is implemented in `bc6472a` / `0efd235`. Document Search is the editor's Find (Milestone 4), so the Search tab has no Document scope. Bookmarks and Settings screens are implemented (see below). Quick open and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
 
 **Deliverables**
 
@@ -174,7 +174,11 @@ Each deliverable, the code that implements it, and how it was checked. "Sim" mea
   - **Missing files** stay listed, dimmed and marked "Missing". Tapping one offers to remove it.
   - **Staying current:** renames, moves and trash inside the app relocate or drop bookmarks in Rust. `refreshBookmarks` (added to the FFI for iOS) re-reads `bookmarks.json` when the screen appears, when the app returns to the foreground, and on external changes in the Space, so bookmarks made on desktop show up. It only bumps the revision when the list changed, and keeps the list if the file is unreadable (for example an iCloud placeholder).
   - **Empty states:** "No Space Open", "No Bookmarks" (with how to add one), and "No Matching Bookmarks" with Clear Filter.
-- Settings screens for the `SettingsDto` sections that apply on iOS (theme mode, editor and media settings). Desktop-only options (window style, backdrop) are hidden, not stubbed.
+- ✅ Settings screens (`SettingsViewController`, `MediaLocationPickerViewController`, `MediaFolderEditorViewController`, `AboutViewController`) backed by `SettingsDto` on the Settings tab, with live search filtering. Desktop-only options (window style, backdrop, sidebar blur, desktop layout widths, Auto Save) are hidden, not stubbed:
+  - **Appearance:** Theme (`System`, `Light`, `Dark` applied live to `UIWindow.overrideUserInterfaceStyle`) and Accent Color (canonical presets from `notes-core::settings::PRIMARY_COLOR_PRESETS` applied live as contrast-checked `UIWindow.tintColor` and editor link/checkbox tint via `AppAppearance`).
+  - **Markdown Editor:** Font Size (`textScale` slider with `Default` reset and live preview scaled on top of Dynamic Type), Default Editing Mode (`Live Preview` / `Source Mode`, adding Source Mode via `NoteSession.sourceFormatting` to `NoteEditorViewController`), and Media Alignment (`Left` / `Center`). Changes apply live to open notes via `NotesStore.settingsDidChangeNotification`.
+  - **Media:** Save Media To (all 4 `MediaFolderModeDto` modes) and Media Folder (shown only for subfolder modes; validated live via Rust `validate_media_folder_path`, resettable to default, with a Space folder picker resolved via `resolve_chosen_media_folder`).
+  - **About:** HappyNotes version, `notes-core` engine version, and description matching desktop.
 - **Lock contention check:** measure main-thread latency of `livePresentation` and `applyUtf16Edit` while a workspace search runs. If it exceeds one frame, do the related [FFI follow-up](#ffi-follow-ups) before closing the milestone.
 
 ## 6. Infinite canvas

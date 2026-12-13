@@ -49,16 +49,26 @@ final class NoteEditorViewController: UIViewController {
     private var conflictPromptSuppressed = false
     private var autosaveWorkItem: DispatchWorkItem?
     private var externalChangeObserver: NSObjectProtocol?
+    private var settingsObserver: NSObjectProtocol?
     private var lastLayoutWidth: CGFloat = 0
     private var pendingHighlightRange: NSRange?
 
     private let statusBarButton = UIBarButtonItem()
     private let moreBarButton = UIBarButtonItem()
 
+    enum DisplayMode: Equatable {
+        case livePreview
+        case source
+        case reading
+    }
+
     // Milestone 4: rich blocks.
     let overlayLayer = NoteBlockOverlayLayer()
     private(set) var lastPresentation: EditorPresentationDto?
-    private(set) var isReadingMode = false
+    private(set) var displayMode: DisplayMode = .livePreview
+    var isReadingMode: Bool { displayMode == .reading }
+    var isSourceMode: Bool { displayMode == .source }
+    private var textScale: CGFloat = 1.0
     private var searchHighlights = MarkdownPresentationApplier.SearchHighlights()
     private var findInteraction: UIFindInteraction?
     private var findSession: NoteFindSession?
@@ -97,6 +107,9 @@ final class NoteEditorViewController: UIViewController {
         self.store = store
         self.notePath = notePath
         self.spaceRootPath = spaceRootPath
+        let editorSettings = store.settings().markdownEditor
+        self.displayMode = editorSettings.defaultSourceMode ? .source : .livePreview
+        self.textScale = CGFloat(editorSettings.textScale)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -110,6 +123,9 @@ final class NoteEditorViewController: UIViewController {
         spaceAccessToken?.invalidate()
         if let externalChangeObserver {
             store.notificationCenter.removeObserver(externalChangeObserver)
+        }
+        if let settingsObserver {
+            store.notificationCenter.removeObserver(settingsObserver)
         }
         if let session {
             let store = self.store
@@ -188,7 +204,7 @@ final class NoteEditorViewController: UIViewController {
         let source = (try? session.source()) ?? ""
         textStorage.setPlainMarkdown(
             source,
-            baseAttributes: presentationApplier.baseAttributes(traitCollection: traitCollection)
+            baseAttributes: presentationApplier.baseAttributes(traitCollection: traitCollection, textScale: textScale)
         )
         textView.undoManager?.removeAllActions()
         textView.selectedRange = NSRange(location: 0, length: 0)
@@ -488,20 +504,27 @@ final class NoteEditorViewController: UIViewController {
     }
 
     private func updateMoreMenu() {
-        let displayMode = UIMenu(title: "", options: [.displayInline, .singleSelection], children: [
+        let displayModeMenu = UIMenu(title: "", options: [.displayInline, .singleSelection], children: [
             UIAction(
                 title: "Live Preview",
                 image: UIImage(systemName: "pencil.line"),
-                state: isReadingMode ? .off : .on
+                state: displayMode == .livePreview ? .on : .off
             ) { [weak self] _ in
-                self?.setReadingMode(false)
+                self?.setDisplayMode(.livePreview)
+            },
+            UIAction(
+                title: "Source Mode",
+                image: UIImage(systemName: "chevron.left.forwardslash.chevron.right"),
+                state: displayMode == .source ? .on : .off
+            ) { [weak self] _ in
+                self?.setDisplayMode(.source)
             },
             UIAction(
                 title: "Reading",
                 image: UIImage(systemName: "book"),
-                state: isReadingMode ? .on : .off
+                state: displayMode == .reading ? .on : .off
             ) { [weak self] _ in
-                self?.setReadingMode(true)
+                self?.setDisplayMode(.reading)
             },
         ])
         let file = UIMenu(title: "", options: .displayInline, children: [
@@ -524,13 +547,15 @@ final class NoteEditorViewController: UIViewController {
                 self?.presentAttachments()
             },
         ])
-        moreBarButton.menu = UIMenu(children: [displayMode, panels, file])
+        moreBarButton.menu = UIMenu(children: [displayModeMenu, panels, file])
     }
 
     private func configureRichBlocks() {
         overlayLayer.host = self
         overlayLayer.tableDelegate = self
-        overlayLayer.mediaAlignment = store.settings().markdownEditor.mediaAlignment
+        let editorSettings = store.settings().markdownEditor
+        overlayLayer.mediaAlignment = editorSettings.mediaAlignment
+        overlayLayer.textScale = CGFloat(editorSettings.textScale)
 
         let find = UIFindInteraction(sessionDelegate: self)
         textView.addInteraction(find)
@@ -563,6 +588,23 @@ final class NoteEditorViewController: UIViewController {
                 await self?.handleExternalDiskNotification()
             }
         }
+        settingsObserver = store.notificationCenter.addObserver(
+            forName: NotesStore.settingsDidChangeNotification,
+            object: store,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.applyLiveSettings()
+            }
+        }
+    }
+
+    private func applyLiveSettings() {
+        let settings = store.settings()
+        textScale = CGFloat(settings.markdownEditor.textScale)
+        overlayLayer.textScale = textScale
+        overlayLayer.mediaAlignment = settings.markdownEditor.mediaAlignment
+        refreshPresentation()
     }
 
     private func openNoteFromDisk() {
@@ -717,6 +759,48 @@ final class NoteEditorViewController: UIViewController {
         }
         needsPresentationAfterComposition = false
 
+        let settings = store.settings()
+        let accentColor = AppAppearance.accentColor(for: settings.appearance.primaryColor)
+        let bodyFont = MarkdownPresentationApplier.bodyFont(for: traitCollection, textScale: textScale)
+
+        if isSourceMode {
+            guard let formatting = try? session.sourceFormatting() else {
+                return
+            }
+            lastPresentation = nil
+            currentFormatting = formatting
+            currentListMarkers = []
+            overlayLayer.reset()
+
+            let savedSelection = textView.selectedRange
+            presentationApplier.apply(
+                MarkdownPresentationApplier.Input(
+                    formatting: formatting,
+                    readingMode: false,
+                    search: searchHighlights,
+                    linkColor: accentColor,
+                    textScale: textScale
+                ),
+                to: textStorage,
+                layoutManager: layoutManager,
+                traitCollection: traitCollection
+            )
+            if textView.selectedRange != savedSelection {
+                textView.selectedRange = clampedSelection(
+                    start: savedSelection.location,
+                    end: savedSelection.location + savedSelection.length,
+                    maxLength: textStorage.length
+                )
+            }
+            textView.typingAttributes = presentationApplier.baseAttributes(
+                traitCollection: traitCollection,
+                textScale: textScale
+            )
+            layoutListMarkerOverlays()
+            refreshFormattingAccessoryState()
+            return
+        }
+
         // While a table cell is edited in place, nothing in the main text is active.
         let selection = textView.selectedRange
         let editingTable = activeTableCell != nil
@@ -724,7 +808,7 @@ final class NoteEditorViewController: UIViewController {
         let selectionEnd = editingTable ? -1 : Int32(selection.location + selection.length)
         let textWidth = max(240, Double(textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right))
         let displayScale = Double(view.window?.screen.scale ?? UIScreen.main.scale)
-        let bodySize = Double(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
+        let bodySize = Double(bodyFont.pointSize)
 
         let request = PresentationRequestDto(
             selectionStart: selectionStart,
@@ -732,7 +816,7 @@ final class NoteEditorViewController: UIViewController {
             readingMode: isReadingMode,
             tableHeights: overlayLayer.tableHeights,
             mediaHeights: overlayLayer.mediaHeights,
-            linkColorHex: MarkdownPresentationApplier.hexString(for: .tintColor, traitCollection: traitCollection),
+            linkColorHex: MarkdownPresentationApplier.hexString(for: accentColor, traitCollection: traitCollection),
             mathSize: bodySize,
             mathInkColor: MarkdownPresentationApplier.hexString(for: .label, traitCollection: traitCollection),
             textWidth: textWidth,
@@ -753,7 +837,8 @@ final class NoteEditorViewController: UIViewController {
                 formatting: presentation.formatting,
                 readingMode: isReadingMode,
                 search: searchHighlights,
-                linkColor: .tintColor
+                linkColor: accentColor,
+                textScale: textScale
             ),
             to: textStorage,
             layoutManager: layoutManager,
@@ -768,7 +853,10 @@ final class NoteEditorViewController: UIViewController {
         }
 
         // Keep typingAttributes clean so newly typed text never inherits hidden syntax attributes.
-        textView.typingAttributes = presentationApplier.baseAttributes(traitCollection: traitCollection)
+        textView.typingAttributes = presentationApplier.baseAttributes(
+            traitCollection: traitCollection,
+            textScale: textScale
+        )
 
         overlayLayer.update(with: presentation, readingMode: isReadingMode)
         layoutListMarkerOverlays()
@@ -834,7 +922,8 @@ final class NoteEditorViewController: UIViewController {
         }
 
         let inset = textView.textContainerInset
-        let bodyFont = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        let bodyFont = MarkdownPresentationApplier.bodyFont(for: traitCollection, textScale: textScale)
+        let accentColor = AppAppearance.accentColor(for: store.settings().appearance.primaryColor)
 
         for marker in currentListMarkers {
             let charIndex = max(0, min(Int(marker.contentStart), textStorage.length - 1))
@@ -855,7 +944,7 @@ final class NoteEditorViewController: UIViewController {
                 let symbol = marker.isChecked ? "checkmark.square.fill" : "square"
                 let config = UIImage.SymbolConfiguration(pointSize: bodyFont.pointSize * 0.95, weight: .medium)
                 button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
-                button.tintColor = marker.isChecked ? .tintColor : .secondaryLabel
+                button.tintColor = marker.isChecked ? accentColor : .secondaryLabel
                 button.accessibilityLabel = marker.isChecked ? "Completed task" : "Incomplete task"
                 button.accessibilityHint = "Double-tap to toggle checkbox"
                 let lineStart = marker.lineStart
@@ -1289,6 +1378,11 @@ extension NoteEditorViewController: UITextViewDelegate {
             return !isReadingMode
         }
 
+        // Source Mode edits raw Markdown directly without live-preview keystroke rules.
+        guard !isSourceMode else {
+            return true
+        }
+
         let sel = textView.selectedRange
         let start = Int32(sel.location)
         let end = Int32(sel.location + sel.length)
@@ -1387,7 +1481,7 @@ extension NoteEditorViewController: UITextViewDelegate {
         let selection = textView.selectedRange
 
         // A caret that lands in a collapsed section snaps to visible text.
-        if selection.length == 0, let session, !isReadingMode {
+        if selection.length == 0, let session, !isReadingMode, !isSourceMode {
             let target = (try? session.repairCollapsedCaret(
                 position: Int32(selection.location),
                 previousPosition: Int32(previousCaret)
@@ -1401,7 +1495,7 @@ extension NoteEditorViewController: UITextViewDelegate {
         previousCaret = selection.location
 
         // A caret inside a rendered table's hidden source edits that cell in place.
-        if activeTableCell == nil, !isReadingMode, enterTableIfSelectionInside() {
+        if activeTableCell == nil, !isReadingMode, !isSourceMode, enterTableIfSelectionInside() {
             return
         }
 
@@ -1538,12 +1632,13 @@ private final class PassthroughOverlayView: UIView {
 // MARK: - Milestone 4: Display mode, panels & navigation
 
 extension NoteEditorViewController {
-    /// Switches between Live Preview and Reading (desktop's display modes).
-    func setReadingMode(_ reading: Bool) {
-        guard reading != isReadingMode else { return }
+    /// Switches between Live Preview, Source Mode, and Reading (desktop's display modes).
+    func setDisplayMode(_ mode: DisplayMode) {
+        guard mode != displayMode else { return }
         endTableEditing(commitUndo: true)
         dismissSuggestions()
-        isReadingMode = reading
+        displayMode = mode
+        let reading = mode == .reading
         textView.isEditable = !reading && session != nil
         if reading, textView.isFirstResponder {
             textView.resignFirstResponder()
@@ -1558,6 +1653,11 @@ extension NoteEditorViewController {
         updateMoreMenu()
         refreshPresentation()
         UIAccessibility.post(notification: .layoutChanged, argument: textView)
+    }
+
+    /// Switches between Live Preview and Reading (kept for existing tests/callers).
+    func setReadingMode(_ reading: Bool) {
+        setDisplayMode(reading ? .reading : .livePreview)
     }
 
     /// "Bookmark" / "Remove Bookmark" for the open note, in whichever Space holds it.

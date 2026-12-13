@@ -30,12 +30,13 @@ final class MarkdownPresentationApplier {
         var readingMode: Bool = false
         var search = SearchHighlights()
         var linkColor: UIColor = .tintColor
+        var textScale: CGFloat = 1.0
     }
 
     private var previousHiddenRanges: [NSRange] = []
 
-    func baseAttributes(traitCollection: UITraitCollection) -> [NSAttributedString.Key: Any] {
-        let bodyFont = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+    func baseAttributes(traitCollection: UITraitCollection, textScale: CGFloat = 1.0) -> [NSAttributedString.Key: Any] {
+        let bodyFont = Self.bodyFont(for: traitCollection, textScale: textScale)
         return [
             .font: bodyFont,
             .foregroundColor: UIColor.label,
@@ -43,14 +44,17 @@ final class MarkdownPresentationApplier {
         ]
     }
 
-    /// Body text font for `traitCollection` (Dynamic Type `.body`).
-    static func bodyFont(for traitCollection: UITraitCollection) -> UIFont {
-        UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+    /// Body text font for `traitCollection` (Dynamic Type `.body` scaled by `textScale`).
+    static func bodyFont(for traitCollection: UITraitCollection, textScale: CGFloat = 1.0) -> UIFont {
+        let base = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        guard abs(textScale - 1.0) > 0.001 else { return base }
+        let scaledSize = max(10, round(base.pointSize * textScale * 2) / 2)
+        return base.withSize(scaledSize)
     }
 
-    static func codeFont(for traitCollection: UITraitCollection) -> UIFont {
-        let body = bodyFont(for: traitCollection)
-        return .monospacedSystemFont(ofSize: max(12, body.pointSize * 0.88), weight: .regular)
+    static func codeFont(for traitCollection: UITraitCollection, textScale: CGFloat = 1.0) -> UIFont {
+        let body = bodyFont(for: traitCollection, textScale: textScale)
+        return .monospacedSystemFont(ofSize: max(10, body.pointSize * 0.88), weight: .regular)
     }
 
     /// Applies `formatting` to `textStorage` and invalidates glyphs on `layoutManager`
@@ -87,8 +91,8 @@ final class MarkdownPresentationApplier {
             return
         }
 
-        let bodyFont = Self.bodyFont(for: traitCollection)
-        let codeFont = Self.codeFont(for: traitCollection)
+        let bodyFont = Self.bodyFont(for: traitCollection, textScale: input.textScale)
+        let codeFont = Self.codeFont(for: traitCollection, textScale: input.textScale)
         let isDark = traitCollection.userInterfaceStyle == .dark
         let highlightBackground = UIColor.systemYellow.withAlphaComponent(isDark ? 0.30 : 0.35)
         let codeBackground = UIColor.secondarySystemFill

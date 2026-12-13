@@ -12,7 +12,7 @@ import UIKit
 /// - Bookmarks: the active Space's bookmarked files (`BookmarksViewController`).
 ///   Bookmarked documents open inside this tab, so Back returns to Bookmarks.
 ///   Search results do the same (`TabDocumentNavigator`).
-/// - Settings: placeholder until its Milestone 5 screens land.
+/// - Settings: app preferences backed by `SettingsDto` (`SettingsViewController`).
 ///
 /// Section names must match the desktop panels (Files, Global Search,
 /// Bookmarks, Settings).
@@ -28,6 +28,7 @@ final class RootTabBarController: UITabBarController {
     /// Opens Search results in the Search tab's stack, so Back returns to the results.
     let searchDocumentNavigator: TabDocumentNavigator
     let bookmarksViewController: BookmarksViewController
+    let settingsViewController: SettingsViewController
     private let searchController: UINavigationController
     private let bookmarksController: UINavigationController
     private let settingsController: UINavigationController
@@ -39,11 +40,8 @@ final class RootTabBarController: UITabBarController {
         self.searchDocumentNavigator = TabDocumentNavigator(store: store, host: searchViewController)
         self.bookmarksViewController = BookmarksViewController(store: store)
         self.bookmarksController = Self.makeNavigation(root: bookmarksViewController)
-        self.settingsController = Self.makePlaceholder(
-            title: "Settings",
-            systemImage: "gearshape",
-            message: "Theme, editor, and media preferences will live here."
-        )
+        self.settingsViewController = SettingsViewController(store: store)
+        self.settingsController = Self.makeNavigation(root: settingsViewController)
         super.init(nibName: nil, bundle: nil)
         self.searchViewController.delegate = self
         self.bookmarksViewController.delegate = self
@@ -138,18 +136,6 @@ final class RootTabBarController: UITabBarController {
         }
     }
 
-    private static func makePlaceholder(
-        title: String,
-        systemImage: String,
-        message: String
-    ) -> UINavigationController {
-        makeNavigation(root: TabPlaceholderViewController(
-            title: title,
-            systemImage: systemImage,
-            message: message
-        ))
-    }
-
     private static func makeNavigation(root: UIViewController) -> UINavigationController {
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.prefersLargeTitles = true
@@ -242,36 +228,6 @@ extension RootTabBarController: UITabBarControllerDelegate {
             return
         }
         searchViewController.focusSearchField()
-    }
-}
-
-/// Empty-state screen for tabs whose feature has not been built yet.
-private final class TabPlaceholderViewController: UIViewController {
-    private let systemImage: String
-    private let message: String
-
-    init(title: String, systemImage: String, message: String) {
-        self.systemImage = systemImage
-        self.message = message
-        super.init(nibName: nil, bundle: nil)
-        self.title = title
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
-        navigationItem.largeTitleDisplayMode = .always
-
-        var configuration = UIContentUnavailableConfiguration.empty()
-        configuration.image = UIImage(systemName: systemImage)
-        configuration.text = "Coming Soon"
-        configuration.secondaryText = message
-        contentUnavailableConfiguration = configuration
     }
 }
 

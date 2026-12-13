@@ -6,10 +6,12 @@ use std::{
 };
 
 use notes_ffi::{
-    compute_media_layout, CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto, CanvasSizeDto,
-    EntryKindDto, GuideRectDto, HttpResponseDto, InlineFormatDto, NewCanvasCardDto,
-    NotesController, NotesError, PlatformHttpFetcher, PlatformTrashProvider,
-    PresentationRequestDto, SearchOptionsDto, SpaceIconDto, ThemeModeDto, Utf16TextEditDto,
+    compute_media_layout, primary_color_presets, resolve_chosen_media_folder, settings_constants,
+    validate_media_folder_path, CanvasPositionDto, CanvasRelinkResultDto,
+    CanvasRenameCardResultDto, CanvasSizeDto, EntryKindDto, GuideRectDto, HttpResponseDto,
+    InlineFormatDto, MediaAlignmentDto, MediaFolderModeDto, NewCanvasCardDto, NotesController,
+    NotesError, PlatformHttpFetcher, PlatformTrashProvider, PresentationRequestDto,
+    SearchOptionsDto, SpaceIconDto, ThemeModeDto, Utf16TextEditDto,
 };
 
 const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
@@ -728,4 +730,97 @@ fn rich_block_editing_round_trips_through_the_ffi() {
     let source = note.source().unwrap();
     let start = utf16_len(&source[..source.find("# Links").unwrap()]);
     assert_eq!(note.reading_selected_text(start, start + 7).unwrap(), "Links");
+}
+
+#[test]
+fn settings_helpers_and_persistence_round_trip_through_ffi() {
+    let tmp = TempWorkspace::new("settings_helpers");
+    let data_dir = tmp.path().join("app_data");
+    let space = tmp.path().join("space");
+    let assets = space.join("Assets").join("Images");
+    let reserved = space.join(".happynotes");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&assets).unwrap();
+    fs::create_dir_all(&reserved).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+
+    let constants = settings_constants();
+    assert_eq!(constants.default_media_folder_path, "Media");
+    assert_eq!(constants.default_text_scale, 1.0);
+    assert!(constants.min_text_scale < constants.default_text_scale);
+    assert!(constants.max_text_scale > constants.default_text_scale);
+
+    let presets = primary_color_presets();
+    assert!(presets.len() >= 9);
+    assert!(presets
+        .iter()
+        .any(|p| p.hex.eq_ignore_ascii_case(&constants.default_primary_color_hex)));
+    assert!(presets
+        .iter()
+        .any(|p| p.hex.eq_ignore_ascii_case(&constants.grayscale_primary_color_hex)));
+
+    let normalized = validate_media_folder_path(" /Assets\\Images/ ".into()).unwrap();
+    assert_eq!(normalized.normalized, "Assets/Images");
+    assert!(!normalized.used_default);
+
+    let fallback = validate_media_folder_path("   ".into()).unwrap();
+    assert_eq!(fallback.normalized, constants.default_media_folder_path);
+    assert!(fallback.used_default);
+
+    assert!(validate_media_folder_path("../escape".into()).is_err());
+    assert!(validate_media_folder_path(".happynotes/media".into()).is_err());
+
+    let root_choice = resolve_chosen_media_folder(
+        space.to_string_lossy().into_owned(),
+        space.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+    assert!(root_choice.is_space_root);
+    assert!(root_choice.relative_path.is_empty());
+
+    let sub_choice = resolve_chosen_media_folder(
+        space.to_string_lossy().into_owned(),
+        assets.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+    assert!(!sub_choice.is_space_root);
+    assert_eq!(sub_choice.relative_path, "Assets/Images");
+
+    assert!(resolve_chosen_media_folder(
+        space.to_string_lossy().into_owned(),
+        reserved.to_string_lossy().into_owned(),
+    )
+    .is_err());
+    assert!(resolve_chosen_media_folder(
+        space.to_string_lossy().into_owned(),
+        outside.to_string_lossy().into_owned(),
+    )
+    .is_err());
+
+    let controller = NotesController::new(data_dir.to_string_lossy().into_owned());
+    let mut settings = controller.settings();
+    settings.appearance.theme = ThemeModeDto::Dark;
+    settings.appearance.primary_color = "#299760".into();
+    settings.markdown_editor.text_scale = 1.25;
+    settings.markdown_editor.default_source_mode = true;
+    settings.markdown_editor.media_alignment = MediaAlignmentDto::Center;
+    settings.general.media_folder_mode = MediaFolderModeDto::CurrentFileSubfolder;
+    settings.general.media_folder_path = "/Attachments/".into();
+
+    let saved = controller.update_settings(settings).unwrap();
+    assert_eq!(saved.general.media_folder_path, "Attachments");
+    assert_eq!(saved.appearance.theme, ThemeModeDto::Dark);
+    assert_eq!(saved.appearance.primary_color, "#299760");
+    assert_eq!(saved.markdown_editor.text_scale, 1.25);
+    assert!(saved.markdown_editor.default_source_mode);
+    assert_eq!(saved.markdown_editor.media_alignment, MediaAlignmentDto::Center);
+    assert_eq!(
+        saved.general.media_folder_mode,
+        MediaFolderModeDto::CurrentFileSubfolder
+    );
+
+    // Reloading from the same data directory preserves all settings.
+    let reloaded = NotesController::new(data_dir.to_string_lossy().into_owned());
+    assert_eq!(reloaded.settings(), saved);
 }

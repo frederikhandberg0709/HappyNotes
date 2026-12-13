@@ -4267,6 +4267,60 @@ public func FfiConverterTypeCanvasStateDto_lift(_ buf: RustBuffer) throws -> Can
 }
 
 
+public struct ChosenMediaFolderDto: Equatable, Hashable {
+    public var isSpaceRoot: Bool
+    public var relativePath: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(isSpaceRoot: Bool, relativePath: String) {
+        self.isSpaceRoot = isSpaceRoot
+        self.relativePath = relativePath
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChosenMediaFolderDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChosenMediaFolderDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChosenMediaFolderDto {
+        return
+            try ChosenMediaFolderDto(
+                isSpaceRoot: FfiConverterBool.read(from: &buf), 
+                relativePath: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChosenMediaFolderDto, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.isSpaceRoot, into: &buf)
+        FfiConverterString.write(value.relativePath, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChosenMediaFolderDto_lift(_ buf: RustBuffer) throws -> ChosenMediaFolderDto {
+    return try FfiConverterTypeChosenMediaFolderDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChosenMediaFolderDto_lower(_ value: ChosenMediaFolderDto) -> RustBuffer {
+    return FfiConverterTypeChosenMediaFolderDto.lower(value)
+}
+
+
 public struct ClosedCanvasRewriteReportDto: Equatable, Hashable {
     public var scanned: UInt64
     public var updated: UInt64
@@ -6691,6 +6745,60 @@ public func FfiConverterTypePresentationRequestDto_lift(_ buf: RustBuffer) throw
 }
 
 
+public struct PrimaryColorPresetDto: Equatable, Hashable {
+    public var name: String
+    public var hex: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, hex: String) {
+        self.name = name
+        self.hex = hex
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PrimaryColorPresetDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePrimaryColorPresetDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PrimaryColorPresetDto {
+        return
+            try PrimaryColorPresetDto(
+                name: FfiConverterString.read(from: &buf), 
+                hex: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PrimaryColorPresetDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.hex, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePrimaryColorPresetDto_lift(_ buf: RustBuffer) throws -> PrimaryColorPresetDto {
+    return try FfiConverterTypePrimaryColorPresetDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePrimaryColorPresetDto_lower(_ value: PrimaryColorPresetDto) -> RustBuffer {
+    return FfiConverterTypePrimaryColorPresetDto.lower(value)
+}
+
+
 public struct QuickOpenHitDto: Equatable, Hashable {
     public var key: String
     public var url: String
@@ -7923,6 +8031,80 @@ public func FfiConverterTypeSearchResponseDto_lift(_ buf: RustBuffer) throws -> 
 }
 
 
+public struct SettingsConstantsDto: Equatable, Hashable {
+    public var defaultMediaFolderPath: String
+    public var defaultPrimaryColorHex: String
+    public var grayscalePrimaryColorHex: String
+    public var defaultTextScale: Double
+    public var minTextScale: Double
+    public var maxTextScale: Double
+    public var textScaleStep: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(defaultMediaFolderPath: String, defaultPrimaryColorHex: String, grayscalePrimaryColorHex: String, defaultTextScale: Double, minTextScale: Double, maxTextScale: Double, textScaleStep: Double) {
+        self.defaultMediaFolderPath = defaultMediaFolderPath
+        self.defaultPrimaryColorHex = defaultPrimaryColorHex
+        self.grayscalePrimaryColorHex = grayscalePrimaryColorHex
+        self.defaultTextScale = defaultTextScale
+        self.minTextScale = minTextScale
+        self.maxTextScale = maxTextScale
+        self.textScaleStep = textScaleStep
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SettingsConstantsDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingsConstantsDto {
+        return
+            try SettingsConstantsDto(
+                defaultMediaFolderPath: FfiConverterString.read(from: &buf), 
+                defaultPrimaryColorHex: FfiConverterString.read(from: &buf), 
+                grayscalePrimaryColorHex: FfiConverterString.read(from: &buf), 
+                defaultTextScale: FfiConverterDouble.read(from: &buf), 
+                minTextScale: FfiConverterDouble.read(from: &buf), 
+                maxTextScale: FfiConverterDouble.read(from: &buf), 
+                textScaleStep: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SettingsConstantsDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.defaultMediaFolderPath, into: &buf)
+        FfiConverterString.write(value.defaultPrimaryColorHex, into: &buf)
+        FfiConverterString.write(value.grayscalePrimaryColorHex, into: &buf)
+        FfiConverterDouble.write(value.defaultTextScale, into: &buf)
+        FfiConverterDouble.write(value.minTextScale, into: &buf)
+        FfiConverterDouble.write(value.maxTextScale, into: &buf)
+        FfiConverterDouble.write(value.textScaleStep, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingsConstantsDto_lift(_ buf: RustBuffer) throws -> SettingsConstantsDto {
+    return try FfiConverterTypeSettingsConstantsDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingsConstantsDto_lower(_ value: SettingsConstantsDto) -> RustBuffer {
+    return FfiConverterTypeSettingsConstantsDto.lower(value)
+}
+
+
 public struct SettingsDto: Equatable, Hashable {
     public var version: UInt32
     public var general: GeneralSettingsDto
@@ -8758,6 +8940,60 @@ public func FfiConverterTypeUtf16TextEditDto_lift(_ buf: RustBuffer) throws -> U
 #endif
 @Sendable public func FfiConverterTypeUtf16TextEditDto_lower(_ value: Utf16TextEditDto) -> RustBuffer {
     return FfiConverterTypeUtf16TextEditDto.lower(value)
+}
+
+
+public struct ValidatedMediaFolderDto: Equatable, Hashable {
+    public var normalized: String
+    public var usedDefault: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(normalized: String, usedDefault: Bool) {
+        self.normalized = normalized
+        self.usedDefault = usedDefault
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ValidatedMediaFolderDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeValidatedMediaFolderDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ValidatedMediaFolderDto {
+        return
+            try ValidatedMediaFolderDto(
+                normalized: FfiConverterString.read(from: &buf), 
+                usedDefault: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ValidatedMediaFolderDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.normalized, into: &buf)
+        FfiConverterBool.write(value.usedDefault, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeValidatedMediaFolderDto_lift(_ buf: RustBuffer) throws -> ValidatedMediaFolderDto {
+    return try FfiConverterTypeValidatedMediaFolderDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeValidatedMediaFolderDto_lower(_ value: ValidatedMediaFolderDto) -> RustBuffer {
+    return FfiConverterTypeValidatedMediaFolderDto.lower(value)
 }
 
 
@@ -11578,6 +11814,31 @@ fileprivate struct FfiConverterSequenceTypePathSearchMatchDto: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePrimaryColorPresetDto: FfiConverterRustBuffer {
+    typealias SwiftType = [PrimaryColorPresetDto]
+
+    public static func write(_ value: [PrimaryColorPresetDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePrimaryColorPresetDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PrimaryColorPresetDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PrimaryColorPresetDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePrimaryColorPresetDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeQuickOpenHitDto: FfiConverterRustBuffer {
     typealias SwiftType = [QuickOpenHitDto]
 
@@ -12117,6 +12378,50 @@ public func computeMediaLayout(naturalWidth: Double, naturalHeight: Double, avai
     )
 })
 }
+/**
+ * Canonical accent-color presets shared across desktop and mobile.
+ */
+public func primaryColorPresets() -> [PrimaryColorPresetDto]  {
+    return try!  FfiConverterSequenceTypePrimaryColorPresetDto.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_func_primary_color_presets(uniffiCallStatus
+    )
+})
+}
+/**
+ * Resolves a user-chosen existing folder inside `workspace_dir` to a Space-relative
+ * media subfolder path (or indicates that the Space root itself was chosen).
+ */
+public func resolveChosenMediaFolder(workspaceDir: String, chosenDir: String)throws  -> ChosenMediaFolderDto  {
+    return try  FfiConverterTypeChosenMediaFolderDto_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_func_resolve_chosen_media_folder(
+        FfiConverterString.lower(workspaceDir),
+        FfiConverterString.lower(chosenDir),uniffiCallStatus
+    )
+})
+}
+/**
+ * Canonical settings defaults and bounds from `notes-core`.
+ */
+public func settingsConstants() -> SettingsConstantsDto  {
+    return try!  FfiConverterTypeSettingsConstantsDto_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_func_settings_constants(uniffiCallStatus
+    )
+})
+}
+/**
+ * Validates and normalizes a relative media subfolder path using `notes-core` rules.
+ */
+public func validateMediaFolderPath(raw: String)throws  -> ValidatedMediaFolderDto  {
+    return try  FfiConverterTypeValidatedMediaFolderDto_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_func_validate_media_folder_path(
+        FfiConverterString.lower(raw),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -12134,6 +12439,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_notes_ffi_checksum_func_compute_media_layout() != 40331) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_func_primary_color_presets() != 45109) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_func_resolve_chosen_media_folder() != 36471) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_func_settings_constants() != 44279) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_func_validate_media_folder_path() != 9386) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_active_workspace() != 62666) {

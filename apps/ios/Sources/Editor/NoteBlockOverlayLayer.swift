@@ -44,6 +44,7 @@ final class NoteBlockOverlayLayer {
     private var mediaBlocks: [MediaBlockFormatDto] = []
     private var readingMode = false
     var mediaAlignment: MediaAlignmentDto = .left
+    var textScale: CGFloat = 1.0
 
     func reset() {
         tableHeights.removeAll()
@@ -128,7 +129,13 @@ final class NoteBlockOverlayLayer {
                 return view
             }()
             if view.superview !== container { container.addSubview(view) }
-            let height = view.update(table: table, tableIndex: index, availableWidth: textWidth, traitCollection: traits)
+            let height = view.update(
+                table: table,
+                tableIndex: index,
+                availableWidth: textWidth,
+                traitCollection: traits,
+                textScale: textScale
+            )
             if let rect = lineRect(at: Int(table.start)) {
                 view.frame.origin = CGPoint(x: inset.left, y: inset.top + rect.minY)
             }

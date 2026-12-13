@@ -392,6 +392,38 @@ final class NotesStore {
         performInteractive { $0.settings() }
     }
 
+    @discardableResult
+    func updateSettings(_ settings: SettingsDto) throws -> SettingsDto {
+        try performInteractive { try $0.updateSettings(settings: settings) }
+    }
+
+    @discardableResult
+    func mutateSettings(_ mutate: (inout SettingsDto) -> Void) throws -> SettingsDto {
+        var next = settings()
+        mutate(&next)
+        return try updateSettings(next)
+    }
+
+    var settingsDefaults: SettingsConstantsDto {
+        settingsConstants()
+    }
+
+    var accentColorPresets: [PrimaryColorPresetDto] {
+        primaryColorPresets()
+    }
+
+    func validateMediaFolder(_ raw: String) throws -> ValidatedMediaFolderDto {
+        try validateMediaFolderPath(raw: raw)
+    }
+
+    /// Resolves an existing folder picked inside the active Space to a normalized
+    /// Space-relative media folder path (or flags the Space root).
+    func resolveMediaFolder(inSpace spaceRoot: String, chosenDir: String) throws -> ChosenMediaFolderDto {
+        try bookmarkManager.withAccess(toPath: spaceRoot) {
+            try resolveChosenMediaFolder(workspaceDir: spaceRoot, chosenDir: chosenDir)
+        }
+    }
+
     func ancestorFolders(path: String) -> [String] {
         performInteractive { $0.ancestorFolders(path: path) }
     }

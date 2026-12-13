@@ -3,6 +3,13 @@ import UIKit
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var mainSplitController: MainSplitViewController?
+    private var settingsObserver: NSObjectProtocol?
+
+    deinit {
+        if let settingsObserver {
+            NotesStore.shared.notificationCenter.removeObserver(settingsObserver)
+        }
+    }
 
     func scene(
         _ scene: UIScene,
@@ -15,9 +22,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.mainSplitController = rootController.filesController
 
         let window = UIWindow(windowScene: windowScene)
+        AppAppearance.apply(NotesStore.shared.settings(), to: window)
         window.rootViewController = rootController
         window.makeKeyAndVisible()
         self.window = window
+
+        settingsObserver = NotesStore.shared.notificationCenter.addObserver(
+            forName: NotesStore.settingsDidChangeNotification,
+            object: NotesStore.shared,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let window = self?.window else { return }
+                AppAppearance.apply(NotesStore.shared.settings(), to: window)
+            }
+        }
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
