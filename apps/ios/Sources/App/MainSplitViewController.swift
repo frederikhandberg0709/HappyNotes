@@ -70,6 +70,16 @@ final class MainSplitViewController: UISplitViewController {
         #endif
     }
 
+    /// Currently open Space root path in the Files tab, if any.
+    var activeSpacePath: String? {
+        activeSpace?.path
+    }
+
+    /// Path of the currently open document in the detail column, if any.
+    var activeDocumentPath: String? {
+        activeNoteEditor?.notePath ?? activeMediaViewer?.filePath
+    }
+
     /// Saves the currently open note if it has unsaved modifications (invoked
     /// when backgrounding, resigning active, or disconnecting a scene).
     func saveOpenNoteIfNeeded() {
@@ -79,6 +89,57 @@ final class MainSplitViewController: UISplitViewController {
     /// Pops any pushed subfolder back to the active Space root.
     func popFilesToRoot(animated: Bool) {
         filesNavigation.popToRootViewController(animated: animated)
+    }
+
+    /// Switches to `spacePath` if needed and navigates the Files browser stack
+    /// directly to `folderPath`, preserving every intermediate ancestor for Back navigation.
+    func navigateToFolder(at folderPath: String, inSpacePath spacePath: String) {
+        guard let space = resolveSpace(forPath: spacePath) else { return }
+        switchToSpaceIfNeeded(space, resetDetail: false)
+        setBrowserStack(toDirectory: folderPath, inSpace: space)
+        if isCollapsed {
+            show(.primary)
+        }
+    }
+
+    /// Switches to `spacePath` if needed, navigates the Files browser to the parent
+    /// folder of `filePath`, and shows the primary browser column.
+    func revealFileInBrowser(at filePath: String, inSpacePath spacePath: String) {
+        let parentDir = URL(fileURLWithPath: filePath).deletingLastPathComponent().path
+        navigateToFolder(at: parentDir, inSpacePath: spacePath)
+    }
+
+    /// Opens a file result from Global Search in its owning Space, syncing the
+    /// Files browser stack to its parent folder and jumping to `highlightRange`
+    /// when opening a Markdown content match.
+    func openSearchResultFile(
+        _ entry: FileEntryDto,
+        inSpacePath spacePath: String,
+        highlightRange: NSRange?
+    ) {
+        guard let space = resolveSpace(forPath: spacePath) else { return }
+        if entry.isDir {
+            navigateToFolder(at: entry.path, inSpacePath: space.path)
+            return
+        }
+
+        switchToSpaceIfNeeded(space, resetDetail: false)
+        let parentDir = URL(fileURLWithPath: entry.path).deletingLastPathComponent().path
+        setBrowserStack(toDirectory: parentDir, inSpace: space)
+
+        switch entry.kind {
+        case .markdown:
+            openMarkdownNote(at: entry.path, inSpace: space, highlightRange: highlightRange)
+        case .image, .video:
+            openMediaFile(entry)
+        default:
+            activeNoteEditor?.triggerAutosaveImmediately()
+            activeNoteEditor = nil
+            activeMediaViewer = nil
+            documentDetail.showFile(entry, inSpace: space)
+            setViewController(documentDetail, for: .secondary)
+            show(.secondary)
+        }
     }
 
     private func restoreInitialSpace() {
@@ -106,6 +167,64 @@ final class MainSplitViewController: UISplitViewController {
         showPlaceholderDetail()
     }
 
+    private func resolveSpace(forPath spacePath: String) -> SpaceDto? {
+        let target = BookmarkManager.normalizePath(spacePath)
+        if let activeSpace, BookmarkManager.normalizePath(activeSpace.path) == target {
+            return activeSpace
+        }
+        return store.spaces().first(where: { BookmarkManager.normalizePath($0.path) == target })
+    }
+
+    private func switchToSpaceIfNeeded(_ space: SpaceDto, resetDetail: Bool) {
+        let sameSpace = activeSpace.map {
+            BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(space.path)
+        } ?? false
+        guard !sameSpace else { return }
+
+        activeSpace = space
+        filesNavigation.popToRootViewController(animated: false)
+        fileBrowser.showSpace(space)
+        if resetDetail {
+            showPlaceholderDetail()
+        }
+    }
+
+    private func setBrowserStack(toDirectory directoryPath: String, inSpace space: SpaceDto) {
+        let chain = Self.subfolderChain(fromSpaceRoot: space.path, toDirectory: directoryPath)
+        var stack: [UIViewController] = [fileBrowser]
+        for folderPath in chain {
+            let child = FileBrowserViewController(
+                store: store,
+                space: space,
+                directoryPath: folderPath
+            )
+            child.delegate = self
+            stack.append(child)
+        }
+        filesNavigation.setViewControllers(stack, animated: false)
+    }
+
+    static func subfolderChain(fromSpaceRoot spaceRoot: String, toDirectory directoryPath: String) -> [String] {
+        let normalizedRoot = BookmarkManager.normalizePath(spaceRoot)
+        let normalizedTarget = BookmarkManager.normalizePath(directoryPath)
+        guard normalizedTarget != normalizedRoot,
+              normalizedTarget.hasPrefix(normalizedRoot + "/")
+        else {
+            return []
+        }
+
+        let relative = String(normalizedTarget.dropFirst(normalizedRoot.count + 1))
+        let components = relative.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        var current = URL(fileURLWithPath: spaceRoot, isDirectory: true)
+        var chain: [String] = []
+        chain.reserveCapacity(components.count)
+        for component in components {
+            current.appendPathComponent(component, isDirectory: true)
+            chain.append(current.path)
+        }
+        return chain
+    }
+
     private func handleRemovedSpace(path: String) {
         let wasActive = activeSpace.map {
             BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(path)
@@ -129,10 +248,17 @@ final class MainSplitViewController: UISplitViewController {
         }
     }
 
-    private func openMarkdownNote(at path: String, inSpace space: SpaceDto?) {
+    private func openMarkdownNote(
+        at path: String,
+        inSpace space: SpaceDto?,
+        highlightRange: NSRange? = nil
+    ) {
         if let existing = activeNoteEditor,
            BookmarkManager.normalizePath(existing.notePath) == BookmarkManager.normalizePath(path)
         {
+            if let highlightRange {
+                existing.revealSearchMatch(utf16Range: highlightRange)
+            }
             show(.secondary)
             return
         }
@@ -146,6 +272,9 @@ final class MainSplitViewController: UISplitViewController {
             spaceRootPath: space?.path
         )
         editor.delegate = self
+        if let highlightRange {
+            editor.revealSearchMatch(utf16Range: highlightRange)
+        }
         activeNoteEditor = editor
 
         setViewController(editor, for: .secondary)

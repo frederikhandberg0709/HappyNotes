@@ -62,6 +62,33 @@ impl CompiledGlobalSearch {
         Ok(Some(Self { regex }))
     }
 
+    /// Find all non-empty match ranges in `text`, returned as UTF-16 code unit ranges.
+    pub fn find_utf16_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+
+        let mut ranges = Vec::new();
+        let mut cursor_byte = 0usize;
+        let mut cursor_utf16 = 0usize;
+
+        for m in self.regex.find_iter(text) {
+            if m.start() >= m.end() {
+                continue;
+            }
+            if m.start() > cursor_byte {
+                cursor_utf16 += text[cursor_byte..m.start()].encode_utf16().count();
+            }
+            let start_u16 = cursor_utf16;
+            let len_u16 = text[m.start()..m.end()].encode_utf16().count();
+            cursor_utf16 += len_u16;
+            cursor_byte = m.end();
+            ranges.push(start_u16..cursor_utf16);
+        }
+
+        ranges
+    }
+
     /// Search `\n`-normalized UTF-8 source text and collect up to `max_matches` match excerpts.
     ///
     /// Line numbers and UTF-16 offsets are tracked incrementally in a single linear pass so

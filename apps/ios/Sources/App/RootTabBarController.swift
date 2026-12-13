@@ -20,13 +20,15 @@ final class RootTabBarController: UITabBarController {
     }
 
     let filesController: MainSplitViewController
+    let searchViewController: SearchViewController
     private let searchController: UINavigationController
     private let bookmarksController: UINavigationController
     private let settingsController: UINavigationController
 
     init(store: NotesStore) {
         self.filesController = MainSplitViewController(store: store)
-        self.searchController = Self.makeNavigation(root: SearchViewController())
+        self.searchViewController = SearchViewController(store: store)
+        self.searchController = Self.makeNavigation(root: searchViewController)
         self.bookmarksController = Self.makePlaceholder(
             title: "Bookmarks",
             systemImage: "bookmark",
@@ -38,6 +40,7 @@ final class RootTabBarController: UITabBarController {
             message: "Theme, editor, and media preferences will live here."
         )
         super.init(nibName: nil, bundle: nil)
+        self.searchViewController.delegate = self
     }
 
     @available(*, unavailable)
@@ -124,6 +127,50 @@ final class RootTabBarController: UITabBarController {
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.prefersLargeTitles = true
         return navigation
+    }
+
+    private func switchToFilesTab() {
+        if #available(iOS 18.0, *) {
+            if let filesTab = tabs.first(where: { $0.identifier == TabID.files.rawValue }) {
+                selectedTab = filesTab
+            }
+        } else {
+            selectedIndex = 0
+        }
+    }
+}
+
+extension RootTabBarController: SearchViewControllerDelegate {
+    func searchViewControllerActiveDocumentPath(_ controller: SearchViewController) -> String? {
+        filesController.activeDocumentPath
+    }
+
+    func searchViewController(
+        _ controller: SearchViewController,
+        didSelectFolderAt path: String,
+        inSpacePath spacePath: String
+    ) {
+        switchToFilesTab()
+        filesController.navigateToFolder(at: path, inSpacePath: spacePath)
+    }
+
+    func searchViewController(
+        _ controller: SearchViewController,
+        didSelectFile entry: FileEntryDto,
+        inSpacePath spacePath: String,
+        highlightRange: NSRange?
+    ) {
+        switchToFilesTab()
+        filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: highlightRange)
+    }
+
+    func searchViewController(
+        _ controller: SearchViewController,
+        didRequestRevealFileAt path: String,
+        inSpacePath spacePath: String
+    ) {
+        switchToFilesTab()
+        filesController.revealFileInBrowser(at: path, inSpacePath: spacePath)
     }
 }
 

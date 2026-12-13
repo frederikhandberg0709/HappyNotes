@@ -14,12 +14,16 @@ pub mod note_session;
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use notes_core::{
     controller::NotesController as CoreNotesController,
     platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
+    search_service::SearchService,
     storage::StoragePaths,
     SUPPORTED_LANGUAGES,
 };
@@ -37,10 +41,11 @@ pub use dto::{
     FileEntryDto, FileSearchGroupDto, FolderStatsDto, GeneralSettingsDto,
     GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto, MarkdownEditorSettingsDto,
     MediaAlignmentDto, MediaFolderModeDto, MoveItemsOutcomeDto, MovedItemDto,
-    OpenTabSearchInputDto, PlatformHttpFetcher, PlatformTrashProvider, QuickOpenHitDto,
-    QuickOpenRecentInputDto, QuickOpenResponseDto, QuickOpenTabInputDto, ReferenceRelocationDto,
-    SearchOptionsDto, SearchResponseDto, SettingsDto, SpaceDto, SpaceIconDto, TextRangeDto,
-    ThemeModeDto, WindowStyleDto,
+    MultiSpaceSearchResponseDto, OpenTabSearchInputDto, PathSearchMatchDto, PlatformHttpFetcher,
+    PlatformTrashProvider, QuickOpenHitDto, QuickOpenRecentInputDto, QuickOpenResponseDto,
+    QuickOpenTabInputDto, ReferenceRelocationDto, SearchOptionsDto, SearchResponseDto,
+    SettingsDto, SpaceDto, SpaceIconDto, SpaceSearchResultDto, TextRangeDto, ThemeModeDto,
+    WindowStyleDto,
 };
 pub use editor_dto::{
     ActiveFormatsDto, BlockTypeDto, CodeBlockFormatDto, CodeLanguageInfoDto, ColumnSideDto,
@@ -67,6 +72,12 @@ uniffi::setup_scaffolding!();
 #[derive(uniffi::Object)]
 pub struct NotesController {
     inner: Arc<Mutex<CoreNotesController>>,
+    /// Dedicated lock for multi-Space and workspace search scans so slow
+    /// background filesystem crawls never stall main-thread editor calls.
+    search_service: Mutex<SearchService>,
+    /// Monotonic token incremented whenever a new search starts or `cancel_search`
+    /// is called so any in-flight scan aborts cooperatively and releases its lock.
+    search_generation: AtomicU64,
 }
 
 #[uniffi::export]
@@ -77,6 +88,8 @@ impl NotesController {
         let storage = StoragePaths::in_dir(Path::new(&data_dir));
         Arc::new(Self {
             inner: Arc::new(Mutex::new(CoreNotesController::new(storage))),
+            search_service: Mutex::new(SearchService::new()),
+            search_generation: AtomicU64::new(0),
         })
     }
 
@@ -100,6 +113,8 @@ impl NotesController {
             inner: Arc::new(Mutex::new(CoreNotesController::with_platform_hooks(
                 storage, fetcher, trash,
             ))),
+            search_service: Mutex::new(SearchService::new()),
+            search_generation: AtomicU64::new(0),
         })
     }
 
@@ -325,11 +340,68 @@ impl NotesController {
         query: String,
         options: SearchOptionsDto,
     ) -> SearchResponseDto {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let workspace_dir = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.active_workspace().map(Path::to_path_buf)
+        };
         let core_tabs: Vec<_> = open_tabs.into_iter().map(Into::into).collect();
         let active_path = active_file.map(PathBuf::from);
-        guard
-            .search_workspace(&core_tabs, active_path.as_deref(), &query, options.into())
+        let mut search_guard = self
+            .search_service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        search_guard
+            .search(
+                workspace_dir.as_deref(),
+                &core_tabs,
+                active_path.as_deref(),
+                None,
+                &query,
+                options.into(),
+            )
+            .into()
+    }
+
+    /// Cooperatively cancels any in-flight multi-Space search scan.
+    pub fn cancel_search(&self) {
+        self.search_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Searches files, folders, and full-text note/canvas contents across all
+    /// registered Spaces (or only the open Space when `current_space_only` is
+    /// true), prioritizing the open Space first. Snapshots controller state
+    /// briefly and releases the main controller mutex before scanning disk.
+    pub fn search_all_spaces(
+        &self,
+        open_tabs: Vec<OpenTabSearchInputDto>,
+        active_file: Option<String>,
+        query: String,
+        options: SearchOptionsDto,
+        current_space_only: bool,
+    ) -> MultiSpaceSearchResponseDto {
+        // Bump generation BEFORE acquiring `search_service` so any in-flight
+        // older scan aborts immediately and yields the lock.
+        let generation = self.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+        let extra_tabs: Vec<_> = open_tabs.into_iter().map(Into::into).collect();
+        let (spaces, merged_tabs) = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.snapshot_multi_space_search_inputs(&extra_tabs, current_space_only)
+        };
+        let active_path = active_file.map(PathBuf::from);
+        let mut search_guard = self
+            .search_service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        search_guard
+            .search_spaces_cancellable(
+                &spaces,
+                &merged_tabs,
+                active_path.as_deref(),
+                &query,
+                options.into(),
+                || self.search_generation.load(Ordering::Relaxed) != generation,
+            )
             .into()
     }
 

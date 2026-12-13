@@ -90,6 +90,15 @@ final class NotesStore {
         qos: .utility
     )
 
+    /// Dedicated concurrent queue for multi-Space global search scans. Rust
+    /// tracks an atomic generation counter so a newer search immediately signals
+    /// any in-flight scan to abort before acquiring the dedicated search lock.
+    private let searchQueue = DispatchQueue(
+        label: "world.happydiamond.happynotes.ffi.search",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
     private let controller: NotesController
     private lazy var workspaceMonitor: WorkspaceMonitor = WorkspaceMonitor(
         bookmarkManager: bookmarkManager
@@ -882,6 +891,52 @@ final class NotesStore {
     func closeNoteSession(_ session: NoteSession) {
         performInteractive { controller in
             _ = controller.closeNoteSession(sessionId: session.id())
+        }
+    }
+
+    // MARK: - Global Search (Multi-Space, Background)
+
+    /// Cooperatively cancels any in-flight multi-Space search scan in Rust.
+    func cancelGlobalSearch() {
+        controller.cancelSearch()
+    }
+
+    /// Searches files, folders, and full-text note/canvas contents across all
+    /// registered Spaces (or only the currently open Space when `currentSpaceOnly`
+    /// is true), prioritizing the open Space first. Runs off the main thread
+    /// while holding security-scoped access to every Space bookmark.
+    func searchAllSpaces(
+        query: String,
+        options: SearchOptionsDto = SearchOptionsDto(
+            caseSensitive: false,
+            wholeWord: false,
+            useRegex: false
+        ),
+        activeFile: String? = nil,
+        currentSpaceOnly: Bool = false
+    ) async -> MultiSpaceSearchResponseDto {
+        let controller = self.controller
+        let bookmarkManager = self.bookmarkManager
+        let logger = self.logger
+
+        return await withCheckedContinuation { continuation in
+            searchQueue.async {
+                let start = CFAbsoluteTimeGetCurrent()
+                let response = bookmarkManager.withAccessToAllBookmarks {
+                    controller.searchAllSpaces(
+                        openTabs: [],
+                        activeFile: activeFile,
+                        query: query,
+                        options: options,
+                        currentSpaceOnly: currentSpaceOnly
+                    )
+                }
+                let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+                logger.debug(
+                    "Global search finished in \(elapsedMs, privacy: .public)ms (scanned=\(response.scannedFiles, privacy: .public), spaces=\(response.spaces.count, privacy: .public), truncated=\(response.truncated, privacy: .public))"
+                )
+                continuation.resume(returning: response)
+            }
         }
     }
 }

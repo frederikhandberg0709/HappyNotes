@@ -111,6 +111,122 @@ enum FileDisplayFormatting {
         }
     }
 
+    static func entryKind(from kindString: String) -> EntryKindDto {
+        switch kindString.lowercased() {
+        case "folder": return .folder
+        case "markdown": return .markdown
+        case "canvas": return .canvas
+        case "image": return .image
+        case "video": return .video
+        default: return .file
+        }
+    }
+
+    /// Formats a file or folder display name with faded visible extension and
+    /// UTF-16 highlight ranges returned by Rust search APIs.
+    static func attributedHighlightedFileName(
+        baseName: String,
+        visibleExtension: String,
+        baseMatches: [TextRangeDto],
+        extensionMatches: [TextRangeDto],
+        font: UIFont = .preferredFont(forTextStyle: .body),
+        textColor: UIColor = .label,
+        extensionColor: UIColor = .tertiaryLabel,
+        highlightColor: UIColor = .tintColor,
+        highlightBackgroundColor: UIColor = UIColor.tintColor.withAlphaComponent(0.14)
+    ) -> NSAttributedString {
+        let boldFont = semiboldVariant(of: font)
+        let result = NSMutableAttributedString(
+            string: baseName,
+            attributes: [
+                .font: font,
+                .foregroundColor: textColor,
+            ]
+        )
+
+        let baseLength = (baseName as NSString).length
+        for range in baseMatches {
+            let start = max(0, min(Int(range.start), baseLength))
+            let end = max(start, min(Int(range.end), baseLength))
+            guard end > start else { continue }
+            result.addAttributes(
+                [
+                    .font: boldFont,
+                    .foregroundColor: highlightColor,
+                    .backgroundColor: highlightBackgroundColor,
+                ],
+                range: NSRange(location: start, length: end - start)
+            )
+        }
+
+        if !visibleExtension.isEmpty {
+            let extAttributed = NSMutableAttributedString(
+                string: visibleExtension,
+                attributes: [
+                    .font: font,
+                    .foregroundColor: extensionColor,
+                ]
+            )
+            let extLength = (visibleExtension as NSString).length
+            for range in extensionMatches {
+                let start = max(0, min(Int(range.start), extLength))
+                let end = max(start, min(Int(range.end), extLength))
+                guard end > start else { continue }
+                extAttributed.addAttributes(
+                    [
+                        .font: boldFont,
+                        .foregroundColor: highlightColor,
+                        .backgroundColor: highlightBackgroundColor,
+                    ],
+                    range: NSRange(location: start, length: end - start)
+                )
+            }
+            result.append(extAttributed)
+        }
+
+        return result
+    }
+
+    /// Formats a search match snippet with its UTF-16 highlight span styled.
+    static func attributedHighlightedSnippet(
+        snippet: String,
+        highlightStart: UInt64,
+        highlightEnd: UInt64,
+        font: UIFont = .preferredFont(forTextStyle: .subheadline),
+        textColor: UIColor = .secondaryLabel,
+        highlightColor: UIColor = .tintColor,
+        highlightBackgroundColor: UIColor = UIColor.tintColor.withAlphaComponent(0.14)
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString(
+            string: snippet,
+            attributes: [
+                .font: font,
+                .foregroundColor: textColor,
+            ]
+        )
+        let totalLength = (snippet as NSString).length
+        let start = max(0, min(Int(highlightStart), totalLength))
+        let end = max(start, min(Int(highlightEnd), totalLength))
+        if end > start {
+            result.addAttributes(
+                [
+                    .font: semiboldVariant(of: font),
+                    .foregroundColor: highlightColor,
+                    .backgroundColor: highlightBackgroundColor,
+                ],
+                range: NSRange(location: start, length: end - start)
+            )
+        }
+        return result
+    }
+
+    private static func semiboldVariant(of font: UIFont) -> UIFont {
+        let descriptor = font.fontDescriptor.addingAttributes([
+            .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold],
+        ])
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+    }
+
     /// Loads a Space's image icon if present on disk, guarded by security-scoped
     /// bookmark access.
     static func loadSpaceImage(path: String, bookmarkManager: BookmarkManager) -> UIImage? {

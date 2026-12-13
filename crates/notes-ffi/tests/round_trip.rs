@@ -457,3 +457,107 @@ fn platform_callback_hooks_power_link_previews_and_trash() {
     assert!(!controller.is_bookmarked(note.path.clone()));
     assert_eq!(trashed_log.lock().unwrap().as_slice(), &[note.path]);
 }
+
+#[test]
+fn search_all_spaces_prioritizes_open_space_and_overlays_unsaved_sessions() {
+    let tmp = TempWorkspace::new("multi_space_search");
+    let data_dir = tmp.path().join("data");
+    let spaces_dir = tmp.path().join("spaces");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&spaces_dir).unwrap();
+
+    let controller = NotesController::new(data_dir.to_string_lossy().into_owned());
+    let work_path = controller
+        .create_space(spaces_dir.to_string_lossy().into_owned(), "Work".into())
+        .unwrap();
+    let personal_path = controller
+        .create_space(spaces_dir.to_string_lossy().into_owned(), "Personal".into())
+        .unwrap();
+
+    // Switch back to Work as the open Space.
+    controller.open_workspace(work_path.clone()).unwrap();
+    controller
+        .set_space_emoji(work_path.clone(), "💼".into())
+        .unwrap();
+    controller
+        .set_space_emoji(personal_path.clone(), "🏡".into())
+        .unwrap();
+
+    // Create a matching folder and an unsaved open note in Work.
+    let work_folder = PathBuf::from(&work_path).join("Travel Plans");
+    fs::create_dir_all(&work_folder).unwrap();
+    let work_note_entry = controller.create_markdown_file(work_path.clone()).unwrap();
+    let work_note_path = controller
+        .rename_item(work_note_entry.path, "Itinerary.md".into())
+        .unwrap();
+    let work_session = controller.open_note_session(work_note_path.clone()).unwrap();
+    work_session
+        .set_source("# Unsaved Travel Note\nBook travel tickets soon.".into())
+        .unwrap();
+
+    // Create a matching folder, image, and saved note in Personal.
+    let personal_folder = PathBuf::from(&personal_path).join("Travel Photos");
+    fs::create_dir_all(&personal_folder).unwrap();
+    fs::write(personal_folder.join("TravelMap.png"), TINY_PNG).unwrap();
+    fs::write(
+        PathBuf::from(&personal_path).join("Packing.md"),
+        "Pack travel adapter.",
+    )
+    .unwrap();
+
+    // Search across all Spaces.
+    let all = controller.search_all_spaces(
+        Vec::new(),
+        Some(work_note_path.clone()),
+        "travel".into(),
+        SearchOptionsDto::default(),
+        false,
+    );
+    assert_eq!(all.error, None);
+    assert_eq!(all.open_space_name.as_deref(), Some("Work"));
+    assert_eq!(all.spaces.len(), 2);
+
+    // Open Space ("Work") comes first with its icon, folder match, and unsaved NoteSession match.
+    assert!(all.spaces[0].is_open_space);
+    assert_eq!(all.spaces[0].space_name, "Work");
+    assert_eq!(
+        all.spaces[0].icon,
+        SpaceIconDto::Emoji {
+            emoji: "💼".into()
+        }
+    );
+    assert_eq!(all.spaces[0].item_matches.len(), 1);
+    assert!(all.spaces[0].item_matches[0].is_dir);
+    assert_eq!(all.spaces[0].item_matches[0].name, "Travel Plans");
+    assert_eq!(all.spaces[0].content_groups.len(), 1);
+    assert_eq!(all.spaces[0].content_groups[0].name, "Itinerary.md");
+    assert!(all.spaces[0].content_groups[0].is_active_tab);
+    assert_eq!(all.spaces[0].content_groups[0].match_count, 2);
+
+    // Other Space ("Personal") is separated in second position.
+    assert!(!all.spaces[1].is_open_space);
+    assert_eq!(all.spaces[1].space_name, "Personal");
+    assert_eq!(
+        all.spaces[1].icon,
+        SpaceIconDto::Emoji {
+            emoji: "🏡".into()
+        }
+    );
+    assert_eq!(all.spaces[1].item_matches.len(), 2);
+    assert_eq!(all.spaces[1].item_matches[0].kind, EntryKindDto::Folder);
+    assert_eq!(all.spaces[1].item_matches[1].kind, EntryKindDto::Image);
+    assert_eq!(all.spaces[1].content_groups.len(), 1);
+    assert_eq!(all.spaces[1].content_groups[0].name, "Packing.md");
+
+    // current_space_only restricts results to the open Space.
+    let open_only = controller.search_all_spaces(
+        Vec::new(),
+        Some(work_note_path),
+        "travel".into(),
+        SearchOptionsDto::default(),
+        true,
+    );
+    assert_eq!(open_only.spaces.len(), 1);
+    assert!(open_only.spaces[0].is_open_space);
+    assert_eq!(open_only.spaces[0].space_name, "Work");
+}

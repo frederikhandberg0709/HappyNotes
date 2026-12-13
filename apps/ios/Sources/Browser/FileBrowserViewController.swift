@@ -60,6 +60,7 @@ final class FileBrowserViewController: UIViewController {
         self.currentSpace = space
         self.currentDirectoryPath = directoryPath
         super.init(nibName: nil, bundle: nil)
+        self.title = URL(fileURLWithPath: directoryPath).lastPathComponent
     }
 
     @available(*, unavailable)

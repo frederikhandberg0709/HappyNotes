@@ -2452,6 +2452,11 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     
     func bookmarks()  -> [BookmarkDto]
     
+    /**
+     * Cooperatively cancels any in-flight multi-Space search scan.
+     */
+    func cancelSearch() 
+    
     func clearSpaceIcon(folder: String) throws 
     
     func closeCanvasSession(sessionId: UInt64)  -> Bool
@@ -2500,6 +2505,14 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func revisions()  -> ControllerRevisionsDto
     
     func rewriteClosedCanvases(relocations: [ReferenceRelocationDto])  -> ClosedCanvasRewriteReportDto
+    
+    /**
+     * Searches files, folders, and full-text note/canvas contents across all
+     * registered Spaces (or only the open Space when `current_space_only` is
+     * true), prioritizing the open Space first. Snapshots controller state
+     * briefly and releases the main controller mutex before scanning disk.
+     */
+    func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto, currentSpaceOnly: Bool)  -> MultiSpaceSearchResponseDto
     
     func searchQuickOpen(query: String, limit: UInt32)  -> QuickOpenResponseDto
     
@@ -2648,6 +2661,17 @@ open func bookmarks() -> [BookmarkDto]  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Cooperatively cancels any in-flight multi-Space search scan.
+     */
+open func cancelSearch()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_cancel_search(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
 open func clearSpaceIcon(folder: String)throws   {try rustCallWithError(FfiConverterTypeNotesError_lift) {
@@ -2878,6 +2902,26 @@ open func rewriteClosedCanvases(relocations: [ReferenceRelocationDto]) -> Closed
     uniffi_notes_ffi_fn_method_notescontroller_rewrite_closed_canvases(
             self.uniffiCloneHandle(),
         FfiConverterSequenceTypeReferenceRelocationDto.lower(relocations),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Searches files, folders, and full-text note/canvas contents across all
+     * registered Spaces (or only the open Space when `current_space_only` is
+     * true), prioritizing the open Space first. Snapshots controller state
+     * briefly and releases the main controller mutex before scanning disk.
+     */
+open func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto, currentSpaceOnly: Bool) -> MultiSpaceSearchResponseDto  {
+    return try!  FfiConverterTypeMultiSpaceSearchResponseDto_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_search_all_spaces(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeOpenTabSearchInputDto.lower(openTabs),
+        FfiConverterOptionString.lower(activeFile),
+        FfiConverterString.lower(query),
+        FfiConverterTypeSearchOptionsDto_lower(options),
+        FfiConverterBool.lower(currentSpaceOnly),uniffiCallStatus
     )
 })
 }
@@ -4854,10 +4898,12 @@ public struct FileSearchGroupDto: Equatable, Hashable {
     public var matchCount: UInt64
     public var truncated: Bool
     public var matches: [GlobalSearchLineMatchDto]
+    public var baseMatches: [TextRangeDto]
+    public var extensionMatches: [TextRangeDto]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(key: String, url: String, path: String?, tabId: Int32, name: String, baseName: String, visibleExtension: String, relativeDir: String, kind: String, isOpenTab: Bool, isActiveTab: Bool, matchCount: UInt64, truncated: Bool, matches: [GlobalSearchLineMatchDto]) {
+    public init(key: String, url: String, path: String?, tabId: Int32, name: String, baseName: String, visibleExtension: String, relativeDir: String, kind: String, isOpenTab: Bool, isActiveTab: Bool, matchCount: UInt64, truncated: Bool, matches: [GlobalSearchLineMatchDto], baseMatches: [TextRangeDto], extensionMatches: [TextRangeDto]) {
         self.key = key
         self.url = url
         self.path = path
@@ -4872,6 +4918,8 @@ public struct FileSearchGroupDto: Equatable, Hashable {
         self.matchCount = matchCount
         self.truncated = truncated
         self.matches = matches
+        self.baseMatches = baseMatches
+        self.extensionMatches = extensionMatches
     }
 
     
@@ -4903,7 +4951,9 @@ public struct FfiConverterTypeFileSearchGroupDto: FfiConverterRustBuffer {
                 isActiveTab: FfiConverterBool.read(from: &buf), 
                 matchCount: FfiConverterUInt64.read(from: &buf), 
                 truncated: FfiConverterBool.read(from: &buf), 
-                matches: FfiConverterSequenceTypeGlobalSearchLineMatchDto.read(from: &buf)
+                matches: FfiConverterSequenceTypeGlobalSearchLineMatchDto.read(from: &buf), 
+                baseMatches: FfiConverterSequenceTypeTextRangeDto.read(from: &buf), 
+                extensionMatches: FfiConverterSequenceTypeTextRangeDto.read(from: &buf)
         )
     }
 
@@ -4922,6 +4972,8 @@ public struct FfiConverterTypeFileSearchGroupDto: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.matchCount, into: &buf)
         FfiConverterBool.write(value.truncated, into: &buf)
         FfiConverterSequenceTypeGlobalSearchLineMatchDto.write(value.matches, into: &buf)
+        FfiConverterSequenceTypeTextRangeDto.write(value.baseMatches, into: &buf)
+        FfiConverterSequenceTypeTextRangeDto.write(value.extensionMatches, into: &buf)
     }
 }
 
@@ -6067,6 +6119,88 @@ public func FfiConverterTypeMovedItemDto_lift(_ buf: RustBuffer) throws -> Moved
 }
 
 
+public struct MultiSpaceSearchResponseDto: Equatable, Hashable {
+    public var error: String?
+    public var openSpacePath: String?
+    public var openSpaceName: String?
+    public var totalItemMatches: UInt64
+    public var totalContentMatches: UInt64
+    public var totalContentFiles: UInt64
+    public var scannedFiles: UInt64
+    public var truncated: Bool
+    public var spaces: [SpaceSearchResultDto]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(error: String?, openSpacePath: String?, openSpaceName: String?, totalItemMatches: UInt64, totalContentMatches: UInt64, totalContentFiles: UInt64, scannedFiles: UInt64, truncated: Bool, spaces: [SpaceSearchResultDto]) {
+        self.error = error
+        self.openSpacePath = openSpacePath
+        self.openSpaceName = openSpaceName
+        self.totalItemMatches = totalItemMatches
+        self.totalContentMatches = totalContentMatches
+        self.totalContentFiles = totalContentFiles
+        self.scannedFiles = scannedFiles
+        self.truncated = truncated
+        self.spaces = spaces
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MultiSpaceSearchResponseDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMultiSpaceSearchResponseDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MultiSpaceSearchResponseDto {
+        return
+            try MultiSpaceSearchResponseDto(
+                error: FfiConverterOptionString.read(from: &buf), 
+                openSpacePath: FfiConverterOptionString.read(from: &buf), 
+                openSpaceName: FfiConverterOptionString.read(from: &buf), 
+                totalItemMatches: FfiConverterUInt64.read(from: &buf), 
+                totalContentMatches: FfiConverterUInt64.read(from: &buf), 
+                totalContentFiles: FfiConverterUInt64.read(from: &buf), 
+                scannedFiles: FfiConverterUInt64.read(from: &buf), 
+                truncated: FfiConverterBool.read(from: &buf), 
+                spaces: FfiConverterSequenceTypeSpaceSearchResultDto.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MultiSpaceSearchResponseDto, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.error, into: &buf)
+        FfiConverterOptionString.write(value.openSpacePath, into: &buf)
+        FfiConverterOptionString.write(value.openSpaceName, into: &buf)
+        FfiConverterUInt64.write(value.totalItemMatches, into: &buf)
+        FfiConverterUInt64.write(value.totalContentMatches, into: &buf)
+        FfiConverterUInt64.write(value.totalContentFiles, into: &buf)
+        FfiConverterUInt64.write(value.scannedFiles, into: &buf)
+        FfiConverterBool.write(value.truncated, into: &buf)
+        FfiConverterSequenceTypeSpaceSearchResultDto.write(value.spaces, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMultiSpaceSearchResponseDto_lift(_ buf: RustBuffer) throws -> MultiSpaceSearchResponseDto {
+    return try FfiConverterTypeMultiSpaceSearchResponseDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMultiSpaceSearchResponseDto_lower(_ value: MultiSpaceSearchResponseDto) -> RustBuffer {
+    return FfiConverterTypeMultiSpaceSearchResponseDto.lower(value)
+}
+
+
 public struct OpenTabSearchInputDto: Equatable, Hashable {
     public var id: Int32
     public var kind: String
@@ -6244,6 +6378,96 @@ public func FfiConverterTypeOutlineEntryDto_lift(_ buf: RustBuffer) throws -> Ou
 #endif
 @Sendable public func FfiConverterTypeOutlineEntryDto_lower(_ value: OutlineEntryDto) -> RustBuffer {
     return FfiConverterTypeOutlineEntryDto.lower(value)
+}
+
+
+public struct PathSearchMatchDto: Equatable, Hashable {
+    public var key: String
+    public var url: String
+    public var path: String
+    public var name: String
+    public var baseName: String
+    public var visibleExtension: String
+    public var relativeDir: String
+    public var isDir: Bool
+    public var kind: EntryKindDto
+    public var baseMatches: [TextRangeDto]
+    public var extensionMatches: [TextRangeDto]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(key: String, url: String, path: String, name: String, baseName: String, visibleExtension: String, relativeDir: String, isDir: Bool, kind: EntryKindDto, baseMatches: [TextRangeDto], extensionMatches: [TextRangeDto]) {
+        self.key = key
+        self.url = url
+        self.path = path
+        self.name = name
+        self.baseName = baseName
+        self.visibleExtension = visibleExtension
+        self.relativeDir = relativeDir
+        self.isDir = isDir
+        self.kind = kind
+        self.baseMatches = baseMatches
+        self.extensionMatches = extensionMatches
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PathSearchMatchDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePathSearchMatchDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PathSearchMatchDto {
+        return
+            try PathSearchMatchDto(
+                key: FfiConverterString.read(from: &buf), 
+                url: FfiConverterString.read(from: &buf), 
+                path: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                baseName: FfiConverterString.read(from: &buf), 
+                visibleExtension: FfiConverterString.read(from: &buf), 
+                relativeDir: FfiConverterString.read(from: &buf), 
+                isDir: FfiConverterBool.read(from: &buf), 
+                kind: FfiConverterTypeEntryKindDto.read(from: &buf), 
+                baseMatches: FfiConverterSequenceTypeTextRangeDto.read(from: &buf), 
+                extensionMatches: FfiConverterSequenceTypeTextRangeDto.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PathSearchMatchDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.baseName, into: &buf)
+        FfiConverterString.write(value.visibleExtension, into: &buf)
+        FfiConverterString.write(value.relativeDir, into: &buf)
+        FfiConverterBool.write(value.isDir, into: &buf)
+        FfiConverterTypeEntryKindDto.write(value.kind, into: &buf)
+        FfiConverterSequenceTypeTextRangeDto.write(value.baseMatches, into: &buf)
+        FfiConverterSequenceTypeTextRangeDto.write(value.extensionMatches, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePathSearchMatchDto_lift(_ buf: RustBuffer) throws -> PathSearchMatchDto {
+    return try FfiConverterTypePathSearchMatchDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePathSearchMatchDto_lower(_ value: PathSearchMatchDto) -> RustBuffer {
+    return FfiConverterTypePathSearchMatchDto.lower(value)
 }
 
 
@@ -7694,6 +7918,96 @@ public func FfiConverterTypeSpaceDto_lift(_ buf: RustBuffer) throws -> SpaceDto 
 #endif
 @Sendable public func FfiConverterTypeSpaceDto_lower(_ value: SpaceDto) -> RustBuffer {
     return FfiConverterTypeSpaceDto.lower(value)
+}
+
+
+public struct SpaceSearchResultDto: Equatable, Hashable {
+    public var spacePath: String
+    public var spaceName: String
+    public var isOpenSpace: Bool
+    public var icon: SpaceIconDto
+    public var itemMatches: [PathSearchMatchDto]
+    public var contentGroups: [FileSearchGroupDto]
+    public var totalItemMatches: UInt64
+    public var totalContentMatches: UInt64
+    public var totalContentFiles: UInt64
+    public var scannedFiles: UInt64
+    public var truncated: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(spacePath: String, spaceName: String, isOpenSpace: Bool, icon: SpaceIconDto, itemMatches: [PathSearchMatchDto], contentGroups: [FileSearchGroupDto], totalItemMatches: UInt64, totalContentMatches: UInt64, totalContentFiles: UInt64, scannedFiles: UInt64, truncated: Bool) {
+        self.spacePath = spacePath
+        self.spaceName = spaceName
+        self.isOpenSpace = isOpenSpace
+        self.icon = icon
+        self.itemMatches = itemMatches
+        self.contentGroups = contentGroups
+        self.totalItemMatches = totalItemMatches
+        self.totalContentMatches = totalContentMatches
+        self.totalContentFiles = totalContentFiles
+        self.scannedFiles = scannedFiles
+        self.truncated = truncated
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SpaceSearchResultDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpaceSearchResultDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpaceSearchResultDto {
+        return
+            try SpaceSearchResultDto(
+                spacePath: FfiConverterString.read(from: &buf), 
+                spaceName: FfiConverterString.read(from: &buf), 
+                isOpenSpace: FfiConverterBool.read(from: &buf), 
+                icon: FfiConverterTypeSpaceIconDto.read(from: &buf), 
+                itemMatches: FfiConverterSequenceTypePathSearchMatchDto.read(from: &buf), 
+                contentGroups: FfiConverterSequenceTypeFileSearchGroupDto.read(from: &buf), 
+                totalItemMatches: FfiConverterUInt64.read(from: &buf), 
+                totalContentMatches: FfiConverterUInt64.read(from: &buf), 
+                totalContentFiles: FfiConverterUInt64.read(from: &buf), 
+                scannedFiles: FfiConverterUInt64.read(from: &buf), 
+                truncated: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SpaceSearchResultDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.spacePath, into: &buf)
+        FfiConverterString.write(value.spaceName, into: &buf)
+        FfiConverterBool.write(value.isOpenSpace, into: &buf)
+        FfiConverterTypeSpaceIconDto.write(value.icon, into: &buf)
+        FfiConverterSequenceTypePathSearchMatchDto.write(value.itemMatches, into: &buf)
+        FfiConverterSequenceTypeFileSearchGroupDto.write(value.contentGroups, into: &buf)
+        FfiConverterUInt64.write(value.totalItemMatches, into: &buf)
+        FfiConverterUInt64.write(value.totalContentMatches, into: &buf)
+        FfiConverterUInt64.write(value.totalContentFiles, into: &buf)
+        FfiConverterUInt64.write(value.scannedFiles, into: &buf)
+        FfiConverterBool.write(value.truncated, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpaceSearchResultDto_lift(_ buf: RustBuffer) throws -> SpaceSearchResultDto {
+    return try FfiConverterTypeSpaceSearchResultDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSpaceSearchResultDto_lower(_ value: SpaceSearchResultDto) -> RustBuffer {
+    return FfiConverterTypeSpaceSearchResultDto.lower(value)
 }
 
 
@@ -11105,6 +11419,31 @@ fileprivate struct FfiConverterSequenceTypeOutlineEntryDto: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePathSearchMatchDto: FfiConverterRustBuffer {
+    typealias SwiftType = [PathSearchMatchDto]
+
+    public static func write(_ value: [PathSearchMatchDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePathSearchMatchDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PathSearchMatchDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PathSearchMatchDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePathSearchMatchDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeQuickOpenHitDto: FfiConverterRustBuffer {
     typealias SwiftType = [QuickOpenHitDto]
 
@@ -11455,6 +11794,31 @@ fileprivate struct FfiConverterSequenceTypeSpaceDto: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSpaceSearchResultDto: FfiConverterRustBuffer {
+    typealias SwiftType = [SpaceSearchResultDto]
+
+    public static func write(_ value: [SpaceSearchResultDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSpaceSearchResultDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SpaceSearchResultDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SpaceSearchResultDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSpaceSearchResultDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSpacingGuideDto: FfiConverterRustBuffer {
     typealias SwiftType = [SpacingGuideDto]
 
@@ -11605,6 +11969,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_bookmarks() != 33607) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_cancel_search() != 49345) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_clear_space_icon() != 45948) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11672,6 +12039,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases() != 47562) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces() != 44353) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_search_quick_open() != 64884) {

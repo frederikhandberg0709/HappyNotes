@@ -300,10 +300,12 @@ final class BookmarkManager: @unchecked Sendable {
         let snapshot = bookmarksByRoot
         lock.unlock()
 
+        var seenData: Set<Data> = []
         var startedURLs: [URL] = []
         startedURLs.reserveCapacity(snapshot.count)
 
         for (key, data) in snapshot {
+            guard seenData.insert(data).inserted else { continue }
             if let resolved = try? resolveBookmark(data: data, key: key),
                resolved.startAccessingSecurityScopedResource()
             {

@@ -9,7 +9,10 @@ use notes_core::{
     quick_open_service::{
         QuickOpenHit, QuickOpenRecentInput, QuickOpenResponse, QuickOpenTabInput,
     },
-    search_service::{FileSearchGroup, GlobalSearchResponse, OpenTabSearchInput},
+    search_service::{
+        FileSearchGroup, GlobalSearchResponse, MultiSpaceSearchResponse, OpenTabSearchInput,
+        PathSearchMatch, SpaceSearchResult,
+    },
     settings::{
         AppSettings, AppearanceSettings, BackgroundShades, GeneralSettings, MarkdownEditorSettings,
         MediaAlignment, MediaFolderModeSetting, ThemeMode, WindowStyle,
@@ -721,6 +724,8 @@ pub struct FileSearchGroupDto {
     pub match_count: u64,
     pub truncated: bool,
     pub matches: Vec<GlobalSearchLineMatchDto>,
+    pub base_matches: Vec<TextRangeDto>,
+    pub extension_matches: Vec<TextRangeDto>,
 }
 
 impl From<FileSearchGroup> for FileSearchGroupDto {
@@ -740,6 +745,134 @@ impl From<FileSearchGroup> for FileSearchGroupDto {
             match_count: value.match_count as u64,
             truncated: value.truncated,
             matches: value.matches.into_iter().map(Into::into).collect(),
+            base_matches: value
+                .base_matches
+                .into_iter()
+                .map(|r| TextRangeDto {
+                    start: r.start as u32,
+                    end: r.end as u32,
+                })
+                .collect(),
+            extension_matches: value
+                .extension_matches
+                .into_iter()
+                .map(|r| TextRangeDto {
+                    start: r.start as u32,
+                    end: r.end as u32,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PathSearchMatchDto {
+    pub key: String,
+    pub url: String,
+    pub path: String,
+    pub name: String,
+    pub base_name: String,
+    pub visible_extension: String,
+    pub relative_dir: String,
+    pub is_dir: bool,
+    pub kind: EntryKindDto,
+    pub base_matches: Vec<TextRangeDto>,
+    pub extension_matches: Vec<TextRangeDto>,
+}
+
+impl From<PathSearchMatch> for PathSearchMatchDto {
+    fn from(value: PathSearchMatch) -> Self {
+        Self {
+            key: value.key,
+            url: value.url,
+            path: value.path.to_string_lossy().into_owned(),
+            name: value.name,
+            base_name: value.base_name,
+            visible_extension: value.visible_extension,
+            relative_dir: value.relative_dir,
+            is_dir: value.is_dir,
+            kind: value.kind.into(),
+            base_matches: value
+                .base_matches
+                .into_iter()
+                .map(|r| TextRangeDto {
+                    start: r.start as u32,
+                    end: r.end as u32,
+                })
+                .collect(),
+            extension_matches: value
+                .extension_matches
+                .into_iter()
+                .map(|r| TextRangeDto {
+                    start: r.start as u32,
+                    end: r.end as u32,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SpaceSearchResultDto {
+    pub space_path: String,
+    pub space_name: String,
+    pub is_open_space: bool,
+    pub icon: SpaceIconDto,
+    pub item_matches: Vec<PathSearchMatchDto>,
+    pub content_groups: Vec<FileSearchGroupDto>,
+    pub total_item_matches: u64,
+    pub total_content_matches: u64,
+    pub total_content_files: u64,
+    pub scanned_files: u64,
+    pub truncated: bool,
+}
+
+impl From<SpaceSearchResult> for SpaceSearchResultDto {
+    fn from(value: SpaceSearchResult) -> Self {
+        let icon = load_space_icon(&value.space_path).into();
+        Self {
+            space_path: value.space_path.to_string_lossy().into_owned(),
+            space_name: value.space_name,
+            is_open_space: value.is_open_space,
+            icon,
+            item_matches: value.item_matches.into_iter().map(Into::into).collect(),
+            content_groups: value.content_groups.into_iter().map(Into::into).collect(),
+            total_item_matches: value.total_item_matches as u64,
+            total_content_matches: value.total_content_matches as u64,
+            total_content_files: value.total_content_files as u64,
+            scanned_files: value.scanned_files as u64,
+            truncated: value.truncated,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MultiSpaceSearchResponseDto {
+    pub error: Option<String>,
+    pub open_space_path: Option<String>,
+    pub open_space_name: Option<String>,
+    pub total_item_matches: u64,
+    pub total_content_matches: u64,
+    pub total_content_files: u64,
+    pub scanned_files: u64,
+    pub truncated: bool,
+    pub spaces: Vec<SpaceSearchResultDto>,
+}
+
+impl From<MultiSpaceSearchResponse> for MultiSpaceSearchResponseDto {
+    fn from(value: MultiSpaceSearchResponse) -> Self {
+        Self {
+            error: value.error,
+            open_space_path: value
+                .open_space_path
+                .map(|p| p.to_string_lossy().into_owned()),
+            open_space_name: value.open_space_name,
+            total_item_matches: value.total_item_matches as u64,
+            total_content_matches: value.total_content_matches as u64,
+            total_content_files: value.total_content_files as u64,
+            scanned_files: value.scanned_files as u64,
+            truncated: value.truncated,
+            spaces: value.spaces.into_iter().map(Into::into).collect(),
         }
     }
 }

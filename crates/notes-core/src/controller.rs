@@ -24,16 +24,19 @@ use crate::{
     quick_open_service::{
         QuickOpenRecentInput, QuickOpenResponse, QuickOpenService, QuickOpenTabInput,
     },
-    search_service::{GlobalSearchResponse, OpenTabSearchInput, SearchService},
+    search_service::{
+        GlobalSearchResponse, MultiSpaceSearchResponse, OpenTabSearchInput, SearchService,
+        SpaceSearchInput,
+    },
     settings::{AppSettings, SettingsStore},
-    spaces::{SpaceEntry, SpaceRegistry},
-    storage::StoragePaths,
+    spaces::{folder_name, SpaceEntry, SpaceRegistry},
+    storage::{same_path, StoragePaths},
     tabs::WindowTabs,
     web_media::{MediaDestination, MediaFolderMode},
     workspace::{
         ancestor_folder_paths, count_folder_contents, create_canvas_file_in, create_folder_in,
         create_markdown_file_in, directory_entries, duplicate_local_item, move_local_items,
-        rename_local_item, DirectoryEntry, FolderStats, MoveItemsOutcome,
+        path_to_file_url, rename_local_item, DirectoryEntry, FolderStats, MoveItemsOutcome,
     },
     SearchOptions,
 };
@@ -512,6 +515,83 @@ impl NotesController {
             query,
             options,
         )
+    }
+
+    /// Snapshots ordered Space inputs (open Space first) and live open
+    /// `NoteSession` overlays so FFI callers can run multi-Space search
+    /// without holding the controller mutex during filesystem scans.
+    pub fn snapshot_multi_space_search_inputs(
+        &self,
+        extra_open_tabs: &[OpenTabSearchInput],
+        current_space_only: bool,
+    ) -> (Vec<SpaceSearchInput>, Vec<OpenTabSearchInput>) {
+        let entries = self.spaces.sorted_entries();
+        let mut space_inputs = Vec::with_capacity(entries.len() + 1);
+
+        if let Some(active) = self.active_workspace.as_deref() {
+            space_inputs.push(SpaceSearchInput {
+                path: active.to_path_buf(),
+                name: folder_name(active),
+                is_open_space: true,
+            });
+        }
+
+        if !current_space_only {
+            for entry in entries {
+                let is_active = self
+                    .active_workspace
+                    .as_deref()
+                    .is_some_and(|active| same_path(&entry.path, active));
+                if is_active {
+                    continue;
+                }
+                space_inputs.push(SpaceSearchInput {
+                    path: entry.path.clone(),
+                    name: folder_name(&entry.path),
+                    is_open_space: false,
+                });
+            }
+        }
+
+        let mut merged_tabs = extra_open_tabs.to_vec();
+        for session in self.note_sessions.values() {
+            let Some(path) = session.file.path() else {
+                continue;
+            };
+            let title = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_owned();
+            let file_url =
+                path_to_file_url(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            merged_tabs.push(OpenTabSearchInput {
+                id: session.id.min(i32::MAX as u64) as i32,
+                kind: "note".to_owned(),
+                title,
+                file_url,
+                text: Some(session.source.clone()),
+            });
+        }
+
+        (space_inputs, merged_tabs)
+    }
+
+    /// Searches files, folders, and full-text contents across all registered
+    /// Spaces (or only the open Space when `current_space_only` is true),
+    /// ordering the open Space first.
+    pub fn search_all_spaces(
+        &mut self,
+        open_tabs: &[OpenTabSearchInput],
+        active_file: Option<&Path>,
+        query: &str,
+        options: SearchOptions,
+        current_space_only: bool,
+    ) -> MultiSpaceSearchResponse {
+        let (spaces, merged_tabs) =
+            self.snapshot_multi_space_search_inputs(open_tabs, current_space_only);
+        self.search_service
+            .search_spaces(&spaces, &merged_tabs, active_file, query, options)
     }
 
     pub fn refresh_quick_open(

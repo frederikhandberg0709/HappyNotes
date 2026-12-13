@@ -47,6 +47,7 @@ final class NoteEditorViewController: UIViewController {
     private var autosaveWorkItem: DispatchWorkItem?
     private var externalChangeObserver: NSObjectProtocol?
     private var lastLayoutWidth: CGFloat = 0
+    private var pendingHighlightRange: NSRange?
 
     private let statusBarButton = UIBarButtonItem()
 
@@ -142,6 +143,54 @@ final class NoteEditorViewController: UIViewController {
 
         refreshPresentation()
         updateStatusIndicator()
+
+        if let pending = pendingHighlightRange {
+            pendingHighlightRange = nil
+            applySearchMatchHighlight(utf16Range: pending)
+        }
+    }
+
+    /// Selects and scrolls to a UTF-16 match range returned by global search.
+    /// If the note is still loading from disk, queues the jump until the session attaches.
+    func revealSearchMatch(utf16Range: NSRange) {
+        guard isViewLoaded, session != nil else {
+            pendingHighlightRange = utf16Range
+            return
+        }
+        applySearchMatchHighlight(utf16Range: utf16Range)
+    }
+
+    private func applySearchMatchHighlight(utf16Range: NSRange) {
+        let clamped = clampedSelection(
+            start: utf16Range.location,
+            end: utf16Range.location + utf16Range.length,
+            maxLength: textStorage.length
+        )
+        textView.selectedRange = clamped
+        refreshPresentation()
+
+        // Scroll after the current layout pass so newly pushed editors have final bounds.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded else { return }
+            self.textView.layoutIfNeeded()
+            self.layoutManager.ensureLayout(for: self.textContainer)
+            let glyphRange = self.layoutManager.glyphRange(
+                forCharacterRange: clamped,
+                actualCharacterRange: nil
+            )
+            let rect = self.layoutManager.boundingRect(forGlyphRange: glyphRange, in: self.textContainer)
+            let inset = self.textView.textContainerInset
+            let targetMidY = rect.midY + inset.top
+            let visibleHeight = self.textView.bounds.height - self.textView.adjustedContentInset.top - self.textView.adjustedContentInset.bottom
+            if visibleHeight > 0 {
+                let minOffsetY = -self.textView.adjustedContentInset.top
+                let maxOffsetY = max(minOffsetY, self.textView.contentSize.height - self.textView.bounds.height + self.textView.adjustedContentInset.bottom)
+                let desiredY = max(minOffsetY, min(maxOffsetY, targetMidY - visibleHeight * 0.4))
+                self.textView.setContentOffset(CGPoint(x: self.textView.contentOffset.x, y: desiredY), animated: true)
+            } else {
+                self.textView.scrollRangeToVisible(clamped)
+            }
+        }
     }
 
     /// Saves the active note if it has unsaved modifications, checking
