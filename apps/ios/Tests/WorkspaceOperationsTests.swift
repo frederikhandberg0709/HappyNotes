@@ -227,6 +227,7 @@ final class WorkspaceOperationsTests: XCTestCase {
 
         // Select HAPPYDIAMOND explicitly and push into a subfolder.
         split.fileBrowser(split.fileBrowser, didSelectSpace: spaceA)
+        XCTAssertEqual(split.fileBrowser.navigationItem.backButtonDisplayMode, .minimal)
         XCTAssertEqual(split.fileBrowser.navigationItem.backButtonTitle, "HAPPYDIAMOND")
 
         split.fileBrowser.openSubfolder(appsDir.path)
@@ -234,6 +235,7 @@ final class WorkspaceOperationsTests: XCTestCase {
         let childBrowser = try XCTUnwrap(split.filesNavigation.topViewController as? FileBrowserViewController)
         childBrowser.loadViewIfNeeded()
         XCTAssertEqual(childBrowser.title, "Apps")
+        XCTAssertEqual(childBrowser.navigationItem.backButtonDisplayMode, .minimal)
 
         // Switching to another Space pops back to Space root.
         split.fileBrowser(split.fileBrowser, didSelectSpace: spaceB)

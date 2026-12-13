@@ -78,6 +78,7 @@ final class FileBrowserViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = isSpaceRoot ? .never : .always
+        navigationItem.backButtonDisplayMode = .minimal
 
         configureNavigationBar()
         configureCollectionView()
