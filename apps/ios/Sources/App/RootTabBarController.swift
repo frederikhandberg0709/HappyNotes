@@ -10,6 +10,7 @@ import UIKit
 /// - Search: Global Search across Spaces (`SearchViewController`). Document
 ///   Search is the editor's own Find (`NoteFindSession`).
 /// - Bookmarks: the active Space's bookmarked files (`BookmarksViewController`).
+///   Bookmarked documents open inside this tab, so Back returns to Bookmarks.
 /// - Settings: placeholder until its Milestone 5 screens land.
 ///
 /// Section names must match the desktop panels (Files, Global Search,
@@ -42,6 +43,10 @@ final class RootTabBarController: UITabBarController {
         super.init(nibName: nil, bundle: nil)
         self.searchViewController.delegate = self
         self.bookmarksViewController.delegate = self
+        // A note is open in at most one tab, so two sessions never edit one file.
+        self.filesController.onWillOpenNote = { [weak bookmarksViewController] path in
+            bookmarksViewController?.releaseNote(atPath: path)
+        }
     }
 
     @available(*, unavailable)
@@ -176,13 +181,8 @@ extension RootTabBarController: SearchViewControllerDelegate {
 }
 
 extension RootTabBarController: BookmarksViewControllerDelegate {
-    func bookmarksViewController(
-        _ controller: BookmarksViewController,
-        didSelectFile entry: FileEntryDto,
-        inSpacePath spacePath: String
-    ) {
-        switchToFilesTab()
-        filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: nil)
+    func bookmarksViewController(_ controller: BookmarksViewController, willOpenNoteAt path: String) {
+        filesController.releaseNote(atPath: path)
     }
 
     func bookmarksViewController(
@@ -251,14 +251,19 @@ private final class TabPlaceholderViewController: UIViewController {
 
 extension UIViewController {
     /// Documents get the whole screen on iPhone. Hides the root tab bar while a
-    /// document is on screen in a collapsed split view and brings it back when the
-    /// document leaves. Expanded (iPad) layouts always keep the tab bar visible.
+    /// document is on screen in a collapsed split view (or pushed in a compact tab)
+    /// and brings it back when the document leaves. Expanded (iPad) layouts always
+    /// keep the tab bar visible.
     ///
     /// `hidesBottomBarWhenPushed` can't do this because the collapsed split view
     /// pushes the document's column, not the document itself.
     func updateRootTabBarVisibility(documentVisible: Bool, animated: Bool) {
         guard let tabBarController else { return }
-        let hide = documentVisible && (splitViewController?.isCollapsed ?? false)
+        // Documents pushed outside the Files split view (from Bookmarks) count as
+        // collapsed on compact widths.
+        let collapsed = splitViewController?.isCollapsed
+            ?? (tabBarController.traitCollection.horizontalSizeClass == .compact)
+        let hide = documentVisible && collapsed
         if #available(iOS 18.0, *) {
             guard tabBarController.isTabBarHidden != hide else { return }
             tabBarController.setTabBarHidden(hide, animated: animated)

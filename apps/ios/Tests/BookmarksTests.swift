@@ -121,7 +121,7 @@ final class BookmarksTests: XCTestCase {
         try await waitUntil { screen.visibleBookmarkPathsForTesting == ["Synced.md"] }
     }
 
-    func testSelectingBookmarkOpensItInFilesTab() async throws {
+    func testOpeningBookmarkStaysInBookmarksTabAndBackReturnsToList() async throws {
         let (store, space) = try await makeStoreWithSpace()
         let folder = URL(fileURLWithPath: space.path).appendingPathComponent("Apps", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -132,20 +132,53 @@ final class BookmarksTests: XCTestCase {
         host(root)
         let screen = root.bookmarksViewController
         screen.loadViewIfNeeded()
+        let navigation = try XCTUnwrap(screen.navigationController)
 
         let bookmark = try XCTUnwrap(store.bookmarks().first)
         screen.open(bookmark)
 
-        XCTAssertTrue(root.selectedViewController === root.filesController)
-        XCTAssertEqual(
-            root.filesController.activeDocumentPath.map(BookmarkManager.normalizePath),
-            BookmarkManager.normalizePath(note.path)
+        // The note opens on top of Bookmarks, not in the Files tab.
+        let editor = try XCTUnwrap(navigation.topViewController as? NoteEditorViewController)
+        XCTAssertEqual(BookmarkManager.normalizePath(editor.notePath), BookmarkManager.normalizePath(note.path))
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+        XCTAssertNil(root.filesController.activeDocumentPath)
+
+        navigation.popViewController(animated: false)
+        XCTAssertTrue(navigation.topViewController === screen)
+    }
+
+    func testNoteIsOpenInOnlyOneTabAtATime() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let note = try writeNote("Ideas.md", in: URL(fileURLWithPath: space.path))
+        try await store.setBookmarked(true, path: note.path)
+
+        let root = RootTabBarController(store: store)
+        host(root)
+        let screen = root.bookmarksViewController
+        screen.loadViewIfNeeded()
+        let navigation = try XCTUnwrap(screen.navigationController)
+        let bookmark = try XCTUnwrap(store.bookmarks().first)
+        let entry = FileEntryDto(
+            name: bookmark.name,
+            baseName: bookmark.baseName,
+            visibleExtension: bookmark.visibleExtension,
+            path: bookmark.absolutePath,
+            fileUrl: URL(fileURLWithPath: bookmark.absolutePath).absoluteString,
+            isDir: false,
+            kind: bookmark.kind
         )
-        // The Files stack lands on the note's folder so Back returns there.
-        XCTAssertEqual(
-            root.filesController.filesNavigation.viewControllers.count,
-            2
-        )
+
+        // Open in Files, then from Bookmarks: Files closes its editor.
+        root.filesController.openSearchResultFile(entry, inSpacePath: space.path, highlightRange: nil)
+        XCTAssertNotNil(root.filesController.activeDocumentPath)
+        screen.open(bookmark)
+        XCTAssertNil(root.filesController.activeDocumentPath)
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+
+        // Opening it in Files again closes the Bookmarks editor.
+        root.filesController.openSearchResultFile(entry, inSpacePath: space.path, highlightRange: nil)
+        XCTAssertNotNil(root.filesController.activeDocumentPath)
+        XCTAssertEqual(navigation.viewControllers.count, 1)
     }
 
     func testNoSpaceShowsEmptyState() {

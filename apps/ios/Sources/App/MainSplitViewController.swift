@@ -21,6 +21,10 @@ final class MainSplitViewController: UISplitViewController {
     private var activeNoteEditor: NoteEditorViewController?
     private var activeMediaViewer: MediaViewerViewController?
 
+    /// Called with a note's path just before this view opens an editor for it, so
+    /// another tab can close its own editor for the same file.
+    var onWillOpenNote: ((String) -> Void)?
+
     init(store: NotesStore) {
         self.store = store
         self.spaceActionCoordinator = SpaceActionCoordinator(store: store)
@@ -84,6 +88,20 @@ final class MainSplitViewController: UISplitViewController {
     /// when backgrounding, resigning active, or disconnecting a scene).
     func saveOpenNoteIfNeeded() {
         activeNoteEditor?.triggerAutosaveImmediately()
+    }
+
+    /// Closes the open note if it is `path` (another tab is about to open it), so
+    /// two sessions never edit one file. Pending edits are saved first.
+    func releaseNote(atPath path: String) {
+        guard let editor = activeNoteEditor,
+              BookmarkManager.normalizePath(editor.notePath) == BookmarkManager.normalizePath(path)
+        else {
+            return
+        }
+        showPlaceholderDetail()
+        if isCollapsed {
+            show(.primary)
+        }
     }
 
     /// Pops any pushed subfolder back to the active Space root.
@@ -265,6 +283,7 @@ final class MainSplitViewController: UISplitViewController {
 
         activeNoteEditor?.triggerAutosaveImmediately()
         activeMediaViewer = nil
+        onWillOpenNote?(path)
 
         let editor = NoteEditorViewController(
             store: store,

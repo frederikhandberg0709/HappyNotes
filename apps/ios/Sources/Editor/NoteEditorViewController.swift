@@ -289,8 +289,11 @@ final class NoteEditorViewController: UIViewController {
     }
 
     func triggerAutosaveImmediately() {
-        Task { @MainActor [weak self] in
-            await self?.saveIfNeeded(forcePromptOnConflict: false)
+        // Holds the editor until the save finishes: callers often release it right
+        // after (closing it, or opening another note), and a weak capture would skip
+        // the save. The session closes in `deinit`, after the save.
+        Task { @MainActor in
+            await self.saveIfNeeded(forcePromptOnConflict: false)
         }
     }
 
