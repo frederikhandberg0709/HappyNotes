@@ -28,6 +28,9 @@ Pane {
     property real preferredFloatingWidth: 308
     property MediaImageStore videoThumbnailStore: null
     property int videoThumbnailGeneration: 0
+    // Shared FileSnapshots renderer (the hover preview's page snapshots), keyed by file URL.
+    property var fileSnapshots: null
+    property var documentSnapshots: ({})
 
     property string searchQuery: ""
     property bool gridMode: false
@@ -148,6 +151,19 @@ Pane {
     }
 
     Connections {
+        target: panel.fileSnapshots
+        function onSnapshotReady(fileUrl, kind, snapshot) {
+            if (kind !== "markdown" || !fileUrl || !snapshot)
+                return
+            if (!(panel.attachments || []).some(item => panel.isMarkdownDocument(item) && item.fileUrl === fileUrl))
+                return
+            const next = Object.assign({}, panel.documentSnapshots)
+            next[fileUrl] = snapshot
+            panel.documentSnapshots = next
+        }
+    }
+
+    Connections {
         target: panel.videoThumbnailStore
         function onMediaUpdated(generation, freshnessKey) {
             if (generation !== panel.videoThumbnailGeneration)
@@ -167,6 +183,7 @@ Pane {
         thumbnailGeneration += 1
         thumbnailStore.setNoteGeneration(thumbnailGeneration)
         thumbnailMetrics = ({})
+        documentSnapshots = ({})
         Qt.callLater(refreshThumbnails)
     }
 
@@ -265,6 +282,40 @@ Pane {
         }
         if (changed || !onlyFreshnessKey)
             thumbnailMetrics = next
+        if (!onlyFreshnessKey)
+            refreshDocumentSnapshots()
+    }
+
+    function isMarkdownDocument(item): bool {
+        if (!item || item.isMissing || item.isRemote || !item.fileUrl || item.isImage || item.isVideo)
+            return false
+        const fmt = (item.format || "").toUpperCase()
+        return fmt === "MD" || fmt === "MARKDOWN"
+    }
+
+    // Markdown attachments show the same page snapshot as their hover preview.
+    function refreshDocumentSnapshots() {
+        if (!fileSnapshots)
+            return
+        const next = ({})
+        const toCapture = []
+        for (const item of attachments || []) {
+            if (!isMarkdownDocument(item) || next[item.fileUrl] !== undefined)
+                continue
+            const cached = fileSnapshots.cached(item.fileUrl, "markdown")
+            if (cached) {
+                next[item.fileUrl] = cached
+            } else {
+                // Keep showing the previous snapshot until the re-render lands.
+                const previous = documentSnapshots[item.fileUrl]
+                next[item.fileUrl] = previous && previous.status === "ready" ? previous : { status: "loading" }
+                toCapture.push(item.fileUrl)
+            }
+        }
+        documentSnapshots = next
+        // Queue in reverse with priority so the first rows render first.
+        for (let i = toCapture.length - 1; i >= 0; --i)
+            fileSnapshots.queueCapture(toCapture[i], "markdown", true, "attachments")
     }
 
     function previewableSequence() {
@@ -1352,6 +1403,10 @@ Pane {
                                                                  && !thumbMetric.isPlaceholder && thumbMetric.cacheKey)
                             ? thumbMetric.cacheKey
                             : ""
+                        readonly property var documentSnapshot: panel.isMarkdownDocument(item)
+                            ? panel.documentSnapshots[item.fileUrl] : null
+                        readonly property string documentSnapshotUrl: documentSnapshot && documentSnapshot.status === "ready"
+                            ? (documentSnapshot.url || "") : ""
                         readonly property bool useDirectImage: !item.isMissing && item.isImage && item.fileUrl.length > 0
                             && (item.isRemote ? panel.allowRemoteMedia : item.format === "SVG")
                         readonly property int activeOccIndex: {
@@ -1479,7 +1534,7 @@ Pane {
                                 Rectangle {
                                     id: thumbBox
                                     readonly property bool hasThumbnail: cachedThumbImage.visible
-                                        || directThumbImage.visible
+                                        || directThumbImage.visible || documentThumbImage.visible
                                     Layout.fillWidth: attachmentRow.gridTile
                                     Layout.preferredWidth: 40
                                     Layout.preferredHeight: attachmentRow.gridTile ? attachmentsGrid.thumbnailHeight : 40
@@ -1492,7 +1547,8 @@ Pane {
                                     color: hasThumbnail ? "transparent" : attachmentRow.item.isMissing
                                         ? Qt.alpha(panel.warningColor, panel.darkMode ? 0.16 : 0.13)
                                         : Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.09 : 0.06)
-                                    border.width: hasThumbnail ? 0 : 1
+                                    // Document pages keep the hairline so a page matching the panel color still reads as a tile.
+                                    border.width: hasThumbnail && !documentThumbImage.visible ? 0 : 1
                                     border.color: attachmentRow.item.isMissing
                                         ? Qt.alpha(panel.warningColor, 0.45)
                                         : Qt.alpha(panel.palette.windowText, panel.darkMode ? 0.10 : 0.08)
@@ -1530,7 +1586,40 @@ Pane {
                                         sourceSize: Qt.size(decodeSize, decodeSize)
                                     }
 
-                                    // 3. Missing attachment warning triangle icon.
+                                    // 3. Markdown page snapshot, cropped to the top of the document.
+                                    Image {
+                                        id: documentThumbImage
+                                        anchors.fill: parent
+                                        anchors.margins: 1
+                                        visible: attachmentRow.documentSnapshotUrl.length > 0 && status === Image.Ready
+                                        source: attachmentRow.documentSnapshotUrl
+                                        fillMode: Image.PreserveAspectCrop
+                                        horizontalAlignment: Image.AlignHCenter
+                                        verticalAlignment: Image.AlignTop
+                                        asynchronous: true
+                                        cache: true
+                                        smooth: true
+                                        mipmap: true
+                                        layer.enabled: visible && GraphicsInfo.api !== GraphicsInfo.Software
+                                        layer.effect: MultiEffect {
+                                            autoPaddingEnabled: false
+                                            maskEnabled: true
+                                            maskSource: documentThumbMask
+                                            maskThresholdMin: 0.5
+                                            maskSpreadAtMin: 1
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        id: documentThumbMask
+                                        anchors.fill: documentThumbImage
+                                        radius: thumbBox.radius - 1
+                                        antialiasing: true
+                                        visible: false
+                                        layer.enabled: documentThumbImage.layer.enabled
+                                    }
+
+                                    // 4. Missing attachment warning triangle icon.
                                     Canvas {
                                         visible: attachmentRow.item.isMissing
                                         anchors.centerIn: parent
@@ -1567,7 +1656,7 @@ Pane {
                                         }
                                     }
 
-                                    // 4. Fallback icon for documents, audio, files, or loading media.
+                                    // 5. Fallback icon for documents, audio, files, or loading media.
                                     Item {
                                         anchors.fill: parent
                                         visible: !attachmentRow.item.isMissing && !thumbBox.hasThumbnail
@@ -1584,7 +1673,7 @@ Pane {
                                         }
                                     }
 
-                                    // 5. Crisp play indicator badge over video thumbnails.
+                                    // 6. Crisp play indicator badge over video thumbnails.
                                     Rectangle {
                                         visible: !attachmentRow.item.isMissing && attachmentRow.item.isVideo
                                         anchors.centerIn: parent

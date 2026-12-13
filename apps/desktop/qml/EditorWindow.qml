@@ -5421,6 +5421,7 @@ AppearanceWindow {
         attachments: window.activeAttachmentsView?.documentAttachments ?? []
         videoThumbnailStore: window.activeNoteView ? window.activeNoteView.attachmentVideoStore : null
         videoThumbnailGeneration: window.activeNoteView ? window.activeNoteView.noteGeneration : 0
+        fileSnapshots: fileSnapshots
         missingCount: window.activeAttachmentsView?.missingAttachmentCount ?? 0
         allowRemoteMedia: window.activeNoteView ? window.activeNoteView.allowRemoteMedia : true
         activePreviewKey: window.activeAttachmentsPreviewKey
