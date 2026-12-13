@@ -5,7 +5,6 @@
 #include <QColor>
 #include <QPalette>
 #include <QHash>
-#include <QSettings>
 #include <QString>
 #include <QVariantList>
 
@@ -162,13 +161,13 @@ private:
         int panels = ThemeShade;
     };
 
+    void persist();
     void applyColorScheme();
     void applyPalette();
     void updateBackdrops();
     void updateBackdrop(QWindow *window);
     void refreshBackdropAvailability();
 
-    QSettings settings_;
     QPalette systemPalette_;
     QPalette themePalette_;
     QHash<QWindow *, bool> windows_;

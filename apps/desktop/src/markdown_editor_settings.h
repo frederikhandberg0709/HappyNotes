@@ -2,7 +2,6 @@
 #define NOTES_QT_EDITOR_MARKDOWN_EDITOR_SETTINGS_H
 
 #include <QObject>
-#include <QSettings>
 
 void registerMarkdownEditorSettingsQmlType();
 
@@ -34,10 +33,10 @@ public:
 
     qreal textScale() const { return textScale_; }
     void setTextScale(qreal scale);
-    qreal minimumTextScale() const { return 0.75; }
-    qreal maximumTextScale() const { return 2.0; }
-    qreal defaultTextScale() const { return 1.0; }
-    qreal textScaleStep() const { return 0.05; }
+    qreal minimumTextScale() const;
+    qreal maximumTextScale() const;
+    qreal defaultTextScale() const;
+    qreal textScaleStep() const;
     bool defaultSourceMode() const { return defaultSourceMode_; }
     void setDefaultSourceMode(bool sourceMode);
     MediaAlignment mediaAlignment() const { return mediaAlignment_; }
@@ -48,11 +47,11 @@ public:
     void setSinglePageEditorWidth(qreal width);
     qreal fullWidthEditorWidth() const { return fullWidthEditorWidth_; }
     void setFullWidthEditorWidth(qreal width);
-    qreal minimumEditorWidth() const { return 480; }
-    qreal maximumEditorWidth() const { return 1600; }
-    qreal defaultPageEditorWidth() const { return 850; }
-    qreal defaultFullWidthEditorWidth() const { return maximumEditorWidth(); }
-    qreal editorWidthStep() const { return 10; }
+    qreal minimumEditorWidth() const;
+    qreal maximumEditorWidth() const;
+    qreal defaultPageEditorWidth() const;
+    qreal defaultFullWidthEditorWidth() const;
+    qreal editorWidthStep() const;
 
 signals:
     void textScaleChanged();
@@ -63,12 +62,8 @@ signals:
     void fullWidthEditorWidthChanged();
 
 private:
-    qreal boundedTextScale(qreal scale) const;
-    qreal boundedEditorWidth(qreal width) const;
-    qreal storedEditorWidth(const char *key, qreal fallback) const;
-    bool storeEditorWidth(qreal &field, qreal width, const char *key);
+    void persist();
 
-    QSettings settings_;
     qreal textScale_;
     bool defaultSourceMode_;
     MediaAlignment mediaAlignment_;

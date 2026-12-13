@@ -1,15 +1,15 @@
 #include "markdown_editor_settings.h"
+#include "notes-desktop/src/settings_bridge.cxx.h"
 
 #include <QtQml/qqml.h>
 
 namespace {
 
-constexpr auto textScaleKey = "markdownEditor/textScale";
-constexpr auto defaultSourceModeKey = "markdownEditor/defaultSourceMode";
-constexpr auto mediaAlignmentKey = "markdownEditor/mediaAlignment";
-constexpr auto paginatedEditorWidthKey = "markdownEditor/paginatedEditorWidth";
-constexpr auto singlePageEditorWidthKey = "markdownEditor/singlePageEditorWidth";
-constexpr auto fullWidthEditorWidthKey = "markdownEditor/fullWidthEditorWidth";
+const notes_settings::SettingsConstants &constants()
+{
+    static const auto c = notes_settings::settings_constants();
+    return c;
+}
 
 } // namespace
 
@@ -20,35 +20,53 @@ void registerMarkdownEditorSettingsQmlType()
 }
 
 MarkdownEditorSettings::MarkdownEditorSettings(QObject *parent)
-    : QObject(parent),
-      settings_(QStringLiteral("HAPPYDIAMOND"), QStringLiteral("HappyNotes")),
-      textScale_(defaultTextScale()),
-      defaultSourceMode_(settings_.value(defaultSourceModeKey, false).toBool()),
-      mediaAlignment_(static_cast<MediaAlignment>(qBound(
-          int(Left), settings_.value(mediaAlignmentKey, int(Left)).toInt(), int(Center)))),
-      paginatedEditorWidth_(storedEditorWidth(paginatedEditorWidthKey, defaultPageEditorWidth())),
-      singlePageEditorWidth_(storedEditorWidth(singlePageEditorWidthKey, defaultPageEditorWidth())),
-      fullWidthEditorWidth_(storedEditorWidth(fullWidthEditorWidthKey, defaultFullWidthEditorWidth()))
+    : QObject(parent)
 {
-    bool valid = false;
-    const qreal scale = settings_.value(textScaleKey).toDouble(&valid);
-    if (valid)
-        textScale_ = boundedTextScale(scale);
+    const auto snapshot = notes_settings::load_markdown_editor_settings();
+    textScale_ = snapshot.text_scale;
+    defaultSourceMode_ = snapshot.default_source_mode;
+    mediaAlignment_ = static_cast<MediaAlignment>(snapshot.media_alignment);
+    paginatedEditorWidth_ = snapshot.paginated_editor_width;
+    singlePageEditorWidth_ = snapshot.single_page_editor_width;
+    fullWidthEditorWidth_ = snapshot.full_width_editor_width;
 }
 
-qreal MarkdownEditorSettings::boundedTextScale(qreal scale) const
+void MarkdownEditorSettings::persist()
 {
-    return qIsFinite(scale) ? qBound(minimumTextScale(), scale, maximumTextScale()) : defaultTextScale();
+    notes_settings::MarkdownEditorSettingsSnapshot snapshot;
+    snapshot.text_scale = textScale_;
+    snapshot.default_source_mode = defaultSourceMode_;
+    snapshot.media_alignment = int(mediaAlignment_);
+    snapshot.paginated_editor_width = paginatedEditorWidth_;
+    snapshot.single_page_editor_width = singlePageEditorWidth_;
+    snapshot.full_width_editor_width = fullWidthEditorWidth_;
+
+    const auto saved = notes_settings::save_markdown_editor_settings(snapshot);
+    textScale_ = saved.text_scale;
+    defaultSourceMode_ = saved.default_source_mode;
+    mediaAlignment_ = static_cast<MediaAlignment>(saved.media_alignment);
+    paginatedEditorWidth_ = saved.paginated_editor_width;
+    singlePageEditorWidth_ = saved.single_page_editor_width;
+    fullWidthEditorWidth_ = saved.full_width_editor_width;
 }
+
+qreal MarkdownEditorSettings::minimumTextScale() const { return constants().min_text_scale; }
+qreal MarkdownEditorSettings::maximumTextScale() const { return constants().max_text_scale; }
+qreal MarkdownEditorSettings::defaultTextScale() const { return constants().default_text_scale; }
+qreal MarkdownEditorSettings::textScaleStep() const { return constants().text_scale_step; }
+qreal MarkdownEditorSettings::minimumEditorWidth() const { return constants().min_editor_width; }
+qreal MarkdownEditorSettings::maximumEditorWidth() const { return constants().max_editor_width; }
+qreal MarkdownEditorSettings::defaultPageEditorWidth() const { return constants().default_page_editor_width; }
+qreal MarkdownEditorSettings::defaultFullWidthEditorWidth() const { return constants().default_full_width_editor_width; }
+qreal MarkdownEditorSettings::editorWidthStep() const { return constants().editor_width_step; }
 
 void MarkdownEditorSettings::setTextScale(qreal scale)
 {
-    scale = boundedTextScale(scale);
-    if (qFuzzyCompare(textScale_, scale))
-        return;
+    const qreal prev = textScale_;
     textScale_ = scale;
-    settings_.setValue(textScaleKey, textScale_);
-    emit textScaleChanged();
+    persist();
+    if (!qFuzzyCompare(prev, textScale_))
+        emit textScaleChanged();
 }
 
 void MarkdownEditorSettings::setDefaultSourceMode(bool sourceMode)
@@ -56,59 +74,49 @@ void MarkdownEditorSettings::setDefaultSourceMode(bool sourceMode)
     if (defaultSourceMode_ == sourceMode)
         return;
     defaultSourceMode_ = sourceMode;
-    settings_.setValue(defaultSourceModeKey, defaultSourceMode_);
+    persist();
     emit defaultSourceModeChanged();
 }
 
 void MarkdownEditorSettings::setMediaAlignment(MediaAlignment alignment)
 {
-    alignment = static_cast<MediaAlignment>(qBound(int(Left), int(alignment), int(Center)));
-    if (mediaAlignment_ == alignment)
+    const MediaAlignment prev = mediaAlignment_;
+    mediaAlignment_ = static_cast<MediaAlignment>(qBound(int(Left), int(alignment), int(Center)));
+    if (prev == mediaAlignment_)
         return;
-    mediaAlignment_ = alignment;
-    settings_.setValue(mediaAlignmentKey, int(mediaAlignment_));
+    persist();
     emit mediaAlignmentChanged();
-}
-
-qreal MarkdownEditorSettings::boundedEditorWidth(qreal width) const
-{
-    width = qRound(width / editorWidthStep()) * editorWidthStep();
-    return qBound(minimumEditorWidth(), width, maximumEditorWidth());
-}
-
-qreal MarkdownEditorSettings::storedEditorWidth(const char *key, qreal fallback) const
-{
-    bool valid = false;
-    const qreal width = settings_.value(key).toDouble(&valid);
-    return valid && qIsFinite(width) ? boundedEditorWidth(width) : fallback;
-}
-
-bool MarkdownEditorSettings::storeEditorWidth(qreal &field, qreal width, const char *key)
-{
-    if (!qIsFinite(width))
-        return false;
-    width = boundedEditorWidth(width);
-    if (qFuzzyCompare(field, width))
-        return false;
-    field = width;
-    settings_.setValue(key, field);
-    return true;
 }
 
 void MarkdownEditorSettings::setPaginatedEditorWidth(qreal width)
 {
-    if (storeEditorWidth(paginatedEditorWidth_, width, paginatedEditorWidthKey))
+    if (!qIsFinite(width))
+        return;
+    const qreal prev = paginatedEditorWidth_;
+    paginatedEditorWidth_ = width;
+    persist();
+    if (!qFuzzyCompare(prev, paginatedEditorWidth_))
         emit paginatedEditorWidthChanged();
 }
 
 void MarkdownEditorSettings::setSinglePageEditorWidth(qreal width)
 {
-    if (storeEditorWidth(singlePageEditorWidth_, width, singlePageEditorWidthKey))
+    if (!qIsFinite(width))
+        return;
+    const qreal prev = singlePageEditorWidth_;
+    singlePageEditorWidth_ = width;
+    persist();
+    if (!qFuzzyCompare(prev, singlePageEditorWidth_))
         emit singlePageEditorWidthChanged();
 }
 
 void MarkdownEditorSettings::setFullWidthEditorWidth(qreal width)
 {
-    if (storeEditorWidth(fullWidthEditorWidth_, width, fullWidthEditorWidthKey))
+    if (!qIsFinite(width))
+        return;
+    const qreal prev = fullWidthEditorWidth_;
+    fullWidthEditorWidth_ = width;
+    persist();
+    if (!qFuzzyCompare(prev, fullWidthEditorWidth_))
         emit fullWidthEditorWidthChanged();
 }

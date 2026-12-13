@@ -55,6 +55,16 @@ pub fn is_preview_url(raw: &str) -> bool {
     parse_http_url_parts(raw).is_some()
 }
 
+/// Validates that a redirect from `from_url` to `to_url` is a fetchable HTTP(S) URL
+/// and does not downgrade from `https://` to `http://`.
+pub fn is_allowed_preview_redirect(from_url: &str, to_url: &str) -> bool {
+    let Some(to_parts) = parse_http_url_parts(to_url) else {
+        return false;
+    };
+    let from_is_https = parse_http_url_parts(from_url).is_some_and(|p| p.scheme == "https");
+    !from_is_https || to_parts.scheme == "https"
+}
+
 /// Computes the deterministic SHA-256 cache key for a page URL (stripping `#fragment`).
 pub fn preview_cache_key(page_url: &str) -> String {
     let without_fragment = strip_fragment(page_url);
@@ -235,6 +245,57 @@ pub fn write_cached_preview_metadata(
     image_file_name: Option<&str>,
 ) -> Result<PathBuf, String> {
     let cache_dir = ensure_vault_preview_dir(workspace_root)?;
+    write_cached_preview_metadata_into(&cache_dir, key, title, website, image_file_name)
+}
+
+/// Writes link preview metadata atomically into `cache_dir/<key>.json`.
+/// When `is_vault_dir` is true, creates `<parent>` and `cache_dir` without following symlinks.
+pub fn write_cached_preview_metadata_in_dir(
+    cache_dir: &Path,
+    is_vault_dir: bool,
+    key: &str,
+    title: &str,
+    website: &str,
+    image_file_name: Option<&str>,
+) -> Result<PathBuf, String> {
+    ensure_preview_cache_dir(cache_dir, is_vault_dir)?;
+    write_cached_preview_metadata_into(cache_dir, key, title, website, image_file_name)
+}
+
+/// Writes an encoded thumbnail image (`ext` must be `"jpg"` or `"png"`) into `cache_dir/<key>.<ext>`
+/// without overwriting symlinks, removing any stale sibling `.png`/`.jpg` for the same key.
+pub fn write_cached_preview_image_in_dir(
+    cache_dir: &Path,
+    is_vault_dir: bool,
+    key: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    if ext != "jpg" && ext != "png" {
+        return Err("Unsupported preview image extension.".into());
+    }
+    ensure_preview_cache_dir(cache_dir, is_vault_dir)?;
+    let name = format!("{key}.{ext}");
+    let path = cache_dir.join(&name);
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err("Refusing to overwrite symlinked link-preview image.".into());
+    }
+    write_file_atomically(&path, bytes)?;
+    let other_ext = if ext == "jpg" { "png" } else { "jpg" };
+    let other_path = cache_dir.join(format!("{key}.{other_ext}"));
+    if is_plain_file(&other_path) {
+        let _ = fs::remove_file(&other_path);
+    }
+    Ok(name)
+}
+
+fn write_cached_preview_metadata_into(
+    cache_dir: &Path,
+    key: &str,
+    title: &str,
+    website: &str,
+    image_file_name: Option<&str>,
+) -> Result<PathBuf, String> {
     let mut obj = serde_json::Map::new();
     obj.insert("title".into(), json!(truncate_chars(title, 512)));
     obj.insert("website".into(), json!(truncate_chars(website, 256)));
@@ -315,21 +376,35 @@ pub fn fetch_and_cache_preview(
     Ok(read_cached_preview(&cache_dir, &key))
 }
 
-fn ensure_vault_preview_dir(workspace_root: &Path) -> Result<PathBuf, String> {
-    let mut dir = workspace_root.to_path_buf();
-    for segment in [".happynotes", "link-previews"] {
-        dir.push(segment);
-        match fs::create_dir(&dir) {
+fn ensure_preview_cache_dir(cache_dir: &Path, is_vault_dir: bool) -> Result<(), String> {
+    if cache_dir.as_os_str().is_empty() {
+        return Err("Link preview cache directory is empty.".into());
+    }
+    if !is_vault_dir {
+        fs::create_dir_all(cache_dir).map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    let Some(parent) = cache_dir.parent() else {
+        return Err("Link preview cache directory has no parent.".into());
+    };
+    for dir in [parent, cache_dir] {
+        match fs::create_dir(dir) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err.to_string()),
         }
-        let meta = fs::symlink_metadata(&dir).map_err(|err| err.to_string())?;
+        let meta = fs::symlink_metadata(dir).map_err(|err| err.to_string())?;
         if meta.file_type().is_symlink() || !meta.is_dir() {
             return Err("Link preview cache directory is not a regular folder.".into());
         }
     }
-    Ok(dir)
+    Ok(())
+}
+
+fn ensure_vault_preview_dir(workspace_root: &Path) -> Result<PathBuf, String> {
+    let cache_dir = vault_preview_dir(workspace_root);
+    ensure_preview_cache_dir(&cache_dir, true)?;
+    Ok(cache_dir)
 }
 
 fn is_plain_file(path: &Path) -> bool {
@@ -489,6 +564,16 @@ fn decode_entity(entity: &str) -> Option<String> {
         "nbsp" => Some(" ".into()),
         "mdash" => Some("—".into()),
         "ndash" => Some("–".into()),
+        "lsquo" => Some("‘".into()),
+        "rsquo" => Some("’".into()),
+        "ldquo" => Some("“".into()),
+        "rdquo" => Some("”".into()),
+        "laquo" => Some("«".into()),
+        "raquo" => Some("»".into()),
+        "hellip" => Some("…".into()),
+        "middot" => Some("·".into()),
+        "bull" => Some("•".into()),
+        "copy" => Some("©".into()),
         _ if entity.starts_with("#x") || entity.starts_with("#X") => {
             u32::from_str_radix(&entity[2..], 16)
                 .ok()
@@ -589,6 +674,45 @@ mod tests {
         assert_eq!(cached.title, "HappyNotes — Local-first");
         assert_eq!(cached.website, "HappyNotes");
         assert!(cached.image_path.as_ref().is_some_and(|p| p.is_file()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_redirects_and_replaces_sibling_preview_image() {
+        assert!(is_allowed_preview_redirect(
+            "https://example.com/a",
+            "https://other.example.com/b"
+        ));
+        assert!(!is_allowed_preview_redirect(
+            "https://example.com/a",
+            "http://example.com/b"
+        ));
+        assert!(is_allowed_preview_redirect(
+            "http://example.com/a",
+            "https://example.com/b"
+        ));
+
+        let root = std::env::temp_dir().join(format!(
+            "notes_core_link_img_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let cache_dir = vault_preview_dir(&root);
+        let key = preview_cache_key("https://example.com/post");
+
+        let png_name =
+            write_cached_preview_image_in_dir(&cache_dir, true, &key, "png", b"png-bytes")
+                .unwrap();
+        assert_eq!(png_name, format!("{key}.png"));
+        assert!(cache_dir.join(&png_name).is_file());
+
+        let jpg_name =
+            write_cached_preview_image_in_dir(&cache_dir, true, &key, "jpg", b"jpg-bytes")
+                .unwrap();
+        assert_eq!(jpg_name, format!("{key}.jpg"));
+        assert!(cache_dir.join(&jpg_name).is_file());
+        assert!(!cache_dir.join(&png_name).exists());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -3,13 +3,20 @@
 //! and active note/canvas sessions behind monotonic revision counters.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
+use uuid::Uuid;
+
 use crate::{
     bookmarks::{BookmarkItem, BookmarkStore},
-    canvas_store::CanvasStore,
+    canvas::Position,
+    canvas_store::{
+        rewrite_closed_canvases as rewrite_closed_canvases_in_workspace, CanvasStore,
+        ClosedCanvasRewriteReport, CopyPayload, PasteOutcome, ReferenceRelocation, RelinkOutcome,
+        RenameCardOutcome,
+    },
     link_preview::{fetch_and_cache_preview, CachedLinkPreview},
     note_file::NoteFile,
     platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
@@ -21,6 +28,7 @@ use crate::{
     spaces::{SpaceEntry, SpaceRegistry},
     storage::StoragePaths,
     tabs::WindowTabs,
+    web_media::{MediaDestination, MediaFolderMode},
     workspace::{
         count_folder_contents, create_canvas_file_in, create_folder_in, create_markdown_file_in,
         directory_entries, duplicate_local_item, move_local_items, rename_local_item,
@@ -117,6 +125,38 @@ impl CanvasSession {
         self.store.save()?;
         self.bump_revision();
         Ok(())
+    }
+
+    pub fn relink_card(
+        &mut self,
+        id: Uuid,
+        file_path: &Path,
+        media_destination: Option<&MediaDestination>,
+    ) -> Result<RelinkOutcome, String> {
+        let outcome = self.store.relink_card(id, file_path, media_destination)?;
+        if outcome.changed {
+            self.bump_revision();
+        }
+        Ok(outcome)
+    }
+
+    pub fn build_copy_payload(&self, ids: &HashSet<Uuid>) -> Option<CopyPayload> {
+        self.store.build_copy_payload(ids)
+    }
+
+    pub fn paste_cards(
+        &mut self,
+        serialized: &str,
+        position: Position,
+        media_destination: Option<&MediaDestination>,
+    ) -> Option<PasteOutcome> {
+        let outcome = self
+            .store
+            .paste_cards_payload(serialized, position, media_destination)?;
+        if !outcome.ids.is_empty() {
+            self.bump_revision();
+        }
+        Some(outcome)
     }
 }
 
@@ -255,17 +295,12 @@ impl NotesController {
     pub fn rename_item(&mut self, current: &Path, new_name: &str) -> Result<PathBuf, String> {
         let (new_path, _clean_name, is_dir, unchanged) = rename_local_item(current, new_name)?;
         if !unchanged {
-            self.bookmarks.relocate(current, Some(&new_path), is_dir);
-            for session in self.note_sessions.values_mut() {
-                if session.file.path().is_some_and(|p| p == current) {
-                    session.file.rebind_file_path(new_path.clone());
-                }
-            }
-            for session in self.canvas_sessions.values_mut() {
-                if session.store.relocate_reference(current, &new_path, is_dir) {
-                    session.bump_revision();
-                }
-            }
+            let relocation = ReferenceRelocation {
+                old_path: current.to_path_buf(),
+                new_path: new_path.clone(),
+                is_dir,
+            };
+            self.apply_relocations(&[relocation], None);
             self.workspace_revision = self.workspace_revision.wrapping_add(1);
         }
         Ok(new_path)
@@ -274,21 +309,83 @@ impl NotesController {
     pub fn move_items(&mut self, sources: &[PathBuf], destination_dir: &Path) -> MoveItemsOutcome {
         let outcome = move_local_items(sources, destination_dir);
         if !outcome.moved.is_empty() {
-            for item in &outcome.moved {
-                self.bookmarks
-                    .relocate(&item.old_path, Some(&item.new_path), item.is_dir);
-                for session in self.canvas_sessions.values_mut() {
-                    if session
-                        .store
-                        .relocate_reference(&item.old_path, &item.new_path, item.is_dir)
-                    {
-                        session.bump_revision();
-                    }
-                }
-            }
+            let relocations: Vec<ReferenceRelocation> = outcome
+                .moved
+                .iter()
+                .map(|item| ReferenceRelocation {
+                    old_path: item.old_path.clone(),
+                    new_path: item.new_path.clone(),
+                    is_dir: item.is_dir,
+                })
+                .collect();
+            self.apply_relocations(&relocations, None);
             self.workspace_revision = self.workspace_revision.wrapping_add(1);
         }
         outcome
+    }
+
+    /// Rewrites `relativePath` references in all closed `.canvas.json` files inside the active
+    /// workspace, automatically skipping every canvas currently open in `canvas_sessions`.
+    pub fn rewrite_closed_canvases(
+        &self,
+        relocations: &[ReferenceRelocation],
+    ) -> ClosedCanvasRewriteReport {
+        let Some(workspace) = self.active_workspace.as_deref() else {
+            return ClosedCanvasRewriteReport::default();
+        };
+        let open_canvas_paths: Vec<PathBuf> = self
+            .canvas_sessions
+            .values()
+            .filter_map(|session| session.store.disk.as_ref().map(|d| d.path.clone()))
+            .collect();
+        rewrite_closed_canvases_in_workspace(workspace, relocations, &open_canvas_paths)
+    }
+
+    fn apply_relocations(
+        &mut self,
+        relocations: &[ReferenceRelocation],
+        skip_canvas_session_id: Option<u64>,
+    ) {
+        for relocation in relocations {
+            self.bookmarks.relocate(
+                &relocation.old_path,
+                Some(&relocation.new_path),
+                relocation.is_dir,
+            );
+            for session in self.note_sessions.values_mut() {
+                if let Some(rebound) = session
+                    .file
+                    .path()
+                    .and_then(|p| relocate_session_path(p, relocation))
+                {
+                    session.file.rebind_file_path(rebound);
+                }
+            }
+            for (&session_id, session) in self.canvas_sessions.iter_mut() {
+                if Some(session_id) == skip_canvas_session_id {
+                    continue;
+                }
+                if let Some(rebound) = session
+                    .store
+                    .disk
+                    .as_ref()
+                    .and_then(|d| relocate_session_path(&d.path, relocation))
+                {
+                    if let Some(disk) = session.store.disk.as_mut() {
+                        disk.path = rebound;
+                    }
+                    session.bump_revision();
+                }
+                if session.store.relocate_reference(
+                    &relocation.old_path,
+                    &relocation.new_path,
+                    relocation.is_dir,
+                ) {
+                    session.bump_revision();
+                }
+            }
+        }
+        let _ = self.rewrite_closed_canvases(relocations);
     }
 
     pub fn duplicate_item(&mut self, source: &Path) -> Result<DirectoryEntry, String> {
@@ -331,6 +428,14 @@ impl NotesController {
 
     pub fn settings(&self) -> &AppSettings {
         self.settings.settings()
+    }
+
+    pub fn media_destination(&self) -> MediaDestination {
+        let general = &self.settings.settings().general;
+        MediaDestination {
+            mode: MediaFolderMode::from(general.media_folder_mode),
+            subfolder: general.media_folder_path.clone(),
+        }
     }
 
     pub fn update_settings(&mut self, settings: AppSettings) -> Result<(), String> {
@@ -445,6 +550,82 @@ impl NotesController {
         self.canvas_sessions.remove(&id).is_some()
     }
 
+    /// Relinks a file-backed card in `session_id`, importing external images/videos into the
+    /// configured media folder when needed.
+    pub fn relink_canvas_card(
+        &mut self,
+        session_id: u64,
+        card_id: Uuid,
+        file_path: &Path,
+    ) -> Result<RelinkOutcome, String> {
+        let destination = self.media_destination();
+        let session = self
+            .canvas_sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| "Canvas session not found.".to_string())?;
+        let outcome = session.relink_card(card_id, file_path, Some(&destination))?;
+        if outcome.copied {
+            self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        }
+        Ok(outcome)
+    }
+
+    /// Pastes serialized cards into `session_id`, importing external media files across
+    /// workspaces using the active `MediaDestination` settings.
+    pub fn paste_canvas_cards(
+        &mut self,
+        session_id: u64,
+        serialized: &str,
+        position: Position,
+    ) -> Result<Option<PasteOutcome>, String> {
+        let destination = self.media_destination();
+        let session = self
+            .canvas_sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| "Canvas session not found.".to_string())?;
+        let outcome = session.paste_cards(serialized, position, Some(&destination));
+        if outcome.as_ref().is_some_and(|o| o.imported_files > 0) {
+            self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        }
+        Ok(outcome)
+    }
+
+    /// Renames a card in `session_id`; when that renames a file on disk, propagates the
+    /// relocation to bookmarks, open sessions, and closed canvases in the active workspace.
+    pub fn rename_canvas_card(
+        &mut self,
+        session_id: u64,
+        card_id: Uuid,
+        new_name: &str,
+    ) -> Result<RenameCardOutcome, String> {
+        let outcome = {
+            let session = self
+                .canvas_sessions
+                .get_mut(&session_id)
+                .ok_or_else(|| "Canvas session not found.".to_string())?;
+            let outcome = session.store.rename_card(card_id, new_name)?;
+            if !matches!(outcome, RenameCardOutcome::Unchanged) {
+                session.bump_revision();
+            }
+            outcome
+        };
+        if let RenameCardOutcome::FileRenamed {
+            ref old_path,
+            ref new_path,
+            ..
+        } = outcome
+        {
+            let relocation = ReferenceRelocation {
+                old_path: old_path.clone(),
+                new_path: new_path.clone(),
+                is_dir: false,
+            };
+            self.apply_relocations(&[relocation], Some(session_id));
+            self.workspace_revision = self.workspace_revision.wrapping_add(1);
+        }
+        Ok(outcome)
+    }
+
     // -------------------------------------------------------------------------
     // Link previews
     // -------------------------------------------------------------------------
@@ -456,6 +637,18 @@ impl NotesController {
             .ok_or_else(|| "Open a Space before fetching link previews.".to_string())?;
         fetch_and_cache_preview(self.http_fetcher.as_ref(), workspace, page_url)
     }
+}
+
+fn relocate_session_path(current: &Path, relocation: &ReferenceRelocation) -> Option<PathBuf> {
+    if current == relocation.old_path {
+        return Some(relocation.new_path.clone());
+    }
+    if relocation.is_dir {
+        if let Ok(suffix) = current.strip_prefix(&relocation.old_path) {
+            return Some(relocation.new_path.join(suffix));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -547,6 +740,145 @@ mod tests {
         let reloaded = NotesController::new(paths);
         assert_eq!(reloaded.settings().appearance.theme, ThemeMode::Dark);
         assert!(!reloaded.settings().general.auto_save);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn controller_milestone_2_closed_canvas_rewrite_relink_and_cross_workspace_paste() {
+        let root = std::env::temp_dir().join(format!(
+            "notes_core_controller_m2_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = root.join("app_data");
+        let spaces_parent = root.join("spaces");
+        let external_dir = root.join("external");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&spaces_parent).unwrap();
+        fs::create_dir_all(&external_dir).unwrap();
+
+        let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
+
+        let paths = StoragePaths::in_dir(&data_dir);
+        let mut controller = NotesController::new(paths);
+
+        // Space A with two canvases (one will stay open, one will be closed) and one image.
+        let space_a = controller.create_space(&spaces_parent, "SpaceA").unwrap();
+        let img_a = space_a.join("photo.png");
+        fs::write(&img_a, png_bytes).unwrap();
+
+        let closed_canvas = controller.create_canvas_file(&space_a).unwrap();
+        let closed_id = controller
+            .open_canvas_session(closed_canvas.path.clone())
+            .unwrap();
+        {
+            let s = controller.canvas_session_mut(closed_id).unwrap();
+            s.store.document.add(
+                Position { x: 0.0, y: 0.0 },
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "photo.png",
+                },
+            );
+            s.save().unwrap();
+        }
+        assert!(controller.close_canvas_session(closed_id));
+
+        let open_canvas = controller.create_canvas_file(&space_a).unwrap();
+        let open_id = controller
+            .open_canvas_session(open_canvas.path.clone())
+            .unwrap();
+        let open_card_id = {
+            let s = controller.canvas_session_mut(open_id).unwrap();
+            let id = s
+                .store
+                .document
+                .add(
+                    Position { x: 10.0, y: 20.0 },
+                    NewCard::File {
+                        kind: "image",
+                        relative_path: "photo.png",
+                    },
+                )
+                .unwrap();
+            s.save().unwrap();
+            id
+        };
+
+        // Rename photo.png -> renamed.png: both open canvas and closed canvas on disk update!
+        let renamed_img = controller.rename_item(&img_a, "renamed.png").unwrap();
+        assert_eq!(renamed_img.file_name().unwrap(), "renamed.png");
+        assert_eq!(
+            controller
+                .canvas_session(open_id)
+                .unwrap()
+                .store
+                .document
+                .cards()[0]
+                .field("relativePath"),
+            Some("renamed.png")
+        );
+        // Reopen closed canvas and verify disk reference was updated automatically.
+        let reopened_closed_id = controller
+            .open_canvas_session(closed_canvas.path.clone())
+            .unwrap();
+        assert_eq!(
+            controller
+                .canvas_session(reopened_closed_id)
+                .unwrap()
+                .store
+                .document
+                .cards()[0]
+                .field("relativePath"),
+            Some("renamed.png")
+        );
+        controller.close_canvas_session(reopened_closed_id);
+
+        // Relink card on open canvas to an external PNG: imports into Space A's Media folder.
+        let ext_png = external_dir.join("outside.png");
+        fs::write(&ext_png, png_bytes).unwrap();
+        let relink = controller
+            .relink_canvas_card(open_id, open_card_id, &ext_png)
+            .unwrap();
+        assert!(relink.changed);
+        assert!(relink.copied);
+        assert!(relink.relative_path.starts_with("Media/"));
+        assert!(relink.resolved_path.is_file());
+
+        // Copy the relinked image card from Space A and paste into Space B via NotesController.
+        let mut copy_ids = HashSet::new();
+        copy_ids.insert(open_card_id);
+        let payload = controller
+            .canvas_session(open_id)
+            .unwrap()
+            .build_copy_payload(&copy_ids)
+            .unwrap();
+
+        let space_b = controller.create_space(&spaces_parent, "SpaceB").unwrap();
+        let canvas_b = controller.create_canvas_file(&space_b).unwrap();
+        let canvas_b_id = controller.open_canvas_session(canvas_b.path).unwrap();
+        let paste = controller
+            .paste_canvas_cards(
+                canvas_b_id,
+                &payload.serialized_cards,
+                Position { x: 100.0, y: 100.0 },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(paste.ids.len(), 1);
+        assert_eq!(paste.skipped, 0);
+        assert_eq!(paste.imported_files, 1);
+        let pasted_rel = controller
+            .canvas_session(canvas_b_id)
+            .unwrap()
+            .store
+            .document
+            .cards()[0]
+            .field("relativePath")
+            .unwrap()
+            .to_string();
+        assert!(pasted_rel.starts_with("Media/"));
+        assert!(space_b.join(&pasted_rel).is_file());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -75,6 +75,24 @@ pub enum WindowStyle {
     LiquidGlass,
 }
 
+impl WindowStyle {
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Blur,
+            2 => Self::LiquidGlass,
+            _ => Self::Solid,
+        }
+    }
+
+    pub fn to_index(self) -> i32 {
+        match self {
+            Self::Solid => 0,
+            Self::Blur => 1,
+            Self::LiquidGlass => 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemeMode {
@@ -82,6 +100,24 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
+}
+
+impl ThemeMode {
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Light,
+            2 => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    pub fn to_index(self) -> i32 {
+        match self {
+            Self::System => 0,
+            Self::Light => 1,
+            Self::Dark => 2,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -92,6 +128,22 @@ pub enum MediaAlignment {
     Center,
 }
 
+impl MediaAlignment {
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Center,
+            _ => Self::Left,
+        }
+    }
+
+    pub fn to_index(self) -> i32 {
+        match self {
+            Self::Left => 0,
+            Self::Center => 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum MediaFolderModeSetting {
@@ -100,6 +152,26 @@ pub enum MediaFolderModeSetting {
     SpaceRoot,
     CurrentFileFolder,
     CurrentFileSubfolder,
+}
+
+impl MediaFolderModeSetting {
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::SpaceRoot,
+            2 => Self::CurrentFileFolder,
+            3 => Self::CurrentFileSubfolder,
+            _ => Self::SpaceSubfolder,
+        }
+    }
+
+    pub fn to_index(self) -> i32 {
+        match self {
+            Self::SpaceSubfolder => 0,
+            Self::SpaceRoot => 1,
+            Self::CurrentFileFolder => 2,
+            Self::CurrentFileSubfolder => 3,
+        }
+    }
 }
 
 impl From<MediaFolderModeSetting> for MediaFolderMode {
@@ -413,6 +485,12 @@ pub struct ValidatedMediaFolder {
     pub used_default: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChosenMediaFolder {
+    pub is_space_root: bool,
+    pub relative_path: String,
+}
+
 /// Validates and normalizes a relative media subfolder path.
 pub fn validate_media_folder_path(raw: &str) -> Result<ValidatedMediaFolder, String> {
     let trimmed = raw.trim();
@@ -426,6 +504,57 @@ pub fn validate_media_folder_path(raw: &str) -> Result<ValidatedMediaFolder, Str
         normalized: segments.join("/"),
         used_default,
     })
+}
+
+/// Resolves a user-chosen existing folder inside `workspace_dir` to a normalized
+/// Space-relative media subfolder path (or indicates the Space root was chosen).
+pub fn resolve_chosen_media_folder(
+    workspace_dir: &Path,
+    chosen_dir: &Path,
+) -> Result<ChosenMediaFolder, String> {
+    if !workspace_dir.is_dir() || !chosen_dir.is_dir() {
+        return Err("Choose an existing folder inside the current Space.".into());
+    }
+    let canonical_workspace = fs::canonicalize(workspace_dir)
+        .map_err(|_| "Could not resolve the chosen folder.".to_string())?;
+    let canonical_chosen = fs::canonicalize(chosen_dir)
+        .map_err(|_| "Could not resolve the chosen folder.".to_string())?;
+    let Ok(rel) = canonical_chosen.strip_prefix(&canonical_workspace) else {
+        return Err("Choose a folder inside the current Space.".into());
+    };
+    if rel.as_os_str().is_empty() {
+        return Ok(ChosenMediaFolder {
+            is_space_root: true,
+            relative_path: String::new(),
+        });
+    }
+    let rel_str = rel
+        .to_str()
+        .ok_or_else(|| "Could not resolve the chosen folder.".to_string())?
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let validated = validate_media_folder_path(&rel_str)?;
+    Ok(ChosenMediaFolder {
+        is_space_root: false,
+        relative_path: validated.normalized,
+    })
+}
+
+pub fn min_background_shade(dark: bool) -> i32 {
+    if dark { 0 } else { 224 }
+}
+
+pub fn max_background_shade(dark: bool) -> i32 {
+    if dark { 64 } else { 255 }
+}
+
+pub fn is_valid_background_shade(shade: i32, dark: bool, allow_match: bool) -> bool {
+    shade == SHADE_THEME_DEFAULT
+        || (allow_match && shade == SHADE_MATCH_APP)
+        || (shade >= min_background_shade(dark) && shade <= max_background_shade(dark))
+}
+
+pub fn is_grayscale_primary_color(raw: &str) -> bool {
+    closest_primary_color_hex(raw).eq_ignore_ascii_case(GRAYSCALE_PRIMARY_COLOR_HEX)
 }
 
 pub fn bound_text_scale(scale: f64) -> f64 {
@@ -483,11 +612,7 @@ fn clamp_unit(value: f64, fallback: f64) -> f64 {
 }
 
 fn normalize_shade(shade: i32, dark: bool, allow_match: bool) -> i32 {
-    let (min_shade, max_shade) = if dark { (0, 64) } else { (224, 255) };
-    if shade == SHADE_THEME_DEFAULT
-        || (allow_match && shade == SHADE_MATCH_APP)
-        || (shade >= min_shade && shade <= max_shade)
-    {
+    if is_valid_background_shade(shade, dark, allow_match) {
         shade
     } else {
         SHADE_THEME_DEFAULT
@@ -546,5 +671,42 @@ mod tests {
         assert_eq!(closest_primary_color_hex("#4070d0"), "#4275d6");
         assert_eq!(closest_primary_color_hex("#222222"), "#777777");
         assert_eq!(closest_primary_color_hex("invalid"), "#4275d6");
+        assert!(is_grayscale_primary_color("#777777"));
+        assert!(!is_grayscale_primary_color("#4275d6"));
+    }
+
+    #[test]
+    fn resolves_chosen_media_folder_and_validates_shades() {
+        let root = std::env::temp_dir().join(format!(
+            "notes_core_media_choice_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let space = root.join("space");
+        let assets = space.join("Assets").join("Images");
+        let reserved = space.join(".happynotes");
+        let outside = root.join("outside");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir_all(&reserved).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let root_choice = resolve_chosen_media_folder(&space, &space).unwrap();
+        assert!(root_choice.is_space_root);
+        assert!(root_choice.relative_path.is_empty());
+
+        let sub_choice = resolve_chosen_media_folder(&space, &assets).unwrap();
+        assert!(!sub_choice.is_space_root);
+        assert_eq!(sub_choice.relative_path, "Assets/Images");
+
+        assert!(resolve_chosen_media_folder(&space, &reserved).is_err());
+        assert!(resolve_chosen_media_folder(&space, &outside).is_err());
+
+        assert!(is_valid_background_shade(SHADE_THEME_DEFAULT, true, false));
+        assert!(!is_valid_background_shade(SHADE_MATCH_APP, true, false));
+        assert!(is_valid_background_shade(SHADE_MATCH_APP, true, true));
+        assert!(is_valid_background_shade(32, true, false));
+        assert!(!is_valid_background_shade(240, true, false));
+        assert!(is_valid_background_shade(240, false, false));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

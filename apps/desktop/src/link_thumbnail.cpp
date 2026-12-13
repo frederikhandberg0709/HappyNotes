@@ -1,125 +1,50 @@
 #include "link_thumbnail.h"
+#include "notes-desktop/src/link_preview_bridge.cxx.h"
 
 #include <QBuffer>
-#include <QCryptographicHash>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
-#include <QHash>
+#include <QImage>
 #include <QImageReader>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QNetworkReply>
-#include <QRegularExpression>
-#include <QSaveFile>
 #include <QStandardPaths>
-#include <QTextDocumentFragment>
 #include <QTimer>
 #include <QUrl>
 
-#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
 
 namespace {
-constexpr qsizetype kHtmlLimit = 1024 * 1024;
-constexpr qsizetype kImageLimit = 5 * 1024 * 1024;
 constexpr QSize kThumbnailSize(720, 480);
 
-bool previewUrl(const QUrl &url)
+QString toQString(const rust::String &s)
 {
-    return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
-        && (url.scheme() == "https" || url.scheme() == "http");
+    return QString::fromUtf8(s.data(), qsizetype(s.size()));
 }
 
-QString decodeText(QString content)
+bool isPreviewUrl(const QString &url)
 {
-    return QTextDocumentFragment::fromHtml(content.replace(u'<', QStringLiteral("&lt;"))).toPlainText().trimmed();
+    const QByteArray utf8 = url.toUtf8();
+    return notes_link_preview::is_preview_url(rust::Str(utf8.constData(), size_t(utf8.size())));
 }
 
-struct PagePreview {
-    QString title;
-    QString website;
-    QUrl image;
-};
-
-PagePreview pagePreview(const QByteArray &html, const QUrl &pageUrl)
+bool isAllowedRedirect(const QUrl &fromUrl, const QUrl &toUrl)
 {
-    static const QRegularExpression tags(
-        R"(<!--[\s\S]*?(?:-->|$)|<(script|style)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>[\s\S]*?(?:</\1\s*>|$)|<title\b[^>]*>(?<title>[\s\S]*?)</title\s*>|</?(?<tag>[\w:-]+)\b(?<attrs>(?:[^"'<>]|"[^"]*"|'[^']*')*)>)",
-        QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression attributes(
-        R"attr(([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?)attr");
-    QHash<QString, QString> metadata;
-    QString htmlTitle;
-    const QString source = QString::fromUtf8(html);
-    QUrl baseUrl = pageUrl;
-    bool hasBase = false;
-    auto matches = tags.globalMatch(source);
-    while (matches.hasNext()) {
-        const auto tag = matches.next();
-        const QString name = tag.captured(u"tag").toLower();
-        if (htmlTitle.isEmpty() && tag.hasCaptured(u"title"))
-            htmlTitle = decodeText(tag.captured(u"title")).simplified();
-        if (name == "body" || (name == "head" && tag.capturedView().startsWith(u"</")))
-            break;
-        if (name != "meta" && (name != "base" || hasBase))
-            continue;
-
-        QString key;
-        QString content;
-        auto attrs = attributes.globalMatch(tag.captured(u"attrs"));
-        while (attrs.hasNext()) {
-            const auto attr = attrs.next();
-            const auto attrName = attr.captured(1).toLower();
-            const int valueGroup = attr.lastCapturedIndex();
-            if (valueGroup < 2)
-                continue;
-            if (attrName == "property" || (attrName == "name" && key.isEmpty()))
-                key = attr.captured(valueGroup).trimmed().toLower();
-            else if ((name == "meta" && attrName == "content") || (name == "base" && attrName == "href"))
-                content = attr.captured(valueGroup).trimmed();
-        }
-        if (content.isEmpty())
-            continue;
-        const QString value = decodeText(content);
-        if (value.isEmpty())
-            continue;
-        if (name == "base") {
-            const QUrl resolved = pageUrl.resolved(QUrl(value));
-            if (previewUrl(resolved)) {
-                baseUrl = resolved;
-                hasBase = true;
-            }
-        } else if (!key.isEmpty() && !metadata.contains(key)) {
-            metadata.insert(key, value);
-        }
-    }
-
-    PagePreview preview;
-    preview.title = metadata.value("og:title", metadata.value("twitter:title", htmlTitle)).simplified();
-    preview.website = metadata.value("og:site_name", metadata.value("application-name", pageUrl.host())).simplified();
-    const std::array<QString, 4> imageKeys{
-        QStringLiteral("og:image:secure_url"), QStringLiteral("og:image"),
-        QStringLiteral("twitter:image"), QStringLiteral("twitter:image:src")
-    };
-    for (const auto &key : imageKeys) {
-        const QString image = metadata.value(key);
-        const QUrl resolved = baseUrl.resolved(QUrl(image));
-        if (!image.isEmpty() && previewUrl(resolved)
-            && (pageUrl.scheme() != "https" || resolved.scheme() == "https")) {
-            preview.image = resolved;
-            break;
-        }
-    }
-    return preview;
+    const QByteArray fromUtf8 = fromUrl.toString().toUtf8();
+    const QByteArray toUtf8 = toUrl.toString().toUtf8();
+    return notes_link_preview::is_allowed_preview_redirect(
+        rust::Str(fromUtf8.constData(), size_t(fromUtf8.size())),
+        rust::Str(toUtf8.constData(), size_t(toUtf8.size())));
 }
 
 using DownloadFinished = std::function<void(const QUrl &, const QByteArray &, bool)>;
 
 void download(QNetworkAccessManager &network, const QUrl &url, bool allowHtml, DownloadFinished finished)
 {
+    const qsizetype htmlLimit = qsizetype(notes_link_preview::html_fetch_limit());
+    const qsizetype imageLimit = qsizetype(notes_link_preview::image_fetch_limit());
+
     QNetworkRequest request(url.adjusted(QUrl::RemoveFragment));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
@@ -135,41 +60,40 @@ void download(QNetworkAccessManager &network, const QUrl &url, bool allowHtml, D
     });
     QObject::connect(reply, &QNetworkReply::redirected, reply, [reply](const QUrl &target) {
         const QUrl resolved = reply->url().resolved(target);
-        if (previewUrl(resolved) && (reply->url().scheme() != "https" || resolved.scheme() == "https"))
+        if (isAllowedRedirect(reply->url(), resolved))
             reply->redirectAllowed();
         else
             reply->abort();
     });
 
     auto data = std::make_shared<QByteArray>();
-    auto read = [reply, data, allowHtml] {
+    auto read = [reply, data, allowHtml, htmlLimit, imageLimit] {
         const auto mime = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray().toLower();
         const bool html = allowHtml && (mime.startsWith("text/html") || mime.startsWith("application/xhtml+xml"));
-        const qsizetype limit = html ? kHtmlLimit : kImageLimit;
+        const qsizetype limit = html ? htmlLimit : imageLimit;
         if (reply->bytesAvailable() > 0)
             data->append(reply->read(limit + 1 - data->size()));
         return html;
     };
-    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, read, data] {
+    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, read, data, htmlLimit, imageLimit] {
         const bool html = read();
-        if (data->size() > (html ? kHtmlLimit : kImageLimit))
+        if (data->size() > (html ? htmlLimit : imageLimit))
             reply->abort();
     });
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, read, data, finished] {
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, read, data, finished, htmlLimit, imageLimit] {
         const bool html = read();
         // A large HTML response still has usable metadata in its bounded prefix.
-        const bool truncatedHtml = html && data->size() > kHtmlLimit;
+        const bool truncatedHtml = html && data->size() > htmlLimit;
         if (truncatedHtml)
-            data->truncate(kHtmlLimit);
+            data->truncate(htmlLimit);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool success = status >= 200 && status < 300
             && (reply->error() == QNetworkReply::NoError || truncatedHtml)
-            && data->size() <= kImageLimit;
+            && data->size() <= imageLimit;
         reply->deleteLater();
         finished(reply->url(), success ? *data : QByteArray{}, html);
     });
 }
-
 
 // App cache fallback for unsaved canvases that do not have a vault folder yet.
 QString appCacheDirectory()
@@ -182,101 +106,41 @@ QString vaultDirectory(const QUrl &folder)
 {
     if (!folder.isLocalFile())
         return {};
-    return QDir::cleanPath(folder.toLocalFile()) + "/.happynotes/link-previews";
-}
-
-QString hashKey(const QByteArray &bytes)
-{
-    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    const QByteArray utf8 = QDir::cleanPath(folder.toLocalFile()).toUtf8();
+    return toQString(notes_link_preview::vault_preview_dir(rust::Str(utf8.constData(), size_t(utf8.size()))));
 }
 
 QString entryKey(const QString &pageUrl)
 {
-    // The fragment is never sent, so URLs that differ only by it share a preview.
-    return hashKey(QUrl(pageUrl).adjusted(QUrl::RemoveFragment).toString(QUrl::FullyEncoded).toUtf8());
+    const QByteArray utf8 = pageUrl.toUtf8();
+    return toQString(notes_link_preview::preview_cache_key(rust::Str(utf8.constData(), size_t(utf8.size()))));
 }
 
-bool plainFile(const QString &path)
+notes_link_preview::CachedPreviewDto readEntry(const QString &directory, const QString &key)
 {
-    const QFileInfo info(path);
-    return info.isFile() && !info.isSymLink();
+    const QByteArray dirUtf8 = directory.toUtf8();
+    const QByteArray keyUtf8 = key.toUtf8();
+    return notes_link_preview::read_cached_preview(
+        rust::Str(dirUtf8.constData(), size_t(dirUtf8.size())),
+        rust::Str(keyUtf8.constData(), size_t(keyUtf8.size())));
 }
 
-bool plainDirectory(const QString &path)
-{
-    const QFileInfo info(path);
-    return info.isDir() && !info.isSymLink();
-}
-
-bool ensureDirectory(const QString &directory)
-{
-    if (directory.isEmpty())
-        return false;
-    if (directory == appCacheDirectory())
-        return QDir().mkpath(directory);
-    // Create `.happynotes/link-previews` without following links out of the vault.
-    const QString parent = QFileInfo(directory).path();
-    for (const QString &path : {parent, directory}) {
-        QDir().mkdir(path);
-        if (!plainDirectory(path))
-            return false;
-    }
-    return true;
-}
-
-bool writeFile(const QString &path, const QByteArray &data)
-{
-    if (QFileInfo(path).isSymLink())
-        return false;
-    QSaveFile file(path);
-    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
-}
-
-struct Entry {
-    QJsonObject details;
-    QString image;
-
-    bool exists() const { return !details.isEmpty() || !image.isEmpty(); }
-    bool hasDetails() const { return details.contains(QStringLiteral("title")); }
-    // An empty "image" records that the page has no usable image.
-    bool complete() const
-    {
-        return hasDetails() && (!image.isEmpty() || details.value(QStringLiteral("image")) == QString{});
-    }
-};
-
-Entry readEntry(const QString &directory, const QString &key)
-{
-    Entry entry;
-    if (directory.isEmpty())
-        return entry;
-    const QString base = directory + '/' + key;
-    QFile file(base + ".json");
-    if (plainFile(file.fileName()) && file.open(QIODevice::ReadOnly))
-        entry.details = QJsonDocument::fromJson(file.read(16 * 1024)).object();
-    const QJsonValue image = entry.details.value(QStringLiteral("image"));
-    // Only accept this entry's own image name, never a path from the JSON.
-    const QStringList names = image.isString() ? QStringList{image.toString()}
-                                               : QStringList{key + ".jpg", key + ".png"};
-    for (const QString &name : names) {
-        if ((name == key + ".jpg" || name == key + ".png") && plainFile(directory + '/' + name)) {
-            entry.image = directory + '/' + name;
-            break;
-        }
-    }
-    return entry;
-}
-
-bool writeEntry(const QString &directory, const QString &key, const QString &title,
+bool writeEntry(const QString &directory, bool isVaultDir, const QString &key, const QString &title,
                 const QString &website, const std::optional<QString> &image)
 {
-    if (!ensureDirectory(directory))
-        return false;
-    QJsonObject details{{QStringLiteral("title"), title.left(512)},
-                        {QStringLiteral("website"), website.left(256)}};
-    if (image)
-        details.insert(QStringLiteral("image"), *image);
-    return writeFile(directory + '/' + key + ".json", QJsonDocument(details).toJson(QJsonDocument::Compact));
+    const QByteArray dirUtf8 = directory.toUtf8();
+    const QByteArray keyUtf8 = key.toUtf8();
+    const QByteArray titleUtf8 = title.toUtf8();
+    const QByteArray websiteUtf8 = website.toUtf8();
+    const QByteArray imageUtf8 = image ? image->toUtf8() : QByteArray{};
+    return notes_link_preview::write_cached_preview_metadata(
+        rust::Str(dirUtf8.constData(), size_t(dirUtf8.size())),
+        isVaultDir,
+        rust::Str(keyUtf8.constData(), size_t(keyUtf8.size())),
+        rust::Str(titleUtf8.constData(), size_t(titleUtf8.size())),
+        rust::Str(websiteUtf8.constData(), size_t(websiteUtf8.size())),
+        image.has_value(),
+        rust::Str(imageUtf8.constData(), size_t(imageUtf8.size())));
 }
 
 bool opaque(const QImage &image)
@@ -296,7 +160,7 @@ bool opaque(const QImage &image)
 
 // Returns the saved image's file name, an empty name when the bytes are not a
 // usable image, or nothing when the image could not be written.
-std::optional<QString> saveImage(const QString &directory, const QString &key, const QByteArray &bytes)
+std::optional<QString> saveImage(const QString &directory, bool isVaultDir, const QString &key, const QByteArray &bytes)
 {
     QBuffer buffer;
     buffer.setData(bytes);
@@ -314,26 +178,32 @@ std::optional<QString> saveImage(const QString &directory, const QString &key, c
     const QImage image = reader.read();
     if (image.isNull())
         return QString{};
-    if (!ensureDirectory(directory))
-        return std::nullopt;
 
     // JPEG keeps photos small. PNG is only needed to keep transparency.
     const bool jpeg = opaque(image);
-    const QString name = key + (jpeg ? ".jpg" : ".png");
+    const char *ext = jpeg ? "jpg" : "png";
     QByteArray data;
     QBuffer output(&data);
     output.open(QIODevice::WriteOnly);
     const bool encoded = jpeg ? image.convertToFormat(QImage::Format_RGB32).save(&output, "JPEG", 85)
                               : image.save(&output, "PNG");
-    if (!encoded || !writeFile(directory + '/' + name, data))
+    if (!encoded)
         return std::nullopt;
-    const QString other = directory + '/' + key + (jpeg ? ".png" : ".jpg");
-    if (plainFile(other))
-        QFile::remove(other);
-    return name;
+
+    const QByteArray dirUtf8 = directory.toUtf8();
+    const QByteArray keyUtf8 = key.toUtf8();
+    const rust::String saved = notes_link_preview::write_cached_preview_image(
+        rust::Str(dirUtf8.constData(), size_t(dirUtf8.size())),
+        isVaultDir,
+        rust::Str(keyUtf8.constData(), size_t(keyUtf8.size())),
+        rust::Str(ext),
+        rust::Slice<const uint8_t>(reinterpret_cast<const uint8_t *>(data.constData()), size_t(data.size())));
+    if (saved.empty())
+        return std::nullopt;
+    return toQString(saved);
 }
 
-}
+} // namespace
 
 void LinkThumbnailStore::setFolder(const QUrl &folder)
 {
@@ -353,17 +223,18 @@ QVariantMap LinkThumbnailStore::thumbnail(const QString &pageUrl) const
 {
     const QUrl url(pageUrl);
     const QString directory = storeDirectory();
-    const Entry entry = readEntry(directory, entryKey(pageUrl));
+    const auto entry = readEntry(directory, entryKey(pageUrl));
     const QString request = directory + '\n' + pageUrl;
     const bool loading = pending_.contains(request);
     const bool failed = failed_.contains(request);
+    const QString imagePath = toQString(entry.image_path);
     return {
-        {QStringLiteral("source"), entry.image.isEmpty() ? QUrl{} : QUrl::fromLocalFile(entry.image)},
-        {QStringLiteral("title"), entry.details.value("title").toString()},
-        {QStringLiteral("website"), entry.details.value("website").toString(url.host())},
-        {QStringLiteral("supported"), previewUrl(url)},
-        {QStringLiteral("hasDetails"), entry.hasDetails()},
-        {QStringLiteral("complete"), entry.complete()},
+        {QStringLiteral("source"), imagePath.isEmpty() ? QUrl{} : QUrl::fromLocalFile(imagePath)},
+        {QStringLiteral("title"), toQString(entry.title)},
+        {QStringLiteral("website"), entry.has_details ? toQString(entry.website) : url.host()},
+        {QStringLiteral("supported"), isPreviewUrl(pageUrl)},
+        {QStringLiteral("hasDetails"), entry.has_details},
+        {QStringLiteral("complete"), entry.complete},
         {QStringLiteral("loading"), loading},
         {QStringLiteral("failed"), failed},
     };
@@ -372,45 +243,54 @@ QVariantMap LinkThumbnailStore::thumbnail(const QString &pageUrl) const
 void LinkThumbnailStore::requestThumbnail(const QString &pageUrl)
 {
     const QUrl url(pageUrl);
-    const QString directory = storeDirectory();
+    const QString vault = vaultDirectory(folder_);
+    const bool isVaultDir = !vault.isEmpty();
+    const QString directory = isVaultDir ? vault : appCacheDirectory();
     const QString request = directory + '\n' + pageUrl;
-    if (!previewUrl(url) || directory.isEmpty() || pending_.contains(request))
+    if (!isPreviewUrl(pageUrl) || directory.isEmpty() || pending_.contains(request))
         return;
     const QString key = entryKey(pageUrl);
-    const Entry entry = readEntry(directory, key);
+    const auto entry = readEntry(directory, key);
     failed_.remove(request);
-    if (entry.complete()) {
+    if (entry.complete) {
         emit thumbnailChanged(pageUrl);
         return;
     }
 
     pending_.insert(request);
     emit thumbnailChanged(pageUrl);
-    const QString imageName = entry.image.isEmpty() ? QString{} : QFileInfo(entry.image).fileName();
+    const QString existingImage = toQString(entry.image_path);
+    const QString imageName = existingImage.isEmpty() ? QString{} : QFileInfo(existingImage).fileName();
     download(network_, url, true,
-             [this, pageUrl, request, directory, key, imageName](const QUrl &resolvedUrl, const QByteArray &data, bool html) {
+             [this, pageUrl, request, directory, isVaultDir, key, imageName](const QUrl &resolvedUrl, const QByteArray &data, bool html) {
         if (data.isEmpty()) {
             failed_.insert(request);
         } else if (html) {
-            const auto preview = pagePreview(data, resolvedUrl);
-            if (imageName.isEmpty() && !preview.image.isEmpty()) {
-                download(network_, preview.image, false,
-                         [this, pageUrl, request, directory, key, preview](const QUrl &, const QByteArray &bytes, bool) {
+            const QByteArray urlUtf8 = resolvedUrl.toString().toUtf8();
+            const auto preview = notes_link_preview::extract_page_preview(
+                rust::Slice<const uint8_t>(reinterpret_cast<const uint8_t *>(data.constData()), size_t(data.size())),
+                rust::Str(urlUtf8.constData(), size_t(urlUtf8.size())));
+            const QString title = toQString(preview.title);
+            const QString website = toQString(preview.website);
+            const QString imageUrlStr = toQString(preview.image_url);
+            if (imageName.isEmpty() && !imageUrlStr.isEmpty()) {
+                download(network_, QUrl(imageUrlStr), false,
+                         [this, pageUrl, request, directory, isVaultDir, key, title, website](const QUrl &, const QByteArray &bytes, bool) {
                     // A failed download or write is left unrecorded so the preview can be
                     // retried. An image that cannot be decoded is recorded as no image.
-                    const auto image = bytes.isEmpty() ? std::nullopt : saveImage(directory, key, bytes);
-                    if (!writeEntry(directory, key, preview.title, preview.website, image) || !image)
+                    const auto image = bytes.isEmpty() ? std::nullopt : saveImage(directory, isVaultDir, key, bytes);
+                    if (!writeEntry(directory, isVaultDir, key, title, website, image) || !image)
                         failed_.insert(request);
                     finish(pageUrl, request);
                 });
                 return;
             }
-            if (!writeEntry(directory, key, preview.title, preview.website, imageName))
+            if (!writeEntry(directory, isVaultDir, key, title, website, imageName))
                 failed_.insert(request);
         } else {
-            const auto image = saveImage(directory, key, data);
+            const auto image = saveImage(directory, isVaultDir, key, data);
             if (!image || image->isEmpty()
-                || !writeEntry(directory, key, resolvedUrl.fileName(), resolvedUrl.host(), image))
+                || !writeEntry(directory, isVaultDir, key, resolvedUrl.fileName(), resolvedUrl.host(), image))
                 failed_.insert(request);
         }
         finish(pageUrl, request);

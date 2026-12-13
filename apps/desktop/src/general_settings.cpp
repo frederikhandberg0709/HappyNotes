@@ -1,29 +1,26 @@
 #include "general_settings.h"
+#include "notes-desktop/src/settings_bridge.cxx.h"
 
-#include <QDir>
-#include <QFileInfo>
 #include <QtQml/qqml.h>
 
 namespace {
 
-constexpr auto autoSaveKey = "saving/autoSave";
-constexpr auto mediaFolderModeKey = "media/folderMode";
-constexpr auto mediaFolderPathKey = "media/folderPath";
-constexpr auto defaultMediaFolderPathValue = "Media";
-constexpr auto fullWidthToolbarKey = "experimental/fullWidthToolbar";
-constexpr auto floatingSidebarsKey = "experimental/floatingSidebars";
-constexpr auto sidebarBlurKey = "experimental/sidebarBlur";
-constexpr auto sidebarBlurRadiusKey = "experimental/sidebarBlurRadius";
-// MultiEffect blurs up to 64 px.
-constexpr int defaultSidebarBlurRadiusValue = 48;
-constexpr int minimumSidebarBlurRadiusValue = 4;
-constexpr int maximumSidebarBlurRadiusValue = 64;
-constexpr auto sidebarOpacityKey = "experimental/sidebarOpacity";
-constexpr qreal defaultSidebarOpacityValue = 0.72;
-constexpr auto sidebarBorderOpacityKey = "appearance/sidebarBorderOpacity";
-constexpr qreal defaultSidebarBorderOpacityValue = 0.14;
-constexpr auto spaceSwitcherInSidebarKey = "experimental/spaceSwitcherInSidebar";
-constexpr auto canvasNameLabelsKey = "experimental/canvasNameLabels";
+QString toQString(const rust::String &s)
+{
+    return QString::fromUtf8(s.data(), qsizetype(s.size()));
+}
+
+rust::String toRustString(const QString &s)
+{
+    const QByteArray utf8 = s.toUtf8();
+    return rust::String(utf8.constData(), size_t(utf8.size()));
+}
+
+const notes_settings::SettingsConstants &constants()
+{
+    static const auto c = notes_settings::settings_constants();
+    return c;
+}
 
 QString urlToLocalPath(const QUrl &url)
 {
@@ -37,75 +34,6 @@ QString urlToLocalPath(const QUrl &url)
     return raw;
 }
 
-QVariantMap validateSubfolderPath(const QString &rawPath)
-{
-    QString normalizedInput = rawPath;
-    normalizedInput.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    const QStringList rawParts = normalizedInput.split(QLatin1Char('/'));
-
-    QStringList segments;
-    for (const QString &rawPart : rawParts) {
-        const QString part = rawPart.trimmed();
-        if (part.isEmpty() || part == QStringLiteral("."))
-            continue;
-        if (part == QStringLiteral("..")) {
-            return {
-                { QStringLiteral("ok"), false },
-                { QStringLiteral("error"), QObject::tr("Folder path cannot contain \"..\".") },
-            };
-        }
-        if (part.endsWith(QLatin1Char('.'))) {
-            return {
-                { QStringLiteral("ok"), false },
-                { QStringLiteral("error"), QObject::tr("Folder names cannot end with a period.") },
-            };
-        }
-        for (const QChar ch : part) {
-            const ushort code = ch.unicode();
-            if (code < 0x20 || code == 0x7f
-                || ch == QLatin1Char(':') || ch == QLatin1Char('*') || ch == QLatin1Char('?')
-                || ch == QLatin1Char('"') || ch == QLatin1Char('<') || ch == QLatin1Char('>')
-                || ch == QLatin1Char('|')) {
-                return {
-                    { QStringLiteral("ok"), false },
-                    { QStringLiteral("error"), QObject::tr("Folder name contains unsupported characters.") },
-                };
-            }
-        }
-        segments.append(part);
-    }
-
-    if (segments.isEmpty()) {
-        return {
-            { QStringLiteral("ok"), true },
-            { QStringLiteral("normalized"), QString::fromLatin1(defaultMediaFolderPathValue) },
-            { QStringLiteral("usedDefault"), true },
-        };
-    }
-
-    if (segments.first().compare(QStringLiteral(".happynotes"), Qt::CaseInsensitive) == 0) {
-        return {
-            { QStringLiteral("ok"), false },
-            { QStringLiteral("error"), QObject::tr("The .happynotes folder is reserved by HappyNotes.") },
-        };
-    }
-
-    return {
-        { QStringLiteral("ok"), true },
-        { QStringLiteral("normalized"), segments.join(QLatin1Char('/')) },
-        { QStringLiteral("usedDefault"), false },
-    };
-}
-
-QString storedMediaFolderPath(const QSettings &settings)
-{
-    const QString raw = settings.value(mediaFolderPathKey, QString::fromLatin1(defaultMediaFolderPathValue)).toString();
-    const QVariantMap result = validateSubfolderPath(raw);
-    if (result.value(QStringLiteral("ok")).toBool())
-        return result.value(QStringLiteral("normalized")).toString();
-    return QString::fromLatin1(defaultMediaFolderPathValue);
-}
-
 } // namespace
 
 void registerGeneralSettingsQmlType()
@@ -115,26 +43,49 @@ void registerGeneralSettingsQmlType()
 }
 
 GeneralSettings::GeneralSettings(QObject *parent)
-    : QObject(parent),
-      settings_(QStringLiteral("HAPPYDIAMOND"), QStringLiteral("HappyNotes")),
-      autoSave_(settings_.value(autoSaveKey, true).toBool()),
-      mediaFolderMode_(static_cast<MediaFolderMode>(qBound(
-          int(SpaceSubfolder),
-          settings_.value(mediaFolderModeKey, int(SpaceSubfolder)).toInt(),
-          int(CurrentFileSubfolder)))),
-      mediaFolderPath_(storedMediaFolderPath(settings_)),
-      fullWidthToolbar_(settings_.value(fullWidthToolbarKey, false).toBool()),
-      floatingSidebars_(settings_.value(floatingSidebarsKey, false).toBool()),
-      sidebarBlur_(settings_.value(sidebarBlurKey, true).toBool()),
-      sidebarBlurRadius_(qBound(minimumSidebarBlurRadiusValue,
-          settings_.value(sidebarBlurRadiusKey, defaultSidebarBlurRadiusValue).toInt(),
-          maximumSidebarBlurRadiusValue)),
-      sidebarOpacity_(qBound(0.0, settings_.value(sidebarOpacityKey, defaultSidebarOpacityValue).toDouble(), 1.0)),
-      sidebarBorderOpacity_(qBound(0.0,
-          settings_.value(sidebarBorderOpacityKey, defaultSidebarBorderOpacityValue).toDouble(), 1.0)),
-      spaceSwitcherInSidebar_(settings_.value(spaceSwitcherInSidebarKey, false).toBool()),
-      canvasNameLabels_(settings_.value(canvasNameLabelsKey, false).toBool())
+    : QObject(parent)
 {
+    const auto snapshot = notes_settings::load_general_settings();
+    autoSave_ = snapshot.auto_save;
+    mediaFolderMode_ = static_cast<MediaFolderMode>(snapshot.media_folder_mode);
+    mediaFolderPath_ = toQString(snapshot.media_folder_path);
+    fullWidthToolbar_ = snapshot.full_width_toolbar;
+    floatingSidebars_ = snapshot.floating_sidebars;
+    sidebarBlur_ = snapshot.sidebar_blur;
+    sidebarBlurRadius_ = snapshot.sidebar_blur_radius;
+    sidebarOpacity_ = snapshot.sidebar_opacity;
+    sidebarBorderOpacity_ = snapshot.sidebar_border_opacity;
+    spaceSwitcherInSidebar_ = snapshot.space_switcher_in_sidebar;
+    canvasNameLabels_ = snapshot.canvas_name_labels;
+}
+
+void GeneralSettings::persist()
+{
+    notes_settings::GeneralSettingsSnapshot snapshot;
+    snapshot.auto_save = autoSave_;
+    snapshot.media_folder_mode = int(mediaFolderMode_);
+    snapshot.media_folder_path = toRustString(mediaFolderPath_);
+    snapshot.full_width_toolbar = fullWidthToolbar_;
+    snapshot.floating_sidebars = floatingSidebars_;
+    snapshot.sidebar_blur = sidebarBlur_;
+    snapshot.sidebar_blur_radius = sidebarBlurRadius_;
+    snapshot.sidebar_opacity = sidebarOpacity_;
+    snapshot.sidebar_border_opacity = sidebarBorderOpacity_;
+    snapshot.space_switcher_in_sidebar = spaceSwitcherInSidebar_;
+    snapshot.canvas_name_labels = canvasNameLabels_;
+
+    const auto saved = notes_settings::save_general_settings(snapshot);
+    autoSave_ = saved.auto_save;
+    mediaFolderMode_ = static_cast<MediaFolderMode>(saved.media_folder_mode);
+    mediaFolderPath_ = toQString(saved.media_folder_path);
+    fullWidthToolbar_ = saved.full_width_toolbar;
+    floatingSidebars_ = saved.floating_sidebars;
+    sidebarBlur_ = saved.sidebar_blur;
+    sidebarBlurRadius_ = saved.sidebar_blur_radius;
+    sidebarOpacity_ = saved.sidebar_opacity;
+    sidebarBorderOpacity_ = saved.sidebar_border_opacity;
+    spaceSwitcherInSidebar_ = saved.space_switcher_in_sidebar;
+    canvasNameLabels_ = saved.canvas_name_labels;
 }
 
 void GeneralSettings::setAutoSave(bool enabled)
@@ -142,7 +93,7 @@ void GeneralSettings::setAutoSave(bool enabled)
     if (autoSave_ == enabled)
         return;
     autoSave_ = enabled;
-    settings_.setValue(autoSaveKey, enabled);
+    persist();
     emit autoSaveChanged();
 }
 
@@ -152,89 +103,63 @@ void GeneralSettings::setMediaFolderMode(MediaFolderMode mode)
     if (mediaFolderMode_ == mode)
         return;
     mediaFolderMode_ = mode;
-    settings_.setValue(mediaFolderModeKey, int(mediaFolderMode_));
+    persist();
     emit mediaFolderModeChanged();
 }
 
 void GeneralSettings::setMediaFolderPath(const QString &path)
 {
-    const QVariantMap validation = validateSubfolderPath(path);
-    if (!validation.value(QStringLiteral("ok")).toBool())
+    const QByteArray utf8 = path.toUtf8();
+    const auto validation = notes_settings::validate_media_folder(rust::Str(utf8.constData(), size_t(utf8.size())));
+    if (!validation.ok)
         return;
-    const QString normalized = validation.value(QStringLiteral("normalized")).toString();
+    const QString normalized = toQString(validation.normalized);
     if (mediaFolderPath_ == normalized)
         return;
     mediaFolderPath_ = normalized;
-    settings_.setValue(mediaFolderPathKey, mediaFolderPath_);
+    persist();
     emit mediaFolderPathChanged();
 }
 
 QString GeneralSettings::defaultMediaFolderPath() const
 {
-    return QString::fromLatin1(defaultMediaFolderPathValue);
+    return toQString(constants().default_media_folder_path);
 }
 
 QVariantMap GeneralSettings::validateMediaFolderPath(const QString &rawPath) const
 {
-    return validateSubfolderPath(rawPath);
+    const QByteArray utf8 = rawPath.toUtf8();
+    const auto res = notes_settings::validate_media_folder(rust::Str(utf8.constData(), size_t(utf8.size())));
+    if (!res.ok) {
+        return {
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("error"), toQString(res.error) },
+        };
+    }
+    return {
+        { QStringLiteral("ok"), true },
+        { QStringLiteral("normalized"), toQString(res.normalized) },
+        { QStringLiteral("usedDefault"), res.used_default },
+    };
 }
 
 QVariantMap GeneralSettings::resolveChosenMediaFolder(const QUrl &workspaceUrl, const QUrl &chosenFolderUrl) const
 {
-    const QString workspacePath = urlToLocalPath(workspaceUrl);
-    const QString chosenPath = urlToLocalPath(chosenFolderUrl);
-    if (workspacePath.isEmpty() || chosenPath.isEmpty()) {
+    const QByteArray wsUtf8 = urlToLocalPath(workspaceUrl).toUtf8();
+    const QByteArray chosenUtf8 = urlToLocalPath(chosenFolderUrl).toUtf8();
+    const auto res = notes_settings::resolve_chosen_media_folder(
+        rust::Str(wsUtf8.constData(), size_t(wsUtf8.size())),
+        rust::Str(chosenUtf8.constData(), size_t(chosenUtf8.size())));
+    if (!res.ok) {
         return {
             { QStringLiteral("ok"), false },
-            { QStringLiteral("error"), tr("Could not read the chosen folder.") },
+            { QStringLiteral("error"), toQString(res.error) },
         };
     }
-
-    const QFileInfo workspaceInfo(workspacePath);
-    const QFileInfo chosenInfo(chosenPath);
-    if (!workspaceInfo.isDir() || !chosenInfo.isDir()) {
-        return {
-            { QStringLiteral("ok"), false },
-            { QStringLiteral("error"), tr("Choose an existing folder inside the current Space.") },
-        };
-    }
-
-    const QString canonicalWorkspace = workspaceInfo.canonicalFilePath();
-    const QString canonicalChosen = chosenInfo.canonicalFilePath();
-    if (canonicalWorkspace.isEmpty() || canonicalChosen.isEmpty()) {
-        return {
-            { QStringLiteral("ok"), false },
-            { QStringLiteral("error"), tr("Could not resolve the chosen folder.") },
-        };
-    }
-
-    const QString rel = QDir(canonicalWorkspace).relativeFilePath(canonicalChosen);
-    if (rel.isEmpty() || rel == QStringLiteral(".")) {
-        return {
-            { QStringLiteral("ok"), true },
-            { QStringLiteral("isSpaceRoot"), true },
-            { QStringLiteral("relativePath"), QString() },
-        };
-    }
-
-    if (rel == QStringLiteral("..")
-        || rel.startsWith(QStringLiteral("../"))
-        || rel.startsWith(QStringLiteral("..\\"))
-        || QDir::isAbsolutePath(rel)) {
-        return {
-            { QStringLiteral("ok"), false },
-            { QStringLiteral("error"), tr("Choose a folder inside the current Space.") },
-        };
-    }
-
-    const QVariantMap validated = validateSubfolderPath(rel);
-    if (!validated.value(QStringLiteral("ok")).toBool())
-        return validated;
-
     return {
         { QStringLiteral("ok"), true },
-        { QStringLiteral("isSpaceRoot"), false },
-        { QStringLiteral("relativePath"), validated.value(QStringLiteral("normalized")).toString() },
+        { QStringLiteral("isSpaceRoot"), res.is_space_root },
+        { QStringLiteral("relativePath"), toQString(res.relative_path) },
     };
 }
 
@@ -243,7 +168,7 @@ void GeneralSettings::setFullWidthToolbar(bool enabled)
     if (fullWidthToolbar_ == enabled)
         return;
     fullWidthToolbar_ = enabled;
-    settings_.setValue(fullWidthToolbarKey, enabled);
+    persist();
     emit fullWidthToolbarChanged();
 }
 
@@ -252,7 +177,7 @@ void GeneralSettings::setFloatingSidebars(bool enabled)
     if (floatingSidebars_ == enabled)
         return;
     floatingSidebars_ = enabled;
-    settings_.setValue(floatingSidebarsKey, enabled);
+    persist();
     emit floatingSidebarsChanged();
 }
 
@@ -261,23 +186,23 @@ void GeneralSettings::setSidebarBlur(bool enabled)
     if (sidebarBlur_ == enabled)
         return;
     sidebarBlur_ = enabled;
-    settings_.setValue(sidebarBlurKey, enabled);
+    persist();
     emit sidebarBlurChanged();
 }
 
 void GeneralSettings::setSidebarBlurRadius(int radius)
 {
-    radius = qBound(minimumSidebarBlurRadiusValue, radius, maximumSidebarBlurRadiusValue);
+    radius = qBound(minimumSidebarBlurRadius(), radius, maximumSidebarBlurRadius());
     if (sidebarBlurRadius_ == radius)
         return;
     sidebarBlurRadius_ = radius;
-    settings_.setValue(sidebarBlurRadiusKey, radius);
+    persist();
     emit sidebarBlurRadiusChanged();
 }
 
-int GeneralSettings::defaultSidebarBlurRadius() const { return defaultSidebarBlurRadiusValue; }
-int GeneralSettings::minimumSidebarBlurRadius() const { return minimumSidebarBlurRadiusValue; }
-int GeneralSettings::maximumSidebarBlurRadius() const { return maximumSidebarBlurRadiusValue; }
+int GeneralSettings::defaultSidebarBlurRadius() const { return constants().default_sidebar_blur_radius; }
+int GeneralSettings::minimumSidebarBlurRadius() const { return constants().min_sidebar_blur_radius; }
+int GeneralSettings::maximumSidebarBlurRadius() const { return constants().max_sidebar_blur_radius; }
 
 void GeneralSettings::setSidebarOpacity(qreal opacity)
 {
@@ -285,11 +210,11 @@ void GeneralSettings::setSidebarOpacity(qreal opacity)
     if (qFuzzyCompare(sidebarOpacity_, opacity))
         return;
     sidebarOpacity_ = opacity;
-    settings_.setValue(sidebarOpacityKey, opacity);
+    persist();
     emit sidebarOpacityChanged();
 }
 
-qreal GeneralSettings::defaultSidebarOpacity() const { return defaultSidebarOpacityValue; }
+qreal GeneralSettings::defaultSidebarOpacity() const { return constants().default_sidebar_opacity; }
 
 void GeneralSettings::setSidebarBorderOpacity(qreal opacity)
 {
@@ -297,18 +222,18 @@ void GeneralSettings::setSidebarBorderOpacity(qreal opacity)
     if (qFuzzyCompare(sidebarBorderOpacity_, opacity))
         return;
     sidebarBorderOpacity_ = opacity;
-    settings_.setValue(sidebarBorderOpacityKey, opacity);
+    persist();
     emit sidebarBorderOpacityChanged();
 }
 
-qreal GeneralSettings::defaultSidebarBorderOpacity() const { return defaultSidebarBorderOpacityValue; }
+qreal GeneralSettings::defaultSidebarBorderOpacity() const { return constants().default_sidebar_border_opacity; }
 
 void GeneralSettings::setSpaceSwitcherInSidebar(bool enabled)
 {
     if (spaceSwitcherInSidebar_ == enabled)
         return;
     spaceSwitcherInSidebar_ = enabled;
-    settings_.setValue(spaceSwitcherInSidebarKey, enabled);
+    persist();
     emit spaceSwitcherInSidebarChanged();
 }
 
@@ -317,6 +242,6 @@ void GeneralSettings::setCanvasNameLabels(bool enabled)
     if (canvasNameLabels_ == enabled)
         return;
     canvasNameLabels_ = enabled;
-    settings_.setValue(canvasNameLabelsKey, enabled);
+    persist();
     emit canvasNameLabelsChanged();
 }

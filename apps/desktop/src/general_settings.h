@@ -2,7 +2,6 @@
 #define NOTES_QT_EDITOR_GENERAL_SETTINGS_H
 
 #include <QObject>
-#include <QSettings>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -100,7 +99,8 @@ signals:
     void canvasNameLabelsChanged();
 
 private:
-    QSettings settings_;
+    void persist();
+
     bool autoSave_;
     MediaFolderMode mediaFolderMode_;
     QString mediaFolderPath_;
