@@ -472,6 +472,11 @@ impl NotesController {
         self.bookmarks.remove_bookmark(path)
     }
 
+    /// Re-reads the active workspace's bookmarks from disk; returns whether they changed.
+    pub fn refresh_bookmarks(&mut self) -> bool {
+        self.bookmarks.refresh_from_disk()
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------

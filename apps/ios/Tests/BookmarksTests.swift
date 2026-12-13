@@ -1,0 +1,276 @@
+import XCTest
+@testable import HappyNotes
+
+@MainActor
+final class BookmarksTests: XCTestCase {
+    private var tempDir: URL!
+    private var windows: [UIWindow] = []
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HappyNotesBookmarksTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        for window in windows {
+            window.isHidden = true
+        }
+        windows = []
+        if let tempDir {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        try super.tearDownWithError()
+    }
+
+    func testScreenListsNewestFirstFiltersAndRemoves() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let projects = URL(fileURLWithPath: space.path).appendingPathComponent("Projects", isDirectory: true)
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let ideas = try writeNote("Ideas.md", in: URL(fileURLWithPath: space.path))
+        let roadmap = try writeNote("Roadmap.md", in: projects)
+
+        let screen = BookmarksViewController(store: store)
+        host(screen)
+        XCTAssertEqual(screen.emptyStateTextForTesting, "No Bookmarks")
+        XCTAssertNil(screen.navigationItem.searchController, "No filter field until something is bookmarked")
+
+        try await store.setBookmarked(true, path: ideas.path)
+        try await store.setBookmarked(true, path: roadmap.path)
+        try await waitUntil { screen.visibleBookmarkPathsForTesting.count == 2 }
+
+        // Most recently added first, keyed by the Space-relative path.
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, ["Projects/Roadmap.md", "Ideas.md"])
+        XCTAssertNil(screen.emptyStateTextForTesting)
+        XCTAssertNotNil(screen.navigationItem.searchController)
+
+        // The filter matches folder names too, like desktop.
+        screen.setFilterForTesting("projects")
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, ["Projects/Roadmap.md"])
+        screen.setFilterForTesting("nothing-matches")
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, [])
+        XCTAssertEqual(screen.emptyStateTextForTesting, "No Matching Bookmarks")
+        screen.setFilterForTesting("")
+
+        let menu = try XCTUnwrap(screen.contextMenuForTesting(path: "Ideas.md"))
+        XCTAssertEqual(flattenMenuActions(menu).map(\.title), ["Open", "Show in Files", "Copy Path", "Remove Bookmark"])
+
+        let ideasBookmark = try XCTUnwrap(store.bookmarks().first { $0.path == "Ideas.md" })
+        screen.remove(ideasBookmark)
+        try await waitUntil { screen.visibleBookmarkPathsForTesting == ["Projects/Roadmap.md"] }
+        XCTAssertFalse(store.isBookmarked(path: ideas.path))
+    }
+
+    func testMissingFilesStayListedButCannotBeOpened() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let note = try writeNote("Gone.md", in: URL(fileURLWithPath: space.path))
+        try await store.setBookmarked(true, path: note.path)
+
+        let screen = BookmarksViewController(store: store)
+        host(screen)
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, ["Gone.md"])
+
+        try FileManager.default.removeItem(at: note)
+        screen.reloadBookmarks(animated: false)
+
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, ["Gone.md"])
+        XCTAssertEqual(store.bookmarks().first?.exists, false)
+        let menu = try XCTUnwrap(screen.contextMenuForTesting(path: "Gone.md"))
+        let actions = flattenMenuActions(menu)
+        XCTAssertTrue(actions.first { $0.title == "Open" }?.attributes.contains(.disabled) ?? false)
+        XCTAssertFalse(actions.first { $0.title == "Remove Bookmark" }?.attributes.contains(.disabled) ?? true)
+    }
+
+    func testRenamingAndTrashingUpdateBookmarks() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let note = try await store.createMarkdownFile(in: space.path)
+        try await store.setBookmarked(true, path: note.path)
+
+        let screen = BookmarksViewController(store: store)
+        host(screen)
+
+        let renamed = try await store.renameItem(entry: note, newName: "Renamed.md")
+        try await waitUntil { screen.visibleBookmarkPathsForTesting == ["Renamed.md"] }
+        XCTAssertTrue(store.isBookmarked(path: renamed.newPath))
+
+        try await store.trashItem(path: renamed.newPath)
+        try await waitUntil { screen.visibleBookmarkPathsForTesting.isEmpty }
+        XCTAssertEqual(screen.emptyStateTextForTesting, "No Bookmarks")
+    }
+
+    func testOutsideWritesAreReloadedFromDisk() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        _ = try writeNote("Synced.md", in: URL(fileURLWithPath: space.path))
+
+        let screen = BookmarksViewController(store: store)
+        host(screen)
+
+        // Another device (or the desktop app) writes bookmarks.json directly.
+        let storeFile = URL(fileURLWithPath: space.path)
+            .appendingPathComponent(".happynotes", isDirectory: true)
+            .appendingPathComponent("bookmarks.json")
+        try FileManager.default.createDirectory(
+            at: storeFile.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try #"{"version":1,"bookmarks":[{"path":"Synced.md","bookmarkedAt":"2026-12-05T13:45:12Z"}]}"#
+            .write(to: storeFile, atomically: true, encoding: .utf8)
+
+        await store.refreshBookmarksFromDisk()
+        try await waitUntil { screen.visibleBookmarkPathsForTesting == ["Synced.md"] }
+    }
+
+    func testSelectingBookmarkOpensItInFilesTab() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let folder = URL(fileURLWithPath: space.path).appendingPathComponent("Apps", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let note = try writeNote("Ideas.md", in: folder)
+        try await store.setBookmarked(true, path: note.path)
+
+        let root = RootTabBarController(store: store)
+        host(root)
+        let screen = root.bookmarksViewController
+        screen.loadViewIfNeeded()
+
+        let bookmark = try XCTUnwrap(store.bookmarks().first)
+        screen.open(bookmark)
+
+        XCTAssertTrue(root.selectedViewController === root.filesController)
+        XCTAssertEqual(
+            root.filesController.activeDocumentPath.map(BookmarkManager.normalizePath),
+            BookmarkManager.normalizePath(note.path)
+        )
+        // The Files stack lands on the note's folder so Back returns there.
+        XCTAssertEqual(
+            root.filesController.filesNavigation.viewControllers.count,
+            2
+        )
+    }
+
+    func testNoSpaceShowsEmptyState() {
+        let store = NotesStore(
+            dataDirectory: tempDir.appendingPathComponent("AppData", isDirectory: true),
+            httpFetcher: nil,
+            trashProvider: FileManagerTrashProvider(),
+            notificationCenter: NotificationCenter()
+        )
+        let screen = BookmarksViewController(store: store)
+        host(screen)
+        XCTAssertNil(screen.spacePath)
+        XCTAssertEqual(screen.emptyStateTextForTesting, "No Space Open")
+    }
+
+    func testShortDatesMatchDesktop() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let now = try XCTUnwrap(BookmarkDateFormatting.date(from: "2026-12-13T18:00:00Z"))
+
+        let today = BookmarkDateFormatting.shortDate("2026-12-13T09:30:00Z", now: now, calendar: calendar)
+        let thisYear = BookmarkDateFormatting.shortDate("2026-03-05T09:30:00Z", now: now, calendar: calendar)
+        let lastYear = BookmarkDateFormatting.shortDate("2025-03-05T09:30:00Z", now: now, calendar: calendar)
+
+        XCTAssertFalse(today.contains("Dec"), "Today shows only the time")
+        XCTAssertFalse(thisYear.contains("2026"))
+        XCTAssertTrue(lastYear.contains("2025"))
+        XCTAssertEqual(BookmarkDateFormatting.shortDate("not a date"), "")
+    }
+
+    /// Writes light and dark screenshots when `BOOKMARKS_SNAPSHOT_DIR` is set.
+    func testSnapshot() async throws {
+        guard let outDir = ProcessInfo.processInfo.environment["BOOKMARKS_SNAPSHOT_DIR"] else {
+            throw XCTSkip("Set BOOKMARKS_SNAPSHOT_DIR to write screenshots")
+        }
+        let (store, space) = try await makeStoreWithSpace()
+        let root = URL(fileURLWithPath: space.path)
+        let projects = root.appendingPathComponent("Projects/2026", isDirectory: true)
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        for name in ["Reading list.md", "Groceries.md"] {
+            try await store.setBookmarked(true, path: try writeNote(name, in: root).path)
+        }
+        let board = projects.appendingPathComponent("Roadmap.canvas.json")
+        try #"{"cards":[]}"#.write(to: board, atomically: true, encoding: .utf8)
+        try await store.setBookmarked(true, path: board.path)
+        let gone = try writeNote("Old draft.md", in: projects)
+        try await store.setBookmarked(true, path: gone.path)
+        try FileManager.default.removeItem(at: gone)
+        try await store.setBookmarked(true, path: try writeNote("Ideas.md", in: projects).path)
+
+        let screen = BookmarksViewController(store: store)
+        let nav = UINavigationController(rootViewController: screen)
+        nav.navigationBar.prefersLargeTitles = true
+        let window = host(nav)
+        for (style, name): (UIUserInterfaceStyle, String) in [(.light, "light"), (.dark, "dark")] {
+            window.overrideUserInterfaceStyle = style
+            window.layoutIfNeeded()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try image.pngData()?.write(to: URL(fileURLWithPath: outDir).appendingPathComponent("bookmarks-\(name).png"))
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func makeStoreWithSpace() async throws -> (NotesStore, SpaceDto) {
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+        let store = NotesStore(
+            dataDirectory: tempDir.appendingPathComponent("AppData", isDirectory: true),
+            httpFetcher: nil,
+            trashProvider: FileManagerTrashProvider { url in try FileManager.default.removeItem(at: url) },
+            notificationCenter: NotificationCenter()
+        )
+        let space = try await store.createSpace(inParent: spacesParent, name: "Personal")
+        return (store, space)
+    }
+
+    private func writeNote(_ name: String, in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try "# \(name)\n".write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    @discardableResult
+    private func host(_ controller: UIViewController) -> UIWindow {
+        // A scene-backed window actually renders, which the screenshots need.
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+            window = UIWindow(windowScene: scene)
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        }
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        windows.append(window)
+        return window
+    }
+
+    /// Lets queued main-actor work (notification observers) run until `condition` holds.
+    private func waitUntil(
+        timeout: TimeInterval = 2,
+        _ condition: () -> Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline {
+                XCTFail("Timed out waiting for condition", file: file, line: line)
+                return
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    private func flattenMenuActions(_ menu: UIMenu) -> [UIAction] {
+        menu.children.flatMap { child -> [UIAction] in
+            if let action = child as? UIAction { return [action] }
+            if let submenu = child as? UIMenu { return flattenMenuActions(submenu) }
+            return []
+        }
+    }
+}

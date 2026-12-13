@@ -2489,6 +2489,13 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     
     func openWorkspace(folder: String) throws 
     
+    /**
+     * Re-reads the active workspace's `bookmarks.json` after outside changes (another
+     * app or a sync). Returns whether the list changed; `revisions().bookmarks` moves
+     * only then.
+     */
+    func refreshBookmarks()  -> Bool
+    
     func refreshQuickOpen(openTabs: [QuickOpenTabInputDto], recentFiles: [QuickOpenRecentInputDto], activeTabId: Int32, activeFile: String?)  -> UInt64
     
     func reloadSpaces() 
@@ -2832,6 +2839,20 @@ open func openWorkspace(folder: String)throws   {try rustCallWithError(FfiConver
         FfiConverterString.lower(folder),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * Re-reads the active workspace's `bookmarks.json` after outside changes (another
+     * app or a sync). Returns whether the list changed; `revisions().bookmarks` moves
+     * only then.
+     */
+open func refreshBookmarks() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_refresh_bookmarks(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
 }
     
 open func refreshQuickOpen(openTabs: [QuickOpenTabInputDto], recentFiles: [QuickOpenRecentInputDto], activeTabId: Int32, activeFile: String?) -> UInt64  {
@@ -12104,6 +12125,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_open_workspace() != 14022) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_refresh_bookmarks() != 26765) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open() != 30490) {

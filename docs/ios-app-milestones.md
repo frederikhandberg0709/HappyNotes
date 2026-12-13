@@ -35,7 +35,7 @@ Last updated 2026-12-13. Legend: ✅ implemented · 🟡 partly implemented · �
 | 2 | Spaces, files & storage access | ✅ | `ecd4491`, `0da7a28` | `BookmarkManagerTests`, `WorkspaceOperationsTests` | — |
 | 3 | Live Markdown editor | ✅ | `ecd4491` | `LiveMarkdownEditorTests` | Physical-device IME/dictation pass is not recorded here. |
 | 4 | Rich blocks | ✅ | This change (see [Milestone 4 status](#milestone-4-status)) | `RichBlocksEditorTests`, `round_trip.rs::rich_block_editing_round_trips_through_the_ffi` | Rotation/resize alignment, cell editing, pickers and Find on hardware; see the checklist below. |
-| 5 | Search, quick open, bookmarks & settings | 🟡 | `bc6472a`, `0efd235` | `GlobalSearchTests` | Workspace search is done. Quick open sheet, bookmarks section, settings screens, and the lock-contention measurement are open. |
+| 5 | Search, quick open, bookmarks & settings | 🟡 | `bc6472a`, `0efd235`, bookmarks in this change | `GlobalSearchTests`, `BookmarksTests`, `bookmarks.rs::refresh_picks_up_outside_changes_and_keeps_list_when_unreadable` | Workspace search and bookmarks are done. Quick open sheet, settings screens, and the lock-contention measurement are open. Bookmark sync from desktop over iCloud Drive has not been tried on a device. |
 | 6 | Infinite canvas | ⬜ | — | — | — |
 | 7 | iPadOS productivity | ⬜ | — | — | The editor already has hardware shortcuts (formatting, paragraph moves, ⌘S, ⌘F), but no Milestone 7 deliverable is complete. |
 | 8 | Device validation & accessibility | ⬜ | — | — | — |
@@ -160,13 +160,19 @@ Each deliverable, the code that implements it, and how it was checked. "Sim" mea
 
 ## 5. Search, quick open, bookmarks & settings
 
-**Status:** 🟡 Workspace search (Search tab, global across Spaces) is implemented in `bc6472a` / `0efd235`. Document Search is the editor's Find (Milestone 4), so the Search tab has no Document scope. Quick open, bookmarks, settings, and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
+**Status:** 🟡 Workspace search (Search tab, global across Spaces) is implemented in `bc6472a` / `0efd235`. Document Search is the editor's Find (Milestone 4), so the Search tab has no Document scope. Bookmarks are implemented (see below). Quick open, settings, and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
 
 **Deliverables**
 
 - Workspace search screen (`searchWorkspace` with `SearchOptionsDto`) grouped by file, jumping to the match in the editor.
 - Quick open (`refreshQuickOpen`, `searchQuickOpen`) as a sheet on iPhone and a centered popover on iPad. iOS supplies recents from its own state restoration data.
-- Bookmarks section in the sidebar (`bookmarks`, `addBookmark`, `removeBookmark`, `isBookmarked`).
+- ✅ Bookmarks (`bookmarks`, `addBookmark`, `removeBookmark`, `isBookmarked`, `refreshBookmarks`). On iOS this is the Bookmarks tab (`BookmarksViewController`) rather than a sidebar section, since the Files split view already owns the sidebar:
+  - **Adding:** "Bookmark" / "Remove Bookmark" (desktop's labels) in a file's context menu in Files and in the open note's ⋯ menu. Files only, as on desktop. The item is hidden for a note outside the active Space (opened from Search), because bookmarks live in the active Space's `.happynotes/bookmarks.json`.
+  - **List:** the active Space's bookmarks, most recently added first, with the Space name as the section header. Rows show the name with its faded extension, the folder, and desktop's short date (time today, "Dec 5" this year, "Dec 5, 2025" otherwise). A filter field matches the Space-relative path, like desktop's "Filter bookmarks…".
+  - **Actions:** tap opens the file in the Files tab with the browser stack on its folder. Context menu: Open, Show in Files, Copy Path, Remove Bookmark. Swipe to remove.
+  - **Missing files** stay listed, dimmed and marked "Missing". Tapping one offers to remove it.
+  - **Staying current:** renames, moves and trash inside the app relocate or drop bookmarks in Rust. `refreshBookmarks` (added to the FFI for iOS) re-reads `bookmarks.json` when the screen appears, when the app returns to the foreground, and on external changes in the Space, so bookmarks made on desktop show up. It only bumps the revision when the list changed, and keeps the list if the file is unreadable (for example an iCloud placeholder).
+  - **Empty states:** "No Space Open", "No Bookmarks" (with how to add one), and "No Matching Bookmarks" with Clear Filter.
 - Settings screens for the `SettingsDto` sections that apply on iOS (theme mode, editor and media settings). Desktop-only options (window style, backdrop) are hidden, not stubbed.
 - **Lock contention check:** measure main-thread latency of `livePresentation` and `applyUtf16Edit` while a workspace search runs. If it exceeds one frame, do the related [FFI follow-up](#ffi-follow-ups) before closing the milestone.
 

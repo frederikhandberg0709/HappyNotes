@@ -505,6 +505,10 @@ final class NoteEditorViewController: UIViewController {
             UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
                 self?.promptRename()
             },
+            // Deferred so the title reflects bookmarks changed elsewhere since the last open.
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.makeBookmarkMenuElements() ?? [])
+            },
         ])
         let panels = UIMenu(title: "", options: .displayInline, children: [
             UIAction(title: "Find…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
@@ -1551,6 +1555,35 @@ extension NoteEditorViewController {
         updateMoreMenu()
         refreshPresentation()
         UIAccessibility.post(notification: .layoutChanged, argument: textView)
+    }
+
+    /// "Bookmark" / "Remove Bookmark" for the open note (desktop's labels). Empty
+    /// when the note is outside the active Space, e.g. opened from Search.
+    fileprivate func makeBookmarkMenuElements() -> [UIMenuElement] {
+        let currentPath = ((try? session?.path()) ?? nil) ?? notePath
+        guard store.canBookmark(path: currentPath) else { return [] }
+        let isBookmarked = store.isBookmarked(path: currentPath)
+        return [
+            UIAction(
+                title: isBookmarked ? "Remove Bookmark" : "Bookmark",
+                image: UIImage(systemName: isBookmarked ? "bookmark.slash" : "bookmark")
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        try await self.store.setBookmarked(!isBookmarked, path: currentPath)
+                    } catch {
+                        let failure = UIAlertController(
+                            title: "Could Not Update Bookmarks",
+                            message: error.localizedDescription,
+                            preferredStyle: .alert
+                        )
+                        failure.addAction(UIAlertAction(title: "OK", style: .default))
+                        self.present(failure, animated: true)
+                    }
+                }
+            },
+        ]
     }
 
     /// Copies Reading-mode selections as rendered text rather than Markdown source.

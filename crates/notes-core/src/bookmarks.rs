@@ -94,6 +94,23 @@ impl BookmarkStore {
         self.apply_entries(entries);
     }
 
+    /// Re-reads `bookmarks.json` after changes made outside this store (another app, or a
+    /// sync from another device). The revision moves only when the list changed, and an
+    /// unreadable file (for example an iCloud placeholder) keeps the current list.
+    pub fn refresh_from_disk(&mut self) -> bool {
+        let Some(root) = self.root.as_deref() else {
+            return false;
+        };
+        let Ok(entries) = load_bookmarks(&store_path(root)) else {
+            return false;
+        };
+        if entries == self.entries {
+            return false;
+        }
+        self.apply_entries(entries);
+        true
+    }
+
     /// Returns resolved bookmarks, most recently added first.
     pub fn items(&self) -> Vec<BookmarkItem> {
         let Some(root) = self.root.as_deref() else {
@@ -502,6 +519,32 @@ mod tests {
 
         store.remove_trashed(&moved, false);
         assert_eq!(store.count(), 0);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refresh_picks_up_outside_changes_and_keeps_list_when_unreadable() {
+        let root = temp_root("refresh");
+        let note = root.join("a.md");
+        fs::write(&note, b"# A").unwrap();
+
+        let mut store = BookmarkStore::for_workspace(root.clone());
+        let mut other = BookmarkStore::for_workspace(root.clone());
+        let revision = store.revision();
+        assert!(!store.refresh_from_disk());
+        assert_eq!(store.revision(), revision);
+
+        // Another writer (desktop, or a synced device) adds a bookmark.
+        other.add_bookmark(&note).unwrap();
+        assert!(store.refresh_from_disk());
+        assert!(store.revision() != revision);
+        assert!(store.is_bookmarked_path(&note));
+
+        // An unreadable file keeps the current list instead of clearing it.
+        fs::write(store_path(&root), "{ broken").unwrap();
+        assert!(!store.refresh_from_disk());
+        assert!(store.is_bookmarked_path(&note));
 
         let _ = fs::remove_dir_all(&root);
     }

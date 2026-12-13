@@ -917,7 +917,7 @@ final class FileBrowserViewController: UIViewController {
     }
 
     private func makeContextMenu(for entry: FileEntryDto) -> UIMenu {
-        UIMenu(children: [
+        let fileActions = UIMenu(options: .displayInline, children: [
             UIAction(
                 title: "Rename…",
                 image: UIImage(systemName: "pencil")
@@ -936,14 +936,44 @@ final class FileBrowserViewController: UIViewController {
             ) { [weak self] _ in
                 self?.duplicate(entry: entry)
             },
-            UIAction(
-                title: "Move to Trash",
-                image: UIImage(systemName: "trash"),
-                attributes: .destructive
-            ) { [weak self] _ in
-                self?.trash(entry: entry)
-            },
         ])
+        let trashAction = UIAction(
+            title: "Move to Trash",
+            image: UIImage(systemName: "trash"),
+            attributes: .destructive
+        ) { [weak self] _ in
+            self?.trash(entry: entry)
+        }
+
+        var sections: [UIMenuElement] = [fileActions]
+        if let bookmarkAction = makeBookmarkAction(for: entry) {
+            sections.append(UIMenu(options: .displayInline, children: [bookmarkAction]))
+        }
+        sections.append(UIMenu(options: .displayInline, children: [trashAction]))
+        return UIMenu(children: sections)
+    }
+
+    /// "Bookmark" / "Remove Bookmark" (desktop's labels). Only files are bookmarkable.
+    private func makeBookmarkAction(for entry: FileEntryDto) -> UIAction? {
+        guard !entry.isDir, store.canBookmark(path: entry.path) else { return nil }
+        let isBookmarked = store.isBookmarked(path: entry.path)
+        return UIAction(
+            title: isBookmarked ? "Remove Bookmark" : "Bookmark",
+            image: UIImage(systemName: isBookmarked ? "bookmark.slash" : "bookmark")
+        ) { [weak self] _ in
+            self?.setBookmarked(!isBookmarked, entry: entry)
+        }
+    }
+
+    private func setBookmarked(_ bookmarked: Bool, entry: FileEntryDto) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.store.setBookmarked(bookmarked, path: entry.path)
+            } catch {
+                self.presentError(error)
+            }
+        }
     }
 
     private func presentError(_ error: Error) {

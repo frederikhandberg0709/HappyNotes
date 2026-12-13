@@ -337,6 +337,14 @@ impl NotesController {
         Ok(())
     }
 
+    /// Re-reads the active workspace's `bookmarks.json` after outside changes (another
+    /// app or a sync). Returns whether the list changed; `revisions().bookmarks` moves
+    /// only then.
+    pub fn refresh_bookmarks(&self) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.refresh_bookmarks()
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------

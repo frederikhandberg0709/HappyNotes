@@ -187,6 +187,7 @@ final class NotesStore {
 
     private func handleExternalChange(changedPath: String?) async {
         await reloadSpaces()
+        await refreshBookmarksFromDisk()
         var userInfo: [AnyHashable: Any] = [:]
         if let changedPath {
             userInfo[Self.changedDirectoryPathKey] = changedPath
@@ -321,8 +322,58 @@ final class NotesStore {
         bookmarkManager.accessState(forSpacePath: space.path)
     }
 
+    /// The active Space's bookmarks, most recently added first. Rust checks each
+    /// target's `exists` on disk, which needs the Space's security scope.
     func bookmarks() -> [BookmarkDto] {
-        performInteractive { $0.bookmarks() }
+        if let workspace = activeWorkspace(),
+           let items = try? bookmarkManager.withAccess(toPath: workspace, body: {
+               performInteractive { $0.bookmarks() }
+           })
+        {
+            return items
+        }
+        return performInteractive { $0.bookmarks() }
+    }
+
+    /// Re-reads the active Space's `bookmarks.json` after outside changes (the
+    /// desktop app, or a sync from another device). Posts
+    /// `bookmarksDidChangeNotification` only when the list changed.
+    func refreshBookmarksFromDisk() async {
+        guard let workspace = activeWorkspace() else { return }
+        let bookmarkManager = self.bookmarkManager
+        _ = await performBackground { controller -> Bool in
+            (try? bookmarkManager.withAccess(toPath: workspace) { controller.refreshBookmarks() }) ?? false
+        }
+    }
+
+    /// Bookmarks live in the active Space's `.happynotes/bookmarks.json`, so only
+    /// files inside the active Space can be bookmarked (a note opened from
+    /// Search in another Space cannot).
+    func canBookmark(path: String) -> Bool {
+        guard let workspace = activeWorkspace() else { return false }
+        let root = BookmarkManager.normalizePath(workspace)
+        return BookmarkManager.normalizePath(path).hasPrefix(root + "/")
+    }
+
+    func isBookmarked(path: String) -> Bool {
+        let normalized = BookmarkManager.normalizePath(path)
+        return performInteractive { $0.isBookmarked(path: normalized) }
+    }
+
+    /// Adds or removes a bookmark. Writes `bookmarks.json` inside the Space, so it
+    /// runs on the background FFI queue with security-scoped access to the Space.
+    func setBookmarked(_ bookmarked: Bool, path: String) async throws {
+        let bookmarkManager = self.bookmarkManager
+        let normalized = BookmarkManager.normalizePath(path)
+        try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: normalized) {
+                if bookmarked {
+                    try controller.addBookmark(path: normalized)
+                } else {
+                    try controller.removeBookmark(path: normalized)
+                }
+            }
+        }
     }
 
     func settings() -> SettingsDto {

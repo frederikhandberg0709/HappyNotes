@@ -9,7 +9,8 @@ import UIKit
 /// - Files: the adaptive Space folder contents → document split view.
 /// - Search: Global Search across Spaces (`SearchViewController`). Document
 ///   Search is the editor's own Find (`NoteFindSession`).
-/// - Bookmarks, Settings: placeholders until Milestone 5 lands.
+/// - Bookmarks: the active Space's bookmarked files (`BookmarksViewController`).
+/// - Settings: placeholder until its Milestone 5 screens land.
 ///
 /// Section names must match the desktop panels (Files, Global Search,
 /// Bookmarks, Settings).
@@ -22,6 +23,7 @@ final class RootTabBarController: UITabBarController {
 
     let filesController: MainSplitViewController
     let searchViewController: SearchViewController
+    let bookmarksViewController: BookmarksViewController
     private let searchController: UINavigationController
     private let bookmarksController: UINavigationController
     private let settingsController: UINavigationController
@@ -30,11 +32,8 @@ final class RootTabBarController: UITabBarController {
         self.filesController = MainSplitViewController(store: store)
         self.searchViewController = SearchViewController(store: store)
         self.searchController = Self.makeNavigation(root: searchViewController)
-        self.bookmarksController = Self.makePlaceholder(
-            title: "Bookmarks",
-            systemImage: "bookmark",
-            message: "Notes and folders you bookmark will appear here."
-        )
+        self.bookmarksViewController = BookmarksViewController(store: store)
+        self.bookmarksController = Self.makeNavigation(root: bookmarksViewController)
         self.settingsController = Self.makePlaceholder(
             title: "Settings",
             systemImage: "gearshape",
@@ -42,6 +41,7 @@ final class RootTabBarController: UITabBarController {
         )
         super.init(nibName: nil, bundle: nil)
         self.searchViewController.delegate = self
+        self.bookmarksViewController.delegate = self
     }
 
     @available(*, unavailable)
@@ -167,6 +167,26 @@ extension RootTabBarController: SearchViewControllerDelegate {
 
     func searchViewController(
         _ controller: SearchViewController,
+        didRequestRevealFileAt path: String,
+        inSpacePath spacePath: String
+    ) {
+        switchToFilesTab()
+        filesController.revealFileInBrowser(at: path, inSpacePath: spacePath)
+    }
+}
+
+extension RootTabBarController: BookmarksViewControllerDelegate {
+    func bookmarksViewController(
+        _ controller: BookmarksViewController,
+        didSelectFile entry: FileEntryDto,
+        inSpacePath spacePath: String
+    ) {
+        switchToFilesTab()
+        filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: nil)
+    }
+
+    func bookmarksViewController(
+        _ controller: BookmarksViewController,
         didRequestRevealFileAt path: String,
         inSpacePath spacePath: String
     ) {

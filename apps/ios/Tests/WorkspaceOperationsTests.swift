@@ -89,6 +89,37 @@ final class WorkspaceOperationsTests: XCTestCase {
         XCTAssertTrue(afterMoveJSON.contains("\(subfolder.name)/Roadmap.md"))
     }
 
+    func testBookmarkToggleOnlyForFilesInActiveSpace() async throws {
+        let dataDir = tempDir.appendingPathComponent("AppData", isDirectory: true)
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+
+        let center = NotificationCenter()
+        let store = makeStore(dataDir: dataDir, notificationCenter: center)
+        let space = try await store.createSpace(inParent: spacesParent, name: "Notes")
+        let note = try await store.createMarkdownFile(in: space.path)
+        let folder = try await store.createFolder(in: space.path)
+
+        XCTAssertTrue(store.canBookmark(path: note.path))
+        XCTAssertFalse(store.canBookmark(path: tempDir.appendingPathComponent("Elsewhere.md").path))
+        XCTAssertFalse(store.isBookmarked(path: note.path))
+
+        let changed = expectation(forNotification: NotesStore.bookmarksDidChangeNotification, object: store, notificationCenter: center)
+        try await store.setBookmarked(true, path: note.path)
+        await fulfillment(of: [changed], timeout: 1)
+        XCTAssertTrue(store.isBookmarked(path: note.path))
+        XCTAssertEqual(store.bookmarks().map { BookmarkManager.normalizePath($0.absolutePath) }, [BookmarkManager.normalizePath(note.path)])
+
+        do {
+            try await store.setBookmarked(true, path: folder.path)
+            XCTFail("Folders cannot be bookmarked")
+        } catch {}
+
+        try await store.setBookmarked(false, path: note.path)
+        XCTAssertFalse(store.isBookmarked(path: note.path))
+        XCTAssertTrue(store.bookmarks().isEmpty)
+    }
+
     func testDirectoryCRUDStatsBreadcrumbsAndTrash() async throws {
         let dataDir = tempDir.appendingPathComponent("AppData", isDirectory: true)
         let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)

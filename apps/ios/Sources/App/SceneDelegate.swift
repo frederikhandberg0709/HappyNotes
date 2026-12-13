@@ -23,6 +23,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) {
         NotesStore.shared.resumeExternalMonitoring()
         NotesStore.shared.refreshRevisions()
+        Task { await NotesStore.shared.refreshBookmarksFromDisk() }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
