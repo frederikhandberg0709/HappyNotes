@@ -160,7 +160,7 @@ Each deliverable, the code that implements it, and how it was checked. "Sim" mea
 
 ## 5. Search, quick open, bookmarks & settings
 
-**Status:** 🟡 Workspace search (Search tab, Global | Document scopes) is implemented in `bc6472a` / `0efd235`. Quick open, bookmarks, settings, and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
+**Status:** 🟡 Workspace search (Search tab, global across Spaces) is implemented in `bc6472a` / `0efd235`. Document Search is the editor's Find (Milestone 4), so the Search tab has no Document scope. Quick open, bookmarks, settings, and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
 
 **Deliverables**
 

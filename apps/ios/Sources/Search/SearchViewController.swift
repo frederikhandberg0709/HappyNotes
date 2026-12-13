@@ -21,28 +21,16 @@ protocol SearchViewControllerDelegate: AnyObject {
     )
 }
 
-/// Root of the Search tab. A segmented switcher picks the scope, matching the
-/// desktop's two search panels:
-/// - Global: files, folders, and full-text note/canvas contents across all
-///   Spaces, with the currently open Space featured prominently at the top and
-///   clear visual separation between Spaces.
-/// - Document: the note or canvas open in Files (desktop "Document Search").
+/// Root of the Search tab, matching the desktop's Global Search panel: files,
+/// folders, and full-text note/canvas contents across all Spaces, with the
+/// currently open Space featured prominently at the top and clear visual
+/// separation between Spaces.
 ///
-/// The search field sits under the large title, always visible, with a placeholder
-/// that follows the scope.
+/// Searching inside the open note (desktop "Document Search") lives in the
+/// editor's own Find interaction (`NoteFindSession`), not here.
+///
+/// The search field sits under the large title, always visible.
 final class SearchViewController: UIViewController {
-    enum Scope: Int, CaseIterable {
-        case global
-        case document
-
-        var title: String {
-            switch self {
-            case .global: "Global"
-            case .document: "Document"
-            }
-        }
-    }
-
     private struct SpaceSectionID: Hashable {
         let spacePath: String
         let isOpenSpace: Bool
@@ -76,7 +64,6 @@ final class SearchViewController: UIViewController {
     weak var delegate: SearchViewControllerDelegate?
 
     private let store: NotesStore
-    private(set) var scope: Scope = .global
 
     private var searchQuery: String = ""
     private var caseSensitive = false
@@ -115,14 +102,6 @@ final class SearchViewController: UIViewController {
         searchBar.searchTextField.inlinePredictionType = .no
         searchBar.returnKeyType = .search
         searchBar.accessibilityLabel = "Search"
-
-        // The Global/Document switcher is the search bar's native scope bar,
-        // always shown. Living inside the navigation bar, it shares the bar's
-        // collapse behavior and translucent scroll-edge treatment.
-        searchBar.scopeButtonTitles = Scope.allCases.map(\.title)
-        searchBar.selectedScopeButtonIndex = scope.rawValue
-        controller.scopeBarActivation = .manual
-        searchBar.showsScopeBar = true
         return controller
     }()
 
@@ -207,42 +186,14 @@ final class SearchViewController: UIViewController {
         updateOptionsBarButton()
         searchController.searchBar.placeholder = currentSearchPlaceholder()
 
-        if scope == .global {
-            if !searchQuery.isEmpty && workspaceChanged {
-                scheduleSearch(debounced: false)
-            } else if searchQuery.isEmpty {
-                updateEmptyState()
-            }
+        if !searchQuery.isEmpty && workspaceChanged {
+            scheduleSearch(debounced: false)
+        } else if searchQuery.isEmpty {
+            updateEmptyState()
         }
     }
 
     // MARK: - Public API & Testing Hooks
-
-    func setScope(_ scope: Scope) {
-        guard scope != self.scope else { return }
-        self.scope = scope
-        let searchBar = searchController.searchBar
-        if searchBar.selectedScopeButtonIndex != scope.rawValue {
-            searchBar.selectedScopeButtonIndex = scope.rawValue
-        }
-        searchController.searchBar.placeholder = currentSearchPlaceholder()
-        updateOptionsBarButton()
-
-        if scope == .global {
-            if !searchQuery.isEmpty {
-                scheduleSearch(debounced: false)
-            } else {
-                applySnapshot(for: nil, animated: false)
-                refreshChromeAndEmptyState()
-            }
-        } else {
-            searchTask?.cancel()
-            store.cancelGlobalSearch()
-            isSearching = false
-            applySnapshot(for: nil, animated: false)
-            refreshChromeAndEmptyState()
-        }
-    }
 
     /// Activates the search field and shows the keyboard (re-tapping the
     /// Search tab while it is already selected).
@@ -259,7 +210,6 @@ final class SearchViewController: UIViewController {
         useRegex: Bool = false,
         currentSpaceOnly: Bool = false
     ) async -> MultiSpaceSearchResponseDto {
-        self.scope = .global
         self.searchQuery = query
         self.caseSensitive = caseSensitive
         self.wholeWord = wholeWord
@@ -287,8 +237,7 @@ final class SearchViewController: UIViewController {
     // MARK: - Configuration
 
     /// Pins the search field under the large title. On iOS 26+ the search tab
-    /// would otherwise move it into the floating tab bar, away from the scope
-    /// switcher it belongs with.
+    /// would otherwise move it into the floating tab bar.
     private func configureSearchField() {
         navigationItem.searchController = searchController
         navigationItem.preferredSearchBarPlacement = .stacked
@@ -316,10 +265,6 @@ final class SearchViewController: UIViewController {
     }
 
     private func updateOptionsBarButton() {
-        let isGlobal = scope == .global
-        navigationItem.rightBarButtonItem = isGlobal ? optionsBarButton : nil
-        guard isGlobal else { return }
-
         let active = hasActiveFilters
         let symbolName = active
             ? "line.3.horizontal.decrease.circle.fill"
@@ -855,7 +800,6 @@ final class SearchViewController: UIViewController {
         updateOptionsBarButton()
         searchController.searchBar.placeholder = currentSearchPlaceholder()
 
-        guard scope == .global else { return }
         if searchQuery.isEmpty {
             updateEmptyState()
             return
@@ -887,7 +831,7 @@ final class SearchViewController: UIViewController {
         self[keyPath: keyPath].toggle()
         updateOptionsBarButton()
         rebuildFilterChips()
-        if scope == .global, !searchQuery.isEmpty {
+        if !searchQuery.isEmpty {
             scheduleSearch(debounced: false)
         } else {
             refreshChromeAndEmptyState()
@@ -900,7 +844,7 @@ final class SearchViewController: UIViewController {
         searchController.searchBar.placeholder = currentSearchPlaceholder()
         updateOptionsBarButton()
         rebuildFilterChips()
-        if scope == .global, !searchQuery.isEmpty {
+        if !searchQuery.isEmpty {
             scheduleSearch(debounced: false)
         } else {
             refreshChromeAndEmptyState()
@@ -910,7 +854,6 @@ final class SearchViewController: UIViewController {
     private func scheduleSearch(debounced: Bool) {
         searchTask?.cancel()
         store.cancelGlobalSearch()
-        guard scope == .global else { return }
 
         let query = searchQuery
         if query.isEmpty {
@@ -978,8 +921,7 @@ final class SearchViewController: UIViewController {
     private func applySnapshot(for response: MultiSpaceSearchResponseDto?, animated: Bool) {
         var snapshot = NSDiffableDataSourceSnapshot<SearchSection, SearchRow>()
 
-        guard scope == .global,
-              let response,
+        guard let response,
               response.error == nil,
               !response.spaces.isEmpty
         else {
@@ -1161,12 +1103,6 @@ final class SearchViewController: UIViewController {
     }
 
     private func updateStatusBar() {
-        guard scope == .global else {
-            activityIndicator.stopAnimating()
-            statusContainer.isHidden = true
-            return
-        }
-
         let hasRegexError = !searchQuery.isEmpty && latestResponse?.error != nil
         let showSummaryRow = isSearching || hasRegexError
         let showStatus = showSummaryRow || hasActiveFilters
@@ -1201,7 +1137,7 @@ final class SearchViewController: UIViewController {
             arranged.removeFromSuperview()
         }
 
-        guard scope == .global, hasActiveFilters else {
+        guard hasActiveFilters else {
             chipsScrollView.isHidden = true
             return
         }
@@ -1265,18 +1201,6 @@ final class SearchViewController: UIViewController {
     }
 
     private func updateEmptyState() {
-        if scope == .document {
-            setResultsVisible(false)
-            emptyStateView.isHidden = false
-            var configuration = UIContentUnavailableConfiguration.empty()
-            configuration.image = UIImage(systemName: "doc.text.magnifyingglass")
-            configuration.text = "Coming Soon"
-            configuration.secondaryText = "Find text in the open note or canvas."
-            emptyStateView.configuration = configuration
-            return
-        }
-
-        // Global scope
         if searchQuery.isEmpty {
             setResultsVisible(false)
             emptyStateView.isHidden = false
@@ -1351,15 +1275,10 @@ final class SearchViewController: UIViewController {
     }
 
     private func currentSearchPlaceholder() -> String {
-        switch scope {
-        case .global:
-            if currentSpaceOnly, let openName = currentOpenSpaceName() {
-                return "Search in \(openName)…"
-            }
-            return "Search in Spaces…"
-        case .document:
-            return "Find in document…"
+        if currentSpaceOnly, let openName = currentOpenSpaceName() {
+            return "Search in \(openName)…"
         }
+        return "Search in Spaces…"
     }
 
     /// Reads the active Space's display name from in-memory controller state
@@ -1401,34 +1320,23 @@ final class SearchViewController: UIViewController {
 // MARK: - UISearchResultsUpdating & UISearchBarDelegate
 
 extension SearchViewController: UISearchResultsUpdating, UISearchBarDelegate {
-    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
-        guard let scope = Scope(rawValue: selectedScope) else { return }
-        setScope(scope)
-    }
-
     func updateSearchResults(for searchController: UISearchController) {
         guard !isPreservingQueryOnDeactivate else { return }
         let nextQuery = searchController.searchBar.text ?? ""
         guard nextQuery != searchQuery else { return }
         searchQuery = nextQuery
-        if scope == .global {
-            scheduleSearch(debounced: !nextQuery.isEmpty)
-        }
+        scheduleSearch(debounced: !nextQuery.isEmpty)
     }
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
         searchBar.resignFirstResponder()
         searchQuery = searchBar.text ?? ""
-        if scope == .global {
-            scheduleSearch(debounced: false)
-        }
+        scheduleSearch(debounced: false)
     }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
         searchQuery = ""
-        if scope == .global {
-            scheduleSearch(debounced: false)
-        }
+        scheduleSearch(debounced: false)
     }
 
     /// Once the keyboard goes away (scrolling, tapping a result, Search key),

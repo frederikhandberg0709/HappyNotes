@@ -7,10 +7,11 @@ import UIKit
 /// scrolls down so file lists stay in focus, and documents opened on iPhone hide it.
 ///
 /// - Files: the adaptive Space folder contents → document split view.
-/// - Search: Global and Document scopes (`SearchViewController`).
+/// - Search: Global Search across Spaces (`SearchViewController`). Document
+///   Search is the editor's own Find (`NoteFindSession`).
 /// - Bookmarks, Settings: placeholders until Milestone 5 lands.
 ///
-/// Section names must match the desktop panels (Files, Global/Document Search,
+/// Section names must match the desktop panels (Files, Global Search,
 /// Bookmarks, Settings).
 final class RootTabBarController: UITabBarController {
     private enum TabID: String {
