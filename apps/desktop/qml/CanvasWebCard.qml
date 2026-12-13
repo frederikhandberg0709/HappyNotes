@@ -81,6 +81,27 @@ Item {
             schedulePreview(1000)
     }
 
+    function capturePreviewNow(onDone) {
+        previewTimer.stop()
+        if (!pageLoaded || webView.loading || webView.width < 1 || webView.height < 1) {
+            if (onDone)
+                onDone()
+            return
+        }
+        const scale = Math.min(2, previewMaxPixels / Math.max(webView.width, webView.height))
+        const size = Qt.size(Math.max(1, Math.round(webView.width * scale)),
+            Math.max(1, Math.round(webView.height * scale)))
+        const dpr = Math.max(1, Screen.devicePixelRatio)
+        const started = webView.grabToImage(grab => {
+            root.previewStale = false
+            root.previewCaptured(grab.image, size.width, size.height)
+            if (onDone)
+                onDone()
+        }, Qt.size(Math.max(1, Math.round(size.width / dpr)), Math.max(1, Math.round(size.height / dpr))))
+        if (!started && onDone)
+            onDone()
+    }
+
     readonly property bool hasPendingChanges: {
         webView.url
         webView.title

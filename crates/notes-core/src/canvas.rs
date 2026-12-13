@@ -614,6 +614,27 @@ impl CanvasDocument {
             })
     }
 
+    /// Relinks a file-backed card (`image`, `video`, `markdown`) to `relative_path` as a single
+    /// undoable edit. Rejects empty paths, non-file cards, and no-op updates.
+    pub fn relink_card(&mut self, id: Uuid, relative_path: &str) -> bool {
+        if relative_path.is_empty() {
+            return false;
+        }
+        let Some(card) = self.cards().iter().find(|card| card.id == id) else {
+            return false;
+        };
+        if !matches!(card.kind.as_str(), "image" | "video" | "markdown") {
+            return false;
+        }
+        if card.field("relativePath") == Some(relative_path) {
+            return false;
+        }
+        self.edit_card(id, |card| {
+            card.fields
+                .insert("relativePath".into(), json!(relative_path));
+        })
+    }
+
     /// Updates every card referencing `old_relative` (including undo/redo history so undoing
     /// earlier edits does not restore a dead path after a file rename on disk).
     pub fn replace_reference(&mut self, old_relative: &str, new_relative: &str) -> bool {
@@ -1729,5 +1750,53 @@ mod tests {
             document.cards().iter().find(|c| c.id == note_id).unwrap().field("relativePath"),
             Some("writing/idea.md")
         );
+    }
+
+    #[test]
+    fn relink_card_is_undoable_and_preserves_other_fields() {
+        let mut document = CanvasDocument::default();
+        let pos = Position { x: 10.0, y: 20.0 };
+        let image_id = document
+            .add(
+                pos,
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "missing/photo.png",
+                },
+            )
+            .unwrap();
+        let text_id = document.add(pos, NewCard::Text("Hello")).unwrap();
+        let folder_id = document
+            .group(&HashSet::from([image_id]), 120.0)
+            .unwrap();
+        document.board.objects[0]
+            .fields
+            .insert("rotation".into(), json!(15.0));
+        document.mark_saved();
+
+        // Rejects empty path, non-file cards, and no-op updates.
+        assert!(!document.relink_card(image_id, ""));
+        assert!(!document.relink_card(image_id, "missing/photo.png"));
+        assert!(!document.relink_card(text_id, "notes/a.md"));
+        assert!(!document.relink_card(folder_id, "notes/a.md"));
+        assert!(!document.is_modified());
+
+        // Valid relink updates relativePath in one undoable edit while preserving fields.
+        assert!(document.relink_card(image_id, "media/recovered.png"));
+        assert!(document.is_modified());
+        let relinked = document.cards().iter().find(|c| c.id == image_id).unwrap();
+        assert_eq!(relinked.field("relativePath"), Some("media/recovered.png"));
+        assert_eq!(relinked.fields.get("rotation"), Some(&json!(15.0)));
+        assert_eq!(relinked.folder_id(), Some(folder_id));
+
+        assert!(document.undo());
+        let undone = document.cards().iter().find(|c| c.id == image_id).unwrap();
+        assert_eq!(undone.field("relativePath"), Some("missing/photo.png"));
+        assert_eq!(undone.fields.get("rotation"), Some(&json!(15.0)));
+        assert_eq!(undone.folder_id(), Some(folder_id));
+
+        assert!(document.redo());
+        let redone = document.cards().iter().find(|c| c.id == image_id).unwrap();
+        assert_eq!(redone.field("relativePath"), Some("media/recovered.png"));
     }
 }

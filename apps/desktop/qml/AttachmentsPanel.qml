@@ -107,6 +107,7 @@ Pane {
     signal jumpRequested(var occurrence)
     signal previewRequested(var attachment, var previewSequence)
     signal openFileRequested(var attachment)
+    signal locateMissingCardRequested(string cardId)
     signal copyTextRequested(string text)
     signal revealRequested(string fileUrl)
     signal itemHoverEntered(var attachment, var rowItem)
@@ -416,6 +417,19 @@ Pane {
             visible: itemContextMenu.targetItem !== null && !!itemContextMenu.targetItem.canPreview
             height: visible ? implicitHeight : 0
             onTriggered: panel.triggerPreview(itemContextMenu.targetItem)
+        }
+
+        MenuItem {
+            readonly property string relinkCardId: {
+                if (!panel.canvasDocument || !itemContextMenu.targetItem || !itemContextMenu.targetItem.isMissing)
+                    return ""
+                const occ = panel.activeOccurrenceFor(itemContextMenu.targetItem)
+                return (occ && occ.cardId && !(occ.rawMarkdown && occ.rawMarkdown.length > 0)) ? occ.cardId : ""
+            }
+            text: qsTr("Locate File…")
+            visible: relinkCardId.length > 0
+            height: visible ? implicitHeight : 0
+            onTriggered: panel.locateMissingCardRequested(relinkCardId)
         }
 
         MenuItem {

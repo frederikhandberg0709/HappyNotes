@@ -112,7 +112,7 @@ QString copyFileUrlToClipboard(const QString &localPath)
 
 static const QString canvasCardsMimeType = QStringLiteral("application/x-happynotes-canvas-cards");
 
-// Keeps the cards for other canvases, plus plain text or files for everything else.
+// Keeps the cards for other canvases, plus plain text and files for everything else.
 bool setCanvasClipboard(const QString &cards, const QString &text, const QStringList &files)
 {
     QClipboard *clipboard = QGuiApplication::clipboard();
@@ -123,7 +123,8 @@ bool setCanvasClipboard(const QString &cards, const QString &text, const QString
     mimeData->setData(canvasCardsMimeType, cards.toUtf8());
     if (!text.isEmpty()) {
         mimeData->setText(text);
-    } else if (!files.isEmpty()) {
+    }
+    if (!files.isEmpty()) {
         QList<QUrl> urls;
         for (const QString &file : files)
             urls.append(QUrl(file));

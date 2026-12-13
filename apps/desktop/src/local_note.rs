@@ -6,6 +6,9 @@ use std::{
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QUrl, QVariant};
+use notes_core::canvas_store::{
+    rewrite_closed_canvases as core_rewrite_closed_canvases, ReferenceRelocation,
+};
 use notes_core::note_file::{
     decode_source, markdown_snapshot_is_current, markdown_snapshot_revision, NoteFile,
 };
@@ -186,6 +189,15 @@ mod ffi {
             source_urls: &QStringList,
             destination_folder_url: &QUrl,
         ) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_name = "rewriteClosedCanvases"]
+        fn rewrite_closed_canvases(
+            self: &LocalNote,
+            workspace_url: &QUrl,
+            relocations_json: &QString,
+            skip_canvas_urls: &QStringList,
+        ) -> i32;
 
         #[qinvokable]
         #[cxx_name = "duplicateItem"]
@@ -575,6 +587,44 @@ impl ffi::LocalNote {
             );
         }
         QVariant::from(&response)
+    }
+
+    fn rewrite_closed_canvases(
+        &self,
+        workspace_url: &QUrl,
+        relocations_json: &QString,
+        skip_canvas_urls: &QStringList,
+    ) -> i32 {
+        let Ok(workspace_root) = local_path(workspace_url) else {
+            return 0;
+        };
+        let Ok(items) = serde_json::from_str::<Vec<Value>>(&String::from(relocations_json)) else {
+            return 0;
+        };
+        let relocations: Vec<ReferenceRelocation> = items
+            .into_iter()
+            .filter_map(|item| {
+                let old_url = item.get("oldUrl")?.as_str()?;
+                let new_url = item.get("newUrl")?.as_str()?;
+                let is_dir = item.get("isDir").and_then(Value::as_bool).unwrap_or(false);
+                let old_path = local_path(&QUrl::from(&QString::from(old_url))).ok()?;
+                let new_path = local_path(&QUrl::from(&QString::from(new_url))).ok()?;
+                Some(ReferenceRelocation {
+                    old_path,
+                    new_path,
+                    is_dir,
+                })
+            })
+            .collect();
+        if relocations.is_empty() {
+            return 0;
+        }
+        let skip_paths: Vec<PathBuf> = skip_canvas_urls
+            .iter()
+            .filter_map(|url| local_path(&QUrl::from(url)).ok())
+            .collect();
+        let report = core_rewrite_closed_canvases(&workspace_root, &relocations, &skip_paths);
+        report.updated.min(i32::MAX as usize) as i32
     }
 
     fn duplicate_item(&self, url: &QUrl) -> QVariant {

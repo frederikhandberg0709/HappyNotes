@@ -1517,6 +1517,7 @@ pub struct SavedMediaResult {
     pub file_name: String,
     pub markdown_embed: String,
     pub is_video: bool,
+    pub copied: bool,
 }
 
 /// Validates a temporary downloaded file, saves it into the configured media folder
@@ -1562,7 +1563,7 @@ pub fn finalize_downloaded_file(
         format,
         &mut src,
     )?;
-    build_saved_result(saved_path, format, alt, note_dir, workspace_dir)
+    build_saved_result(saved_path, format, alt, note_dir, workspace_dir, true)
 }
 
 /// Decodes a `data:` URI, validates its bytes as an allowed image/video format, saves it into
@@ -1589,7 +1590,7 @@ pub fn save_data_uri(
         format,
         &mut cursor,
     )?;
-    build_saved_result(saved_path, format, alt, note_dir, workspace_dir)
+    build_saved_result(saved_path, format, alt, note_dir, workspace_dir, true)
 }
 
 /// Imports a local file (path or `file:` URL) into the configured media folder unless it
@@ -1625,7 +1626,7 @@ pub fn import_local_file(
         (std::fs::canonicalize(&source_path), std::fs::canonicalize(&root))
     {
         if canon_src.starts_with(&canon_root) {
-            return build_saved_result(canon_src, format, alt, note_dir, workspace_dir);
+            return build_saved_result(canon_src, format, alt, note_dir, workspace_dir, false);
         }
     }
 
@@ -1639,7 +1640,7 @@ pub fn import_local_file(
         format,
         &mut src,
     )?;
-    build_saved_result(saved_path, format, alt, note_dir, workspace_dir)
+    build_saved_result(saved_path, format, alt, note_dir, workspace_dir, true)
 }
 
 /// Validates and splits a configured media subfolder path into clean segments.
@@ -1721,6 +1722,7 @@ fn build_saved_result(
     alt: &str,
     note_dir: &str,
     workspace_dir: &str,
+    copied: bool,
 ) -> Result<SavedMediaResult, String> {
     let file_name = saved_path
         .file_name()
@@ -1740,6 +1742,7 @@ fn build_saved_result(
         file_name,
         markdown_embed,
         is_video: format.is_video(),
+        copied,
     })
 }
 

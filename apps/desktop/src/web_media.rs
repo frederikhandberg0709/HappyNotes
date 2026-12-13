@@ -210,6 +210,7 @@ fn saved_result_to_variant(result: Result<SavedMediaResult, String>) -> QVariant
                 QVariant::from(&QString::from(saved.markdown_embed)),
             );
             map.insert(QString::from("isVideo"), QVariant::from(&saved.is_video));
+            map.insert(QString::from("copied"), QVariant::from(&saved.copied));
         }
         Err(error) => {
             map.insert(QString::from("ok"), QVariant::from(&false));

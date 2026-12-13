@@ -19,7 +19,7 @@ Per [AGENT.md](AGENT.md), **backward compatibility with previous canvas implemen
 
 ## Current desktop slice
 
-Milestone 1 is complete in the Qt prototype, along with most of Milestone 2 and parts of Milestone 3 (Markdown-styled text cards, inline Markdown and video playback, web cards, folders, alignment/spacing guides, hover snapshots, and autosave over conflict detection). Remaining Milestone 2 gaps are tracked in [canvas-milestone-2-gaps.md](canvas-milestone-2-gaps.md).
+Milestones 1 and 2 are complete in the Qt desktop app, along with parts of Milestone 3 (Markdown-styled text cards, inline Markdown and video playback, click-to-load web cards, user-gated link previews, local media import, atomic cross-workspace paste, missing-asset relinking, closed-canvas reference rewriting on workspace moves/renames, folders, alignment/spacing guides, hover snapshots, and autosave over conflict detection). Milestone 2 gap details are archived in [canvas-milestone-2-gaps.md](canvas-milestone-2-gaps.md).
 
 ## File format conventions
 

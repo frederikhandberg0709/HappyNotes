@@ -111,6 +111,10 @@ QtObject {
             onSnapshotRequested: url => tabHost.queueCanvasSnapshot(url)
             onItemRenamed: (oldUrl, newUrl, newName, isDir) =>
                 tabHost.handleCanvasItemRenamed(oldUrl, newUrl, newName, isDir)
+            onWorkspaceRefreshRequested: {
+                if (tabHost.workspaceFolder.toString().length > 0)
+                    tabHost.refreshFolder(tabHost.workspaceFolder, false, true)
+            }
         }
     }
     readonly property Component imageTabComponent: Component {
@@ -336,6 +340,17 @@ QtObject {
             win.show()
         win.raise()
         win.requestActivate()
+    }
+
+    function allOpenCanvasFileUrls() {
+        const urls = []
+        const ids = Object.keys(editorWindows)
+        for (let i = 0; i < ids.length; ++i) {
+            const win = editorWindows[ids[i]]
+            if (win && win.openCanvasFileUrls)
+                urls.push(...win.openCanvasFileUrls())
+        }
+        return urls
     }
 
     function syncActiveWorkspaceFolder() {
@@ -709,6 +724,12 @@ QtObject {
                 if (other && other.windowId !== sourceId)
                     other.applyItemRenamed(oldUrl, newUrl, newName, isDir)
             }
+            const sourceWin = editorWindows[sourceId]
+            if (sourceWin) {
+                sourceWin.rewriteClosedCanvasesForRelocations(
+                    [{ oldUrl: oldUrl, newUrl: newUrl, isDir: !!isDir }],
+                    app.allOpenCanvasFileUrls())
+            }
         })
         win.itemsMovedGlobally.connect(function(sourceId, movedItems) {
             const ids = Object.keys(editorWindows)
@@ -716,6 +737,16 @@ QtObject {
                 const other = editorWindows[ids[i]]
                 if (other && other.windowId !== sourceId)
                     other.applyItemsMoved(movedItems)
+            }
+            const sourceWin = editorWindows[sourceId]
+            if (sourceWin && movedItems && movedItems.length) {
+                const relocations = []
+                for (let i = 0; i < movedItems.length; ++i) {
+                    const item = movedItems[i]
+                    if (item && item.oldUrl && item.url)
+                        relocations.push({ oldUrl: item.oldUrl, newUrl: item.url, isDir: !!item.isDir })
+                }
+                sourceWin.rewriteClosedCanvasesForRelocations(relocations, app.allOpenCanvasFileUrls())
             }
         })
         win.itemTrashedGlobally.connect(function(sourceId, targetUrl, isDir) {

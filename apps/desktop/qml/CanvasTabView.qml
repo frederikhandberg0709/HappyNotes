@@ -55,6 +55,7 @@ FocusScope {
     signal markdownSaved(string fileUrl)
     signal snapshotRequested(string fileUrl)
     signal itemRenamed(string oldUrl, string newUrl, string newName, bool isDir)
+    signal workspaceRefreshRequested()
 
     // Cards that lie directly on the canvas. Folders list the cards inside them as `members`.
     property var cards: []
@@ -187,10 +188,14 @@ FocusScope {
     property string markdownEditingId: ""
     property Item markdownEditor: null
     property Item webInteractiveCard: null
+    property var loadedWebCardIds: new Set()
+    property var webPreviewVersions: ({})
     readonly property Item webCardItem: webInteractiveCard?.webCardItem ?? null
     readonly property bool webModified: !!webCardItem && webCardItem.hasPendingChanges
     onWebModifiedChanged: updateModified()
-    readonly property bool hasOpenDialog: referenceDialog.visible || linkDialog.visible || websiteDialog.visible
+    property string relinkCardId: ""
+    readonly property bool hasOpenDialog: referenceDialog.visible || relinkDialog.visible
+        || linkDialog.visible || websiteDialog.visible
         || inlineSaveDialog.visible || textToolbar.colorDialogOpen
     readonly property alias mediaViewer: viewer
     readonly property bool inputEnabled: isCurrentTab && !modalBlocked && !hasOpenDialog && !viewer.opened
@@ -604,6 +609,8 @@ FocusScope {
             fileName = file.fileName()
             fileUrl = file.fileUrl()
             snapshotDirty = false
+            loadedWebCardIds = new Set()
+            webPreviewVersions = ({})
         }
         initialFitPending = !snapshotMode
         refreshCards(true)
@@ -635,13 +642,49 @@ FocusScope {
     // The stored screenshot of a website card, versioned so a new one is never served from cache.
     function webPreviewSource(card) {
         const url = card.webPreview ? file.referenceUrl(card.webPreview) : ""
-        const version = url ? snapshotReferenceVersions[card.webPreview] : ""
+        if (!url)
+            return ""
+        const version = snapshotMode
+            ? snapshotReferenceVersions[card.webPreview]
+            : webPreviewVersions[card.id]
         return version ? url + "?" + encodeURIComponent(version) : url
     }
 
     function saveWebPreview(id, image, pixelWidth, pixelHeight) {
-        if (!snapshotMode && fileUrl && file.saveWebPreview(id, image, pixelWidth, pixelHeight))
+        if (!snapshotMode && fileUrl && file.saveWebPreview(id, image, pixelWidth, pixelHeight)) {
+            const next = Object.assign({}, webPreviewVersions)
+            next[id] = (next[id] || 0) + 1
+            webPreviewVersions = next
             snapshotRequested(fileUrl)
+        }
+    }
+
+    function loadWebCard(id) {
+        if (!id || loadedWebCardIds.has(id))
+            return
+        const next = new Set(loadedWebCardIds)
+        next.add(id)
+        loadedWebCardIds = next
+    }
+
+    function unloadWebCard(id) {
+        if (!id || !loadedWebCardIds.has(id))
+            return
+        const item = cardItemById(id)
+        if (webInteractiveCard === item)
+            finishWebEditing()
+        const removeLoaded = () => {
+            if (!loadedWebCardIds.has(id))
+                return
+            const next = new Set(loadedWebCardIds)
+            next.delete(id)
+            loadedWebCardIds = next
+        }
+        const webItem = item?.webCardItem
+        if (webItem && webItem.pageLoaded && !webItem.loading)
+            webItem.capturePreviewNow(removeLoaded)
+        else
+            removeLoaded()
     }
 
     function mediaFreshnessKey(card) {
@@ -672,6 +715,8 @@ FocusScope {
         if (file.load(fileUrl, workspaceFolder))
             return false
         snapshotDirty = false
+        loadedWebCardIds = new Set()
+        webPreviewVersions = ({})
         refreshCards()
         snapshotRequested(fileUrl)
         return true
@@ -1229,6 +1274,8 @@ FocusScope {
             fileError(qsTr("Could not add card"), result.error)
             return
         }
+        if (kind === "web" && result.id)
+            loadWebCard(result.id)
         refreshCards()
         selectedIds = new Set([result.id])
         if (kind === "text") {
@@ -1243,11 +1290,103 @@ FocusScope {
         }
     }
 
-    function chooseReference(title, nameFilter) {
+    function findCardById(cardId) {
+        if (!cardId)
+            return null
+        for (const card of cards) {
+            if (card.id === cardId)
+                return card
+            if (card.members) {
+                const member = card.members.find(item => item.id === cardId)
+                if (member)
+                    return member
+            }
+        }
+        return null
+    }
+
+    function promptRelinkCard(cardId) {
+        const card = findCardById(cardId)
+        if (!card)
+            return
+        let title = ""
+        let filter = ""
+        if (card.kind === "image") {
+            title = qsTr("Locate Image")
+            filter = qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif)")
+        } else if (card.kind === "video") {
+            title = qsTr("Locate Video")
+            filter = qsTr("Videos (*.mp4 *.mov *.avi *.mkv *.m4v *.webm)")
+        } else if (card.kind === "markdown") {
+            title = qsTr("Locate Markdown File")
+            filter = qsTr("Markdown files (*.md *.markdown)")
+        } else {
+            return
+        }
+        relinkCardId = card.id
+        relinkDialog.title = title
+        relinkDialog.nameFilters = [filter]
+        relinkDialog.currentFolder = file.referenceFolder()
+        relinkDialog.open()
+    }
+
+    function commitRelinkCard(selectedUrl) {
+        const cardId = relinkCardId
+        relinkCardId = ""
+        if (!cardId || !selectedUrl || !selectedUrl.toString().length) {
+            focusEditor()
+            return
+        }
+        const result = file.relinkCard(cardId, selectedUrl,
+            GeneralSettings.mediaFolderMode, GeneralSettings.mediaFolderPath)
+        if (result.error) {
+            fileError(qsTr("Could not locate file"), result.error)
+            focusEditor()
+            return
+        }
+        if (result.copied)
+            workspaceRefreshRequested()
+        if (result.changed) {
+            refreshCards()
+            refreshAttachments()
+            if (fileUrl && !file.isModified())
+                snapshotRequested(fileUrl)
+        }
+        focusEditor()
+    }
+
+    function chooseReference(title, nameFilter, referenceKind = "media") {
         referenceDialog.title = title
         referenceDialog.nameFilters = [nameFilter]
         referenceDialog.currentFolder = file.referenceFolder()
+        referenceDialog.referenceKind = referenceKind
         referenceDialog.open()
+    }
+
+    function insertPickedReference(selectedUrl) {
+        const urlString = selectedUrl.toString()
+        if (!urlString)
+            return
+        if (referenceDialog.referenceKind === "media" && !file.isInReferenceRoot(selectedUrl)) {
+            const targetRoot = file.referenceFolder()
+            if (!targetRoot) {
+                fileError(qsTr("Could not import media"),
+                    qsTr("Open or save this canvas before importing media."))
+                return
+            }
+            const imported = webMediaStore.importLocalFile(
+                urlString, targetRoot, "", file.fileDirectory(), root.workspaceDirectory)
+            if (!imported || !imported.ok || !imported.fileUrl) {
+                fileError(qsTr("Could not import media"),
+                    (imported && imported.error) || qsTr("The selected media file could not be imported."))
+                return
+            }
+            if (imported.copied)
+                workspaceRefreshRequested()
+            insertCard("file", imported.fileUrl)
+            return
+        }
+        insertCard("file", urlString)
     }
 
     function dropSidebarFiles(urls, point) {
@@ -1337,8 +1476,11 @@ FocusScope {
         const result = webMediaStore.finalizeDownloadedFile(
             tempPath, job.targetRoot, "", "", job.directMimeType || "image/png",
             job.alt || "", file.fileDirectory(), root.workspaceDirectory)
-        if (result && result.ok)
+        if (result && result.ok) {
+            if (result.copied !== false)
+                workspaceRefreshRequested()
             return commitCanvasWebMediaCard(job, result.fileUrl)
+        }
         return false
     }
 
@@ -1349,6 +1491,8 @@ FocusScope {
         if (result && result.ok) {
             if (allowDirectFallback && job.directPayloadId)
                 canvasWebMediaDropArea.releaseDirectPayload(job.directPayloadId)
+            if (result.copied !== false)
+                workspaceRefreshRequested()
             commitCanvasWebMediaCard(job, result.fileUrl)
             return
         }
@@ -1477,12 +1621,14 @@ FocusScope {
     function paste(point) {
         const x = (point.x - offsetX) / zoom
         const y = (point.y - offsetY) / zoom
-        const response = file.pasteCards(x, y)
+        const response = file.pasteCards(x, y, GeneralSettings.mediaFolderMode, GeneralSettings.mediaFolderPath)
         if (!response) {
             pasteExternal(point)
             return
         }
         const result = JSON.parse(response)
+        if (result.importedFiles > 0)
+            workspaceRefreshRequested()
         if (result.ids.length) {
             refreshCards()
             const pasted = new Set(result.ids)
@@ -1494,7 +1640,7 @@ FocusScope {
         }
         if (result.skipped)
             fileError(qsTr("Could not paste every card"),
-                qsTr("Some cards use files that are missing or outside this canvas's workspace."))
+                qsTr("Some cards use files that are missing or cannot be imported into this workspace."))
     }
 
     function pasteExternal(point) {
@@ -2624,6 +2770,7 @@ FocusScope {
                 readonly property bool webCard: modelData.kind === "web"
                 readonly property bool interactiveWeb: root.webInteractiveCard === cardItem
                 readonly property Item webCardItem: webCard ? inlineWeb.item : null
+                property bool pendingWebInteract: false
                 property int linkThumbnailRevision: 0
                 readonly property var linkThumbnail: {
                     if (!linkCard || !modelData.webUrl)
@@ -2631,12 +2778,6 @@ FocusScope {
                     linkThumbnailRevision
                     linkThumbnails.folder
                     return linkThumbnails.thumbnail(modelData.webUrl)
-                }
-                // A preview loaded earlier that must move into the vault or lacks its details.
-                readonly property bool needsLinkDetails: root.isCurrentTab && linkThumbnail?.needsUpdate === true
-                onNeedsLinkDetailsChanged: {
-                    if (needsLinkDetails)
-                        Qt.callLater(loadMissingLinkDetails)
                 }
                 // The inline video controls take the hover from the move area while the pointer is over them.
                 readonly property bool hovered: (moveArea.containsMouse || inlineVideoControls.item?.hovered === true)
@@ -2806,11 +2947,6 @@ FocusScope {
                     }
                 }
 
-                function loadMissingLinkDetails() {
-                    if (needsLinkDetails)
-                        linkThumbnails.requestThumbnail(modelData.webUrl)
-                }
-
                 function snapshotReady() {
                     if (mediaPreview?.status === "loading" || linkImage.status === Image.Loading
                             || webPreviewImage.status === Image.Loading)
@@ -2887,8 +3023,18 @@ FocusScope {
                 }
 
                 function interactWeb() {
-                    if (interactiveWeb || !inlineWeb.item || !root.finishMarkdownEditing())
+                    if (interactiveWeb || !webCard || !modelData.webUrl || !root.finishMarkdownEditing())
                         return
+                    if (!root.loadedWebCardIds.has(modelData.id)) {
+                        root.loadWebCard(modelData.id)
+                        if (!inlineWeb.item) {
+                            cardItem.pendingWebInteract = true
+                            return
+                        }
+                    }
+                    if (!inlineWeb.item)
+                        return
+                    cardItem.pendingWebInteract = false
                     root.finishTextEditing()
                     root.finishWebEditing()
                     root.editingPointer = false
@@ -3317,13 +3463,15 @@ FocusScope {
                     elide: Text.ElideRight
                 }
 
-                // Snapshots cannot load pages, so they show the screenshot taken while the canvas was open.
+                // Snapshots and unloaded web cards show the cached screenshot taken while the page was live.
                 Image {
                     id: webPreviewImage
                     anchors.fill: cardBackground
-                    source: root.snapshotMode && cardItem.webCard ? root.webPreviewSource(cardItem.modelData) : ""
+                    readonly property bool neededForCard: cardItem.webCard
+                        && (root.snapshotMode || !inlineWeb.item?.pageLoaded)
+                    source: neededForCard ? root.webPreviewSource(cardItem.modelData) : ""
                     sourceSize: root.snapshotTextureSize(width, height)
-                    visible: status === Image.Ready
+                    visible: neededForCard && status === Image.Ready
                     asynchronous: true
                     fillMode: Image.PreserveAspectCrop
                     horizontalAlignment: Image.AlignLeft
@@ -3439,8 +3587,10 @@ FocusScope {
 
                         Label {
                             Layout.fillWidth: true
-                            visible: cardItem.linkCard && text.length > 0
-                            text: cardItem.linkThumbnail?.website ?? ""
+                            visible: (cardItem.linkCard || cardItem.webCard) && text.length > 0
+                                && text !== cardItem.heading
+                            text: cardItem.linkCard ? (cardItem.linkThumbnail?.website ?? "")
+                                : cardItem.webCard ? root.urlHost(cardItem.modelData.url) : ""
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.pixelSize: Math.max(1, 12 * cardDetailsArea.fontZoom)
@@ -3463,6 +3613,10 @@ FocusScope {
                             text: cardItem.linkCard
                                 ? (cardItem.linkThumbnail?.loading ? qsTr("Loading link preview…")
                                     : cardItem.linkThumbnail?.failed ? qsTr("Thumbnail unavailable") : "")
+                                : cardItem.webCard
+                                    ? (root.snapshotMode
+                                        ? (cardItem.modelData.title ? cardItem.modelData.url : "")
+                                        : qsTr("Double-click to load"))
                                 : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
                                     : cardItem.mediaCard ? qsTr("Media unavailable")
                                     : cardItem.modelData.title ? cardItem.modelData.url : ""
@@ -3906,8 +4060,16 @@ FocusScope {
                     transformOrigin: Item.TopLeft
                     clip: true
                     active: cardItem.webCard && !root.snapshotMode && !!cardItem.modelData.webUrl
+                        && root.loadedWebCardIds.has(cardItem.modelData.id)
                     enabled: cardItem.interactiveWeb && root.inputEnabled
                     visible: active
+                    onLoaded: {
+                        if (cardItem.pendingWebInteract) {
+                            cardItem.pendingWebInteract = false
+                            Qt.callLater(() => cardItem.interactWeb())
+                        }
+                    }
+                    onActiveChanged: if (!active) cardItem.pendingWebInteract = false
 
                     sourceComponent: CanvasWebCard {
                         storedUrl: cardItem.modelData.webUrl || ""
@@ -4944,12 +5106,13 @@ FocusScope {
             MenuItem {
                 text: qsTr("Markdown File")
                 onTriggered: root.chooseReference(qsTr("Choose a Markdown file"),
-                    qsTr("Markdown files (*.md *.markdown)"))
+                    qsTr("Markdown files (*.md *.markdown)"), "markdown")
             }
             MenuItem {
                 text: qsTr("Image/Video")
                 onTriggered: root.chooseReference(qsTr("Choose an image or video"),
-                    qsTr("Images and videos (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif *.mp4 *.mov *.avi *.mkv *.m4v *.webm)"))
+                    qsTr("Images and videos (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.ico *.tif *.tiff *.avif *.heic *.heif *.mp4 *.mov *.avi *.mkv *.m4v *.webm)"),
+                    "media")
             }
         }
 
@@ -5001,6 +5164,15 @@ FocusScope {
             }
         }
 
+        readonly property MenuItem locateFile: MenuItem {
+            text: qsTr("Locate File…")
+            enabled: !!root.selectedCard?.reference && !root.selectedCard?.referenceUrl
+            onTriggered: {
+                if (root.selectedCard)
+                    root.promptRelinkCard(root.selectedCard.id)
+            }
+        }
+
         readonly property MenuItem rename: MenuItem {
             text: qsTr("Rename")
             onTriggered: {
@@ -5023,6 +5195,21 @@ FocusScope {
                     linkThumbnails.requestThumbnail(root.selectedCard.webUrl)
             }
         }
+
+        readonly property MenuItem toggleWebLoad: MenuItem {
+            enabled: !!root.selectedCard?.webUrl
+            text: root.selectedCard && root.loadedWebCardIds.has(root.selectedCard.id)
+                ? qsTr("Unload Website") : qsTr("Load Website")
+            onTriggered: {
+                const card = root.selectedCard
+                if (!card || card.kind !== "web")
+                    return
+                if (root.loadedWebCardIds.has(card.id))
+                    root.unloadWebCard(card.id)
+                else
+                    root.loadWebCard(card.id)
+            }
+        }
     }
 
     Menu {
@@ -5036,17 +5223,21 @@ FocusScope {
         function syncOptionalItems() {
             for (let i = count - 1; i >= 0; --i) {
                 const item = itemAt(i)
-                if ([cardMenuItems.openInNewTab, cardMenuItems.linkPreview, cardMenuItems.rename,
-                     cardMenuItems.ungroup].includes(item))
+                if ([cardMenuItems.openInNewTab, cardMenuItems.locateFile, cardMenuItems.linkPreview,
+                     cardMenuItems.toggleWebLoad, cardMenuItems.rename, cardMenuItems.ungroup].includes(item))
                     takeItem(i)
             }
             const card = root.selectedCard
             const cardItem = card ? root.cardItemById(card.id) : null
             let insertAt = 1
+            if (card && !!card.reference && !card.referenceUrl)
+                insertItem(insertAt++, cardMenuItems.locateFile)
             if (card && (card.kind === "image" || card.kind === "video"))
                 insertItem(insertAt++, cardMenuItems.openInNewTab)
             else if (cardMenu.linkThumbnail?.supported === true && !cardMenu.linkThumbnail.complete)
                 insertItem(insertAt++, cardMenuItems.linkPreview)
+            else if (card && card.kind === "web" && !!card.webUrl)
+                insertItem(insertAt++, cardMenuItems.toggleWebLoad)
             if (card && cardItem?.canRename
                     && (card.kind === "folder" || GeneralSettings.canvasNameLabels || !!card.referenceUrl))
                 insertItem(insertAt++, cardMenuItems.rename)
@@ -5143,15 +5334,38 @@ FocusScope {
         }
     }
 
+    QtObject {
+        id: memberMenuItems
+
+        readonly property MenuItem locateFile: MenuItem {
+            text: qsTr("Locate File…")
+            enabled: !!memberMenu.member?.reference && !memberMenu.member?.referenceUrl
+            onTriggered: {
+                if (memberMenu.member)
+                    root.promptRelinkCard(memberMenu.member.id)
+            }
+        }
+    }
+
     Menu {
         id: memberMenu
         popupType: Popup.Native
         property var folder: null
         property var member: null
 
+        function syncOptionalItems() {
+            for (let i = count - 1; i >= 0; --i) {
+                if (itemAt(i) === memberMenuItems.locateFile)
+                    takeItem(i)
+            }
+            if (member && !!member.reference && !member.referenceUrl)
+                insertItem(1, memberMenuItems.locateFile)
+        }
+
         function openFor(folderData, memberData) {
             folder = folderData
             member = memberData
+            syncOptionalItems()
             popup()
         }
 
@@ -5267,7 +5481,17 @@ FocusScope {
 
     NativeDialogs.FileDialog {
         id: referenceDialog
-        onAccepted: root.insertCard("file", selectedFile.toString())
+        property string referenceKind: "media"
+        onAccepted: root.insertPickedReference(selectedFile)
         onRejected: root.focusEditor()
+    }
+
+    NativeDialogs.FileDialog {
+        id: relinkDialog
+        onAccepted: root.commitRelinkCard(selectedFile)
+        onRejected: {
+            root.relinkCardId = ""
+            root.focusEditor()
+        }
     }
 }

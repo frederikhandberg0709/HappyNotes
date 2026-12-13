@@ -8,7 +8,7 @@
 // Link card previews (page title, site name and thumbnail) are stored in the
 // vault at `<folder>/.happynotes/link-previews/`, so they sync with the vault
 // and survive cache clears. Without a folder (an unsaved canvas) they fall back
-// to the app cache, and are moved into the vault the next time they are needed.
+// to the app cache. Previews are only fetched on explicit user request.
 class LinkThumbnailStore : public QObject {
     Q_OBJECT
     Q_PROPERTY(QUrl folder READ folder WRITE setFolder NOTIFY folderChanged)

@@ -2,7 +2,7 @@
 //! clipboard rebasing, snapshot freshness, and snapping-guide session for infinite canvases.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -21,6 +21,7 @@ use crate::{
         file_contents_match, file_size_and_modified_ns, read_file, same_path, snapshot_root,
         write_file_atomically,
     },
+    web_media::{self, MediaDestination},
     workspace::{
         classify_file_kind, parse_file_display_name, path_to_file_url, rename_local_item,
         AttachmentGroups, AttachmentOccurrenceEntry, AttachmentResolution, EntryKind,
@@ -70,6 +71,32 @@ pub enum RenameCardOutcome {
     },
 }
 
+/// Outcome of relinking a file-backed canvas card to a local file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelinkOutcome {
+    pub changed: bool,
+    pub relative_path: String,
+    pub resolved_path: PathBuf,
+    pub copied: bool,
+}
+
+/// Summary of rewriting closed `.canvas.json` files after workspace file/folder relocations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClosedCanvasRewriteReport {
+    pub scanned: usize,
+    pub updated: usize,
+    pub skipped_open: usize,
+    pub skipped_unreadable: usize,
+}
+
+/// A filesystem relocation (file or folder rename/move) within a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceRelocation {
+    pub old_path: PathBuf,
+    pub new_path: PathBuf,
+    pub is_dir: bool,
+}
+
 /// Prepared clipboard payload for copying canvas cards.
 #[derive(Debug, Clone)]
 pub struct CopyPayload {
@@ -83,6 +110,14 @@ pub struct CopyPayload {
 pub struct PasteOutcome {
     pub ids: Vec<Uuid>,
     pub skipped: usize,
+    pub imported_files: usize,
+}
+
+/// Result of rebasing copied cards for a destination canvas root.
+#[derive(Debug, Clone)]
+pub struct RebaseOutcome {
+    pub cards: Vec<Card>,
+    pub imported_files: usize,
 }
 
 /// Stateful pure-Rust controller for a single open canvas board.
@@ -180,6 +215,20 @@ impl CanvasStore {
         let disk = self.disk.as_ref()?;
         let canonical_root = disk.canonical_root.as_deref()?;
         resolve_reference_with_canonical(&disk.reference_root, canonical_root, reference)
+    }
+
+    pub fn is_in_reference_root(&self, path: &Path) -> bool {
+        let Some(canonical_root) = self
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.canonical_root.as_deref())
+        else {
+            return false;
+        };
+        let Ok(canonical_path) = fs::canonicalize(path) else {
+            return false;
+        };
+        relative_reference(&canonical_path, canonical_root).is_some()
     }
 
     /// Files shown by cards and media or files mentioned in text cards, in reading order.
@@ -407,8 +456,6 @@ impl CanvasStore {
                     .reference_root;
                 let canonical_root =
                     fs::canonicalize(root).map_err(|error| error.to_string())?;
-                let relative = relative_reference(&path, &canonical_root)
-                    .ok_or("Choose a file inside the canvas workspace or folder.")?;
                 let entry_kind = classify_file_kind(&path);
                 if !path.is_file()
                     || !matches!(
@@ -418,6 +465,13 @@ impl CanvasStore {
                 {
                     return Err("Choose an image, video, or Markdown file.".into());
                 }
+                let relative = relative_reference(&path, &canonical_root).ok_or_else(|| {
+                    if entry_kind == EntryKind::Markdown {
+                        "Choose a Markdown file inside the canvas workspace or folder."
+                    } else {
+                        "Choose a file inside the canvas workspace or folder."
+                    }
+                })?;
                 self.document.add_scaled(
                     position,
                     NewCard::File {
@@ -501,6 +555,89 @@ impl CanvasStore {
         }
 
         Ok(RenameCardOutcome::Unchanged)
+    }
+
+    pub fn relink_card(
+        &mut self,
+        id: Uuid,
+        file_path: &Path,
+        media_destination: Option<&MediaDestination>,
+    ) -> Result<RelinkOutcome, String> {
+        let card_kind = self
+            .document
+            .cards()
+            .iter()
+            .find(|card| card.id == id)
+            .map(|card| card.kind.clone())
+            .ok_or("Card not found.")?;
+        let (expected_kind, kind_label) = match card_kind.as_str() {
+            "image" => (EntryKind::Image, "image"),
+            "video" => (EntryKind::Video, "video"),
+            "markdown" => (EntryKind::Markdown, "Markdown"),
+            _ => return Err("Only file cards can be relinked.".into()),
+        };
+
+        let disk = self.disk.as_ref().ok_or("Open a canvas first.")?;
+        let canonical_root = disk
+            .canonical_root
+            .clone()
+            .or_else(|| fs::canonicalize(&disk.reference_root).ok())
+            .ok_or("Could not resolve the canvas workspace.")?;
+        let document_dir = disk.path.parent().map(Path::to_path_buf);
+
+        let canonical_file = fs::canonicalize(file_path).map_err(|error| error.to_string())?;
+        if !canonical_file.is_file() || classify_file_kind(&canonical_file) != expected_kind {
+            return Err(format!("Choose a valid {kind_label} file."));
+        }
+
+        let (relative_path, resolved_path, copied) =
+            if let Some(relative) = relative_reference(&canonical_file, &canonical_root) {
+                (relative, canonical_file, false)
+            } else if matches!(expected_kind, EntryKind::Image | EntryKind::Video) {
+                let destination = media_destination
+                    .ok_or("Choose a file inside the canvas workspace or folder.")?;
+                let src_str = canonical_file
+                    .to_str()
+                    .ok_or("The file path is not valid Unicode.")?;
+                let root_str = canonical_root
+                    .to_str()
+                    .ok_or("The canvas workspace path is not valid Unicode.")?;
+                let doc_dir_str = document_dir
+                    .as_deref()
+                    .and_then(|dir| dir.to_str())
+                    .unwrap_or_default();
+                let saved = web_media::import_local_file(
+                    src_str,
+                    root_str,
+                    "",
+                    doc_dir_str,
+                    root_str,
+                    destination,
+                )?;
+                if saved.is_video != (expected_kind == EntryKind::Video) {
+                    if saved.copied {
+                        let _ = fs::remove_file(&saved.path);
+                    }
+                    return Err(format!("Choose a valid {kind_label} file."));
+                }
+                let canonical_saved =
+                    fs::canonicalize(&saved.path).map_err(|error| error.to_string())?;
+                let relative = relative_reference(&canonical_saved, &canonical_root)
+                    .ok_or("The imported file is outside the canvas workspace.")?;
+                (relative, canonical_saved, saved.copied)
+            } else {
+                return Err(
+                    "Choose a Markdown file inside the canvas workspace or folder.".into(),
+                );
+            };
+
+        let changed = self.document.relink_card(id, &relative_path);
+        Ok(RelinkOutcome {
+            changed,
+            relative_path,
+            resolved_path,
+            copied,
+        })
     }
 
     pub fn relocate_reference(&mut self, old_path: &Path, new_path: &Path, is_dir: bool) -> bool {
@@ -592,19 +729,31 @@ impl CanvasStore {
         })
     }
 
-    pub fn paste_cards_payload(&mut self, serialized: &str, position: Position) -> Option<PasteOutcome> {
+    pub fn paste_cards_payload(
+        &mut self,
+        serialized: &str,
+        position: Position,
+        media_destination: Option<&MediaDestination>,
+    ) -> Option<PasteOutcome> {
         let copied = serde_json::from_str::<CopiedCards>(serialized).ok()?;
         let total = copied.1.len();
-        let cards = rebase_cards(
-            copied,
-            self.disk
-                .as_ref()
-                .and_then(|disk| disk.canonical_root.as_deref()),
-        );
-        let ids = self.document.paste(cards, position).unwrap_or_default();
+        let dest_root = self
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.canonical_root.as_deref());
+        let dest_document_dir = self
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.path.parent());
+        let rebased = rebase_cards(copied, dest_root, dest_document_dir, media_destination);
+        let ids = self
+            .document
+            .paste(rebased.cards, position)
+            .unwrap_or_default();
         Some(PasteOutcome {
             skipped: total.saturating_sub(ids.len()),
             ids,
+            imported_files: rebased.imported_files,
         })
     }
 
@@ -833,28 +982,284 @@ pub fn resolve_reference_with_canonical(
     canonical_path.is_file().then(|| root.join(relative))
 }
 
-/// Points copied file references at `root`, dropping cards whose file is outside it.
-pub fn rebase_cards((source, cards): CopiedCards, root: Option<&Path>) -> Vec<Card> {
-    if source.as_deref() == root {
-        return cards;
+/// Points copied file references at `dest_root`. When pasting across workspaces and
+/// `media_destination` is provided, existing external image/video files are imported into the
+/// destination media folder; missing or unsupported external references are skipped.
+pub fn rebase_cards(
+    (source, cards): CopiedCards,
+    dest_root: Option<&Path>,
+    dest_document_dir: Option<&Path>,
+    media_destination: Option<&MediaDestination>,
+) -> RebaseOutcome {
+    if source.as_deref() == dest_root {
+        return RebaseOutcome {
+            cards,
+            imported_files: 0,
+        };
     }
-    cards
-        .into_iter()
-        .filter_map(|mut card| {
-            if let Some(reference) = card.field("relativePath") {
-                let source = source.as_deref()?;
-                let path = resolve_reference_with_canonical(source, source, reference)?;
-                let relative = relative_reference(&path, root?)?;
+
+    let mut imported_paths: HashMap<PathBuf, String> = HashMap::new();
+    let mut imported_files = 0usize;
+    let mut rebased = Vec::with_capacity(cards.len());
+
+    for mut card in cards {
+        if let Some(reference) = card.field("relativePath").map(str::to_owned) {
+            let (Some(source_root), Some(target_root)) = (source.as_deref(), dest_root) else {
+                continue;
+            };
+            let Some(resolved) =
+                resolve_reference_with_canonical(source_root, source_root, &reference)
+            else {
+                continue;
+            };
+            let Ok(canon_source) = fs::canonicalize(&resolved) else {
+                continue;
+            };
+            if let Some(relative) = relative_reference(&canon_source, target_root) {
                 card.fields.insert("relativePath".into(), json!(relative));
+                rebased.push(card);
+                continue;
             }
-            Some(card)
-        })
-        .collect()
+
+            let Some(destination) = media_destination else {
+                continue;
+            };
+            let expected_kind = match card.kind.as_str() {
+                "image" => EntryKind::Image,
+                "video" => EntryKind::Video,
+                _ => continue,
+            };
+            if classify_file_kind(&canon_source) != expected_kind {
+                continue;
+            }
+
+            if let Some(existing_relative) = imported_paths.get(&canon_source) {
+                card.fields
+                    .insert("relativePath".into(), json!(existing_relative));
+                rebased.push(card);
+                continue;
+            }
+
+            let (Some(source_str), Some(target_root_str)) =
+                (canon_source.to_str(), target_root.to_str())
+            else {
+                continue;
+            };
+            let note_dir_str = dest_document_dir
+                .and_then(|dir| dir.to_str())
+                .unwrap_or_default();
+            let Ok(saved) = web_media::import_local_file(
+                source_str,
+                target_root_str,
+                "",
+                note_dir_str,
+                target_root_str,
+                destination,
+            ) else {
+                continue;
+            };
+            let Ok(canon_saved) = fs::canonicalize(&saved.path) else {
+                continue;
+            };
+            let Some(relative) = relative_reference(&canon_saved, target_root) else {
+                continue;
+            };
+            if saved.copied {
+                imported_files += 1;
+            }
+            imported_paths.insert(canon_source, relative.clone());
+            card.fields.insert("relativePath".into(), json!(relative));
+        }
+        rebased.push(card);
+    }
+
+    RebaseOutcome {
+        cards: rebased,
+        imported_files,
+    }
 }
 
 pub fn relative_reference(path: &Path, root: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?.to_str()?;
     Some(relative.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
+fn relocation_relative(path: &Path, workspace_root: &Path, canonical_root: &Path) -> Option<String> {
+    let normalize = |candidate: &Path, base: &Path| -> Option<String> {
+        let rel = candidate.strip_prefix(base).ok()?;
+        let mut parts = Vec::new();
+        for comp in rel.components() {
+            match comp {
+                Component::Normal(seg) => parts.push(seg.to_str()?.to_owned()),
+                Component::CurDir => {}
+                _ => return None,
+            }
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("/"))
+        }
+    };
+
+    if let Ok(canon) = fs::canonicalize(path) {
+        if let Some(rel) = normalize(&canon, canonical_root) {
+            return Some(rel);
+        }
+    }
+    if let Some(rel) = normalize(path, canonical_root) {
+        return Some(rel);
+    }
+    if let Some(rel) = normalize(path, workspace_root) {
+        return Some(rel);
+    }
+
+    // For a path that no longer exists on disk (such as `old_path` after a rename/move),
+    // canonicalize the deepest existing ancestor and re-attach the trailing path components.
+    let mut missing_tail = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        missing_tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            let mut rebuilt = canon_parent;
+            for part in missing_tail.iter().rev() {
+                rebuilt.push(part);
+            }
+            if let Some(rel) = normalize(&rebuilt, canonical_root) {
+                return Some(rel);
+            }
+            break;
+        }
+        cursor = parent;
+    }
+    None
+}
+
+/// Rewrites `relativePath` references in all closed `.canvas.json` files under `workspace_root`
+/// after one or more workspace files or folders have been renamed or moved.
+///
+/// - Skips symlinks, hidden/dot entries (`.happynotes`, `.git`, etc.), and any canvas whose
+///   canonical path matches `skip_canvas_paths`.
+/// - Only writes back a canvas (via `write_file_atomically`) when at least one reference changed.
+/// - Corrupt, newer-schema, or unreadable canvases are skipped without aborting the rewrite.
+pub fn rewrite_closed_canvases(
+    workspace_root: &Path,
+    relocations: &[ReferenceRelocation],
+    skip_canvas_paths: &[PathBuf],
+) -> ClosedCanvasRewriteReport {
+    const MAX_SCAN_DEPTH: usize = 32;
+
+    let mut report = ClosedCanvasRewriteReport::default();
+    if relocations.is_empty() {
+        return report;
+    }
+    let Ok(canonical_root) = fs::canonicalize(workspace_root) else {
+        return report;
+    };
+
+    let pairs: Vec<(String, String, bool)> = relocations
+        .iter()
+        .filter_map(|reloc| {
+            let old_rel = relocation_relative(&reloc.old_path, workspace_root, &canonical_root)?;
+            let new_rel = relocation_relative(&reloc.new_path, workspace_root, &canonical_root)?;
+            (old_rel != new_rel).then_some((old_rel, new_rel, reloc.is_dir))
+        })
+        .collect();
+    if pairs.is_empty() {
+        return report;
+    }
+
+    let skip_set: HashSet<PathBuf> = skip_canvas_paths
+        .iter()
+        .map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+
+    let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
+    visited_dirs.insert(canonical_root.clone());
+    let mut stack: Vec<(PathBuf, usize)> = vec![(canonical_root.clone(), 0)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read_dir {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(sym_meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if sym_meta.file_type().is_symlink() {
+                continue;
+            }
+            if sym_meta.is_dir() {
+                if depth < MAX_SCAN_DEPTH {
+                    if let Ok(canon_dir) = fs::canonicalize(&path) {
+                        if canon_dir.starts_with(&canonical_root)
+                            && visited_dirs.insert(canon_dir.clone())
+                        {
+                            stack.push((canon_dir, depth + 1));
+                        }
+                    }
+                }
+                continue;
+            }
+            if !sym_meta.is_file() || classify_file_kind(&path) != EntryKind::Canvas {
+                continue;
+            }
+            let Ok(canon_path) = fs::canonicalize(&path) else {
+                report.skipped_unreadable += 1;
+                continue;
+            };
+            if !canon_path.starts_with(&canonical_root) {
+                continue;
+            }
+            if skip_set.contains(&canon_path) {
+                report.skipped_open += 1;
+                continue;
+            }
+
+            report.scanned += 1;
+            let Ok(bytes) = read_file(&canon_path) else {
+                report.skipped_unreadable += 1;
+                continue;
+            };
+            let Ok(mut document) = CanvasDocument::read(&bytes) else {
+                report.skipped_unreadable += 1;
+                continue;
+            };
+
+            let mut changed = false;
+            for (old_rel, new_rel, is_dir) in &pairs {
+                if *is_dir {
+                    changed |= document.replace_reference_prefix(old_rel, new_rel);
+                } else {
+                    changed |= document.replace_reference(old_rel, new_rel);
+                }
+            }
+            if !changed {
+                continue;
+            }
+
+            match document
+                .encode()
+                .and_then(|encoded| write_file_atomically(&canon_path, &encoded))
+            {
+                Ok(()) => report.updated += 1,
+                Err(_) => report.skipped_unreadable += 1,
+            }
+        }
+    }
+
+    report
 }
 
 pub fn web_preview_reference(id: Uuid) -> String {
@@ -1033,7 +1438,8 @@ mod tests {
         }
         let rebase = |target: &Path| -> Vec<_> {
             let copied = (Some(root.clone()), document.cards().to_vec());
-            rebase_cards(copied, Some(target))
+            rebase_cards(copied, Some(target), None, None)
+                .cards
                 .iter()
                 .map(|card| card.field("relativePath").map(str::to_owned))
                 .collect()
@@ -1067,5 +1473,362 @@ mod tests {
         assert_eq!(normalize_web_url("javascript:alert(1)"), None);
         assert_eq!(normalize_web_url("file:///etc/passwd"), None);
         assert_eq!(normalize_web_url("ftp://example.com"), None);
+    }
+
+    fn minimal_png_bytes() -> &'static [u8] {
+        // Minimal valid PNG header + IHDR bytes accepted by `validate_media_bytes`.
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    }
+
+    #[test]
+    fn relink_card_validates_kind_root_and_external_import() {
+        let base = std::env::temp_dir().join(format!(
+            "happynotes-core-relink-{}",
+            Uuid::new_v4().simple()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        fs::create_dir_all(ws.join("assets")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let ws = fs::canonicalize(&ws).unwrap();
+        let outside = fs::canonicalize(&outside).unwrap();
+
+        let in_ws_png = ws.join("assets/found.png");
+        let in_ws_md = ws.join("note.md");
+        let ext_png = outside.join("external.png");
+        let ext_bad_png = outside.join("corrupt.png");
+        let ext_md = outside.join("external.md");
+        fs::write(&in_ws_png, minimal_png_bytes()).unwrap();
+        fs::write(&in_ws_md, "# Note").unwrap();
+        fs::write(&ext_png, minimal_png_bytes()).unwrap();
+        fs::write(&ext_bad_png, b"not actually a png").unwrap();
+        fs::write(&ext_md, "# Outside").unwrap();
+
+        let board_path = ws.join("Board.canvas.json");
+        let mut document = CanvasDocument::default();
+        let img_id = document
+            .add(
+                Position { x: 0.0, y: 0.0 },
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "missing.png",
+                },
+            )
+            .unwrap();
+        let md_id = document
+            .add(
+                Position { x: 300.0, y: 0.0 },
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "missing.md",
+                },
+            )
+            .unwrap();
+        document.mark_saved();
+
+        let mut store = CanvasStore {
+            document,
+            disk: Some(DiskCanvas::new(board_path, Vec::new(), ws.clone())),
+            ..Default::default()
+        };
+        let dest = MediaDestination::default();
+
+        // Rejects mismatched file kinds.
+        assert!(store.relink_card(img_id, &in_ws_md, Some(&dest)).is_err());
+        assert!(store.relink_card(md_id, &in_ws_png, Some(&dest)).is_err());
+
+        // Rejects external Markdown outside canonical_root without mutating the board.
+        assert!(store.relink_card(md_id, &ext_md, Some(&dest)).is_err());
+        assert!(!store.is_modified());
+
+        // Rejects corrupt external image without mutating the board.
+        assert!(store.relink_card(img_id, &ext_bad_png, Some(&dest)).is_err());
+        assert!(!store.is_modified());
+
+        // Relinks in-workspace Markdown cleanly.
+        let md_out = store.relink_card(md_id, &in_ws_md, Some(&dest)).unwrap();
+        assert!(md_out.changed);
+        assert!(!md_out.copied);
+        assert_eq!(md_out.relative_path, "note.md");
+
+        // Imports external PNG into destination media folder and updates card.
+        let img_out = store.relink_card(img_id, &ext_png, Some(&dest)).unwrap();
+        assert!(img_out.changed);
+        assert!(img_out.copied);
+        assert!(img_out.relative_path.starts_with("Media/"));
+        assert!(img_out.resolved_path.is_file());
+
+        // Undo reverts the image relink.
+        assert!(store.document.undo());
+        let card = store
+            .document
+            .cards()
+            .iter()
+            .find(|c| c.id == img_id)
+            .unwrap();
+        assert_eq!(card.field("relativePath"), Some("missing.png"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_workspace_paste_imports_media_atomically_and_handles_failures() {
+        let base = std::env::temp_dir().join(format!(
+            "happynotes-core-xpaste-{}",
+            Uuid::new_v4().simple()
+        ));
+        let ws_a = base.join("ws_a");
+        let ws_b = base.join("ws_b");
+        fs::create_dir_all(&ws_a).unwrap();
+        fs::create_dir_all(&ws_b).unwrap();
+        let ws_a = fs::canonicalize(&ws_a).unwrap();
+        let ws_b = fs::canonicalize(&ws_b).unwrap();
+
+        fs::write(ws_a.join("photo.png"), minimal_png_bytes()).unwrap();
+        fs::write(ws_a.join("bad.png"), b"not-valid-media").unwrap();
+        fs::write(ws_a.join("note.md"), "# External note").unwrap();
+
+        let mut store_a = CanvasStore {
+            document: CanvasDocument::default(),
+            disk: Some(DiskCanvas::new(
+                ws_a.join("A.canvas.json"),
+                Vec::new(),
+                ws_a.clone(),
+            )),
+            ..Default::default()
+        };
+        let text_id = store_a
+            .document
+            .add(Position { x: 10.0, y: 20.0 }, NewCard::Text("Hello"))
+            .unwrap();
+        let img_id = store_a
+            .document
+            .add(
+                Position { x: 200.0, y: 20.0 },
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "photo.png",
+                },
+            )
+            .unwrap();
+        let img_dup_id = store_a
+            .document
+            .add(
+                Position { x: 400.0, y: 20.0 },
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "photo.png",
+                },
+            )
+            .unwrap();
+        let missing_id = store_a
+            .document
+            .add(
+                Position { x: 600.0, y: 20.0 },
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "gone.png",
+                },
+            )
+            .unwrap();
+        let bad_id = store_a
+            .document
+            .add(
+                Position { x: 800.0, y: 20.0 },
+                NewCard::File {
+                    kind: "image",
+                    relative_path: "bad.png",
+                },
+            )
+            .unwrap();
+        let md_id = store_a
+            .document
+            .add(
+                Position { x: 1000.0, y: 20.0 },
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "note.md",
+                },
+            )
+            .unwrap();
+        let folder_id = store_a
+            .document
+            .group(&HashSet::from([img_id]), 120.0)
+            .unwrap();
+
+        let copy_ids = HashSet::from([text_id, folder_id, img_dup_id, missing_id, bad_id, md_id]);
+        let payload = store_a.build_copy_payload(&copy_ids).unwrap();
+
+        let mut store_b = CanvasStore {
+            document: CanvasDocument::default(),
+            disk: Some(DiskCanvas::new(
+                ws_b.join("B.canvas.json"),
+                Vec::new(),
+                ws_b.clone(),
+            )),
+            ..Default::default()
+        };
+        let dest = MediaDestination::default();
+        let outcome = store_b
+            .paste_cards_payload(&payload.serialized_cards, Position { x: 50.0, y: 60.0 }, Some(&dest))
+            .unwrap();
+
+        // Kept: text + folder + img_in_folder + img_dup (4 cards);
+        // Skipped: missing.png + bad.png + external note.md (3 cards).
+        assert_eq!(outcome.ids.len(), 4);
+        assert_eq!(outcome.skipped, 3);
+        // Same source image referenced twice is imported once.
+        assert_eq!(outcome.imported_files, 1);
+
+        let pasted_folder = store_b
+            .document
+            .cards()
+            .iter()
+            .find(|c| c.is_folder())
+            .unwrap();
+        let pasted_images: Vec<_> = store_b
+            .document
+            .cards()
+            .iter()
+            .filter(|c| c.kind == "image")
+            .collect();
+        assert_eq!(pasted_images.len(), 2);
+        let pasted_folder_id = pasted_folder.id.to_string();
+        assert!(pasted_images
+            .iter()
+            .any(|c| c.field("folderId") == Some(pasted_folder_id.as_str())));
+        let rel_path = pasted_images[0].field("relativePath").unwrap();
+        assert_eq!(pasted_images[1].field("relativePath"), Some(rel_path));
+        assert!(rel_path.starts_with("Media/"));
+        assert_eq!(fs::read(ws_b.join(rel_path)).unwrap(), minimal_png_bytes());
+
+        // Single undo entry removes the entire cross-workspace paste.
+        assert!(store_b.document.undo());
+        assert!(store_b.document.cards().is_empty());
+
+        // Pasting only an invalid media card leaves the destination board untouched and usable.
+        let bad_payload = store_a.build_copy_payload(&HashSet::from([bad_id])).unwrap();
+        let bad_outcome = store_b
+            .paste_cards_payload(
+                &bad_payload.serialized_cards,
+                Position { x: 0.0, y: 0.0 },
+                Some(&dest),
+            )
+            .unwrap();
+        assert!(bad_outcome.ids.is_empty());
+        assert_eq!(bad_outcome.skipped, 1);
+        assert_eq!(bad_outcome.imported_files, 0);
+        assert!(store_b.document.cards().is_empty());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rewrites_closed_canvases_without_touching_open_unrelated_or_symlinks() {
+        let base = std::env::temp_dir().join(format!(
+            "happynotes-core-rewrite-{}",
+            Uuid::new_v4().simple()
+        ));
+        let ws = base.join("ws");
+        let outside = base.join("outside");
+        fs::create_dir_all(ws.join("media")).unwrap();
+        fs::create_dir_all(ws.join("archive/docs")).unwrap();
+        fs::create_dir_all(ws.join(".happynotes")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        // Simulate post-move state on disk: media/a.png -> media/b.png, docs/ -> archive/docs/.
+        fs::write(ws.join("media/b.png"), minimal_png_bytes()).unwrap();
+        fs::write(ws.join("archive/docs/note.md"), "# Moved").unwrap();
+
+        let make_board = |refs: &[(&str, &str)]| -> Vec<u8> {
+            let mut doc = CanvasDocument::default();
+            for (idx, (kind, rel)) in refs.iter().enumerate() {
+                doc.add(
+                    Position {
+                        x: idx as f64 * 100.0,
+                        y: 0.0,
+                    },
+                    NewCard::File {
+                        kind,
+                        relative_path: rel,
+                    },
+                );
+            }
+            doc.encode().unwrap()
+        };
+
+        let closed_ref = ws.join("Referenced.canvas.json");
+        fs::write(
+            &closed_ref,
+            make_board(&[("image", "media/a.png"), ("markdown", "docs/note.md")]),
+        )
+        .unwrap();
+
+        let moved_sub_canvas = ws.join("archive/docs/Sub.canvas.json");
+        fs::write(&moved_sub_canvas, make_board(&[("markdown", "docs/note.md")])).unwrap();
+
+        let unrelated = ws.join("Unrelated.canvas.json");
+        let mut unrelated_bytes = make_board(&[("image", "other/keep.png")]);
+        unrelated_bytes.extend_from_slice(b"  \n\t");
+        fs::write(&unrelated, &unrelated_bytes).unwrap();
+
+        let open_canvas = ws.join("Open.canvas.json");
+        let open_bytes = make_board(&[("image", "media/a.png")]);
+        fs::write(&open_canvas, &open_bytes).unwrap();
+
+        let corrupt = ws.join("Corrupt.canvas.json");
+        fs::write(&corrupt, b"{ invalid json").unwrap();
+
+        let newer = ws.join("Newer.canvas.json");
+        fs::write(&newer, br#"{"version":99,"objects":[]}"#).unwrap();
+
+        let hidden = ws.join(".happynotes/Hidden.canvas.json");
+        let hidden_bytes = make_board(&[("image", "media/a.png")]);
+        fs::write(&hidden, &hidden_bytes).unwrap();
+
+        let outside_canvas = outside.join("Escape.canvas.json");
+        let outside_bytes = make_board(&[("image", "media/a.png")]);
+        fs::write(&outside_canvas, &outside_bytes).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_canvas, ws.join("EscapeLink.canvas.json")).unwrap();
+
+        let relocations = vec![
+            ReferenceRelocation {
+                old_path: ws.join("media/a.png"),
+                new_path: ws.join("media/b.png"),
+                is_dir: false,
+            },
+            ReferenceRelocation {
+                old_path: ws.join("docs"),
+                new_path: ws.join("archive/docs"),
+                is_dir: true,
+            },
+        ];
+
+        let report = rewrite_closed_canvases(&ws, &relocations, std::slice::from_ref(&open_canvas));
+        assert_eq!(report.updated, 2);
+        assert_eq!(report.skipped_open, 1);
+        assert_eq!(report.skipped_unreadable, 2);
+
+        let updated_doc = CanvasDocument::read(&fs::read(&closed_ref).unwrap()).unwrap();
+        assert_eq!(updated_doc.cards()[0].field("relativePath"), Some("media/b.png"));
+        assert_eq!(
+            updated_doc.cards()[1].field("relativePath"),
+            Some("archive/docs/note.md")
+        );
+
+        let updated_sub = CanvasDocument::read(&fs::read(&moved_sub_canvas).unwrap()).unwrap();
+        assert_eq!(
+            updated_sub.cards()[0].field("relativePath"),
+            Some("archive/docs/note.md")
+        );
+
+        // Unrelated, open, hidden, and external-symlink canvases are byte-for-byte untouched.
+        assert_eq!(fs::read(&unrelated).unwrap(), unrelated_bytes);
+        assert_eq!(fs::read(&open_canvas).unwrap(), open_bytes);
+        assert_eq!(fs::read(&hidden).unwrap(), hidden_bytes);
+        assert_eq!(fs::read(&outside_canvas).unwrap(), outside_bytes);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

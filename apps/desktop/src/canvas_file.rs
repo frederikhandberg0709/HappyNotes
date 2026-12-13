@@ -10,6 +10,7 @@ use notes_core::{
         WEB_PREVIEW_MAX_PIXELS,
     },
     storage::file_contents_match,
+    web_media::{MediaDestination, MediaFolderMode},
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -130,6 +131,10 @@ mod ffi {
         fn reference_folder(self: &CanvasFile) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "isInReferenceRoot"]
+        fn is_in_reference_root(self: &CanvasFile, url: &QUrl) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "fileDirectory"]
         fn file_directory(self: &CanvasFile) -> QString;
 
@@ -223,6 +228,16 @@ mod ffi {
         fn rename_card(self: Pin<&mut CanvasFile>, id: &QString, name: &QString) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "relinkCard"]
+        fn relink_card(
+            self: Pin<&mut CanvasFile>,
+            id: &QString,
+            file_url: &QUrl,
+            media_folder_mode: i32,
+            media_folder_path: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "relocateReference"]
         fn relocate_reference(
             self: Pin<&mut CanvasFile>,
@@ -245,7 +260,13 @@ mod ffi {
 
         #[qinvokable]
         #[cxx_name = "pasteCards"]
-        fn paste_cards(self: Pin<&mut CanvasFile>, x: f64, y: f64) -> QString;
+        fn paste_cards(
+            self: Pin<&mut CanvasFile>,
+            x: f64,
+            y: f64,
+            media_folder_mode: i32,
+            media_folder_path: &QString,
+        ) -> QString;
 
         #[qinvokable]
         fn duplicate(self: Pin<&mut CanvasFile>, id: &QString) -> QString;
@@ -473,6 +494,10 @@ impl ffi::CanvasFile {
             .as_ref()
             .and_then(|disk| path_url(&disk.reference_root))
             .unwrap_or_default()
+    }
+
+    fn is_in_reference_root(&self, url: &QUrl) -> bool {
+        local_path(url).is_ok_and(|path| self.store.is_in_reference_root(&path))
     }
 
     fn file_directory(&self) -> QString {
@@ -712,6 +737,46 @@ impl ffi::CanvasFile {
         }
     }
 
+    fn relink_card(
+        mut self: Pin<&mut Self>,
+        id: &QString,
+        file_url: &QUrl,
+        media_folder_mode: i32,
+        media_folder_path: &QString,
+    ) -> QVariant {
+        let Some(id) = parse_id(id) else {
+            return result_field("error", &QString::from("Invalid card ID."));
+        };
+        let path = match local_path(file_url) {
+            Ok(path) => path,
+            Err(error) => return result_field("error", &QString::from(error)),
+        };
+        let destination = MediaDestination {
+            mode: MediaFolderMode::from_i32(media_folder_mode),
+            subfolder: String::from(media_folder_path),
+        };
+        match self
+            .as_mut()
+            .rust_mut()
+            .store
+            .relink_card(id, &path, Some(&destination))
+        {
+            Ok(outcome) => {
+                let mut map = QMap::<QMapPair_QString_QVariant>::default();
+                let reference_url = path_url(&outcome.resolved_path).unwrap_or_default();
+                map.insert(QString::from("changed"), QVariant::from(&outcome.changed));
+                map.insert(
+                    QString::from("relativePath"),
+                    QVariant::from(&QString::from(outcome.relative_path)),
+                );
+                map.insert(QString::from("referenceUrl"), QVariant::from(&reference_url));
+                map.insert(QString::from("copied"), QVariant::from(&outcome.copied));
+                QVariant::from(&map)
+            }
+            Err(error) => result_field("error", &QString::from(error)),
+        }
+    }
+
     fn relocate_reference(
         mut self: Pin<&mut Self>,
         old_url: &QUrl,
@@ -756,17 +821,33 @@ impl ffi::CanvasFile {
         ffi::clipboard_has_content()
     }
 
-    fn paste_cards(mut self: Pin<&mut Self>, x: f64, y: f64) -> QString {
+    fn paste_cards(
+        mut self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        media_folder_mode: i32,
+        media_folder_path: &QString,
+    ) -> QString {
         let clipboard = String::from(&ffi::canvas_clipboard());
-        let Some(outcome) = self
-            .as_mut()
-            .rust_mut()
-            .store
-            .paste_cards_payload(&clipboard, Position { x, y })
-        else {
+        let destination = MediaDestination {
+            mode: MediaFolderMode::from_i32(media_folder_mode),
+            subfolder: String::from(media_folder_path),
+        };
+        let Some(outcome) = self.as_mut().rust_mut().store.paste_cards_payload(
+            &clipboard,
+            Position { x, y },
+            Some(&destination),
+        ) else {
             return QString::default();
         };
-        QString::from(json!({ "skipped": outcome.skipped, "ids": outcome.ids }).to_string())
+        QString::from(
+            json!({
+                "skipped": outcome.skipped,
+                "ids": outcome.ids,
+                "importedFiles": outcome.imported_files,
+            })
+            .to_string(),
+        )
     }
 
     fn duplicate(mut self: Pin<&mut Self>, id: &QString) -> QString {

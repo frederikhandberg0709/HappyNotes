@@ -1969,6 +1969,23 @@ AppearanceWindow {
         itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir);
     }
 
+    function openCanvasFileUrls() {
+        const urls = [];
+        for (const tabId in tabViews) {
+            const view = tabViews[tabId];
+            if (view?.isCanvasTab && view.fileUrl && view.fileUrl.length > 0)
+                urls.push(view.fileUrl);
+        }
+        return urls;
+    }
+
+    function rewriteClosedCanvasesForRelocations(relocations, skipCanvasUrls) {
+        if (!workspaceFolder || !workspaceFolder.toString().length || !relocations || !relocations.length)
+            return 0;
+        return workspaceNote.rewriteClosedCanvases(
+            workspaceFolder, JSON.stringify(relocations), skipCanvasUrls || []);
+    }
+
     function applyItemRelocation(oldUrl, newUrl, newName, isDir) {
         if (!oldUrl || !newUrl)
             return;
@@ -5416,6 +5433,11 @@ AppearanceWindow {
         }
         onPreviewRequested: (attachment, sequence) => window.activeAttachmentsView?.previewAttachment(attachment, sequence)
         onOpenFileRequested: attachment => window.openAttachmentItem(attachment)
+        onLocateMissingCardRequested: cardId => {
+            const view = window.activeAttachmentsView;
+            if (view && view.isCanvasTab)
+                view.promptRelinkCard(cardId);
+        }
         onCopyTextRequested: text => workspaceNote.copyTextToClipboard(text)
         onRevealRequested: url => window.revealUrlInFileManager(url)
         onItemHoverEntered: (attachment, rowItem) => window.handleAttachmentsItemHoverEntered(attachment, rowItem)

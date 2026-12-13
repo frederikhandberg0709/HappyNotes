@@ -171,11 +171,11 @@ void download(QNetworkAccessManager &network, const QUrl &url, bool allowHtml, D
 }
 
 
-// Cache entries from before previews were stored in the vault. Keys are the raw page URL.
-QString legacyDirectory()
+// App cache fallback for unsaved canvases that do not have a vault folder yet.
+QString appCacheDirectory()
 {
     const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    return cache.isEmpty() ? QString{} : cache + "/link-thumbnails";
+    return cache.isEmpty() ? QString{} : cache + "/link-previews";
 }
 
 QString vaultDirectory(const QUrl &folder)
@@ -190,10 +190,8 @@ QString hashKey(const QByteArray &bytes)
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 
-QString entryKey(const QString &directory, const QString &pageUrl)
+QString entryKey(const QString &pageUrl)
 {
-    if (directory == legacyDirectory())
-        return hashKey(pageUrl.toUtf8());
     // The fragment is never sent, so URLs that differ only by it share a preview.
     return hashKey(QUrl(pageUrl).adjusted(QUrl::RemoveFragment).toString(QUrl::FullyEncoded).toUtf8());
 }
@@ -214,7 +212,7 @@ bool ensureDirectory(const QString &directory)
 {
     if (directory.isEmpty())
         return false;
-    if (directory == legacyDirectory())
+    if (directory == appCacheDirectory())
         return QDir().mkpath(directory);
     // Create `.happynotes/link-previews` without following links out of the vault.
     const QString parent = QFileInfo(directory).path();
@@ -335,28 +333,6 @@ std::optional<QString> saveImage(const QString &directory, const QString &key, c
     return name;
 }
 
-// Copies a preview from the old app cache into the vault without a network request.
-void adoptLegacyEntry(const QString &directory, const QString &key, const QString &pageUrl)
-{
-    const QString legacy = legacyDirectory();
-    if (legacy.isEmpty() || directory == legacy)
-        return;
-    const Entry old = readEntry(legacy, entryKey(legacy, pageUrl));
-    if (!old.exists())
-        return;
-    std::optional<QString> image;
-    if (!old.image.isEmpty()) {
-        QFile file(old.image);
-        if (file.open(QIODevice::ReadOnly))
-            image = saveImage(directory, key, file.read(kImageLimit));
-        if (!image || image->isEmpty())
-            image.reset();
-    }
-    if (old.hasDetails()) {
-        writeEntry(directory, key, old.details.value("title").toString(),
-                   old.details.value("website").toString(), image);
-    }
-}
 }
 
 void LinkThumbnailStore::setFolder(const QUrl &folder)
@@ -370,19 +346,14 @@ void LinkThumbnailStore::setFolder(const QUrl &folder)
 QString LinkThumbnailStore::storeDirectory() const
 {
     const QString vault = vaultDirectory(folder_);
-    return vault.isEmpty() ? legacyDirectory() : vault;
+    return vault.isEmpty() ? appCacheDirectory() : vault;
 }
 
 QVariantMap LinkThumbnailStore::thumbnail(const QString &pageUrl) const
 {
     const QUrl url(pageUrl);
     const QString directory = storeDirectory();
-    Entry entry = readEntry(directory, entryKey(directory, pageUrl));
-    bool legacy = false;
-    if (!entry.exists() && directory != legacyDirectory()) {
-        entry = readEntry(legacyDirectory(), entryKey(legacyDirectory(), pageUrl));
-        legacy = entry.exists();
-    }
+    const Entry entry = readEntry(directory, entryKey(pageUrl));
     const QString request = directory + '\n' + pageUrl;
     const bool loading = pending_.contains(request);
     const bool failed = failed_.contains(request);
@@ -392,10 +363,7 @@ QVariantMap LinkThumbnailStore::thumbnail(const QString &pageUrl) const
         {QStringLiteral("website"), entry.details.value("website").toString(url.host())},
         {QStringLiteral("supported"), previewUrl(url)},
         {QStringLiteral("hasDetails"), entry.hasDetails()},
-        {QStringLiteral("complete"), !legacy && entry.complete()},
-        // A preview the user loaded before: move it into the vault or fill in its details.
-        {QStringLiteral("needsUpdate"), previewUrl(url) && !loading && !failed
-            && (legacy || (!entry.image.isEmpty() && !entry.hasDetails()))},
+        {QStringLiteral("complete"), entry.complete()},
         {QStringLiteral("loading"), loading},
         {QStringLiteral("failed"), failed},
     };
@@ -408,12 +376,8 @@ void LinkThumbnailStore::requestThumbnail(const QString &pageUrl)
     const QString request = directory + '\n' + pageUrl;
     if (!previewUrl(url) || directory.isEmpty() || pending_.contains(request))
         return;
-    const QString key = entryKey(directory, pageUrl);
-    Entry entry = readEntry(directory, key);
-    if (!entry.exists()) {
-        adoptLegacyEntry(directory, key, pageUrl);
-        entry = readEntry(directory, key);
-    }
+    const QString key = entryKey(pageUrl);
+    const Entry entry = readEntry(directory, key);
     failed_.remove(request);
     if (entry.complete()) {
         emit thumbnailChanged(pageUrl);
