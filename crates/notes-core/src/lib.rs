@@ -67,7 +67,7 @@ pub use lists::{
     toggle_checkbox_at_line, toggle_list, toggle_task_completion, BulletMarker,
     ListContinuationLine, ListItemSpan, ListKind, ListTabResult, ListToggleKind, OrderedDelimiter,
 };
-pub use media::{MediaSpan, MediaSyntax};
+pub use media::{compute_media_layout, MediaLayout, MediaSpan, MediaSyntax};
 pub use note_links::{
     escape_link_label, format_markdown_link, insert_note_link, markdown_destination, NOTE_LINK_TRIGGER,
 };

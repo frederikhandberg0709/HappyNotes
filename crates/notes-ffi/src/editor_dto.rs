@@ -11,7 +11,7 @@ use notes_core::{
     },
     math::RenderedMathOverlay,
     ActiveFormats, BlockType, ColumnSide, InlineFormat, LineInsertPosition, ListToggleKind,
-    ParagraphDuplicateDirection, ParagraphMoveDirection,
+    MediaLayout, ParagraphDuplicateDirection, ParagraphMoveDirection,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -951,4 +951,25 @@ pub struct CodeLanguageInfoDto {
     pub id: String,
     pub display_name: String,
     pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct MediaLayoutDto {
+    pub media_width: f64,
+    pub media_height: f64,
+    pub caption_height: f64,
+    pub caption_font_size: f64,
+    pub total_height: f64,
+}
+
+impl From<MediaLayout> for MediaLayoutDto {
+    fn from(v: MediaLayout) -> Self {
+        Self {
+            media_width: v.media_width,
+            media_height: v.media_height,
+            caption_height: v.caption_height,
+            caption_font_size: v.caption_font_size,
+            total_height: v.total_height,
+        }
+    }
 }

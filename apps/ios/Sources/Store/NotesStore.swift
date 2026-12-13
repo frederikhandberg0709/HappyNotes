@@ -894,6 +894,50 @@ final class NotesStore {
         }
     }
 
+    // MARK: - Editor Pickers (Quick Open Index, Code Languages)
+
+    private var cachedCodeLanguages: [CodeLanguageInfoDto]?
+
+    /// Languages offered by a code block's language picker (cached; the list is static).
+    func supportedCodeLanguages() -> [CodeLanguageInfoDto] {
+        if let cachedCodeLanguages {
+            return cachedCodeLanguages
+        }
+        let languages = controller.supportedCodeLanguages()
+        cachedCodeLanguages = languages
+        return languages
+    }
+
+    /// Re-indexes the active Space for quick open and the `[[` note link picker.
+    /// Scans the filesystem, so it runs on the background FFI queue with
+    /// security-scoped access to the Space.
+    func refreshQuickOpenIndex(activeFile: String?) async {
+        let bookmarkManager = self.bookmarkManager
+        let workspace = controller.activeWorkspace()
+        _ = await performBackground { controller -> UInt64 in
+            let refresh = {
+                controller.refreshQuickOpen(openTabs: [], recentFiles: [], activeTabId: -1, activeFile: activeFile)
+            }
+            guard let workspace else { return refresh() }
+            return (try? bookmarkManager.withAccess(toPath: workspace) { refresh() }) ?? refresh()
+        }
+    }
+
+    /// Markdown notes matching `query` in the quick open index, excluding `excludingPath`.
+    func searchNotes(query: String, excludingPath: String?, limit: Int) -> [QuickOpenHitDto] {
+        let excluded = excludingPath.map(BookmarkManager.normalizePath)
+        let response = controller.searchQuickOpen(query: query, limit: UInt32(max(limit * 4, 100)))
+        var hits: [QuickOpenHitDto] = []
+        for item in response.items where item.kind == "markdown" {
+            if let path = item.path, let excluded, BookmarkManager.normalizePath(path) == excluded {
+                continue
+            }
+            hits.append(item)
+            if hits.count >= limit { break }
+        }
+        return hits
+    }
+
     // MARK: - Global Search (Multi-Space, Background)
 
     /// Cooperatively cancels any in-flight multi-Space search scan in Rust.

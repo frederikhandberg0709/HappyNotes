@@ -6,10 +6,10 @@ use std::{
 };
 
 use notes_ffi::{
-    CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto, CanvasSizeDto,
+    compute_media_layout, CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto, CanvasSizeDto,
     EntryKindDto, GuideRectDto, HttpResponseDto, InlineFormatDto, NewCanvasCardDto,
     NotesController, NotesError, PlatformHttpFetcher, PlatformTrashProvider,
-    PresentationRequestDto, SearchOptionsDto, SpaceIconDto, ThemeModeDto,
+    PresentationRequestDto, SearchOptionsDto, SpaceIconDto, ThemeModeDto, Utf16TextEditDto,
 };
 
 const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
@@ -560,4 +560,170 @@ fn search_all_spaces_prioritizes_open_space_and_overlays_unsaved_sessions() {
     assert_eq!(open_only.spaces.len(), 1);
     assert!(open_only.spaces[0].is_open_space);
     assert_eq!(open_only.spaces[0].space_name, "Work");
+}
+
+fn presentation_request(start: i32, end: i32) -> PresentationRequestDto {
+    PresentationRequestDto {
+        selection_start: start,
+        selection_end: end,
+        reading_mode: false,
+        table_heights: HashMap::new(),
+        media_heights: HashMap::new(),
+        link_color_hex: "#4275d6".into(),
+        math_size: 16.0,
+        math_ink_color: "#111111".into(),
+        text_width: 600.0,
+        device_pixel_ratio: 2.0,
+    }
+}
+
+fn utf16_len(text: &str) -> i32 {
+    text.encode_utf16().count() as i32
+}
+
+/// The mobile rich-block flow (iOS Milestone 4): slash commands, tables edited cell by
+/// cell, code block languages, note links, media sizing, and outline/attachments.
+#[test]
+fn rich_block_editing_round_trips_through_the_ffi() {
+    let tmp = TempWorkspace::new("rich_blocks");
+    let data_dir = tmp.path().join("app_data");
+    let spaces_parent = tmp.path().join("spaces");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&spaces_parent).unwrap();
+    let controller = NotesController::new(data_dir.to_string_lossy().into_owned());
+    let space = controller
+        .create_space(spaces_parent.to_string_lossy().into_owned(), "Blocks".into())
+        .unwrap();
+    fs::write(Path::new(&space).join("photo.png"), TINY_PNG).unwrap();
+    let target = controller.create_markdown_file(space.clone()).unwrap();
+    let entry = controller.create_markdown_file(space.clone()).unwrap();
+    let note = controller.open_note_session(entry.path.clone()).unwrap();
+
+    let apply = |edit: Utf16TextEditDto| assert!(note.apply_utf16_edit(edit).unwrap());
+
+    // `/table` replaces the slash query with a 3x2 table and selects the first header.
+    note.set_source("/table".into()).unwrap();
+    apply(note.apply_slash_command(0, 6, "table".into()).unwrap().unwrap());
+    let presentation = note.live_presentation(presentation_request(-1, -1)).unwrap();
+    assert_eq!(presentation.tables.len(), 1);
+    let table = presentation.tables[0].clone();
+    assert_eq!((table.columns, table.row_count), (3, 3));
+    assert_eq!(presentation.formatting.tables.len(), 1);
+
+    // Edit a body cell, append a row and a column, then reorder columns.
+    apply(note.set_table_cell(table.start, 1, 0, "Δ | pipe".into()).unwrap().unwrap());
+    assert!(note.source().unwrap().contains(r"Δ \| pipe"));
+    let appended = note.table_append_row(table.start).unwrap().unwrap();
+    apply(appended.edit);
+    assert_eq!(appended.index, 3);
+    let appended = note.table_append_column(table.start).unwrap().unwrap();
+    apply(appended.edit);
+    assert_eq!(appended.index, 3);
+    apply(note.table_move_column(table.start, 0, 1).unwrap().unwrap());
+    let table = note.live_presentation(presentation_request(-1, -1)).unwrap().tables[0].clone();
+    assert_eq!((table.columns, table.row_count), (4, 4));
+    let moved = table.cells.iter().find(|c| c.row == 1 && c.col == 1).unwrap();
+    assert_eq!(moved.raw_text, "Δ | pipe");
+
+    // A caret inside the cell source maps back to the live cell editor and out again.
+    let in_cell = moved.edit_position;
+    let live = note.prepare_live_preview(in_cell, in_cell).unwrap().unwrap();
+    assert_eq!((live.table_index, live.row, live.col), (0, 1, 1));
+    let source_sel = note
+        .source_table_selection(table.start, 1, 1, 2, 2)
+        .unwrap()
+        .unwrap();
+    assert!(source_sel.start > table.start && source_sel.end <= table.end);
+    assert!(note.position_after_table(table.end).unwrap() < 0);
+    // Rust keeps tables aligned after every cell edit, so formatting is a no-op here.
+    if let Some(edit) = note.format_table(in_cell, in_cell).unwrap() {
+        apply(edit);
+    }
+
+    // A code block after the table: language picker, Enter, and copy.
+    let len = utf16_len(&note.source().unwrap());
+    apply(Utf16TextEditDto {
+        start: len,
+        end: len,
+        replacement: "\n/code".into(),
+        selection_start: len + 6,
+        selection_end: len + 6,
+    });
+    apply(note.apply_slash_command(len + 1, len + 6, "code".into()).unwrap().unwrap());
+    let blocks = note.live_presentation(presentation_request(-1, -1)).unwrap().code_blocks;
+    assert_eq!(blocks.len(), 1);
+    apply(
+        note.set_code_block_language(blocks[0].start, "rust".into(), -1, -1)
+            .unwrap()
+            .unwrap(),
+    );
+    let block = note.live_presentation(presentation_request(-1, -1)).unwrap().code_blocks[0].clone();
+    assert_eq!(block.canonical_language, "rust");
+    let body = block.opening_end + 1;
+    apply(Utf16TextEditDto {
+        start: body,
+        end: body,
+        replacement: "    main();".into(),
+        selection_start: body + 11,
+        selection_end: body + 11,
+    });
+    assert_eq!(
+        note.code_block_content_at(block.start).unwrap().as_deref(),
+        Some("    main();")
+    );
+    // Return inside the body keeps the line's indentation.
+    let enter = note.code_block_enter(body + 11, body + 11).unwrap().unwrap();
+    assert_eq!(enter.replacement, "\n    ");
+
+    // `[[` note links resolve to a relative Markdown link to the chosen note.
+    let len = utf16_len(&note.source().unwrap());
+    apply(Utf16TextEditDto {
+        start: len,
+        end: len,
+        replacement: "\n\n# Links\n[[Unt".into(),
+        selection_start: len + 15,
+        selection_end: len + 15,
+    });
+    let len = utf16_len(&note.source().unwrap());
+    apply(
+        note.insert_note_link(len - 5, len, target.path.clone(), "Target".into())
+            .unwrap()
+            .unwrap(),
+    );
+    let linked = note.source().unwrap();
+    assert!(linked.contains("[Target]("), "{linked}");
+    assert!(!linked.contains("[[Unt"), "{linked}");
+
+    // Media resolves next to the note and is sized with the shared layout rules.
+    let len = utf16_len(&note.source().unwrap());
+    apply(Utf16TextEditDto {
+        start: len,
+        end: len,
+        replacement: "\n\n![Photo](photo.png)\n".into(),
+        selection_start: len,
+        selection_end: len,
+    });
+    let presentation = note.live_presentation(presentation_request(0, 0)).unwrap();
+    assert_eq!(presentation.media.len(), 1);
+    let media = &presentation.media[0];
+    assert!(!media.is_video && !media.active);
+    let layout = compute_media_layout(1.0, 1.0, 600.0, media.requested_width, media.is_wiki, false);
+    assert_eq!(layout.media_width, 50.0);
+    let mut request = presentation_request(0, 0);
+    request
+        .media_heights
+        .insert(media.occurrence_id.clone(), layout.total_height.ceil() as i32);
+    let reserved = note.live_presentation(request).unwrap();
+    assert_eq!(reserved.formatting.media[0].reserved_height, 50);
+    assert_eq!(note.document_media(media.start).unwrap().items.len(), 1);
+    let attachments = note.document_attachments().unwrap();
+    assert!(attachments.iter().any(|a| a.is_image && a.file_name == "photo.png"));
+
+    // Outline lists the heading; reading mode exposes rendered text for copy.
+    let outline = note.document_outline().unwrap();
+    assert_eq!(outline.len(), 1);
+    assert_eq!(outline[0].title, "Links");
+    let source = note.source().unwrap();
+    let start = utf16_len(&source[..source.find("# Links").unwrap()]);
+    assert_eq!(note.reading_selected_text(start, start + 7).unwrap(), "Links");
 }

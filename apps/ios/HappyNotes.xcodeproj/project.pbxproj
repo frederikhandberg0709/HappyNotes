@@ -40,6 +40,19 @@
 		A0000009000000000000001E /* MediaFileLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000023 /* MediaFileLoader.swift */; };
 		A0000009000000000000001F /* ZoomableImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000024 /* ZoomableImageView.swift */; };
 		A00000090000000000000020 /* MediaViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000025 /* MediaViewerViewController.swift */; };
+		A00000090000000000000023 /* MarkdownLayoutManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000028 /* MarkdownLayoutManager.swift */; };
+		A00000090000000000000024 /* MathSVGRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000029 /* MathSVGRenderer.swift */; };
+		A00000090000000000000025 /* TableCellHTMLRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002A /* TableCellHTMLRenderer.swift */; };
+		A00000090000000000000026 /* RenderedTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002B /* RenderedTableView.swift */; };
+		A00000090000000000000027 /* InlineMediaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002C /* InlineMediaView.swift */; };
+		A00000090000000000000028 /* NoteBlockOverlayLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002D /* NoteBlockOverlayLayer.swift */; };
+		A00000090000000000000029 /* EditorSuggestionPopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002E /* EditorSuggestionPopup.swift */; };
+		A0000009000000000000002A /* NoteOutlineViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002F /* NoteOutlineViewController.swift */; };
+		A0000009000000000000002B /* NoteAttachmentsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000030 /* NoteAttachmentsViewController.swift */; };
+		A0000009000000000000002C /* CodeLanguagePickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000031 /* CodeLanguagePickerViewController.swift */; };
+		A0000009000000000000002D /* NoteFindSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000032 /* NoteFindSession.swift */; };
+		A0000009000000000000002E /* DocumentMediaPagerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000033 /* DocumentMediaPagerViewController.swift */; };
+		A0000009000000000000002F /* RichBlocksEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000034 /* RichBlocksEditorTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -91,6 +104,19 @@
 		A00000080000000000000023 /* MediaFileLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaFileLoader.swift; sourceTree = "<group>"; };
 		A00000080000000000000024 /* ZoomableImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomableImageView.swift; sourceTree = "<group>"; };
 		A00000080000000000000025 /* MediaViewerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViewerViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000028 /* MarkdownLayoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLayoutManager.swift; sourceTree = "<group>"; };
+		A00000080000000000000029 /* MathSVGRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathSVGRenderer.swift; sourceTree = "<group>"; };
+		A0000008000000000000002A /* TableCellHTMLRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableCellHTMLRenderer.swift; sourceTree = "<group>"; };
+		A0000008000000000000002B /* RenderedTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderedTableView.swift; sourceTree = "<group>"; };
+		A0000008000000000000002C /* InlineMediaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineMediaView.swift; sourceTree = "<group>"; };
+		A0000008000000000000002D /* NoteBlockOverlayLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteBlockOverlayLayer.swift; sourceTree = "<group>"; };
+		A0000008000000000000002E /* EditorSuggestionPopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSuggestionPopup.swift; sourceTree = "<group>"; };
+		A0000008000000000000002F /* NoteOutlineViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteOutlineViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000030 /* NoteAttachmentsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteAttachmentsViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000031 /* CodeLanguagePickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeLanguagePickerViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000032 /* NoteFindSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteFindSession.swift; sourceTree = "<group>"; };
+		A00000080000000000000033 /* DocumentMediaPagerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentMediaPagerViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000034 /* RichBlocksEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichBlocksEditorTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -203,6 +229,7 @@
 				A0000008000000000000001B /* WorkspaceOperationsTests.swift */,
 				A00000080000000000000020 /* LiveMarkdownEditorTests.swift */,
 				A00000080000000000000027 /* GlobalSearchTests.swift */,
+				A00000080000000000000034 /* RichBlocksEditorTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -236,6 +263,17 @@
 				A0000008000000000000001D /* MarkdownPresentationApplier.swift */,
 				A0000008000000000000001E /* EditorFormattingAccessoryView.swift */,
 				A0000008000000000000001F /* NoteEditorViewController.swift */,
+				A00000080000000000000028 /* MarkdownLayoutManager.swift */,
+				A00000080000000000000029 /* MathSVGRenderer.swift */,
+				A0000008000000000000002A /* TableCellHTMLRenderer.swift */,
+				A0000008000000000000002B /* RenderedTableView.swift */,
+				A0000008000000000000002C /* InlineMediaView.swift */,
+				A0000008000000000000002D /* NoteBlockOverlayLayer.swift */,
+				A0000008000000000000002E /* EditorSuggestionPopup.swift */,
+				A0000008000000000000002F /* NoteOutlineViewController.swift */,
+				A00000080000000000000030 /* NoteAttachmentsViewController.swift */,
+				A00000080000000000000031 /* CodeLanguagePickerViewController.swift */,
+				A00000080000000000000032 /* NoteFindSession.swift */,
 			);
 			path = Editor;
 			sourceTree = "<group>";
@@ -255,6 +293,7 @@
 				A00000080000000000000023 /* MediaFileLoader.swift */,
 				A00000080000000000000024 /* ZoomableImageView.swift */,
 				A00000080000000000000025 /* MediaViewerViewController.swift */,
+				A00000080000000000000033 /* DocumentMediaPagerViewController.swift */,
 			);
 			path = Media;
 			sourceTree = "<group>";
@@ -414,6 +453,18 @@
 				A0000009000000000000001E /* MediaFileLoader.swift in Sources */,
 				A0000009000000000000001F /* ZoomableImageView.swift in Sources */,
 				A00000090000000000000020 /* MediaViewerViewController.swift in Sources */,
+				A0000009000000000000002E /* DocumentMediaPagerViewController.swift in Sources */,
+				A0000009000000000000002D /* NoteFindSession.swift in Sources */,
+				A0000009000000000000002C /* CodeLanguagePickerViewController.swift in Sources */,
+				A0000009000000000000002B /* NoteAttachmentsViewController.swift in Sources */,
+				A0000009000000000000002A /* NoteOutlineViewController.swift in Sources */,
+				A00000090000000000000029 /* EditorSuggestionPopup.swift in Sources */,
+				A00000090000000000000028 /* NoteBlockOverlayLayer.swift in Sources */,
+				A00000090000000000000027 /* InlineMediaView.swift in Sources */,
+				A00000090000000000000026 /* RenderedTableView.swift in Sources */,
+				A00000090000000000000025 /* TableCellHTMLRenderer.swift in Sources */,
+				A00000090000000000000024 /* MathSVGRenderer.swift in Sources */,
+				A00000090000000000000023 /* MarkdownLayoutManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -428,6 +479,7 @@
 				A00000090000000000000016 /* WorkspaceOperationsTests.swift in Sources */,
 				A0000009000000000000001B /* LiveMarkdownEditorTests.swift in Sources */,
 				A00000090000000000000022 /* GlobalSearchTests.swift in Sources */,
+				A0000009000000000000002F /* RichBlocksEditorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

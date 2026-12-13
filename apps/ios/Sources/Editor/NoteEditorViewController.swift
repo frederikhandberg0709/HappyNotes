@@ -11,10 +11,12 @@ protocol NoteEditorDelegate: AnyObject {
 /// `NSLayoutManager` with `.null` hidden syntax glyphs) and Rust's `NoteSession`.
 ///
 /// Ownership contract (`docs/responsibilities.md`):
-/// - Rust (`NoteSession`) owns the Markdown source, presentation ranges, list &
-///   formatting commands, disk conflict checks, and byte-preserving saves.
+/// - Rust (`NoteSession`) owns the Markdown source, presentation ranges, list,
+///   table, code block & formatting commands, heading collapse, in-note search,
+///   disk conflict checks, and byte-preserving saves.
 /// - Swift owns the caret, selection, scroll position, IME composition safety,
-///   list marker/checkbox overlays, and `UndoManager` grouping.
+///   rendered block overlays (tables, media, math, code headers), the inline
+///   pickers, and `UndoManager` grouping.
 final class NoteEditorViewController: UIViewController {
     weak var delegate: NoteEditorDelegate?
 
@@ -27,7 +29,7 @@ final class NoteEditorViewController: UIViewController {
     // TextKit 1 stack (explicitly constructed so NSLayoutManagerDelegate runs
     // for zero-width `.null` hidden Markdown syntax glyphs).
     let textStorage = MarkdownTextStorage()
-    let layoutManager = NSLayoutManager()
+    let layoutManager = MarkdownLayoutManager()
     let layoutManagerDelegate = MarkdownLayoutManagerDelegate()
     let textContainer = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
     private(set) var textView: MarkdownTextView!
@@ -50,6 +52,45 @@ final class NoteEditorViewController: UIViewController {
     private var pendingHighlightRange: NSRange?
 
     private let statusBarButton = UIBarButtonItem()
+    private let moreBarButton = UIBarButtonItem()
+
+    // Milestone 4: rich blocks.
+    let overlayLayer = NoteBlockOverlayLayer()
+    private(set) var lastPresentation: EditorPresentationDto?
+    private(set) var isReadingMode = false
+    private var searchHighlights = MarkdownPresentationApplier.SearchHighlights()
+    private var findInteraction: UIFindInteraction?
+    private var findSession: NoteFindSession?
+    private var spaceAccessToken: ScopedAccessToken?
+    private var previousCaret: Int = -1
+
+    /// The table cell being edited in place, if any.
+    private struct ActiveTableCell {
+        var tableKey: String
+        var row: Int
+        var column: Int
+    }
+    private var activeTableCell: ActiveTableCell?
+    /// Snapshot of a table's source while its cells are edited, so the whole cell
+    /// editing session undoes as one step from the note.
+    private struct TableEditSession {
+        var tableKey: String
+        var start: Int
+        var originalText: String
+        var changed = false
+    }
+    private var tableEditSession: TableEditSession?
+
+    // Inline pickers.
+    enum SuggestionKind {
+        case slash
+        case noteLink
+    }
+    private let suggestionPopup = EditorSuggestionPopup()
+    private(set) var suggestionKind: SuggestionKind?
+    private var suggestionTrigger = -1
+    private var pendingSlashTrigger: Int?
+    private var noteLinkHits: [QuickOpenHitDto] = []
 
     init(store: NotesStore, notePath: String, spaceRootPath: String?) {
         self.store = store
@@ -65,6 +106,7 @@ final class NoteEditorViewController: UIViewController {
 
     deinit {
         autosaveWorkItem?.cancel()
+        spaceAccessToken?.invalidate()
         if let externalChangeObserver {
             store.notificationCenter.removeObserver(externalChangeObserver)
         }
@@ -82,10 +124,15 @@ final class NoteEditorViewController: UIViewController {
         navigationItem.largeTitleDisplayMode = .never
         updateNavigationTitle(forPath: notePath)
 
+        // Hold Space access while the note is open: Rust resolves and the overlays
+        // read media files next to the note.
+        spaceAccessToken = store.bookmarkManager.beginScopedAccess(forPath: notePath)
+
         configureTextKitStack()
         configureAccessoryView()
         configureNavigationBar()
         configureObservers()
+        configureRichBlocks()
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.refreshPresentation()
@@ -110,7 +157,9 @@ final class NoteEditorViewController: UIViewController {
             refreshPresentation()
         } else {
             layoutListMarkerOverlays()
+            layoutBlockOverlays()
         }
+        repositionSuggestionPopup()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -130,6 +179,10 @@ final class NoteEditorViewController: UIViewController {
         self.session = session
         conflictPromptSuppressed = false
         presentationApplier.resetCache()
+        endTableEditing(commitUndo: false)
+        dismissSuggestions()
+        overlayLayer.reset()
+        searchHighlights = .init()
 
         let source = (try? session.source()) ?? ""
         textStorage.setPlainMarkdown(
@@ -138,8 +191,9 @@ final class NoteEditorViewController: UIViewController {
         )
         textView.undoManager?.removeAllActions()
         textView.selectedRange = NSRange(location: 0, length: 0)
-        textView.isEditable = true
+        textView.isEditable = !isReadingMode
         contentUnavailableConfiguration = nil
+        updateMoreMenu()
 
         refreshPresentation()
         updateStatusIndicator()
@@ -274,6 +328,74 @@ final class NoteEditorViewController: UIViewController {
         )
     }
 
+    /// Brings the text storage in line with Rust after Rust changed the source
+    /// itself (Find & Replace), registering one undo step for the difference.
+    func syncStorageWithSessionSource(actionName: String, selection: NSRange? = nil) {
+        guard let session, let source = try? session.source() else { return }
+        let current = textStorage.string as NSString
+        let updated = source as NSString
+        guard current != updated else { return }
+        let diff = Self.changedRange(from: current, to: updated)
+        let previousText = current.substring(with: diff.old)
+        let replacement = updated.substring(with: diff.new)
+        let nextSelection = selection ?? NSRange(location: NSMaxRange(diff.new), length: 0)
+        performAtomicUndoableEdit(
+            range: diff.old,
+            replacement: replacement,
+            nextSelection: nextSelection,
+            previousText: previousText,
+            previousSelection: textView.selectedRange,
+            actionName: actionName,
+            session: session,
+            sendToSession: false
+        )
+    }
+
+    /// Smallest range that differs between two strings (common prefix/suffix trimmed).
+    static func changedRange(from old: NSString, to new: NSString) -> (old: NSRange, new: NSRange) {
+        var prefix = 0
+        let minLength = min(old.length, new.length)
+        while prefix < minLength, old.character(at: prefix) == new.character(at: prefix) {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < minLength - prefix,
+              old.character(at: old.length - 1 - suffix) == new.character(at: new.length - 1 - suffix)
+        {
+            suffix += 1
+        }
+        return (
+            NSRange(location: prefix, length: old.length - prefix - suffix),
+            NSRange(location: prefix, length: new.length - prefix - suffix)
+        )
+    }
+
+    /// Applies a Rust edit to Rust and the text storage without an undo entry or
+    /// moving the caret (live table cell edits; the cell session owns undo).
+    private func applyEditWithoutUndo(_ edit: Utf16TextEditDto) {
+        guard let session else { return }
+        let length = textStorage.length
+        let start = max(0, min(Int(edit.start), length))
+        let end = max(start, min(Int(edit.end), length))
+        isApplyingProgrammaticEdit = true
+        defer { isApplyingProgrammaticEdit = false }
+        let normalized = Utf16TextEditDto(
+            start: Int32(start),
+            end: Int32(end),
+            replacement: edit.replacement,
+            selectionStart: edit.selectionStart,
+            selectionEnd: edit.selectionEnd
+        )
+        let applied = (try? session.applyUtf16Edit(edit: normalized)) ?? false
+        textStorage.applyProgrammaticReplacement(in: NSRange(location: start, length: end - start), with: edit.replacement)
+        if !applied {
+            _ = try? session.setSource(source: textStorage.string)
+        }
+        conflictPromptSuppressed = false
+        scheduleAutosave()
+        updateStatusIndicator()
+    }
+
     // MARK: - Setup
 
     private func configureTextKitStack() {
@@ -335,8 +457,68 @@ final class NoteEditorViewController: UIViewController {
             }
         }
         statusBarButton.primaryAction = saveAction
-        navigationItem.rightBarButtonItem = statusBarButton
+        moreBarButton.image = UIImage(systemName: "ellipsis.circle")
+        moreBarButton.accessibilityLabel = "Note Options"
+        navigationItem.rightBarButtonItems = [moreBarButton, statusBarButton]
+        updateMoreMenu()
         updateStatusIndicator()
+    }
+
+    private func updateMoreMenu() {
+        let displayMode = UIMenu(title: "", options: [.displayInline, .singleSelection], children: [
+            UIAction(
+                title: "Live Preview",
+                image: UIImage(systemName: "pencil.line"),
+                state: isReadingMode ? .off : .on
+            ) { [weak self] _ in
+                self?.setReadingMode(false)
+            },
+            UIAction(
+                title: "Reading",
+                image: UIImage(systemName: "book"),
+                state: isReadingMode ? .on : .off
+            ) { [weak self] _ in
+                self?.setReadingMode(true)
+            },
+        ])
+        let panels = UIMenu(title: "", options: .displayInline, children: [
+            UIAction(title: "Find…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                self?.presentFind(showingReplace: false)
+            },
+            UIAction(title: "Outline", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in
+                self?.presentOutline()
+            },
+            UIAction(title: "Attachments", image: UIImage(systemName: "paperclip")) { [weak self] _ in
+                self?.presentAttachments()
+            },
+        ])
+        moreBarButton.menu = UIMenu(children: [displayMode, panels])
+    }
+
+    private func configureRichBlocks() {
+        overlayLayer.host = self
+        overlayLayer.tableDelegate = self
+        overlayLayer.mediaAlignment = store.settings().markdownEditor.mediaAlignment
+
+        let find = UIFindInteraction(sessionDelegate: self)
+        textView.addInteraction(find)
+        findInteraction = find
+
+        suggestionPopup.isHidden = true
+        suggestionPopup.onSelect = { [weak self] entry in
+            self?.chooseSuggestion(id: entry.id)
+        }
+        view.addSubview(suggestionPopup)
+
+        textView.suggestionKeyHandler = { [weak self] key in
+            self?.handleSuggestionKey(key) ?? false
+        }
+        textView.isSuggestionActive = { [weak self] in
+            self?.suggestionKind != nil
+        }
+        textView.readingCopyHandler = { [weak self] in
+            self?.copyReadingSelection() ?? false
+        }
     }
 
     private func configureObservers() {
@@ -356,6 +538,11 @@ final class NoteEditorViewController: UIViewController {
             guard let self else { return }
             do {
                 let opened = try await self.store.openNoteSession(path: self.notePath)
+                // A session attached meanwhile (tests, Save As) wins over this one.
+                guard self.session == nil else {
+                    self.store.closeNoteSession(opened)
+                    return
+                }
                 self.attachSession(opened)
             } catch {
                 var config = UIContentUnavailableConfiguration.empty()
@@ -425,7 +612,8 @@ final class NoteEditorViewController: UIViewController {
         previousText: String,
         previousSelection: NSRange,
         actionName: String?,
-        session: NoteSession
+        session: NoteSession,
+        sendToSession: Bool = true
     ) {
         let undoManager = textView.undoManager
         undoManager?.beginUndoGrouping()
@@ -466,7 +654,7 @@ final class NoteEditorViewController: UIViewController {
             selectionStart: Int32(nextSelection.location),
             selectionEnd: Int32(nextSelection.location + nextSelection.length)
         )
-        let applied = (try? session.applyUtf16Edit(edit: edit)) ?? false
+        let applied = sendToSession ? ((try? session.applyUtf16Edit(edit: edit)) ?? false) : true
         textStorage.applyProgrammaticReplacement(in: range, with: replacement)
         if !applied {
             _ = try? session.setSource(source: textStorage.string)
@@ -497,9 +685,11 @@ final class NoteEditorViewController: UIViewController {
         }
         needsPresentationAfterComposition = false
 
+        // While a table cell is edited in place, nothing in the main text is active.
         let selection = textView.selectedRange
-        let selectionStart = Int32(selection.location)
-        let selectionEnd = Int32(selection.location + selection.length)
+        let editingTable = activeTableCell != nil
+        let selectionStart = editingTable ? -1 : Int32(selection.location)
+        let selectionEnd = editingTable ? -1 : Int32(selection.location + selection.length)
         let textWidth = max(240, Double(textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right))
         let displayScale = Double(view.window?.screen.scale ?? UIScreen.main.scale)
         let bodySize = Double(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
@@ -507,9 +697,9 @@ final class NoteEditorViewController: UIViewController {
         let request = PresentationRequestDto(
             selectionStart: selectionStart,
             selectionEnd: selectionEnd,
-            readingMode: false,
-            tableHeights: [:],
-            mediaHeights: [:],
+            readingMode: isReadingMode,
+            tableHeights: overlayLayer.tableHeights,
+            mediaHeights: overlayLayer.mediaHeights,
             linkColorHex: MarkdownPresentationApplier.hexString(for: .tintColor, traitCollection: traitCollection),
             mathSize: bodySize,
             mathInkColor: MarkdownPresentationApplier.hexString(for: .label, traitCollection: traitCollection),
@@ -521,16 +711,21 @@ final class NoteEditorViewController: UIViewController {
             return
         }
 
+        lastPresentation = presentation
         currentFormatting = presentation.formatting
         currentListMarkers = presentation.listMarkers
 
         let savedSelection = textView.selectedRange
         presentationApplier.apply(
-            formatting: presentation.formatting,
+            MarkdownPresentationApplier.Input(
+                formatting: presentation.formatting,
+                readingMode: isReadingMode,
+                search: searchHighlights,
+                linkColor: .tintColor
+            ),
             to: textStorage,
             layoutManager: layoutManager,
-            traitCollection: traitCollection,
-            linkColor: .tintColor
+            traitCollection: traitCollection
         )
         if textView.selectedRange != savedSelection {
             textView.selectedRange = clampedSelection(
@@ -543,8 +738,33 @@ final class NoteEditorViewController: UIViewController {
         // Keep typingAttributes clean so newly typed text never inherits hidden syntax attributes.
         textView.typingAttributes = presentationApplier.baseAttributes(traitCollection: traitCollection)
 
+        overlayLayer.update(with: presentation, readingMode: isReadingMode)
         layoutListMarkerOverlays()
+        layoutBlockOverlays()
         refreshFormattingAccessoryState()
+    }
+
+    /// Positions table, media, math, code header, and heading collapse overlays.
+    func layoutBlockOverlays() {
+        guard session != nil else { return }
+        layoutManager.ensureLayout(for: textContainer)
+        markerOverlayContainer.frame = CGRect(
+            origin: .zero,
+            size: CGSize(
+                width: max(textView.bounds.width, textView.contentSize.width),
+                height: max(textView.bounds.height, textView.contentSize.height)
+            )
+        )
+        overlayLayer.layout(
+            in: markerOverlayContainer,
+            textView: textView,
+            layoutManager: layoutManager,
+            textContainer: textContainer,
+            storageLength: textStorage.length
+        )
+        if let cell = activeTableCell, let tableView = overlayLayer.tableViews[cell.tableKey], !tableView.isEditingCell {
+            tableView.beginEditing(row: cell.row, column: cell.column, selection: nil)
+        }
     }
 
     private func refreshFormattingAccessoryState() {
@@ -568,12 +788,8 @@ final class NoteEditorViewController: UIViewController {
         }
         markerViews.removeAll()
 
-        guard !currentListMarkers.isEmpty, textStorage.length > 0 else {
-            markerOverlayContainer.frame = .zero
-            return
-        }
-
         layoutManager.ensureLayout(for: textContainer)
+        // The container also hosts block overlays, so it always spans the content.
         markerOverlayContainer.frame = CGRect(
             origin: .zero,
             size: CGSize(
@@ -581,6 +797,9 @@ final class NoteEditorViewController: UIViewController {
                 height: max(textView.bounds.height, textView.contentSize.height)
             )
         )
+        guard !currentListMarkers.isEmpty, textStorage.length > 0 else {
+            return
+        }
 
         let inset = textView.textContainerInset
         let bodyFont = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
@@ -684,6 +903,8 @@ final class NoteEditorViewController: UIViewController {
             if let edit = (try? session.applyFormatAction(start: start, end: end, action: "link")) ?? nil {
                 applyProgrammaticEdit(edit, actionName: "Link")
             }
+        case .insert(let id):
+            insertBlock(id)
         case .undo:
             textView.undoManager?.undo()
             refreshPresentation()
@@ -697,6 +918,10 @@ final class NoteEditorViewController: UIViewController {
 
     private func handleEditorCommand(_ command: MarkdownTextView.Command) {
         guard let session else { return }
+        if isReadingMode {
+            if case .find = command { presentFind(showingReplace: false) }
+            return
+        }
         let sel = textView.selectedRange
         let start = Int32(sel.location)
         let end = Int32(sel.location + sel.length)
@@ -712,6 +937,8 @@ final class NoteEditorViewController: UIViewController {
             Task { @MainActor [weak self] in
                 await self?.saveIfNeeded(forcePromptOnConflict: true)
             }
+        case .find:
+            presentFind(showingReplace: false)
         case .shiftReturn:
             if let edit = (try? session.listShiftEnter(start: start, end: end)) ?? nil {
                 applyProgrammaticEdit(edit, actionName: "Insert Line Break")
@@ -726,7 +953,9 @@ final class NoteEditorViewController: UIViewController {
                 applyProgrammaticEdit(fallback, actionName: "New Line")
             }
         case .shiftTab:
-            if let result = try? session.listTab(start: start, end: end, backwards: true),
+            if let edit = (try? session.codeBlockTab(start: start, end: end, backwards: true)) ?? nil {
+                applyProgrammaticEdit(edit, actionName: "Outdent")
+            } else if let result = try? session.listTab(start: start, end: end, backwards: true),
                case .edit(let edit) = result
             {
                 applyProgrammaticEdit(edit, actionName: "Outdent")
@@ -811,6 +1040,14 @@ final class NoteEditorViewController: UIViewController {
             {
                 return
             }
+        }
+
+        // Revealed media source (`![alt](photo.png)`) opens the media viewer.
+        if let media = (try? session.mediaLinkAtPosition(utf16Position: Int32(charIndex), allowRemoteMedia: false)) ?? nil,
+           !media.isMissing, media.canPreview, !NSLocationInRange(textView.selectedRange.location, NSRange(location: Int(media.start), length: Int(media.end - media.start) + 1))
+        {
+            openDocumentMedia(startingAt: media.start)
+            return
         }
 
         guard let destination = (try? session.linkAtPosition(utf16Position: Int32(charIndex))) ?? nil,
@@ -1016,16 +1253,37 @@ extension NoteEditorViewController: UITextViewDelegate {
         replacementText text: String
     ) -> Bool {
         // Composition safety: never intercept keystrokes while IME marked text is active.
-        guard textView.markedTextRange == nil, let session else {
-            return true
+        guard textView.markedTextRange == nil, let session, !isReadingMode else {
+            return !isReadingMode
         }
 
         let sel = textView.selectedRange
         let start = Int32(sel.location)
         let end = Int32(sel.location + sel.length)
 
-        // Return inside a list -> continue / exit list via Rust rules.
+        // Return / Tab choose the highlighted inline picker entry.
+        if suggestionKind != nil, text == "\n" || text == "\t" {
+            if let entry = suggestionPopup.highlightedEntry {
+                chooseSuggestion(id: entry.id)
+                return false
+            }
+            dismissSuggestions()
+        }
+
+        // Typing `/` at a line start or after a space opens the slash command picker.
+        if text == "/", sel.length == 0, suggestionKind == nil,
+           EditorSuggestionRules.startsSlashCommand(in: textStorage.string as NSString, insertionLocation: range.location)
+        {
+            pendingSlashTrigger = range.location
+        }
+
         if text == "\n" {
+            // Code blocks keep indentation and complete fresh fences.
+            if let edit = (try? session.codeBlockEnter(start: start, end: end)) ?? nil {
+                applyProgrammaticEdit(edit, actionName: "New Line")
+                return false
+            }
+            // Return inside a list -> continue / exit list via Rust rules.
             if let edit = (try? session.listEnter(start: start, end: end)) ?? nil {
                 applyProgrammaticEdit(edit, actionName: "List Enter")
                 return false
@@ -1042,8 +1300,12 @@ extension NoteEditorViewController: UITextViewDelegate {
             return true
         }
 
-        // Tab inside a list -> indent via Rust rules.
+        // Tab inside a code block or list -> indent via Rust rules.
         if text == "\t" {
+            if let edit = (try? session.codeBlockTab(start: start, end: end, backwards: false)) ?? nil {
+                applyProgrammaticEdit(edit, actionName: "Indent")
+                return false
+            }
             if let result = try? session.listTab(start: start, end: end, backwards: false) {
                 switch result {
                 case .notInList:
@@ -1078,7 +1340,10 @@ extension NoteEditorViewController: UITextViewDelegate {
             updateStatusIndicator()
         }
 
+        findSession?.refreshAfterEdit()
+        refreshSearchHighlightsFromSession()
         refreshPresentation()
+        updateSuggestionsAfterTyping()
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
@@ -1087,7 +1352,29 @@ extension NoteEditorViewController: UITextViewDelegate {
             needsPresentationAfterComposition = true
             return
         }
+        let selection = textView.selectedRange
+
+        // A caret that lands in a collapsed section snaps to visible text.
+        if selection.length == 0, let session, !isReadingMode {
+            let target = (try? session.repairCollapsedCaret(
+                position: Int32(selection.location),
+                previousPosition: Int32(previousCaret)
+            )) ?? -1
+            if target >= 0, Int(target) != selection.location, Int(target) <= textStorage.length {
+                previousCaret = Int(target)
+                textView.selectedRange = NSRange(location: Int(target), length: 0)
+                return
+            }
+        }
+        previousCaret = selection.location
+
+        // A caret inside a rendered table's hidden source edits that cell in place.
+        if activeTableCell == nil, !isReadingMode, enterTableIfSelectionInside() {
+            return
+        }
+
         refreshPresentation()
+        updateSuggestionQuery()
     }
 }
 
@@ -1110,6 +1397,7 @@ final class MarkdownTextView: UITextView {
         case italic
         case link
         case save
+        case find
         case shiftReturn
         case shiftTab
         case insertLineBelow
@@ -1121,15 +1409,39 @@ final class MarkdownTextView: UITextView {
         case cutEmptySelectionParagraph
     }
 
+    enum SuggestionKey {
+        case up
+        case down
+        case escape
+    }
+
     var keyCommandHandler: ((Command) -> Void)?
+    /// Arrow/Escape handling while an inline picker is open; returns true when consumed.
+    var suggestionKeyHandler: ((SuggestionKey) -> Bool)?
+    var isSuggestionActive: (() -> Bool)?
+    /// Copies Reading-mode selections as rendered text; returns true when handled.
+    var readingCopyHandler: (() -> Bool)?
 
     override var keyCommands: [UIKeyCommand]? {
         var commands = super.keyCommands ?? []
+        if isSuggestionActive?() == true {
+            let picker: [(String, Selector)] = [
+                (UIKeyCommand.inputUpArrow, #selector(pickerUp)),
+                (UIKeyCommand.inputDownArrow, #selector(pickerDown)),
+                (UIKeyCommand.inputEscape, #selector(pickerEscape)),
+            ]
+            for (input, action) in picker {
+                let command = UIKeyCommand(input: input, modifierFlags: [], action: action)
+                command.wantsPriorityOverSystemBehavior = true
+                commands.append(command)
+            }
+        }
         let custom: [(String, UIKeyModifierFlags, Selector)] = [
             ("b", .command, #selector(cmdBold)),
             ("i", .command, #selector(cmdItalic)),
             ("k", .command, #selector(cmdLink)),
             ("s", .command, #selector(cmdSave)),
+            ("f", .command, #selector(cmdFind)),
             ("\r", .shift, #selector(cmdShiftReturn)),
             ("\t", .shift, #selector(cmdShiftTab)),
             ("\r", .command, #selector(cmdInsertLineBelow)),
@@ -1155,10 +1467,25 @@ final class MarkdownTextView: UITextView {
         }
     }
 
+    override func copy(_ sender: Any?) {
+        if readingCopyHandler?() == true {
+            return
+        }
+        super.copy(sender)
+    }
+
+    override func find(_ sender: Any?) {
+        keyCommandHandler?(.find)
+    }
+
+    @objc private func pickerUp() { _ = suggestionKeyHandler?(.up) }
+    @objc private func pickerDown() { _ = suggestionKeyHandler?(.down) }
+    @objc private func pickerEscape() { _ = suggestionKeyHandler?(.escape) }
     @objc private func cmdBold() { keyCommandHandler?(.bold) }
     @objc private func cmdItalic() { keyCommandHandler?(.italic) }
     @objc private func cmdLink() { keyCommandHandler?(.link) }
     @objc private func cmdSave() { keyCommandHandler?(.save) }
+    @objc private func cmdFind() { keyCommandHandler?(.find) }
     @objc private func cmdShiftReturn() { keyCommandHandler?(.shiftReturn) }
     @objc private func cmdShiftTab() { keyCommandHandler?(.shiftTab) }
     @objc private func cmdInsertLineBelow() { keyCommandHandler?(.insertLineBelow) }
@@ -1173,5 +1500,798 @@ private final class PassthroughOverlayView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
+    }
+}
+
+// MARK: - Milestone 4: Display mode, panels & navigation
+
+extension NoteEditorViewController {
+    /// Switches between Live Preview and Reading (desktop's display modes).
+    func setReadingMode(_ reading: Bool) {
+        guard reading != isReadingMode else { return }
+        endTableEditing(commitUndo: true)
+        dismissSuggestions()
+        isReadingMode = reading
+        textView.isEditable = !reading && session != nil
+        if reading, textView.isFirstResponder {
+            textView.resignFirstResponder()
+        }
+        textView.inputAccessoryView = reading ? nil : accessoryView
+        presentationApplier.resetCache()
+        layoutManager.invalidateGlyphs(
+            forCharacterRange: NSRange(location: 0, length: textStorage.length),
+            changeInLength: 0,
+            actualCharacterRange: nil
+        )
+        updateMoreMenu()
+        refreshPresentation()
+        UIAccessibility.post(notification: .layoutChanged, argument: textView)
+    }
+
+    /// Copies Reading-mode selections as rendered text rather than Markdown source.
+    fileprivate func copyReadingSelection() -> Bool {
+        guard isReadingMode, let session else { return false }
+        let sel = textView.selectedRange
+        guard sel.length > 0,
+              let text = try? session.readingSelectedText(start: Int32(sel.location), end: Int32(NSMaxRange(sel)))
+        else {
+            return false
+        }
+        UIPasteboard.general.string = text
+        return true
+    }
+
+    func presentFind(showingReplace: Bool) {
+        guard session != nil else { return }
+        if !textView.isFirstResponder, !isReadingMode {
+            textView.becomeFirstResponder()
+        }
+        findInteraction?.presentFindNavigator(showingReplace: showingReplace && !isReadingMode)
+    }
+
+    func presentOutline() {
+        guard let session else { return }
+        let outline = NoteOutlineViewController(entries: (try? session.documentOutline()) ?? [])
+        outline.delegate = self
+        presentPanel(outline)
+    }
+
+    func presentAttachments() {
+        guard let session else { return }
+        let attachments = NoteAttachmentsViewController(attachments: (try? session.documentAttachments()) ?? [])
+        attachments.delegate = self
+        presentPanel(attachments)
+    }
+
+    private func presentPanel(_ controller: UIViewController) {
+        let navigation = UINavigationController(rootViewController: controller)
+        navigation.modalPresentationStyle = .pageSheet
+        if let sheet = navigation.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            sheet.largestUndimmedDetentIdentifier = .medium
+        }
+        if traitCollection.horizontalSizeClass == .regular {
+            navigation.modalPresentationStyle = .popover
+            navigation.popoverPresentationController?.barButtonItem = moreBarButton
+            navigation.preferredContentSize = CGSize(width: 360, height: 520)
+        }
+        present(navigation, animated: true)
+    }
+
+    /// Moves the caret to `position` (expanding collapsed headings around it) and
+    /// scrolls it into view.
+    func jump(toCharacter position: Int, select range: NSRange? = nil) {
+        guard let session else { return }
+        endTableEditing(commitUndo: true)
+        let target = range ?? NSRange(location: position, length: 0)
+        if (try? session.expandHeadingsForRange(start: Int32(target.location), end: Int32(NSMaxRange(target)))) == true {
+            refreshPresentation()
+        }
+        textView.selectedRange = clampedSelection(
+            start: target.location,
+            end: NSMaxRange(target),
+            maxLength: textStorage.length
+        )
+        refreshPresentation()
+        scrollCharacterIntoView(target.location, animated: true)
+    }
+
+    func scrollCharacterIntoView(_ position: Int, animated: Bool) {
+        guard textStorage.length > 0 else { return }
+        layoutManager.ensureLayout(for: textContainer)
+        let index = max(0, min(position, textStorage.length - 1))
+        let glyph = layoutManager.glyphIndexForCharacter(at: index)
+        guard glyph < layoutManager.numberOfGlyphs else { return }
+        let rect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let targetMidY = rect.midY + textView.textContainerInset.top
+        let visibleHeight = textView.bounds.height - textView.adjustedContentInset.top - textView.adjustedContentInset.bottom
+        guard visibleHeight > 0 else { return }
+        let minOffsetY = -textView.adjustedContentInset.top
+        let maxOffsetY = max(minOffsetY, textView.contentSize.height - textView.bounds.height + textView.adjustedContentInset.bottom)
+        let visibleTop = textView.contentOffset.y + textView.adjustedContentInset.top
+        if targetMidY > visibleTop + 40, targetMidY < visibleTop + visibleHeight - 40 {
+            return
+        }
+        let desiredY = max(minOffsetY, min(maxOffsetY, targetMidY - visibleHeight * 0.35))
+        textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: desiredY), animated: animated)
+    }
+
+    fileprivate func openDocumentMedia(startingAt position: Int32) {
+        guard let session, let sequence = try? session.documentMedia(start: position) else { return }
+        let pager = DocumentMediaPagerViewController(store: store, items: sequence.items, startIndex: Int(sequence.index))
+        guard pager.hasItems else { return }
+        let navigation = UINavigationController(rootViewController: pager)
+        navigation.modalPresentationStyle = .fullScreen
+        present(navigation, animated: true)
+    }
+}
+
+// MARK: - Rendered block overlays
+
+extension NoteEditorViewController: NoteBlockOverlayHost {
+    func overlayLayerNeedsPresentationRefresh(_ layer: NoteBlockOverlayLayer) {
+        refreshPresentation()
+    }
+
+    func overlayLayer(_ layer: NoteBlockOverlayLayer, didRequestLanguageFor block: RenderedCodeBlockDto, from sourceView: UIView) {
+        guard !isReadingMode else { return }
+        let picker = CodeLanguagePickerViewController(
+            languages: store.supportedCodeLanguages(),
+            currentLanguage: block.canonicalLanguage.isEmpty ? block.language : block.canonicalLanguage
+        )
+        picker.onSelect = { [weak self] language in
+            guard let self, let session = self.session else { return }
+            let sel = self.textView.selectedRange
+            if let edit = (try? session.setCodeBlockLanguage(
+                blockStart: block.start,
+                language: language,
+                selectionStart: Int32(sel.location),
+                selectionEnd: Int32(NSMaxRange(sel))
+            )) ?? nil {
+                self.applyProgrammaticEdit(edit, actionName: "Code Language")
+            }
+        }
+        let navigation = UINavigationController(rootViewController: picker)
+        if traitCollection.horizontalSizeClass == .regular {
+            navigation.modalPresentationStyle = .popover
+            navigation.popoverPresentationController?.sourceView = sourceView
+            navigation.popoverPresentationController?.sourceRect = sourceView.bounds
+            navigation.preferredContentSize = CGSize(width: 320, height: 440)
+        } else if let sheet = navigation.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(navigation, animated: true)
+    }
+
+    func overlayLayer(_ layer: NoteBlockOverlayLayer, didRequestCopy block: RenderedCodeBlockDto) {
+        guard let session, let code = (try? session.codeBlockContentAt(blockStart: block.start)) ?? nil else { return }
+        UIPasteboard.general.string = code
+    }
+
+    func overlayLayer(_ layer: NoteBlockOverlayLayer, didOpenMedia media: RenderedMediaDto, from view: UIView) {
+        openDocumentMedia(startingAt: media.start)
+    }
+
+    func overlayLayer(_ layer: NoteBlockOverlayLayer, didToggleHeading heading: RenderedHeadingDto) {
+        guard let session else { return }
+        let sel = textView.selectedRange
+        guard let result = (try? session.toggleHeadingCollapse(
+            headingIndex: heading.headingIndex,
+            selectionStart: Int32(sel.location),
+            selectionEnd: Int32(NSMaxRange(sel))
+        )) ?? nil else {
+            return
+        }
+        if result.moveCursorTo >= 0 {
+            isApplyingProgrammaticEdit = true
+            textView.selectedRange = NSRange(location: min(Int(result.moveCursorTo), textStorage.length), length: 0)
+            isApplyingProgrammaticEdit = false
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+        refreshPresentation()
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: result.collapsed ? "Section collapsed" : "Section expanded"
+        )
+    }
+
+    func overlayLayer(_ layer: NoteBlockOverlayLayer, didTapMathAt editPosition: Int32) {
+        guard !isReadingMode else { return }
+        if !textView.isFirstResponder {
+            textView.becomeFirstResponder()
+        }
+        textView.selectedRange = NSRange(location: min(Int(editPosition), textStorage.length), length: 0)
+    }
+}
+
+// MARK: - Tables
+
+extension NoteEditorViewController: RenderedTableViewDelegate {
+    /// Enters the table cell under a caret that landed in a table's hidden source.
+    fileprivate func enterTableIfSelectionInside() -> Bool {
+        guard let session, textStorage.length > 0 else { return false }
+        let sel = textView.selectedRange
+        let start = Int32(sel.location)
+        let end = Int32(NSMaxRange(sel))
+        guard (try? session.isInTable(start: start, end: end)) == true else { return false }
+        refreshPresentationIfTablesMissing()
+        if let live = (try? session.prepareLivePreview(start: start, end: end)) ?? nil {
+            enterTableCell(
+                tableIndex: Int(live.tableIndex),
+                row: Int(live.row),
+                column: Int(live.col),
+                selection: NSRange(location: Int(live.start), length: max(0, Int(live.end - live.start)))
+            )
+            return true
+        }
+        if let cell = (try? session.cellAtPosition(position: start)) ?? nil {
+            enterTableCell(tableIndex: Int(cell.tableIndex), row: Int(cell.row), column: Int(cell.col), selection: nil)
+            return true
+        }
+        return false
+    }
+
+    private func refreshPresentationIfTablesMissing() {
+        if overlayLayer.tables.isEmpty {
+            refreshPresentation()
+        }
+    }
+
+    func enterTableCell(tableIndex: Int, row: Int, column: Int, selection: NSRange?) {
+        guard !isReadingMode, tableIndex >= 0, tableIndex < overlayLayer.tables.count else { return }
+        let table = overlayLayer.tables[tableIndex]
+        let clampedRow = max(0, min(row, Int(table.rowCount) - 1))
+        let clampedColumn = max(0, min(column, Int(table.columns) - 1))
+        if let session = tableEditSession, session.tableKey != table.key {
+            endTableEditing(commitUndo: true)
+        }
+        dismissSuggestions()
+        if tableEditSession == nil {
+            let text = textStorage.string as NSString
+            let range = NSRange(location: Int(table.start), length: max(0, Int(table.end - table.start)))
+            guard NSMaxRange(range) <= text.length else { return }
+            tableEditSession = TableEditSession(tableKey: table.key, start: range.location, originalText: text.substring(with: range))
+        }
+        let wasEditing = activeTableCell != nil
+        activeTableCell = ActiveTableCell(tableKey: table.key, row: clampedRow, column: clampedColumn)
+        if !wasEditing {
+            refreshPresentation()
+        }
+        guard let tableView = overlayLayer.tableViews[table.key] else { return }
+        tableView.beginEditing(row: clampedRow, column: clampedColumn, selection: selection)
+        if let frame = tableView.editorFrameInTable {
+            textView.scrollRectToVisible(tableView.convert(frame, to: textView).insetBy(dx: 0, dy: -24), animated: true)
+        }
+    }
+
+    /// Leaves in-place cell editing, registering one undo step for every change
+    /// made to the table during the session.
+    func endTableEditing(commitUndo: Bool) {
+        if let cell = activeTableCell {
+            activeTableCell = nil
+            overlayLayer.tableViews[cell.tableKey]?.endEditing()
+        }
+        guard let editSession = tableEditSession else { return }
+        tableEditSession = nil
+        guard commitUndo, editSession.changed else { return }
+        let text = textStorage.string as NSString
+        guard let table = overlayLayer.tables.first(where: { $0.key == editSession.tableKey }) ?? overlayLayer.tables.first(where: { Int($0.start) == editSession.start }) else {
+            return
+        }
+        let range = NSRange(location: Int(table.start), length: max(0, min(Int(table.end), text.length) - Int(table.start)))
+        let currentText = text.substring(with: range)
+        guard currentText != editSession.originalText else { return }
+        let originalText = editSession.originalText
+        let selection = textView.selectedRange
+        let undoManager = textView.undoManager
+        undoManager?.beginUndoGrouping()
+        undoManager?.setActionName("Edit Table")
+        undoManager?.registerUndo(withTarget: self) { target in
+            guard let currentSession = target.session else { return }
+            let current = target.textStorage.string as NSString
+            let safe = NSRange(location: min(range.location, current.length), length: min(range.location + (currentText as NSString).length, current.length) - min(range.location, current.length))
+            target.performAtomicUndoableEdit(
+                range: safe,
+                replacement: originalText,
+                nextSelection: NSRange(location: range.location, length: 0),
+                previousText: current.substring(with: safe),
+                previousSelection: selection,
+                actionName: "Edit Table",
+                session: currentSession
+            )
+        }
+        undoManager?.endUndoGrouping()
+    }
+
+    private func exitTable(to position: Int) {
+        endTableEditing(commitUndo: true)
+        let clamped = max(0, min(position, textStorage.length))
+        if !textView.isFirstResponder {
+            textView.becomeFirstResponder()
+        }
+        isApplyingProgrammaticEdit = true
+        textView.selectedRange = NSRange(location: clamped, length: 0)
+        isApplyingProgrammaticEdit = false
+        previousCaret = clamped
+        refreshPresentation()
+        scrollCharacterIntoView(clamped, animated: true)
+    }
+
+    private func table(for view: RenderedTableView) -> (index: Int, table: RenderedTableDto)? {
+        guard let index = overlayLayer.tableIndex(of: view) else { return nil }
+        return (index, overlayLayer.tables[index])
+    }
+
+    func renderedTable(_ view: RenderedTableView, didTapCellAtRow row: Int, column: Int) {
+        guard let (index, _) = table(for: view) else { return }
+        if isReadingMode { return }
+        enterTableCell(tableIndex: index, row: row, column: column, selection: nil)
+    }
+
+    func renderedTable(_ view: RenderedTableView, didEditCellAtRow row: Int, column: Int, text: String) {
+        guard let session, let (_, table) = table(for: view) else { return }
+        guard let edit = (try? session.setTableCell(tableStart: table.start, row: Int32(row), col: Int32(column), text: text)) ?? nil else {
+            return
+        }
+        applyEditWithoutUndo(edit)
+        tableEditSession?.changed = true
+        findSession?.refreshAfterEdit()
+        refreshSearchHighlightsFromSession()
+        refreshPresentation()
+    }
+
+    func renderedTable(_ view: RenderedTableView, navigate: TableNavigation, fromRow row: Int, column: Int) {
+        guard let session, let (index, table) = table(for: view) else { return }
+        let rows = Int(table.rowCount)
+        let columns = Int(table.columns)
+        switch navigate {
+        case .nextCell:
+            if column + 1 < columns {
+                enterTableCell(tableIndex: index, row: row, column: column + 1, selection: nil)
+            } else if row + 1 < rows {
+                enterTableCell(tableIndex: index, row: row + 1, column: 0, selection: nil)
+            } else {
+                renderedTableDidRequestAppendRow(view)
+            }
+        case .previousCell:
+            if column > 0 {
+                enterTableCell(tableIndex: index, row: row, column: column - 1, selection: nil)
+            } else if row > 0 {
+                enterTableCell(tableIndex: index, row: row - 1, column: columns - 1, selection: nil)
+            }
+        case .rowBelow:
+            if row + 1 < rows {
+                enterTableCell(tableIndex: index, row: row + 1, column: column, selection: nil)
+            } else {
+                renderedTableDidRequestAppendRow(view)
+            }
+        case .rowAbove:
+            if row > 0 {
+                enterTableCell(tableIndex: index, row: row - 1, column: column, selection: nil)
+            } else {
+                renderedTable(view, navigate: .exitAbove, fromRow: row, column: column)
+            }
+        case .exitBelow:
+            let position = (try? session.positionAfterTable(tableEnd: table.end)) ?? -1
+            if position >= 0 {
+                exitTable(to: Int(position))
+            } else {
+                // The table ends the note: add a line so the caret can leave it.
+                endTableEditing(commitUndo: true)
+                let end = textStorage.length
+                applyProgrammaticEdit(
+                    Utf16TextEditDto(start: Int32(end), end: Int32(end), replacement: "\n", selectionStart: Int32(end + 1), selectionEnd: Int32(end + 1)),
+                    actionName: "New Line"
+                )
+                exitTable(to: end + 1)
+            }
+        case .exitAbove:
+            let position = (try? session.positionBeforeTable(tableStart: table.start)) ?? -1
+            if position >= 0 {
+                exitTable(to: Int(position))
+            }
+        }
+    }
+
+    func renderedTable(_ view: RenderedTableView, perform action: TableAction, row: Int, column: Int) {
+        guard let session, let (_, table) = table(for: view) else { return }
+        let wasEditing = activeTableCell != nil
+        let caretInCell = view.isEditingCell ? view.editorSelection.location : 0
+        let position = (try? session.sourceTableSelection(
+            tableStart: table.start,
+            row: Int32(row),
+            col: Int32(column),
+            start: Int32(caretInCell),
+            end: Int32(caretInCell)
+        ))?.start ?? table.cells.first(where: { Int($0.row) == row && Int($0.col) == column })?.editPosition ?? table.start
+        endTableEditing(commitUndo: true)
+
+        let edit: Utf16TextEditDto?
+        switch action {
+        case .addRowAbove: edit = (try? session.tableAddRow(start: position, end: position, position: .above)) ?? nil
+        case .addRowBelow: edit = (try? session.tableAddRow(start: position, end: position, position: .below)) ?? nil
+        case .deleteRow: edit = (try? session.tableDeleteRow(start: position, end: position)) ?? nil
+        case .addColumnLeft: edit = (try? session.tableAddColumn(start: position, end: position, side: .left)) ?? nil
+        case .addColumnRight: edit = (try? session.tableAddColumn(start: position, end: position, side: .right)) ?? nil
+        case .deleteColumn: edit = (try? session.tableDeleteColumn(start: position, end: position)) ?? nil
+        case .formatTable: edit = (try? session.formatTable(start: position, end: position)) ?? nil
+        case .deleteTable: edit = (try? session.tableDeleteTable(start: position, end: position)) ?? nil
+        }
+        guard let edit else { return }
+        isApplyingProgrammaticEdit = true
+        applyProgrammaticEdit(edit, actionName: action.title)
+        isApplyingProgrammaticEdit = false
+        if wasEditing, action != .deleteTable,
+           let cell = (try? session.cellAtPosition(position: edit.selectionStart)) ?? nil
+        {
+            enterTableCell(tableIndex: Int(cell.tableIndex), row: Int(cell.row), column: Int(cell.col), selection: nil)
+        } else if action == .deleteTable {
+            exitTable(to: Int(edit.selectionStart))
+        }
+    }
+
+    func renderedTableDidRequestAppendRow(_ view: RenderedTableView) {
+        guard let session, let (index, table) = table(for: view),
+              let result = (try? session.tableAppendRow(tableStart: table.start)) ?? nil
+        else {
+            return
+        }
+        let column = activeTableCell?.column ?? 0
+        endTableEditing(commitUndo: true)
+        isApplyingProgrammaticEdit = true
+        applyProgrammaticEdit(result.edit, actionName: "Add Row Below")
+        isApplyingProgrammaticEdit = false
+        enterTableCell(tableIndex: index, row: Int(result.index), column: column, selection: nil)
+    }
+
+    func renderedTableDidRequestAppendColumn(_ view: RenderedTableView) {
+        guard let session, let (index, table) = table(for: view),
+              let result = (try? session.tableAppendColumn(tableStart: table.start)) ?? nil
+        else {
+            return
+        }
+        endTableEditing(commitUndo: true)
+        isApplyingProgrammaticEdit = true
+        applyProgrammaticEdit(result.edit, actionName: "Add Column Right")
+        isApplyingProgrammaticEdit = false
+        enterTableCell(tableIndex: index, row: 0, column: Int(result.index), selection: nil)
+    }
+
+    func renderedTable(_ view: RenderedTableView, moveColumn from: Int, to: Int) {
+        guard let session, let (index, table) = table(for: view),
+              let edit = (try? session.tableMoveColumn(tableStart: table.start, fromCol: Int32(from), toCol: Int32(to))) ?? nil
+        else {
+            return
+        }
+        let active = activeTableCell
+        endTableEditing(commitUndo: true)
+        isApplyingProgrammaticEdit = true
+        applyProgrammaticEdit(edit, actionName: "Move Column")
+        isApplyingProgrammaticEdit = false
+        if let active {
+            var column = active.column
+            if column == from {
+                column = to
+            } else if from < column && column <= to {
+                column -= 1
+            } else if to <= column && column < from {
+                column += 1
+            }
+            enterTableCell(tableIndex: index, row: active.row, column: column, selection: nil)
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    func renderedTable(_ view: RenderedTableView, didTapLink destination: String) {
+        openLinkDestination(destination)
+    }
+
+    func renderedTableDidEndEditing(_ view: RenderedTableView) {
+        guard activeTableCell?.tableKey == view.table.key else { return }
+        endTableEditing(commitUndo: true)
+        refreshPresentation()
+    }
+}
+
+// MARK: - Inline pickers (slash commands, note links)
+
+extension NoteEditorViewController {
+    fileprivate func updateSuggestionsAfterTyping() {
+        let text = textStorage.string as NSString
+        let selection = textView.selectedRange
+        if let trigger = pendingSlashTrigger {
+            pendingSlashTrigger = nil
+            if trigger < text.length, text.character(at: trigger) == 0x2F, selection.location == trigger + 1 {
+                startSuggestions(.slash, trigger: trigger)
+                return
+            }
+        }
+        if suggestionKind == nil, selection.length == 0,
+           let trigger = EditorSuggestionRules.noteLinkTrigger(in: text, caret: selection.location)
+        {
+            startSuggestions(.noteLink, trigger: trigger)
+            return
+        }
+        updateSuggestionQuery()
+    }
+
+    fileprivate func startSuggestions(_ kind: SuggestionKind, trigger: Int) {
+        suggestionKind = kind
+        suggestionTrigger = trigger
+        suggestionPopup.emptyText = kind == .slash ? "No matching commands" : "No matching notes"
+        if kind == .noteLink {
+            noteLinkHits = []
+            let notePath = (try? session?.path()) ?? notePath
+            Task { @MainActor [weak self] in
+                await self?.store.refreshQuickOpenIndex(activeFile: notePath)
+                self?.updateSuggestionQuery()
+            }
+        }
+        updateSuggestionQuery()
+    }
+
+    fileprivate func updateSuggestionQuery() {
+        guard let kind = suggestionKind else { return }
+        let text = textStorage.string as NSString
+        let selection = textView.selectedRange
+        switch kind {
+        case .slash:
+            guard let query = EditorSuggestionRules.slashQuery(in: text, trigger: suggestionTrigger, selection: selection) else {
+                dismissSuggestions()
+                return
+            }
+            let commands = SlashCommand.filtered(by: query)
+            if commands.isEmpty, query.hasSuffix(" ") {
+                dismissSuggestions()
+                return
+            }
+            suggestionPopup.setEntries(commands.map { command in
+                EditorSuggestionPopup.Entry(
+                    id: command.id,
+                    title: NSAttributedString(string: command.name, attributes: [.font: UIFont.preferredFont(forTextStyle: .body)]),
+                    detail: command.syntax,
+                    symbol: command.symbol,
+                    accessibilityLabel: command.name
+                )
+            })
+        case .noteLink:
+            guard let query = EditorSuggestionRules.noteLinkQuery(in: text, trigger: suggestionTrigger, selection: selection) else {
+                dismissSuggestions()
+                return
+            }
+            let currentPath = (try? session?.path()) ?? notePath
+            noteLinkHits = store.searchNotes(query: query, excludingPath: currentPath, limit: 50)
+            let font = UIFont.preferredFont(forTextStyle: .body)
+            suggestionPopup.setEntries(noteLinkHits.enumerated().map { index, hit in
+                EditorSuggestionPopup.Entry(
+                    id: "\(index)",
+                    title: FileDisplayFormatting.attributedFileName(
+                        baseName: hit.baseName,
+                        visibleExtension: hit.visibleExtension,
+                        font: font,
+                        textColor: .label,
+                        extensionColor: .tertiaryLabel
+                    ),
+                    detail: hit.relativeDir,
+                    symbol: "doc.text",
+                    accessibilityLabel: hit.baseName
+                )
+            })
+        }
+        repositionSuggestionPopup()
+    }
+
+    func dismissSuggestions() {
+        suggestionKind = nil
+        suggestionTrigger = -1
+        pendingSlashTrigger = nil
+        suggestionPopup.isHidden = true
+    }
+
+    fileprivate func repositionSuggestionPopup() {
+        guard suggestionKind != nil, let caretPosition = textView.selectedTextRange?.end else {
+            suggestionPopup.isHidden = true
+            return
+        }
+        let caret = textView.convert(textView.caretRect(for: caretPosition), to: view)
+        let margin: CGFloat = 8
+        let width = min(suggestionKind == .slash ? 260 : 340, view.bounds.width - margin * 2)
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let bottomLimit = min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop) - margin
+        let topLimit = view.safeAreaInsets.top + margin
+        let roomBelow = bottomLimit - caret.maxY - 4
+        let roomAbove = caret.minY - 4 - topLimit
+        let preferred = suggestionPopup.preferredHeight
+        let opensAbove = preferred > roomBelow && roomAbove > roomBelow
+        let height = max(44, min(preferred, opensAbove ? roomAbove : roomBelow))
+        let x = max(margin, min(caret.minX, view.bounds.width - width - margin))
+        let y = opensAbove ? caret.minY - height - 4 : caret.maxY + 4
+        suggestionPopup.frame = CGRect(x: x, y: y, width: width, height: height)
+        suggestionPopup.isHidden = false
+        view.bringSubviewToFront(suggestionPopup)
+    }
+
+    fileprivate func chooseSuggestion(id: String) {
+        guard let kind = suggestionKind, let session else { return }
+        let text = textStorage.string as NSString
+        let selection = textView.selectedRange
+        let trigger = suggestionTrigger
+        dismissSuggestions()
+        switch kind {
+        case .slash:
+            guard EditorSuggestionRules.slashQuery(in: text, trigger: trigger, selection: selection) != nil,
+                  let edit = (try? session.applySlashCommand(
+                      start: Int32(trigger),
+                      end: Int32(selection.location),
+                      command: id
+                  )) ?? nil
+            else {
+                return
+            }
+            applyProgrammaticEdit(edit, actionName: SlashCommand.all.first(where: { $0.id == id })?.name ?? "Insert")
+            if id == "note" {
+                startNoteLinkBeforeCaret()
+            }
+        case .noteLink:
+            guard EditorSuggestionRules.noteLinkQuery(in: text, trigger: trigger, selection: selection) != nil,
+                  let index = Int(id), noteLinkHits.indices.contains(index),
+                  let path = noteLinkHits[index].path,
+                  let edit = (try? session.insertNoteLink(
+                      start: Int32(trigger),
+                      end: Int32(selection.location),
+                      targetPath: path,
+                      label: noteLinkHits[index].baseName
+                  )) ?? nil
+            else {
+                return
+            }
+            applyProgrammaticEdit(edit, actionName: "Link to Note")
+        }
+    }
+
+    /// Opens the note picker for a `[[` that ends at the caret.
+    fileprivate func startNoteLinkBeforeCaret() {
+        let text = textStorage.string as NSString
+        let caret = textView.selectedRange.location
+        guard caret >= 2, text.substring(with: NSRange(location: caret - 2, length: 2)) == "[[" else { return }
+        startSuggestions(.noteLink, trigger: caret - 2)
+    }
+
+    /// Hardware keyboard navigation for the picker. Returns true when handled.
+    fileprivate func handleSuggestionKey(_ key: MarkdownTextView.SuggestionKey) -> Bool {
+        guard suggestionKind != nil else { return false }
+        switch key {
+        case .up:
+            suggestionPopup.moveHighlight(by: -1)
+        case .down:
+            suggestionPopup.moveHighlight(by: 1)
+        case .escape:
+            dismissSuggestions()
+        }
+        return true
+    }
+
+    /// Inserts a block from the keyboard accessory's Insert menu (desktop's
+    /// formatting toolbar "Insert" commands).
+    fileprivate func insertBlock(_ id: String) {
+        guard let session, !isReadingMode else { return }
+        let sel = textView.selectedRange
+        guard let edit = (try? session.applyFormatAction(
+            start: Int32(sel.location),
+            end: Int32(NSMaxRange(sel)),
+            action: id
+        )) ?? nil else {
+            return
+        }
+        applyProgrammaticEdit(edit, actionName: SlashCommand.all.first(where: { $0.id == id })?.name ?? "Insert")
+        if id == "note" {
+            startNoteLinkBeforeCaret()
+        }
+    }
+}
+
+// MARK: - Document Search (UIFindInteraction)
+
+extension NoteEditorViewController: UIFindInteractionDelegate, NoteFindSessionHost {
+    func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
+        let session = findSession ?? NoteFindSession(host: self)
+        findSession = session
+        return session
+    }
+
+    func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
+        _ = try? self.session?.clearSearch()
+        searchHighlights = .init()
+        findSession = nil
+        refreshPresentation()
+    }
+
+    var findNoteSession: NoteSession? { session }
+    var findReadingMode: Bool { isReadingMode }
+    var findAnchorPosition: Int32 { Int32(textView.selectedRange.location) }
+
+    func findSession(_ session: NoteFindSession, didUpdate response: EditorSearchResponseDto, sourceChanged: Bool) {
+        if sourceChanged {
+            syncStorageWithSessionSource(
+                actionName: "Replace",
+                selection: response.activeStart >= 0
+                    ? NSRange(location: Int(response.activeStart), length: max(0, Int(response.activeEnd - response.activeStart)))
+                    : nil
+            )
+        }
+        applySearchResponse(response)
+        findInteraction?.updateResultCount()
+    }
+
+    func findSessionDidClear(_ session: NoteFindSession) {
+        searchHighlights = .init()
+        refreshPresentation()
+    }
+
+    fileprivate func refreshSearchHighlightsFromSession() {
+        guard let response = findSession?.currentResponse else { return }
+        searchHighlights = Self.highlights(from: response)
+    }
+
+    private static func highlights(from response: EditorSearchResponseDto) -> MarkdownPresentationApplier.SearchHighlights {
+        func ranges(_ pairs: [Int32]) -> [NSRange] {
+            stride(from: 0, to: pairs.count - 1, by: 2).compactMap { index in
+                let start = Int(pairs[index])
+                let end = Int(pairs[index + 1])
+                return end > start ? NSRange(location: start, length: end - start) : nil
+            }
+        }
+        return .init(matches: ranges(response.matchUtf16Ranges), active: ranges(response.activeUtf16Ranges))
+    }
+
+    private func applySearchResponse(_ response: EditorSearchResponseDto) {
+        searchHighlights = Self.highlights(from: response)
+        refreshPresentation()
+        guard response.count > 0, response.activeStart >= 0 else { return }
+        if response.tableIndex >= 0, let tableView = overlayLayer.tableView(at: Int(response.tableIndex)) {
+            textView.scrollRectToVisible(tableView.frame.insetBy(dx: 0, dy: -40), animated: true)
+        } else {
+            scrollCharacterIntoView(Int(response.activeStart), animated: true)
+        }
+    }
+}
+
+// MARK: - Outline & attachments
+
+extension NoteEditorViewController: NoteOutlineDelegate, NoteAttachmentsDelegate {
+    func noteOutline(_ controller: NoteOutlineViewController, jumpTo entry: OutlineEntryDto) {
+        controller.dismiss(animated: true)
+        jump(toCharacter: Int(entry.contentStart))
+    }
+
+    func noteOutline(_ controller: NoteOutlineViewController, toggleCollapse entry: OutlineEntryDto) {
+        guard let session else { return }
+        let sel = textView.selectedRange
+        if let result = (try? session.toggleHeadingCollapse(
+            headingIndex: entry.headingIndex,
+            selectionStart: Int32(sel.location),
+            selectionEnd: Int32(NSMaxRange(sel))
+        )) ?? nil, result.moveCursorTo >= 0 {
+            isApplyingProgrammaticEdit = true
+            textView.selectedRange = NSRange(location: min(Int(result.moveCursorTo), textStorage.length), length: 0)
+            isApplyingProgrammaticEdit = false
+        }
+        refreshPresentation()
+        controller.update(entries: (try? session.documentOutline()) ?? [])
+    }
+
+    func noteAttachments(_ controller: NoteAttachmentsViewController, jumpTo occurrence: AttachmentOccurrenceDto) {
+        controller.dismiss(animated: true)
+        jump(toCharacter: Int(occurrence.start), select: NSRange(location: Int(occurrence.start), length: max(0, Int(occurrence.end - occurrence.start))))
+    }
+
+    func noteAttachments(_ controller: NoteAttachmentsViewController, preview attachment: GroupedAttachmentDto) {
+        guard let first = attachment.occurrences.first else { return }
+        controller.dismiss(animated: true) { [weak self] in
+            self?.openDocumentMedia(startingAt: first.start)
+        }
     }
 }

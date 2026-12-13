@@ -362,6 +362,81 @@ fn is_uuid(value: &str) -> bool {
     })
 }
 
+/// Largest size a media provider decodes before display scaling (logical units).
+pub const MEDIA_PROVIDER_MAX_WIDTH: f64 = 800.0;
+pub const MEDIA_PROVIDER_MAX_HEIGHT: f64 = 400.0;
+/// Narrowest width an explicitly sized or tiny preview is shown at.
+pub const MEDIA_MIN_EXPLICIT_WIDTH: f64 = 50.0;
+/// Tallest a media block (preview plus caption) may grow before it is scaled down.
+pub const MEDIA_MAX_BLOCK_HEIGHT: f64 = 400.0;
+pub const MEDIA_BASE_CAPTION_HEIGHT: f64 = 25.0;
+pub const MEDIA_BASE_CAPTION_FONT_SIZE: f64 = 13.0;
+
+/// Display size of an inline media preview inside a note, in logical units.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MediaLayout {
+    pub media_width: f64,
+    pub media_height: f64,
+    pub caption_height: f64,
+    pub caption_font_size: f64,
+    /// `media_height + caption_height`: the height a frontend reports back through
+    /// `PresentationRequest::media_heights`.
+    pub total_height: f64,
+}
+
+/// Sizes an inline image or video preview from its natural pixel size, the text
+/// column width, and the width requested in the source (`![[name|300]]`).
+///
+/// Every frontend uses this so a note lays out media identically on desktop and mobile.
+/// Returns an all-zero layout for unknown natural sizes or a collapsed column.
+pub fn compute_media_layout(
+    natural_width: f64,
+    natural_height: f64,
+    available_width: f64,
+    requested_width: f64,
+    is_wiki: bool,
+    has_caption: bool,
+    clamp_block_height: bool,
+) -> MediaLayout {
+    if !(natural_width > 0.0 && natural_height > 0.0 && available_width > 0.0) {
+        return MediaLayout::default();
+    }
+    let provider_scale = 1.0_f64
+        .min(MEDIA_PROVIDER_MAX_WIDTH / natural_width)
+        .min(MEDIA_PROVIDER_MAX_HEIGHT / natural_height);
+    let base_width = natural_width * provider_scale;
+    let base_height = natural_height * provider_scale;
+    let base_caption = if has_caption { MEDIA_BASE_CAPTION_HEIGHT } else { 0.0 };
+    let base_total = base_height + base_caption;
+
+    let desired_width = if is_wiki && requested_width > 0.0 {
+        requested_width.max(MEDIA_MIN_EXPLICIT_WIDTH).min(available_width)
+    } else if is_wiki {
+        base_width.min(available_width)
+    } else {
+        base_width.max(MEDIA_MIN_EXPLICIT_WIDTH).min(available_width)
+    };
+
+    let mut scale = desired_width / base_width;
+    if clamp_block_height && base_total * scale > MEDIA_MAX_BLOCK_HEIGHT {
+        scale = MEDIA_MAX_BLOCK_HEIGHT / base_total;
+    }
+
+    let media_height = base_height * scale;
+    let caption_height = base_caption * scale;
+    MediaLayout {
+        media_width: base_width * scale,
+        media_height,
+        caption_height,
+        caption_font_size: if has_caption {
+            (MEDIA_BASE_CAPTION_FONT_SIZE * scale).max(1.0)
+        } else {
+            0.0
+        },
+        total_height: media_height + caption_height,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{document_spans, MediaSyntax};
@@ -665,5 +740,33 @@ Inline ![alt](a b.png) text";
         assert_eq!(attachments[0].label, "alt");
         assert_eq!(attachments[1].reference, "Assets/My (Final) Shot.png");
         assert_eq!(attachments[1].label, "A caption");
+    }
+
+    #[test]
+    fn media_layout_matches_desktop_sizing_rules() {
+        use super::compute_media_layout;
+
+        // A large photo is capped by the provider box, then by the 400pt block height.
+        let photo = compute_media_layout(4000.0, 3000.0, 700.0, 0.0, false, false, true);
+        assert!((photo.media_height - 400.0).abs() < 1e-9);
+        assert!((photo.media_width - 533.333_333_333).abs() < 1e-6);
+        assert_eq!(photo.total_height, photo.media_height);
+
+        // A narrow column scales the preview down to fit.
+        let narrow = compute_media_layout(800.0, 400.0, 300.0, 0.0, false, true, true);
+        assert!((narrow.media_width - 300.0).abs() < 1e-9);
+        assert!((narrow.media_height - 150.0).abs() < 1e-9);
+        assert!(narrow.caption_height > 0.0 && narrow.caption_font_size > 0.0);
+
+        // Wiki embeds honour an explicit width, never below the minimum.
+        let wiki = compute_media_layout(400.0, 200.0, 700.0, 10.0, true, false, true);
+        assert!((wiki.media_width - 50.0).abs() < 1e-9);
+        let tiny = compute_media_layout(20.0, 20.0, 700.0, 0.0, true, false, true);
+        assert!((tiny.media_width - 20.0).abs() < 1e-9);
+
+        assert_eq!(
+            compute_media_layout(0.0, 10.0, 700.0, 0.0, false, false, true).total_height,
+            0.0
+        );
     }
 }

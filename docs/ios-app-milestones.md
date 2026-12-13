@@ -25,6 +25,21 @@ Phase 4 is complete. The Swift surface (see `crates/notes-ffi/src`) covers:
 
 All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `NSRange` and `NSString` indices.
 
+## Status at a glance
+
+Last updated 2026-12-13. Legend: ✅ implemented · 🟡 partly implemented · ⬜ not started. "Manual checks still open" lists what has not been tried by hand, including the physical iPhone/iPad passes the [verification rules](#verification-per-change) require for Milestones 3, 6, and 8.
+
+| # | Milestone | Status | Where | Automated checks | Manual checks still open |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Project scaffold & FFI pipeline | ✅ | `1cb68d6` | `NotesStoreTests`, `URLSessionHttpFetcherTests`, `FileManagerTrashProviderTests`; CI `.github/workflows/ios.yml` | — |
+| 2 | Spaces, files & storage access | ✅ | `ecd4491`, `0da7a28` | `BookmarkManagerTests`, `WorkspaceOperationsTests` | — |
+| 3 | Live Markdown editor | ✅ | `ecd4491` | `LiveMarkdownEditorTests` | Physical-device IME/dictation pass is not recorded here. |
+| 4 | Rich blocks | ✅ | This change (see [Milestone 4 status](#milestone-4-status)) | `RichBlocksEditorTests`, `round_trip.rs::rich_block_editing_round_trips_through_the_ffi` | Rotation/resize alignment, cell editing, pickers and Find on hardware; see the checklist below. |
+| 5 | Search, quick open, bookmarks & settings | 🟡 | `bc6472a`, `0efd235` | `GlobalSearchTests` | Workspace search is done. Quick open sheet, bookmarks section, settings screens, and the lock-contention measurement are open. |
+| 6 | Infinite canvas | ⬜ | — | — | — |
+| 7 | iPadOS productivity | ⬜ | — | — | The editor already has hardware shortcuts (formatting, paragraph moves, ⌘S, ⌘F), but no Milestone 7 deliverable is complete. |
+| 8 | Device validation & accessibility | ⬜ | — | — | — |
+
 ## Milestones
 
 | Milestone | Deliverable | Exit criteria |
@@ -41,6 +56,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 ---
 
 ## 1. Project scaffold & FFI pipeline
+
+**Status:** ✅ Implemented in `1cb68d6`.
 
 **Deliverables**
 
@@ -60,6 +77,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 
 ## 2. Spaces, files & storage access
 
+**Status:** ✅ Implemented in `ecd4491`; the Files screen was reworked in `0da7a28`. File coordination decision recorded in [architecture.md](architecture.md#ios-storage-access-and-file-coordination).
+
 **Deliverables**
 
 - **Storage access:** `BookmarkManager` stores security-scoped bookmark data per space root (keyed by the path Rust knows), resolves stale bookmarks, and wraps every FFI call that touches a space in `startAccessingSecurityScopedResource`/`stop…`. Rust only sees plain paths.
@@ -73,6 +92,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 **Open decision: file coordination.** Rust performs its own reads and writes. iCloud Drive and File Provider extensions expect `NSFileCoordinator` and may expose files that are not yet downloaded. Decide in this milestone whether to (a) coordinate in Swift around FFI calls, (b) add a coordination hook to `notes-ffi`, or (c) restrict supported locations. Record the decision in [architecture.md](architecture.md).
 
 ## 3. Live Markdown editor
+
+**Status:** ✅ Implemented in `ecd4491` (same commit as Milestone 2). TextKit 1 decision recorded in [architecture.md](architecture.md#ios-live-markdown-hidden-syntax-textkit-1). Undo uses `UndoManager` (Rust-side note undo stays an optional follow-up).
 
 **Deliverables**
 
@@ -88,6 +109,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 
 ## 4. Rich blocks
 
+**Status:** ✅ Implemented. See [Milestone 4 status](#milestone-4-status) for what was built, where, and what still needs a hands-on check.
+
 **Deliverables**
 
 - **Tables:** rendered grids from `RenderedTableDto` as overlay views reserving height via `tableHeights`. In-cell editing, `tableTab`/`tableEnter`/arrow entry, add/delete row and column, column reorder by drag, `formatTable`.
@@ -100,7 +123,44 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 - **Attachments panel** from `documentAttachments`.
 - **Reading mode** toggle (`readingMode` in `PresentationRequestDto`, `readingSelectedText` for copy).
 
+### Milestone 4 status
+
+Each deliverable, the code that implements it, and how it was checked. "Sim" means looked at on the iPhone 16 Pro and iPad Air simulators in light and dark appearance; "Test" means covered by an automated test.
+
+| Deliverable | Implementation | Checked |
+| --- | --- | --- |
+| Tables: rendered grid reserving `tableHeights` | `RenderedTableView`, `NoteBlockOverlayLayer`, line heights in `MarkdownPresentationApplier` | Sim, Test |
+| Tables: in-cell editing, Tab / Return / arrows, add/delete row & column, Format Table, Delete Table | `RenderedTableView` cell editor + accessory and context menu; `RenderedTableViewDelegate` in `NoteEditorViewController` (`setTableCell`, `tableAppendRow/Column`, `tableAddRow/Column`, `tableDelete*`, `formatTable`) | Test (edit, undo, append, add column) |
+| Tables: column reorder by drag | Grip in the header of the active table → `tableMoveColumn` | Not yet by hand |
+| Tables: caret entering hidden table source | `prepareLivePreview` / `cellAtPosition` on selection change; leaving via `positionBefore/AfterTable` | Not yet by hand |
+| Code blocks: highlighting, language picker, `codeBlockEnter` / `codeBlockTab`, copy | Syntax palette in `MarkdownPresentationApplier`, card in `MarkdownLayoutManager`, `CodeBlockHeaderView`, `CodeLanguagePickerViewController` | Sim, Test, FFI test |
+| Math: inline and display overlays, tap to reveal source | `MathSVGRenderer` (Core Graphics), inline kerning + line growth, `NoteBlockOverlayLayer` | Sim, Test |
+| Media: inline images/videos with `mediaHeights`, inline video playback | `InlineMediaView`, `MediaFileLoader.loadPreview`, sizing via new `computeMediaLayout` FFI | Sim, FFI test |
+| Media: full-screen viewer paging `documentMedia`; `mediaLinkAtPosition` taps | `DocumentMediaPagerViewController` (reuses `MediaViewerViewController`), tap handling in the editor | Not yet by hand |
+| Note links (`[[`) over quick open, `insertNoteLink` | `EditorSuggestionPopup` + `EditorSuggestionRules`, `NotesStore.searchNotes` | Test (trigger rules), FFI test |
+| Slash commands via `applySlashCommand`; Insert menu in the keyboard bar | `SlashCommand` list (desktop names), accessory **Insert** menu → `applyFormatAction` | Test |
+| Outline panel; heading collapse via `toggleHeadingCollapse` and caret repair | `NoteOutlineViewController`, chevrons in `NoteBlockOverlayLayer`, `repairCollapsedCaret` on selection change | Test (collapse takes no space) |
+| In-note search & replace with `UIFindInteraction` | `NoteFindSession` (`updateSearch`, `navigateSearch`, `replaceActiveMatch`, `replaceAllMatches`), **Find…** in the note menu and ⌘F | Test (replace all + undo) |
+| Attachments panel | `NoteAttachmentsViewController` (`documentAttachments`, jump to reference, Quick Preview) | Not yet by hand |
+| Reading mode toggle; copy via `readingSelectedText` | **Live Preview / Reading** in the note menu, Reading decorations (quote bars, rules) | Not yet by hand |
+
+**Exit criteria**
+
+- [x] Every block type renders with the same source as desktop: tables, code, inline and display math, images, outline, collapse (simulator, light and dark, iPhone and iPad).
+- [x] Block edits round-trip through Rust and save without changing untouched bytes (`RichBlocksEditorTests`, `rich_block_editing_round_trips_through_the_ffi`).
+- [ ] Media and math overlays stay aligned while typing, **rotating, and resizing** (Split View / Stage Manager). Layout re-runs on width change, but rotation and window resizing have not been checked by hand.
+
+**Decisions and deviations**
+
+- **Media import was not needed** for these deliverables. The `/Image / Video` command inserts a template, as on desktop. The FFI follow-up remains for Milestones 6 and 7.
+- **Media sizing moved into Rust.** `notes_core::compute_media_layout` (exported as `computeMediaLayout`) ports desktop's `computeMediaLayout` from `media_image.cpp` so both platforms size previews the same. Desktop still uses its C++ copy; switching it over is a small follow-up.
+- **Find options:** the system find panel offers case sensitivity and whole words. It has no regex option, so `useRegex` is always off on iOS.
+- **Undo:** editing cells of one table, from entering the table until leaving it, undoes as one step.
+- **Hidden-glyph fix:** hidden block lines now use zero-advance control glyphs and keep their line breaks (see [architecture.md](architecture.md#ios-rich-blocks-tables-code-math-media)). This also stops collapsed sections from leaving gaps.
+
 ## 5. Search, quick open, bookmarks & settings
+
+**Status:** 🟡 Workspace search (Search tab, Global | Document scopes) is implemented in `bc6472a` / `0efd235`. Quick open, bookmarks, settings, and the lock-contention check are open. The quick-open index already backs the `[[` note picker from Milestone 4 (`NotesStore.refreshQuickOpenIndex` / `searchNotes`).
 
 **Deliverables**
 
@@ -111,6 +171,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 - **Lock contention check:** measure main-thread latency of `livePresentation` and `applyUtf16Edit` while a workspace search runs. If it exceeds one frame, do the related [FFI follow-up](#ffi-follow-ups) before closing the milestone.
 
 ## 6. Infinite canvas
+
+**Status:** ⬜ Not started.
 
 **Deliverables**
 
@@ -126,6 +188,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 
 ## 7. iPadOS productivity
 
+**Status:** ⬜ Not started.
+
 **Deliverables**
 
 - **Multiple windows:** each `UIScene` owns its navigation and open sessions. The shared `NotesStore` and revision notifications keep the browser and bookmarks in sync across windows. Opening a note that is already open in another window focuses or shares that session rather than creating a conflicting one.
@@ -137,6 +201,8 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 - **Apple Pencil:** verify Scribble works in the editor. Canvas ink is out of scope.
 
 ## 8. Device validation & accessibility
+
+**Status:** ⬜ Not started.
 
 **Deliverables**
 
@@ -152,13 +218,14 @@ All offsets in editor DTOs are **UTF-16 code units**, which map directly onto `N
 
 Gaps between `notes-core` and the current `notes-ffi` surface, found while planning. Add each one to `notes-ffi` (with a `round_trip.rs` test) in the milestone that first needs it, not ahead of time.
 
-| Gap | Needed by | Notes |
-| --- | --- | --- |
-| Media import | 4, 6 | `notes-core::web_media` has `import_local_file`, `save_data_uri`, `finalize_downloaded_file`, and `MediaDestination` from settings, but none are exported. Expose an import call that takes a file path or bytes plus the target note/canvas and returns the relative reference to insert. |
-| Web card snapshots | 6 | `CanvasStore::save_web_preview_bytes` is not exported, so iOS cannot persist `WKWebView` snapshots for web cards. |
-| Controller lock granularity | 5 | Every call takes the single controller `Mutex`. `fetchLinkPreview` holds it across a network request, and `searchWorkspace` holds it for the whole scan. Snapshot the inputs and release the lock before slow work so editor calls on the main thread never wait. |
-| Note undo history in Rust | 3 (optional) | [responsibilities.md](responsibilities.md) puts document history in Rust, but notes currently rely on the frontend's undo stack. Moving it into `NoteSession` would give iOS, Android, and desktop identical undo grouping. Decide during Milestone 3; `UndoManager` is the fallback. |
-| Change callbacks | 2 (optional) | Revisions are pull-only. If polling `revisions()` after every call proves noisy, add a `callback_interface` that Rust invokes when a counter changes. |
+| Gap | Needed by | Status | Notes |
+| --- | --- | --- | --- |
+| Media import | 6, 7 | ⬜ Open (Milestone 4 did not need it) | `notes-core::web_media` has `import_local_file`, `save_data_uri`, `finalize_downloaded_file`, and `MediaDestination` from settings, but none are exported. Expose an import call that takes a file path or bytes plus the target note/canvas and returns the relative reference to insert. |
+| Web card snapshots | 6 | ⬜ Open | `CanvasStore::save_web_preview_bytes` is not exported, so iOS cannot persist `WKWebView` snapshots for web cards. |
+| Controller lock granularity | 5 | 🟡 Search scans now run under their own `search_service` lock. `fetchLinkPreview` and `refreshQuickOpen` (used by the `[[` picker) still hold the controller lock | Every call takes the single controller `Mutex`. `fetchLinkPreview` holds it across a network request, and `searchWorkspace` holds it for the whole scan. Snapshot the inputs and release the lock before slow work so editor calls on the main thread never wait. |
+| Note undo history in Rust | 3 (optional) | ⬜ Deferred; `UndoManager` used | [responsibilities.md](responsibilities.md) puts document history in Rust, but notes currently rely on the frontend's undo stack. Moving it into `NoteSession` would give iOS, Android, and desktop identical undo grouping. Decide during Milestone 3; `UndoManager` is the fallback. |
+| Change callbacks | 2 (optional) | ⬜ Not needed so far | Revisions are pull-only. If polling `revisions()` after every call proves noisy, add a `callback_interface` that Rust invokes when a counter changes. |
+| Media layout | 4 | ✅ Added `compute_media_layout` | Ported from desktop's `computeMediaLayout` so previews size identically. Desktop should call the Rust version too. |
 
 ## Verification per change
 

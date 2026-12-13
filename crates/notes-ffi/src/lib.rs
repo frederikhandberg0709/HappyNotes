@@ -51,7 +51,7 @@ pub use editor_dto::{
     ActiveFormatsDto, BlockTypeDto, CodeBlockFormatDto, CodeLanguageInfoDto, ColumnSideDto,
     CutParagraphResultDto, DocumentMediaSequenceDto, EditorPresentationDto,
     EditorSearchResponseDto, HeadingFormatDto, InlineFormatDto, InlineMathFormatDto,
-    LineInsertPositionDto, ListBlockFormatDto, ListToggleKindDto, LivePreviewTableSelectionDto,
+    LineInsertPositionDto, ListBlockFormatDto, MediaLayoutDto, ListToggleKindDto, LivePreviewTableSelectionDto,
     MarkdownFormattingDto, MediaBlockFormatDto, OutlineEntryDto, ParagraphDuplicateDirectionDto,
     ParagraphMoveDirectionDto, PresentationRequestDto, ReadingDecorationDto, RenderedCellDto,
     RenderedCodeBlockDto, RenderedHeadingDto, RenderedListMarkerDto, RenderedMathOverlayDto,
@@ -66,6 +66,29 @@ pub use note_session::NoteSession;
 use dto::{HttpFetcherBridge, TrashProviderBridge};
 
 uniffi::setup_scaffolding!();
+
+/// Sizes an inline media preview exactly like the desktop editor, from the media's
+/// natural pixel size, the text column width, and the source's requested width.
+#[uniffi::export]
+pub fn compute_media_layout(
+    natural_width: f64,
+    natural_height: f64,
+    available_width: f64,
+    requested_width: f64,
+    is_wiki: bool,
+    has_caption: bool,
+) -> MediaLayoutDto {
+    notes_core::compute_media_layout(
+        natural_width,
+        natural_height,
+        available_width,
+        requested_width,
+        is_wiki,
+        has_caption,
+        true,
+    )
+    .into()
+}
 
 /// Top-level UniFFI facade coordinating storage, spaces, workspace CRUD, bookmarks,
 /// settings, search, quick-open, link previews, and open note/canvas sessions.

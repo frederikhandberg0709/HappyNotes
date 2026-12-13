@@ -13,6 +13,7 @@ final class EditorFormattingAccessoryView: UIInputView {
         case numberedList
         case checklist
         case link
+        case insert(String)
         case undo
         case redo
         case dismissKeyboard
@@ -31,6 +32,7 @@ final class EditorFormattingAccessoryView: UIInputView {
     private let numberedListButton = UIButton(type: .system)
     private let checklistButton = UIButton(type: .system)
     private let linkButton = UIButton(type: .system)
+    private let insertButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
     private let dismissButton = UIButton(type: .system)
@@ -95,6 +97,7 @@ final class EditorFormattingAccessoryView: UIInputView {
         configureIconButton(numberedListButton, symbol: "list.number", label: "Numbered List", action: .numberedList)
         configureIconButton(checklistButton, symbol: "checklist", label: "Checklist", action: .checklist)
         configureIconButton(linkButton, symbol: "link", label: "Link", action: .link)
+        configureInsertMenuButton()
         configureIconButton(undoButton, symbol: "arrow.uturn.backward", label: "Undo", action: .undo)
         configureIconButton(redoButton, symbol: "arrow.uturn.forward", label: "Redo", action: .redo)
         configureIconButton(
@@ -115,6 +118,7 @@ final class EditorFormattingAccessoryView: UIInputView {
             numberedListButton,
             checklistButton,
             linkButton,
+            insertButton,
             makeInlineDivider(),
             undoButton,
             redoButton,
@@ -205,6 +209,31 @@ final class EditorFormattingAccessoryView: UIInputView {
                 self?.onAction?(.heading(level: 0))
             },
         ])
+    }
+
+    /// Desktop's formatting toolbar "Insert" menu: every slash command.
+    private func configureInsertMenuButton() {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(
+            systemName: "plus.circle",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        )
+        config.baseForegroundColor = .label
+        config.cornerStyle = .medium
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        insertButton.configuration = config
+        insertButton.accessibilityLabel = "Insert"
+        insertButton.showsMenuAsPrimaryAction = true
+        insertButton.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            insertButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
+            insertButton.heightAnchor.constraint(equalToConstant: 34),
+        ])
+        insertButton.menu = UIMenu(title: "Insert", children: SlashCommand.all.map { command in
+            UIAction(title: command.name, image: UIImage(systemName: command.symbol)) { [weak self] _ in
+                self?.onAction?(.insert(command.id))
+            }
+        })
     }
 
     private func makeInlineDivider() -> UIView {

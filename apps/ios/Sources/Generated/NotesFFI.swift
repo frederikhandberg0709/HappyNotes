@@ -5999,6 +5999,72 @@ public func FfiConverterTypeMediaBlockFormatDto_lift(_ buf: RustBuffer) throws -
 }
 
 
+public struct MediaLayoutDto: Equatable, Hashable {
+    public var mediaWidth: Double
+    public var mediaHeight: Double
+    public var captionHeight: Double
+    public var captionFontSize: Double
+    public var totalHeight: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(mediaWidth: Double, mediaHeight: Double, captionHeight: Double, captionFontSize: Double, totalHeight: Double) {
+        self.mediaWidth = mediaWidth
+        self.mediaHeight = mediaHeight
+        self.captionHeight = captionHeight
+        self.captionFontSize = captionFontSize
+        self.totalHeight = totalHeight
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MediaLayoutDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaLayoutDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaLayoutDto {
+        return
+            try MediaLayoutDto(
+                mediaWidth: FfiConverterDouble.read(from: &buf), 
+                mediaHeight: FfiConverterDouble.read(from: &buf), 
+                captionHeight: FfiConverterDouble.read(from: &buf), 
+                captionFontSize: FfiConverterDouble.read(from: &buf), 
+                totalHeight: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MediaLayoutDto, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.mediaWidth, into: &buf)
+        FfiConverterDouble.write(value.mediaHeight, into: &buf)
+        FfiConverterDouble.write(value.captionHeight, into: &buf)
+        FfiConverterDouble.write(value.captionFontSize, into: &buf)
+        FfiConverterDouble.write(value.totalHeight, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaLayoutDto_lift(_ buf: RustBuffer) throws -> MediaLayoutDto {
+    return try FfiConverterTypeMediaLayoutDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMediaLayoutDto_lower(_ value: MediaLayoutDto) -> RustBuffer {
+    return FfiConverterTypeMediaLayoutDto.lower(value)
+}
+
+
 public struct MoveItemsOutcomeDto: Equatable, Hashable {
     public var moved: [MovedItemDto]
     public var error: String?
@@ -11941,6 +12007,23 @@ fileprivate struct FfiConverterDictionaryStringInt32: FfiConverterRustBuffer {
         return dict
     }
 }
+/**
+ * Sizes an inline media preview exactly like the desktop editor, from the media's
+ * natural pixel size, the text column width, and the source's requested width.
+ */
+public func computeMediaLayout(naturalWidth: Double, naturalHeight: Double, availableWidth: Double, requestedWidth: Double, isWiki: Bool, hasCaption: Bool) -> MediaLayoutDto  {
+    return try!  FfiConverterTypeMediaLayoutDto_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_func_compute_media_layout(
+        FfiConverterDouble.lower(naturalWidth),
+        FfiConverterDouble.lower(naturalHeight),
+        FfiConverterDouble.lower(availableWidth),
+        FfiConverterDouble.lower(requestedWidth),
+        FfiConverterBool.lower(isWiki),
+        FfiConverterBool.lower(hasCaption),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -11956,6 +12039,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_notes_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_notes_ffi_checksum_func_compute_media_layout() != 40331) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_active_workspace() != 62666) {
         return InitializationResult.apiChecksumMismatch

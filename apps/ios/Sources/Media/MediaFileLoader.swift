@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import UIKit
@@ -52,6 +53,94 @@ enum MediaFileLoader {
                 return url
             }
         }
+    }
+
+    /// A downsampled preview plus the media's natural (oriented) pixel size, for
+    /// inline previews inside a note.
+    struct Preview: @unchecked Sendable {
+        var image: UIImage
+        var naturalSize: CGSize
+    }
+
+    private static let previewCache: NSCache<NSString, PreviewBox> = {
+        let cache = NSCache<NSString, PreviewBox>()
+        cache.countLimit = 120
+        cache.totalCostLimit = 96 * 1024 * 1024
+        return cache
+    }()
+
+    private final class PreviewBox {
+        let preview: Preview
+        init(_ preview: Preview) { self.preview = preview }
+    }
+
+    static func cachedPreview(forKey key: String) -> Preview? {
+        previewCache.object(forKey: key as NSString)?.preview
+    }
+
+    /// Loads an inline preview for an image or video at `path`, decoded no larger
+    /// than `maxPixelSize` on its longest edge. Cached by `cacheKey` (path plus
+    /// Rust's freshness key) so edits to the file show up.
+    static func loadPreview(atPath path: String, isVideo: Bool, maxPixelSize: Int, cacheKey: String) async throws -> Preview {
+        if let cached = cachedPreview(forKey: cacheKey) {
+            return cached
+        }
+        let preview: Preview
+        if isVideo {
+            preview = try await loadVideoPreview(atPath: path, maxPixelSize: maxPixelSize)
+        } else {
+            preview = try await run {
+                try FileCoordinatorHelper.coordinateReading(at: URL(fileURLWithPath: path), presenter: nil) { url in
+                    try decodePreview(at: url, maxPixelSize: maxPixelSize)
+                }
+            }
+        }
+        let cost = Int(preview.image.size.width * preview.image.size.height * preview.image.scale * preview.image.scale * 4)
+        previewCache.setObject(PreviewBox(preview), forKey: cacheKey as NSString, cost: cost)
+        return preview
+    }
+
+    private static func decodePreview(at url: URL, maxPixelSize: Int) throws -> Preview {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0
+        else {
+            throw MediaLoadError.undecodableImage
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        var width = CGFloat(properties?[kCGImagePropertyPixelWidth] as? Int ?? 0)
+        var height = CGFloat(properties?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+        if let orientation = properties?[kCGImagePropertyOrientation] as? UInt32, orientation >= 5 {
+            swap(&width, &height)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw MediaLoadError.undecodableImage
+        }
+        let natural = width > 0 && height > 0
+            ? CGSize(width: width, height: height)
+            : CGSize(width: image.width, height: image.height)
+        return Preview(image: UIImage(cgImage: image), naturalSize: natural)
+    }
+
+    private static func loadVideoPreview(atPath path: String, maxPixelSize: Int) async throws -> Preview {
+        let url = try await prepareFile(atPath: path)
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard let track = tracks.first else { throw MediaLoadError.unplayableVideo }
+        let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+        let oriented = CGRect(origin: .zero, size: size).applying(transform)
+        let natural = CGSize(width: abs(oriented.width), height: abs(oriented.height))
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
+        let time = CMTime(seconds: min(1, max(0, try await asset.load(.duration).seconds / 10)), preferredTimescale: 600)
+        let (cgImage, _) = try await generator.image(at: time)
+        return Preview(image: UIImage(cgImage: cgImage), naturalSize: natural.width > 0 ? natural : CGSize(width: cgImage.width, height: cgImage.height))
     }
 
     private static func decodeImage(at url: URL) throws -> UIImage {
