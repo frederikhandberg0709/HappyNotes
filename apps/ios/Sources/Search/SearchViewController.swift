@@ -5,7 +5,9 @@ import UIKit
 /// - Global: every note and canvas in the Spaces (desktop "Global Search").
 /// - Document: the note or canvas open in Files (desktop "Document Search").
 ///
-/// Both scopes show an empty state until search lands in Milestone 5.
+/// The search field sits under the large title, always visible, with a placeholder
+/// that follows the scope. Both scopes show an empty state until search lands in
+/// Milestone 5.
 final class SearchViewController: UIViewController {
     enum Scope: Int, CaseIterable {
         case global
@@ -15,6 +17,14 @@ final class SearchViewController: UIViewController {
             switch self {
             case .global: "Global"
             case .document: "Document"
+            }
+        }
+
+        /// Matches the desktop panels' field placeholders.
+        fileprivate var placeholder: String {
+            switch self {
+            case .global: "Search in Spaces…"
+            case .document: "Find in document…"
             }
         }
 
@@ -48,6 +58,21 @@ final class SearchViewController: UIViewController {
         return control
     }()
 
+    private lazy var searchController: UISearchController = {
+        let controller = UISearchController(searchResultsController: nil)
+        controller.obscuresBackgroundDuringPresentation = false
+        controller.hidesNavigationBarDuringPresentation = false
+
+        let searchBar = controller.searchBar
+        searchBar.searchBarStyle = .minimal
+        searchBar.placeholder = scope.placeholder
+        searchBar.autocapitalizationType = .none
+        searchBar.autocorrectionType = .no
+        searchBar.returnKeyType = .search
+        searchBar.accessibilityLabel = "Search"
+        return controller
+    }()
+
     private let emptyStateView = UIContentUnavailableView(configuration: .empty())
 
     init() {
@@ -64,6 +89,7 @@ final class SearchViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = .always
+        configureSearchField()
 
         scopeControl.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
@@ -91,7 +117,22 @@ final class SearchViewController: UIViewController {
         if scopeControl.selectedSegmentIndex != scope.rawValue {
             scopeControl.selectedSegmentIndex = scope.rawValue
         }
+        searchController.searchBar.placeholder = scope.placeholder
         updateEmptyState()
+    }
+
+    /// Pins the search field under the large title. On iOS 26+ the search tab
+    /// would otherwise move it into the floating tab bar, away from the scope
+    /// switcher it belongs with.
+    private func configureSearchField() {
+        navigationItem.searchController = searchController
+        navigationItem.preferredSearchBarPlacement = .stacked
+        navigationItem.hidesSearchBarWhenScrolling = false
+        if #available(iOS 26.0, *) {
+            navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+            navigationItem.searchBarPlacementAllowsExternalIntegration = false
+        }
+        definesPresentationContext = true
     }
 
     private func updateEmptyState() {
