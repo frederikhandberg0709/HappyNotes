@@ -4,6 +4,7 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use crate::{MediaSpan, MediaSyntax};
 
+#[derive(Debug)]
 pub struct ReadingSpans {
     pub hidden_blocks: Vec<Range<usize>>,
     pub links: Vec<(Range<usize>, String)>,

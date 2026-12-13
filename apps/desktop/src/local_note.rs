@@ -12,13 +12,12 @@ use notes_core::canvas_store::{
 use notes_core::note_file::{
     decode_source, markdown_snapshot_is_current, markdown_snapshot_revision, NoteFile,
 };
-pub(crate) use notes_core::storage::{file_contents_match, file_freshness_key, read_file};
+pub(crate) use notes_core::storage::{file_contents_match, read_file};
 pub(crate) use notes_core::workspace::{
     ancestor_folder_paths, classify_file_kind, count_folder_contents, create_canvas_file_in,
     create_folder_in, create_markdown_file_in, directory_entries, duplicate_local_item,
-    is_video_path, markdown_media_embed, move_local_items, parse_file_display_name,
-    rename_local_item, resolve_attachment_reference, resolve_local_media_path,
-    AttachmentResolution, DirectoryEntry, EntryKind,
+    markdown_media_embed, move_local_items, parse_file_display_name, rename_local_item,
+    DirectoryEntry, EntryKind,
 };
 use serde_json::{json, Value};
 

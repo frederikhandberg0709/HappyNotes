@@ -12,12 +12,14 @@ pub mod canvas_store;
 mod code_blocks;
 pub mod controller;
 mod editing;
+pub mod editor_session;
 mod formatting;
 mod global_search;
 pub mod heading_collapse;
 mod headings;
 pub mod link_preview;
 mod lists;
+pub mod math;
 mod media;
 pub mod note_file;
 mod note_links;
@@ -254,6 +256,7 @@ pub struct DocumentSpans {
     pub math: Vec<MathSpan>,
 }
 
+#[derive(Debug)]
 pub struct MathSpan {
     /// Full UTF-8 source range, including the dollar delimiters.
     pub source: Range<usize>,

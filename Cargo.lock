@@ -719,6 +719,7 @@ name = "notes-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "leaf-math",
  "pulldown-cmark",
  "regex",
  "serde",
@@ -734,7 +735,6 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
- "leaf-math",
  "notes-core",
  "serde_json",
  "uuid",

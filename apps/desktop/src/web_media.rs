@@ -7,8 +7,6 @@ use notes_core::web_media::{
     MediaDestination, MediaFolderMode, SavedMediaResult, DEFAULT_MEDIA_FOLDER_NAME,
 };
 
-pub(crate) use notes_core::web_media::relative_posix_path;
-
 use crate::local_note::path_url;
 
 type VariantMap = QMap<QMapPair_QString_QVariant>;
