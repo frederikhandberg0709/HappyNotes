@@ -169,6 +169,19 @@ impl From<EntryKind> for EntryKindDto {
     }
 }
 
+impl From<EntryKindDto> for EntryKind {
+    fn from(value: EntryKindDto) -> Self {
+        match value {
+            EntryKindDto::Folder => Self::Folder,
+            EntryKindDto::Markdown => Self::Markdown,
+            EntryKindDto::Canvas => Self::Canvas,
+            EntryKindDto::Image => Self::Image,
+            EntryKindDto::Video => Self::Video,
+            EntryKindDto::File => Self::File,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FileEntryDto {
     pub name: String,

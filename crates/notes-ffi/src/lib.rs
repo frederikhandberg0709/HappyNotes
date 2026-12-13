@@ -25,6 +25,7 @@ use notes_core::{
     platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
     search_service::SearchService,
     storage::StoragePaths,
+    workspace::EntryKind,
     SUPPORTED_LANGUAGES,
 };
 
@@ -421,7 +422,8 @@ impl NotesController {
 
     /// Searches files, folders, and full-text note/canvas contents across all
     /// registered Spaces (or only the open Space when `current_space_only` is
-    /// true), prioritizing the open Space first. Snapshots controller state
+    /// true), prioritizing the open Space first. A non-empty `file_kinds` keeps
+    /// only files of those kinds (no folders). Snapshots controller state
     /// briefly and releases the main controller mutex before scanning disk.
     pub fn search_all_spaces(
         &self,
@@ -430,6 +432,7 @@ impl NotesController {
         query: String,
         options: SearchOptionsDto,
         current_space_only: bool,
+        file_kinds: Vec<EntryKindDto>,
     ) -> MultiSpaceSearchResponseDto {
         // Bump generation BEFORE acquiring `search_service` so any in-flight
         // older scan aborts immediately and yields the lock.
@@ -441,6 +444,7 @@ impl NotesController {
             guard.snapshot_multi_space_search_inputs(&extra_tabs, current_space_only)
         };
         let active_path = active_file.map(PathBuf::from);
+        let file_kinds: Vec<EntryKind> = file_kinds.into_iter().map(Into::into).collect();
         let mut search_guard = self
             .search_service
             .lock()
@@ -452,6 +456,7 @@ impl NotesController {
                 active_path.as_deref(),
                 &query,
                 options.into(),
+                &file_kinds,
                 || self.search_generation.load(Ordering::Relaxed) != generation,
             )
             .into()

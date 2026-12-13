@@ -70,6 +70,8 @@ final class SearchViewController: UIViewController {
     private var wholeWord = false
     private var useRegex = false
     private var currentSpaceOnly = false
+    /// Narrows results to these file types (folders drop out); empty shows all.
+    private var fileTypes: Set<FileTypeFilter> = []
 
     private var latestResponse: MultiSpaceSearchResponseDto?
     private var spaceResultsByPath: [String: SpaceSearchResultDto] = [:]
@@ -105,7 +107,9 @@ final class SearchViewController: UIViewController {
         return controller
     }()
 
-    private let optionsBarButton = UIBarButtonItem()
+    private lazy var optionsButton = FilterMenuButton(accessibilityLabel: "Search Options") { [weak self] in
+        self?.makeOptionsMenuElements() ?? []
+    }
 
     // Floating strip under the navigation bar: the collapsible summary/filter
     // chips row, plus a sticky header naming the Space whose results are
@@ -214,19 +218,22 @@ final class SearchViewController: UIViewController {
         caseSensitive: Bool = false,
         wholeWord: Bool = false,
         useRegex: Bool = false,
-        currentSpaceOnly: Bool = false
+        currentSpaceOnly: Bool = false,
+        fileTypes: Set<FileTypeFilter> = []
     ) async -> MultiSpaceSearchResponseDto {
         self.searchQuery = query
         self.caseSensitive = caseSensitive
         self.wholeWord = wholeWord
         self.useRegex = useRegex
         self.currentSpaceOnly = currentSpaceOnly
+        self.fileTypes = fileTypes
 
         let response = await store.searchAllSpaces(
             query: query,
             options: currentSearchOptions(),
             activeFile: delegate?.searchViewControllerActiveDocumentPath(self),
-            currentSpaceOnly: currentSpaceOnly
+            currentSpaceOnly: currentSpaceOnly,
+            fileKinds: currentFileKinds()
         )
         if isViewLoaded {
             applySearchResponse(response, animated: false)
@@ -238,6 +245,22 @@ final class SearchViewController: UIViewController {
 
     var currentResponseForTesting: MultiSpaceSearchResponseDto? {
         latestResponse
+    }
+
+    var optionsMenuForTesting: UIMenu {
+        optionsButton.currentMenuForTesting
+    }
+
+    var optionsButtonIsActiveForTesting: Bool {
+        optionsButton.isActive
+    }
+
+    var filterChipTitlesForTesting: [String] {
+        chipsStack.arrangedSubviews.compactMap { ($0 as? UIButton)?.configuration?.title }
+    }
+
+    var emptyStateForTesting: UIContentUnavailableConfiguration? {
+        emptyStateView.isHidden ? nil : emptyStateView.configuration as? UIContentUnavailableConfiguration
     }
 
     // MARK: - Configuration
@@ -256,27 +279,12 @@ final class SearchViewController: UIViewController {
     }
 
     private func configureOptionsBarButton() {
-        optionsBarButton.accessibilityLabel = "Search Options"
-        optionsBarButton.menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-                guard let self else {
-                    completion([])
-                    return
-                }
-                completion(self.makeOptionsMenuElements())
-            },
-        ])
-        navigationItem.rightBarButtonItem = optionsBarButton
+        navigationItem.rightBarButtonItem = optionsButton.barButtonItem
         updateOptionsBarButton()
     }
 
     private func updateOptionsBarButton() {
-        let active = hasActiveFilters
-        let symbolName = active
-            ? "line.3.horizontal.decrease.circle.fill"
-            : "line.3.horizontal.decrease.circle"
-        optionsBarButton.image = UIImage(systemName: symbolName)
-        optionsBarButton.tintColor = active ? .tintColor : nil
+        optionsButton.setActive(hasActiveFilters)
     }
 
     private func makeOptionsMenuElements() -> [UIMenuElement] {
@@ -332,7 +340,13 @@ final class SearchViewController: UIViewController {
             ]
         )
 
-        var children: [UIMenuElement] = [matchOptionsMenu, spacesMenu]
+        let fileTypesMenu = FileTypeFilter.makeMenu(
+            selection: fileTypes,
+            onToggle: { [weak self] type in self?.toggleFileType(type) },
+            onShowAll: { [weak self] in self?.clearFileTypes() }
+        )
+
+        var children: [UIMenuElement] = [matchOptionsMenu, spacesMenu, fileTypesMenu]
 
         if let response = latestResponse, !response.spaces.isEmpty {
             let hasContentGroups = response.spaces.contains { !$0.contentGroups.isEmpty }
@@ -822,7 +836,11 @@ final class SearchViewController: UIViewController {
     // MARK: - Search Execution
 
     private var hasActiveFilters: Bool {
-        caseSensitive || wholeWord || useRegex || currentSpaceOnly
+        caseSensitive || wholeWord || useRegex || currentSpaceOnly || !fileTypes.isEmpty
+    }
+
+    private func currentFileKinds() -> [EntryKindDto] {
+        FileTypeFilter.ordered(fileTypes).map(\.entryKind)
     }
 
     private func currentSearchOptions() -> SearchOptionsDto {
@@ -857,6 +875,32 @@ final class SearchViewController: UIViewController {
         }
     }
 
+    func toggleFileType(_ type: FileTypeFilter) {
+        if fileTypes.contains(type) {
+            fileTypes.remove(type)
+        } else {
+            fileTypes.insert(type)
+        }
+        fileTypesDidChange()
+    }
+
+    private func clearFileTypes() {
+        guard !fileTypes.isEmpty else { return }
+        fileTypes.removeAll()
+        fileTypesDidChange()
+    }
+
+    private func fileTypesDidChange() {
+        optionsButton.refreshVisibleMenu()
+        updateOptionsBarButton()
+        rebuildFilterChips()
+        if !searchQuery.isEmpty {
+            scheduleSearch(debounced: false)
+        } else {
+            refreshChromeAndEmptyState()
+        }
+    }
+
     private func scheduleSearch(debounced: Bool) {
         searchTask?.cancel()
         store.cancelGlobalSearch()
@@ -877,6 +921,7 @@ final class SearchViewController: UIViewController {
         let options = currentSearchOptions()
         let activeFile = delegate?.searchViewControllerActiveDocumentPath(self)
         let currentSpaceOnly = self.currentSpaceOnly
+        let fileKinds = currentFileKinds()
 
         isSearching = true
         updateStatusBar()
@@ -891,7 +936,8 @@ final class SearchViewController: UIViewController {
                 query: query,
                 options: options,
                 activeFile: activeFile,
-                currentSpaceOnly: currentSpaceOnly
+                currentSpaceOnly: currentSpaceOnly,
+                fileKinds: fileKinds
             )
             guard !Task.isCancelled, self.searchGeneration == generation else { return }
             self.isSearching = false
@@ -1169,6 +1215,11 @@ final class SearchViewController: UIViewController {
                 self?.toggleOption(\.useRegex)
             })
         }
+        for type in FileTypeFilter.ordered(fileTypes) {
+            chipsStack.addArrangedSubview(makeFilterChip(title: type.title) { [weak self] in
+                self?.toggleFileType(type)
+            })
+        }
 
         chipsScrollView.isHidden = chipsStack.arrangedSubviews.isEmpty
     }
@@ -1245,7 +1296,21 @@ final class SearchViewController: UIViewController {
         emptyStateView.isHidden = false
         var configuration = UIContentUnavailableConfiguration.search()
         configuration.text = "No Results for \"\(searchQuery)\""
-        if currentSpaceOnly, let openName = currentOpenSpaceName() {
+        if !fileTypes.isEmpty {
+            let types = FileTypeFilter.listDescription(fileTypes)
+            if currentSpaceOnly, let openName = currentOpenSpaceName() {
+                configuration.secondaryText = "No matching \(types) files in \(openName)."
+            } else {
+                configuration.secondaryText = "No matching \(types) files."
+            }
+            var actionConfig = UIButton.Configuration.tinted()
+            actionConfig.title = "Show All File Types"
+            actionConfig.cornerStyle = .capsule
+            configuration.button = actionConfig
+            configuration.buttonProperties.primaryAction = UIAction { [weak self] _ in
+                self?.clearFileTypes()
+            }
+        } else if currentSpaceOnly, let openName = currentOpenSpaceName() {
             configuration.secondaryText = "No matching files, folders, or note text in \(openName)."
             var actionConfig = UIButton.Configuration.tinted()
             actionConfig.title = "Search All Spaces"

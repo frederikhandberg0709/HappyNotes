@@ -1020,7 +1020,8 @@ final class NotesStore {
             useRegex: false
         ),
         activeFile: String? = nil,
-        currentSpaceOnly: Bool = false
+        currentSpaceOnly: Bool = false,
+        fileKinds: [EntryKindDto] = []
     ) async -> MultiSpaceSearchResponseDto {
         let controller = self.controller
         let bookmarkManager = self.bookmarkManager
@@ -1035,7 +1036,8 @@ final class NotesStore {
                         activeFile: activeFile,
                         query: query,
                         options: options,
-                        currentSpaceOnly: currentSpaceOnly
+                        currentSpaceOnly: currentSpaceOnly,
+                        fileKinds: fileKinds
                     )
                 }
                 let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)

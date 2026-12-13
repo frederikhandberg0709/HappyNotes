@@ -202,12 +202,25 @@ impl SearchService {
         query: &str,
         options: SearchOptions,
     ) -> MultiSpaceSearchResponse {
-        self.search_spaces_cancellable(spaces, open_tabs, active_file_path, query, options, || false)
+        self.search_spaces_cancellable(
+            spaces,
+            open_tabs,
+            active_file_path,
+            query,
+            options,
+            &[],
+            || false,
+        )
     }
 
     /// Like [`SearchService::search_spaces`], but checks `is_cancelled`
     /// cooperatively during directory traversal and file scanning so superseded
     /// searches abort immediately.
+    ///
+    /// A non-empty `file_kinds` keeps only files of those kinds (and drops
+    /// folder matches). The filter runs before the result caps, so a narrow
+    /// filter still finds files past the first page of unfiltered results.
+    #[allow(clippy::too_many_arguments)]
     pub fn search_spaces_cancellable<F>(
         &mut self,
         spaces: &[SpaceSearchInput],
@@ -215,6 +228,7 @@ impl SearchService {
         active_file_path: Option<&Path>,
         query: &str,
         options: SearchOptions,
+        file_kinds: &[EntryKind],
         is_cancelled: F,
     ) -> MultiSpaceSearchResponse
     where
@@ -227,6 +241,7 @@ impl SearchService {
             active_file_path,
             query,
             options,
+            file_kinds,
             &is_cancelled,
         )
     }
@@ -864,6 +879,7 @@ impl MultiSpaceFileTarget {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_multi_space_search<F>(
     cache: &mut HashMap<PathBuf, CachedDiskFile>,
     spaces: &[SpaceSearchInput],
@@ -871,6 +887,7 @@ fn execute_multi_space_search<F>(
     active_file_path: Option<&Path>,
     query: &str,
     options: SearchOptions,
+    file_kinds: &[EntryKind],
     is_cancelled: &F,
 ) -> MultiSpaceSearchResponse
 where
@@ -1030,7 +1047,12 @@ where
                 }
 
                 if meta.is_dir() {
-                    let (base_matches, _) = match_display_name_ranges(&compiled, &name, "");
+                    // A file-type filter lists files only, but still descends.
+                    let (base_matches, _) = if file_kinds.is_empty() {
+                        match_display_name_ranges(&compiled, &name, "")
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
                     if !base_matches.is_empty() {
                         let url = path_to_file_url(&path).unwrap_or_default();
                         let key = if url.is_empty() {
@@ -1063,6 +1085,9 @@ where
                 } else if meta.is_file() {
                     space_scanned += 1;
                     let entry_kind = classify_file_kind(&path);
+                    if !file_kinds.is_empty() && !file_kinds.contains(&entry_kind) {
+                        continue;
+                    }
                     let (base_name, visible_extension) = {
                         let display = parse_file_display_name(&name);
                         (
@@ -1442,6 +1467,71 @@ mod tests {
     }
 
     #[test]
+    fn multi_space_search_file_kind_filter_keeps_only_those_kinds_and_drops_folders() {
+        let root = make_temp_dir("multi-space-kinds");
+        let space = root.join("Studio");
+        fs::create_dir_all(space.join("Design")).unwrap();
+        fs::write(space.join("Design").join("Design Notes.md"), "Design plan.").unwrap();
+        fs::write(space.join("Design Board.canvas.json"), r#"{"nodes":[],"edges":[]}"#).unwrap();
+        fs::write(space.join("Design Mockup.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::write(space.join("Design Walkthrough.mp4"), b"\0\0\0\x18ftypmp42").unwrap();
+        fs::write(space.join("Design Brief.txt"), "Design brief.").unwrap();
+
+        let inputs = vec![SpaceSearchInput {
+            path: space.clone(),
+            name: "Studio".into(),
+            is_open_space: true,
+        }];
+        let mut service = SearchService::new();
+        let mut names = |kinds: &[EntryKind]| -> Vec<String> {
+            let resp = service.search_spaces_cancellable(
+                &inputs,
+                &[],
+                None,
+                "design",
+                SearchOptions::default(),
+                kinds,
+                || false,
+            );
+            let mut names: Vec<String> = resp
+                .spaces
+                .iter()
+                .flat_map(|s| {
+                    s.item_matches
+                        .iter()
+                        .map(|i| i.name.clone())
+                        .chain(s.content_groups.iter().map(|g| g.name.clone()))
+                })
+                .collect();
+            names.sort();
+            names
+        };
+
+        // No filter: the folder, every file, and the plain-text file.
+        assert_eq!(
+            names(&[]),
+            vec![
+                "Design",
+                "Design Board.canvas.json",
+                "Design Brief.txt",
+                "Design Mockup.png",
+                "Design Notes.md",
+                "Design Walkthrough.mp4",
+            ]
+        );
+        // Several kinds at once; folders and other files drop out, but files
+        // inside matching-name folders are still found.
+        assert_eq!(
+            names(&[EntryKind::Markdown, EntryKind::Video]),
+            vec!["Design Notes.md", "Design Walkthrough.mp4"]
+        );
+        assert_eq!(names(&[EntryKind::Canvas]), vec!["Design Board.canvas.json"]);
+        assert_eq!(names(&[EntryKind::Image]), vec!["Design Mockup.png"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn multi_space_search_separates_spaces_prioritizes_open_space_and_matches_folders_files_and_content() {
         let root = make_temp_dir("multi-space");
         let work_space = root.join("Work");
@@ -1610,6 +1700,7 @@ mod tests {
             None,
             "denim",
             SearchOptions::default(),
+            &[],
             || true,
         );
         assert!(cancelled.spaces.is_empty());

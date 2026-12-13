@@ -62,6 +62,76 @@ final class BookmarksTests: XCTestCase {
         XCTAssertFalse(store.isBookmarked(path: ideas.path))
     }
 
+    func testFileTypeFilterNarrowsToSelectedTypesAndCombinesWithText() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let root = URL(fileURLWithPath: space.path)
+        let note = try writeNote("Trip Notes.md", in: root)
+        let board = root.appendingPathComponent("Trip Board.canvas.json")
+        try #"{"nodes":[],"edges":[]}"#.write(to: board, atomically: true, encoding: .utf8)
+        let photo = root.appendingPathComponent("Trip Photo.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: photo)
+        let clip = root.appendingPathComponent("Beach Clip.mp4")
+        try Data([0, 0, 0, 0x18]).write(to: clip)
+
+        let screen = BookmarksViewController(store: store)
+        host(screen)
+        XCTAssertNil(screen.navigationItem.rightBarButtonItem, "No type filter until something is bookmarked")
+
+        for url in [note, board, photo, clip] {
+            try await store.setBookmarked(true, path: url.path)
+        }
+        try await waitUntil { screen.visibleBookmarkPathsForTesting.count == 4 }
+        XCTAssertTrue(screen.navigationItem.rightBarButtonItem === screen.fileTypesBarButtonForTesting)
+
+        let menu = screen.fileTypesMenuForTesting
+        XCTAssertEqual((menu.children.first as? UIMenu)?.title, "File Types")
+        let typeActions = flattenMenuActions(menu)
+        XCTAssertEqual(typeActions.map(\.title), ["All File Types", "Markdown", "Canvas", "Image", "Video"])
+        // Something is always checked, so the menu's checkmark column never jumps.
+        XCTAssertEqual(typeActions.filter { $0.state == .on }.map(\.title), ["All File Types"])
+        XCTAssertTrue(typeActions.allSatisfy { $0.attributes.contains(.keepsMenuPresented) })
+        XCTAssertFalse(screen.fileTypesButtonIsActiveForTesting)
+
+        // Several types at once, picked from the menu; the bar item stays the
+        // same object so an open menu is not torn down.
+        let barItem = screen.navigationItem.rightBarButtonItem
+        typeActions[1].performWithSender(nil, target: nil)
+        flattenMenuActions(screen.fileTypesMenuForTesting)[4].performWithSender(nil, target: nil)
+        XCTAssertEqual(Set(screen.visibleBookmarkPathsForTesting), ["Trip Notes.md", "Beach Clip.mp4"])
+        XCTAssertTrue(screen.fileTypesButtonIsActiveForTesting)
+        XCTAssertTrue(screen.navigationItem.rightBarButtonItem === barItem)
+        XCTAssertEqual(
+            flattenMenuActions(screen.fileTypesMenuForTesting).filter { $0.state == .on }.map(\.title),
+            ["Markdown", "Video"]
+        )
+
+        // Combines with the text filter.
+        screen.setFilterForTesting("trip")
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, ["Trip Notes.md"])
+
+        screen.toggleFileType(.markdown)
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting, [])
+        XCTAssertEqual(screen.emptyStateTextForTesting, "No Matching Bookmarks")
+        XCTAssertEqual(screen.emptyStateForTesting?.secondaryText, "No Video bookmarks match “trip”.")
+
+        // Clear Filter resets both the text and the types.
+        screen.emptyStateForTesting?.buttonProperties.primaryAction?.performWithSender(nil, target: nil)
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting.count, 4)
+        XCTAssertEqual(
+            flattenMenuActions(screen.fileTypesMenuForTesting).filter { $0.state == .on }.map(\.title),
+            ["All File Types"]
+        )
+
+        screen.toggleFileType(.image)
+        screen.toggleFileType(.canvas)
+        XCTAssertEqual(Set(screen.visibleBookmarkPathsForTesting), ["Trip Photo.png", "Trip Board.canvas.json"])
+
+        // "All File Types" clears the selection.
+        flattenMenuActions(screen.fileTypesMenuForTesting)[0].performWithSender(nil, target: nil)
+        XCTAssertEqual(screen.visibleBookmarkPathsForTesting.count, 4)
+        XCTAssertFalse(screen.fileTypesButtonIsActiveForTesting)
+    }
+
     func testMissingFilesStayListedButCannotBeOpened() async throws {
         let (store, space) = try await makeStoreWithSpace()
         let note = try writeNote("Gone.md", in: URL(fileURLWithPath: space.path))

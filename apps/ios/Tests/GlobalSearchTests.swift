@@ -115,6 +115,67 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertTrue(regexError.spaces.isEmpty)
     }
 
+    func testSearchFileTypeFilterNarrowsResultsAndShowsChips() async throws {
+        let store = makeStore()
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+        let space = try await store.createSpace(inParent: spacesParent, name: "Studio")
+        try await store.openExistingSpace(space)
+
+        let root = URL(fileURLWithPath: space.path)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Comet Folder"), withIntermediateDirectories: true)
+        try "Comet sighting log.".write(to: root.appendingPathComponent("Sky.md"), atomically: true, encoding: .utf8)
+        try #"{"nodes":[],"edges":[]}"#.write(
+            to: root.appendingPathComponent("Comet Board.canvas.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: root.appendingPathComponent("Comet.png"))
+        try Data([0, 0, 0, 0x18]).write(to: root.appendingPathComponent("Comet Flyby.mp4"))
+
+        let vc = SearchViewController(store: store)
+        vc.loadViewIfNeeded()
+
+        func names(_ response: MultiSpaceSearchResponseDto) -> Set<String> {
+            Set(response.spaces.flatMap { $0.itemMatches.map(\.name) + $0.contentGroups.map(\.name) })
+        }
+
+        let all = await vc.runGlobalSearchForTesting(query: "comet")
+        XCTAssertEqual(names(all), ["Comet Folder", "Sky.md", "Comet Board.canvas.json", "Comet.png", "Comet Flyby.mp4"])
+        XCTAssertEqual(vc.filterChipTitlesForTesting, [])
+
+        let typesMenu = try XCTUnwrap(
+            vc.optionsMenuForTesting.children.compactMap { $0 as? UIMenu }.first { $0.title == "File Types" }
+        )
+        XCTAssertEqual(
+            typesMenu.children.compactMap { ($0 as? UIAction)?.title },
+            ["All File Types", "Markdown", "Canvas", "Image", "Video"]
+        )
+
+        // Several types at once; folders drop out.
+        let notesAndVideos = await vc.runGlobalSearchForTesting(query: "comet", fileTypes: [.markdown, .video])
+        XCTAssertEqual(names(notesAndVideos), ["Sky.md", "Comet Flyby.mp4"])
+        XCTAssertEqual(vc.filterChipTitlesForTesting, ["Markdown", "Video"])
+        XCTAssertTrue(vc.optionsButtonIsActiveForTesting)
+        let checked = vc.optionsMenuForTesting.children
+            .compactMap { $0 as? UIMenu }
+            .first { $0.title == "File Types" }?
+            .children.compactMap { $0 as? UIAction }
+            .filter { $0.state == .on }
+            .map(\.title)
+        XCTAssertEqual(checked, ["Markdown", "Video"])
+
+        let images = await vc.runGlobalSearchForTesting(query: "comet", fileTypes: [.image])
+        XCTAssertEqual(names(images), ["Comet.png"])
+
+        // No results for the selected types offers to show every type again.
+        let none = await vc.runGlobalSearchForTesting(query: "sighting", fileTypes: [.canvas])
+        XCTAssertTrue(none.spaces.isEmpty)
+        let empty = try XCTUnwrap(vc.emptyStateForTesting)
+        XCTAssertEqual(empty.secondaryText, "No matching Canvas files.")
+        XCTAssertEqual(empty.button.title, "Show All File Types")
+    }
+
     func testSubfolderChainBuildsAncestorsFromSpaceRoot() {
         let root = "/private/tmp/Spaces/Work"
         let nested = "/private/tmp/Spaces/Work/Projects/iOS/Search"

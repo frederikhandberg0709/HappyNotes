@@ -2522,10 +2522,11 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     /**
      * Searches files, folders, and full-text note/canvas contents across all
      * registered Spaces (or only the open Space when `current_space_only` is
-     * true), prioritizing the open Space first. Snapshots controller state
+     * true), prioritizing the open Space first. A non-empty `file_kinds` keeps
+     * only files of those kinds (no folders). Snapshots controller state
      * briefly and releases the main controller mutex before scanning disk.
      */
-    func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto, currentSpaceOnly: Bool)  -> MultiSpaceSearchResponseDto
+    func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto, currentSpaceOnly: Bool, fileKinds: [EntryKindDto])  -> MultiSpaceSearchResponseDto
     
     func searchQuickOpen(query: String, limit: UInt32)  -> QuickOpenResponseDto
     
@@ -2958,10 +2959,11 @@ open func rewriteClosedCanvases(relocations: [ReferenceRelocationDto]) -> Closed
     /**
      * Searches files, folders, and full-text note/canvas contents across all
      * registered Spaces (or only the open Space when `current_space_only` is
-     * true), prioritizing the open Space first. Snapshots controller state
+     * true), prioritizing the open Space first. A non-empty `file_kinds` keeps
+     * only files of those kinds (no folders). Snapshots controller state
      * briefly and releases the main controller mutex before scanning disk.
      */
-open func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto, currentSpaceOnly: Bool) -> MultiSpaceSearchResponseDto  {
+open func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto, currentSpaceOnly: Bool, fileKinds: [EntryKindDto]) -> MultiSpaceSearchResponseDto  {
     return try!  FfiConverterTypeMultiSpaceSearchResponseDto_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_notes_ffi_fn_method_notescontroller_search_all_spaces(
@@ -2970,7 +2972,8 @@ open func searchAllSpaces(openTabs: [OpenTabSearchInputDto], activeFile: String?
         FfiConverterOptionString.lower(activeFile),
         FfiConverterString.lower(query),
         FfiConverterTypeSearchOptionsDto_lower(options),
-        FfiConverterBool.lower(currentSpaceOnly),uniffiCallStatus
+        FfiConverterBool.lower(currentSpaceOnly),
+        FfiConverterSequenceTypeEntryKindDto.lower(fileKinds),uniffiCallStatus
     )
 })
 }
@@ -12050,6 +12053,31 @@ fileprivate struct FfiConverterSequenceTypeTextRangeDto: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeEntryKindDto: FfiConverterRustBuffer {
+    typealias SwiftType = [EntryKindDto]
+
+    public static func write(_ value: [EntryKindDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeEntryKindDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [EntryKindDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [EntryKindDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeEntryKindDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDictionaryStringInt32: FfiConverterRustBuffer {
     public static func write(_ value: [String: Int32], into buf: inout [UInt8]) {
         let len = Int32(value.count)
@@ -12198,7 +12226,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases() != 47562) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces() != 44353) {
+    if (uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces() != 33103) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_search_quick_open() != 64884) {

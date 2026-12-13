@@ -512,6 +512,7 @@ fn search_all_spaces_prioritizes_open_space_and_overlays_unsaved_sessions() {
         "travel".into(),
         SearchOptionsDto::default(),
         false,
+        Vec::new(),
     );
     assert_eq!(all.error, None);
     assert_eq!(all.open_space_name.as_deref(), Some("Work"));
@@ -556,6 +557,7 @@ fn search_all_spaces_prioritizes_open_space_and_overlays_unsaved_sessions() {
         "travel".into(),
         SearchOptionsDto::default(),
         true,
+        Vec::new(),
     );
     assert_eq!(open_only.spaces.len(), 1);
     assert!(open_only.spaces[0].is_open_space);

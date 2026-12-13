@@ -15,7 +15,8 @@ protocol BookmarksViewControllerDelegate: AnyObject {
 /// active Space. Rows show the file name with its faded extension, the folder it
 /// sits in, and when it was bookmarked. Files that no longer exist stay listed but
 /// dimmed until removed. Tapping a row opens the file in this tab's navigation
-/// stack, so Back returns to Bookmarks.
+/// stack, so Back returns to Bookmarks. The filter button narrows the list to
+/// one or more file types (Markdown, Canvas, Image, Video).
 final class BookmarksViewController: UIViewController {
     weak var delegate: BookmarksViewControllerDelegate?
 
@@ -33,6 +34,12 @@ final class BookmarksViewController: UIViewController {
     private var allBookmarks: [BookmarkDto] = []
     private var bookmarksByPath: [String: BookmarkDto] = [:]
     private var filterQuery = ""
+    /// Shows only bookmarks of these file types; empty shows all.
+    private var fileTypes: Set<FileTypeFilter> = []
+    private lazy var fileTypesButton = FilterMenuButton(accessibilityLabel: "Filter by File Type") { [weak self] in
+        guard let self else { return [] }
+        return [self.makeFileTypesMenu()]
+    }
 
     private static let headerElementKind = UICollectionView.elementKindSectionHeader
 
@@ -104,9 +111,11 @@ final class BookmarksViewController: UIViewController {
 
     private var visibleBookmarks: [BookmarkDto] {
         let query = trimmedFilterQuery.lowercased()
-        guard !query.isEmpty else { return allBookmarks }
-        // Desktop filters on the Space-relative path, so folder names match too.
-        return allBookmarks.filter { $0.path.lowercased().contains(query) }
+        return allBookmarks.filter { bookmark in
+            guard FileTypeFilter.matches(bookmark.kind, selection: fileTypes) else { return false }
+            // Desktop filters on the Space-relative path, so folder names match too.
+            return query.isEmpty || bookmark.path.lowercased().contains(query)
+        }
     }
 
     private func applySnapshot(animated: Bool) {
@@ -128,6 +137,7 @@ final class BookmarksViewController: UIViewController {
             configureHeader(header)
         }
         updateSearchAvailability()
+        updateFileTypesBarButton()
         updateEmptyState(hasVisibleRows: !ids.isEmpty)
     }
 
@@ -138,6 +148,44 @@ final class BookmarksViewController: UIViewController {
             navigationItem.searchController = searchController
             navigationItem.hidesSearchBarWhenScrolling = false
         }
+    }
+
+    private func makeFileTypesMenu() -> UIMenu {
+        FileTypeFilter.makeMenu(
+            selection: fileTypes,
+            onToggle: { [weak self] type in self?.toggleFileType(type) },
+            onShowAll: { [weak self] in self?.showAllFileTypes() }
+        )
+    }
+
+    /// Shown once there is something to filter (or a filter to undo), filled
+    /// while a file type is selected.
+    private func updateFileTypesBarButton() {
+        let active = !fileTypes.isEmpty
+        fileTypesButton.setActive(active)
+        let shouldShow = !allBookmarks.isEmpty || active
+        if shouldShow, navigationItem.rightBarButtonItem !== fileTypesButton.barButtonItem {
+            navigationItem.rightBarButtonItem = fileTypesButton.barButtonItem
+        } else if !shouldShow, navigationItem.rightBarButtonItem != nil {
+            navigationItem.rightBarButtonItem = nil
+        }
+    }
+
+    func toggleFileType(_ type: FileTypeFilter) {
+        if fileTypes.contains(type) {
+            fileTypes.remove(type)
+        } else {
+            fileTypes.insert(type)
+        }
+        applySnapshot(animated: true)
+        fileTypesButton.refreshVisibleMenu()
+    }
+
+    private func showAllFileTypes() {
+        guard !fileTypes.isEmpty else { return }
+        fileTypes.removeAll()
+        applySnapshot(animated: true)
+        fileTypesButton.refreshVisibleMenu()
     }
 
     private func updateEmptyState(hasVisibleRows: Bool) {
@@ -157,6 +205,10 @@ final class BookmarksViewController: UIViewController {
         } else {
             configuration.image = UIImage(systemName: "magnifyingglass")
             configuration.text = "No Matching Bookmarks"
+            if !fileTypes.isEmpty {
+                configuration.secondaryText = "No \(FileTypeFilter.listDescription(fileTypes)) bookmarks"
+                    + (trimmedFilterQuery.isEmpty ? "." : " match “\(trimmedFilterQuery)”.")
+            }
             var button = UIButton.Configuration.gray()
             button.title = "Clear Filter"
             button.cornerStyle = .capsule
@@ -168,9 +220,11 @@ final class BookmarksViewController: UIViewController {
         contentUnavailableConfiguration = configuration
     }
 
+    /// Clears both the text filter and the file types.
     private func clearFilter() {
         searchController.searchBar.text = ""
         filterQuery = ""
+        fileTypes.removeAll()
         applySnapshot(animated: true)
     }
 
@@ -437,6 +491,22 @@ final class BookmarksViewController: UIViewController {
 
     var emptyStateTextForTesting: String? {
         (contentUnavailableConfiguration as? UIContentUnavailableConfiguration)?.text
+    }
+
+    var emptyStateForTesting: UIContentUnavailableConfiguration? {
+        contentUnavailableConfiguration as? UIContentUnavailableConfiguration
+    }
+
+    var fileTypesMenuForTesting: UIMenu {
+        fileTypesButton.currentMenuForTesting
+    }
+
+    var fileTypesBarButtonForTesting: UIBarButtonItem {
+        fileTypesButton.barButtonItem
+    }
+
+    var fileTypesButtonIsActiveForTesting: Bool {
+        fileTypesButton.isActive
     }
 
     func contextMenuForTesting(path: String) -> UIMenu? {
