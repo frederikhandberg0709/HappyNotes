@@ -11,6 +11,7 @@ import UIKit
 ///   Search is the editor's own Find (`NoteFindSession`).
 /// - Bookmarks: the active Space's bookmarked files (`BookmarksViewController`).
 ///   Bookmarked documents open inside this tab, so Back returns to Bookmarks.
+///   Search results do the same (`TabDocumentNavigator`).
 /// - Settings: placeholder until its Milestone 5 screens land.
 ///
 /// Section names must match the desktop panels (Files, Global Search,
@@ -24,6 +25,8 @@ final class RootTabBarController: UITabBarController {
 
     let filesController: MainSplitViewController
     let searchViewController: SearchViewController
+    /// Opens Search results in the Search tab's stack, so Back returns to the results.
+    let searchDocumentNavigator: TabDocumentNavigator
     let bookmarksViewController: BookmarksViewController
     private let searchController: UINavigationController
     private let bookmarksController: UINavigationController
@@ -33,6 +36,7 @@ final class RootTabBarController: UITabBarController {
         self.filesController = MainSplitViewController(store: store)
         self.searchViewController = SearchViewController(store: store)
         self.searchController = Self.makeNavigation(root: searchViewController)
+        self.searchDocumentNavigator = TabDocumentNavigator(store: store, host: searchViewController)
         self.bookmarksViewController = BookmarksViewController(store: store)
         self.bookmarksController = Self.makeNavigation(root: bookmarksViewController)
         self.settingsController = Self.makePlaceholder(
@@ -43,10 +47,7 @@ final class RootTabBarController: UITabBarController {
         super.init(nibName: nil, bundle: nil)
         self.searchViewController.delegate = self
         self.bookmarksViewController.delegate = self
-        // A note is open in at most one tab, so two sessions never edit one file.
-        self.filesController.onWillOpenNote = { [weak bookmarksViewController] path in
-            bookmarksViewController?.releaseNote(atPath: path)
-        }
+        connectDocumentStacks()
     }
 
     @available(*, unavailable)
@@ -117,6 +118,26 @@ final class RootTabBarController: UITabBarController {
         viewControllers = [filesController, searchController, bookmarksController, settingsController]
     }
 
+    /// A note is open in at most one tab, so two `NoteSession`s never edit one
+    /// file: before a tab opens a note, the other tabs close their editor for it.
+    private func connectDocumentStacks() {
+        let files = filesController
+        let bookmarks = bookmarksViewController.documentNavigator
+        let search = searchDocumentNavigator
+        files.onWillOpenNote = { [weak bookmarks, weak search] path in
+            bookmarks?.releaseNote(atPath: path)
+            search?.releaseNote(atPath: path)
+        }
+        bookmarks.onWillOpenNote = { [weak files, weak search] path in
+            files?.releaseNote(atPath: path)
+            search?.releaseNote(atPath: path)
+        }
+        search.onWillOpenNote = { [weak files, weak bookmarks] path in
+            files?.releaseNote(atPath: path)
+            bookmarks?.releaseNote(atPath: path)
+        }
+    }
+
     private static func makePlaceholder(
         title: String,
         systemImage: String,
@@ -148,7 +169,7 @@ final class RootTabBarController: UITabBarController {
 
 extension RootTabBarController: SearchViewControllerDelegate {
     func searchViewControllerActiveDocumentPath(_ controller: SearchViewController) -> String? {
-        filesController.activeDocumentPath
+        searchDocumentNavigator.openDocumentPath ?? filesController.activeDocumentPath
     }
 
     func searchViewController(
@@ -166,8 +187,8 @@ extension RootTabBarController: SearchViewControllerDelegate {
         inSpacePath spacePath: String,
         highlightRange: NSRange?
     ) {
-        switchToFilesTab()
-        filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: highlightRange)
+        // Open in the Search tab so Back returns to the results.
+        searchDocumentNavigator.open(entry, inSpacePath: spacePath, highlightRange: highlightRange)
     }
 
     func searchViewController(
@@ -181,10 +202,6 @@ extension RootTabBarController: SearchViewControllerDelegate {
 }
 
 extension RootTabBarController: BookmarksViewControllerDelegate {
-    func bookmarksViewController(_ controller: BookmarksViewController, willOpenNoteAt path: String) {
-        filesController.releaseNote(atPath: path)
-    }
-
     func bookmarksViewController(
         _ controller: BookmarksViewController,
         didRequestRevealFileAt path: String,
@@ -201,9 +218,10 @@ extension RootTabBarController: UITabBarControllerDelegate {
         if tab.identifier == TabID.files.rawValue && selectedTab?.identifier == TabID.files.rawValue {
             filesController.popFilesToRoot(animated: true)
         }
-        // Re-tapping the already-selected Search tab focuses its search field.
+        // Re-tapping the already-selected Search tab returns to the results (closing
+        // an open result) and focuses the search field.
         if tab is UISearchTab, selectedTab is UISearchTab {
-            searchViewController.focusSearchField()
+            reselectSearch()
         }
         return true
     }
@@ -213,9 +231,17 @@ extension RootTabBarController: UITabBarControllerDelegate {
             filesController.popFilesToRoot(animated: true)
         }
         if viewController === searchController && selectedViewController === searchController {
-            searchViewController.focusSearchField()
+            reselectSearch()
         }
         return true
+    }
+
+    private func reselectSearch() {
+        if searchController.topViewController !== searchViewController {
+            searchController.popToRootViewController(animated: true)
+            return
+        }
+        searchViewController.focusSearchField()
     }
 }
 

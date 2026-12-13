@@ -245,6 +245,61 @@ final class GlobalSearchTests: XCTestCase {
         }
     }
 
+    func testSearchResultOpensInSearchTabAndBackReturnsToResults() async throws {
+        let store = makeStore()
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+        let space = try await store.createSpace(inParent: spacesParent, name: "Notes")
+        let noteURL = URL(fileURLWithPath: space.path).appendingPathComponent("Ideas.md")
+        try "# Ideas\nfind me\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        let entry = FileEntryDto(
+            name: "Ideas.md",
+            baseName: "Ideas",
+            visibleExtension: ".md",
+            path: noteURL.path,
+            fileUrl: noteURL.absoluteString,
+            isDir: false,
+            kind: .markdown
+        )
+
+        let root = RootTabBarController(store: store)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let searchVC = root.searchViewController
+        searchVC.loadViewIfNeeded()
+        let navigation = try XCTUnwrap(searchVC.navigationController)
+
+        root.searchViewController(searchVC, didSelectFile: entry, inSpacePath: space.path, highlightRange: NSRange(location: 8, length: 4))
+
+        // The result opens on top of Search, not in the Files tab.
+        let editor = try XCTUnwrap(navigation.topViewController as? NoteEditorViewController)
+        XCTAssertEqual(BookmarkManager.normalizePath(editor.notePath), BookmarkManager.normalizePath(noteURL.path))
+        XCTAssertNil(root.filesController.activeDocumentPath)
+        XCTAssertEqual(
+            root.searchViewControllerActiveDocumentPath(searchVC).map(BookmarkManager.normalizePath),
+            BookmarkManager.normalizePath(noteURL.path)
+        )
+
+        // Selecting it again reuses the open editor instead of stacking a second one.
+        root.searchViewController(searchVC, didSelectFile: entry, inSpacePath: space.path, highlightRange: nil)
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+
+        // A note is open in one tab at a time: opening it in Files closes it here.
+        root.filesController.openSearchResultFile(entry, inSpacePath: space.path, highlightRange: nil)
+        XCTAssertTrue(navigation.topViewController === searchVC)
+        XCTAssertNotNil(root.filesController.activeDocumentPath)
+
+        // And opening it from Search again closes it in Files.
+        root.searchViewController(searchVC, didSelectFile: entry, inSpacePath: space.path, highlightRange: nil)
+        XCTAssertNil(root.filesController.activeDocumentPath)
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+
+        navigation.popViewController(animated: false)
+        XCTAssertTrue(navigation.topViewController === searchVC)
+    }
+
     private func makeStore() -> NotesStore {
         let dataDir = tempDir.appendingPathComponent("AppData-\(UUID().uuidString)", isDirectory: true)
         return NotesStore(

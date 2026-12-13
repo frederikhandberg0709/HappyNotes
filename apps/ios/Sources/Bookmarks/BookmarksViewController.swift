@@ -1,8 +1,6 @@
 import UIKit
 
 protocol BookmarksViewControllerDelegate: AnyObject {
-    /// A note is about to open in this tab; the Files tab closes its editor for it.
-    func bookmarksViewController(_ controller: BookmarksViewController, willOpenNoteAt path: String)
     func bookmarksViewController(
         _ controller: BookmarksViewController,
         didRequestRevealFileAt path: String,
@@ -22,6 +20,8 @@ final class BookmarksViewController: UIViewController {
     weak var delegate: BookmarksViewControllerDelegate?
 
     private let store: NotesStore
+    /// Opens bookmarks in this tab's stack, so Back returns to Bookmarks.
+    private(set) lazy var documentNavigator = TabDocumentNavigator(store: store, host: self)
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private let searchController = UISearchController(searchResultsController: nil)
@@ -299,7 +299,7 @@ final class BookmarksViewController: UIViewController {
             return
         }
         searchController.searchBar.resignFirstResponder()
-        pushDocument(for: Self.fileEntry(for: bookmark))
+        documentNavigator.open(Self.fileEntry(for: bookmark), inSpacePath: spacePath)
     }
 
     private func reveal(_ bookmark: BookmarkDto) {
@@ -393,68 +393,6 @@ final class BookmarksViewController: UIViewController {
         )
     }
 
-    // MARK: - Documents
-
-    /// Pushes the document onto this tab's stack: the editor for notes, the media
-    /// viewer for images and video, and the file details for anything else.
-    private func pushDocument(for entry: FileEntryDto) {
-        guard let navigationController else { return }
-        let controller: UIViewController
-        switch entry.kind {
-        case .markdown:
-            if let existing = editorInStack(forPath: entry.path) {
-                navigationController.popToViewController(existing, animated: true)
-                return
-            }
-            controller = makeNoteEditor(path: entry.path)
-        case .image, .video:
-            controller = MediaViewerViewController(store: store, entry: entry)
-        default:
-            guard let space else { return }
-            let detail = DocumentDetailViewController(store: store)
-            detail.showFile(entry, inSpace: space)
-            controller = detail
-        }
-        navigationController.pushViewController(controller, animated: true)
-    }
-
-    private func makeNoteEditor(path: String) -> NoteEditorViewController {
-        delegate?.bookmarksViewController(self, willOpenNoteAt: path)
-        let editor = NoteEditorViewController(store: store, notePath: path, spaceRootPath: spacePath)
-        editor.delegate = self
-        return editor
-    }
-
-    private func editorInStack(forPath path: String) -> NoteEditorViewController? {
-        let target = BookmarkManager.normalizePath(path)
-        return navigationController?.viewControllers.lazy
-            .compactMap { $0 as? NoteEditorViewController }
-            .first { BookmarkManager.normalizePath($0.notePath) == target }
-    }
-
-    /// Closes this tab's editor for `path`, and anything opened from it, because the
-    /// Files tab is about to open the note. Two sessions never edit one file.
-    func releaseNote(atPath path: String) {
-        guard let navigationController,
-              let editor = editorInStack(forPath: path),
-              let index = navigationController.viewControllers.firstIndex(of: editor),
-              index > 0
-        else {
-            return
-        }
-        navigationController.popToViewController(navigationController.viewControllers[index - 1], animated: false)
-    }
-
-    private func postDirectoryChange(forFileAt path: String) {
-        store.notificationCenter.post(
-            name: NotesStore.externalDirectoryChangeNotification,
-            object: store,
-            userInfo: [
-                NotesStore.changedDirectoryPathKey: URL(fileURLWithPath: path).deletingLastPathComponent().path,
-            ]
-        )
-    }
-
     // MARK: - Testing
 
     var visibleBookmarkPathsForTesting: [String] {
@@ -472,40 +410,6 @@ final class BookmarksViewController: UIViewController {
 
     func contextMenuForTesting(path: String) -> UIMenu? {
         bookmarksByPath[path].map(makeContextMenu(for:))
-    }
-}
-
-// MARK: - NoteEditorDelegate
-
-extension BookmarksViewController: NoteEditorDelegate {
-    func noteEditor(_ controller: NoteEditorViewController, didRequestOpenLinkedNoteAt path: String) {
-        let entry = FileEntryDto(
-            name: URL(fileURLWithPath: path).lastPathComponent,
-            baseName: "",
-            visibleExtension: "",
-            path: path,
-            fileUrl: URL(fileURLWithPath: path).absoluteString,
-            isDir: false,
-            kind: .markdown
-        )
-        pushDocument(for: entry)
-    }
-
-    func noteEditor(_ controller: NoteEditorViewController, didRenameTo path: String) {
-        // Reopen the note at its new path in the same place in the stack.
-        guard let navigationController,
-              let index = navigationController.viewControllers.firstIndex(of: controller)
-        else {
-            return
-        }
-        var stack = navigationController.viewControllers
-        stack[index] = makeNoteEditor(path: path)
-        navigationController.setViewControllers(stack, animated: false)
-        postDirectoryChange(forFileAt: path)
-    }
-
-    func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String) {
-        postDirectoryChange(forFileAt: path)
     }
 }
 

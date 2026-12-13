@@ -164,13 +164,13 @@ Each deliverable, the code that implements it, and how it was checked. "Sim" mea
 
 **Deliverables**
 
-- Workspace search screen (`searchWorkspace` with `SearchOptionsDto`) grouped by file, jumping to the match in the editor.
+- Workspace search screen (`searchWorkspace` with `SearchOptionsDto`) grouped by file, jumping to the match in the editor. Results open inside the Search tab (`TabDocumentNavigator`, shared with Bookmarks), so Back returns to the results; re-tapping the Search tab also returns to them. Folder results and Show in Files still switch to the Files tab.
 - Quick open (`refreshQuickOpen`, `searchQuickOpen`) as a sheet on iPhone and a centered popover on iPad. iOS supplies recents from its own state restoration data.
 - ✅ Bookmarks (`bookmarks`, `addBookmark`, `removeBookmark`, `isBookmarked`, `refreshBookmarks`). On iOS this is the Bookmarks tab (`BookmarksViewController`) rather than a sidebar section, since the Files split view already owns the sidebar:
   - **Adding:** "Bookmark" / "Remove Bookmark" (desktop's labels) in a file's context menu in Files and in the open note's ⋯ menu. Files only, as on desktop. The item is hidden for a note outside the active Space (opened from Search), because bookmarks live in the active Space's `.happynotes/bookmarks.json`.
   - **List:** the active Space's bookmarks, most recently added first, with the Space name as the section header. Rows show the name with its faded extension, the folder, and desktop's short date (time today, "Dec 5" this year, "Dec 5, 2025" otherwise). A filter field matches the Space-relative path, like desktop's "Filter bookmarks…".
   - **Actions:** tap opens the file inside the Bookmarks tab (editor, media viewer, or file details), so Back returns to Bookmarks. Links followed from that note open in the same stack. Context menu: Open, Show in Files (switches to Files on the file's folder), Copy Path, Remove Bookmark. Swipe to remove.
-  - **One editor per note:** a note is open in at most one tab. Opening it in Bookmarks closes the Files editor for it (after saving), and opening it in Files pops it off the Bookmarks stack, so two `NoteSession`s never edit one file.
+  - **One editor per note:** a note is open in at most one tab (Files, Bookmarks, or Search). Opening it in one tab closes the editor for it in the others (after saving), so two `NoteSession`s never edit one file.
   - **Missing files** stay listed, dimmed and marked "Missing". Tapping one offers to remove it.
   - **Staying current:** renames, moves and trash inside the app relocate or drop bookmarks in Rust. `refreshBookmarks` (added to the FFI for iOS) re-reads `bookmarks.json` when the screen appears, when the app returns to the foreground, and on external changes in the Space, so bookmarks made on desktop show up. It only bumps the revision when the list changed, and keeps the list if the file is unreadable (for example an iCloud placeholder).
   - **Empty states:** "No Space Open", "No Bookmarks" (with how to add one), and "No Matching Bookmarks" with Clear Filter.
