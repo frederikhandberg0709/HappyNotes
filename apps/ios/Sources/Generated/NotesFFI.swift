@@ -2479,6 +2479,12 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     
     func isBookmarked(path: String)  -> Bool
     
+    /**
+     * Whether `path` is bookmarked in the Space at `space_root` (any registered Space,
+     * not only the active one).
+     */
+    func isBookmarkedInSpace(spaceRoot: String, path: String)  -> Bool
+    
     func listDirectory(folder: String) throws  -> [FileEntryDto]
     
     func moveItems(sourcePaths: [String], destinationDir: String)  -> MoveItemsOutcomeDto
@@ -2524,6 +2530,13 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func searchQuickOpen(query: String, limit: UInt32)  -> QuickOpenResponseDto
     
     func searchWorkspace(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto)  -> SearchResponseDto
+    
+    /**
+     * Adds or removes a bookmark in the Space at `space_root`. For the active
+     * workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
+     * `bookmarks.json` updated.
+     */
+    func setBookmarkedInSpace(spaceRoot: String, path: String, bookmarked: Bool) throws 
     
     func setSpaceEmoji(folder: String, emoji: String) throws 
     
@@ -2791,6 +2804,21 @@ open func isBookmarked(path: String) -> Bool  {
 })
 }
     
+    /**
+     * Whether `path` is bookmarked in the Space at `space_root` (any registered Space,
+     * not only the active one).
+     */
+open func isBookmarkedInSpace(spaceRoot: String, path: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked_in_space(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(spaceRoot),
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+    
 open func listDirectory(folder: String)throws  -> [FileEntryDto]  {
     return try  FfiConverterSequenceTypeFileEntryDto.lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
         uniffiCallStatus in
@@ -2969,6 +2997,22 @@ open func searchWorkspace(openTabs: [OpenTabSearchInputDto], activeFile: String?
         FfiConverterTypeSearchOptionsDto_lower(options),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Adds or removes a bookmark in the Space at `space_root`. For the active
+     * workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
+     * `bookmarks.json` updated.
+     */
+open func setBookmarkedInSpace(spaceRoot: String, path: String, bookmarked: Bool)throws   {try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_set_bookmarked_in_space(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(spaceRoot),
+        FfiConverterString.lower(path),
+        FfiConverterBool.lower(bookmarked),uniffiCallStatus
+    )
+}
 }
     
 open func setSpaceEmoji(folder: String, emoji: String)throws   {try rustCallWithError(FfiConverterTypeNotesError_lift) {
@@ -12112,6 +12156,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked() != 11219) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked_in_space() != 33164) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_list_directory() != 17451) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12158,6 +12205,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_search_workspace() != 11296) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_set_bookmarked_in_space() != 15369) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_set_space_emoji() != 11844) {

@@ -946,34 +946,11 @@ final class FileBrowserViewController: UIViewController {
         }
 
         var sections: [UIMenuElement] = [fileActions]
-        if let bookmarkAction = makeBookmarkAction(for: entry) {
+        if let bookmarkAction = BookmarkMenuAction.make(store: store, path: entry.path, isDirectory: entry.isDir, presenter: self) {
             sections.append(UIMenu(options: .displayInline, children: [bookmarkAction]))
         }
         sections.append(UIMenu(options: .displayInline, children: [trashAction]))
         return UIMenu(children: sections)
-    }
-
-    /// "Bookmark" / "Remove Bookmark" (desktop's labels). Only files are bookmarkable.
-    private func makeBookmarkAction(for entry: FileEntryDto) -> UIAction? {
-        guard !entry.isDir, store.canBookmark(path: entry.path) else { return nil }
-        let isBookmarked = store.isBookmarked(path: entry.path)
-        return UIAction(
-            title: isBookmarked ? "Remove Bookmark" : "Bookmark",
-            image: UIImage(systemName: isBookmarked ? "bookmark.slash" : "bookmark")
-        ) { [weak self] _ in
-            self?.setBookmarked(!isBookmarked, entry: entry)
-        }
-    }
-
-    private func setBookmarked(_ bookmarked: Bool, entry: FileEntryDto) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try await self.store.setBookmarked(bookmarked, path: entry.path)
-            } catch {
-                self.presentError(error)
-            }
-        }
     }
 
     private func presentError(_ error: Error) {

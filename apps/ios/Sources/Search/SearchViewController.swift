@@ -202,6 +202,12 @@ final class SearchViewController: UIViewController {
         searchController.searchBar.becomeFirstResponder()
     }
 
+    /// Testing hook: the menu built for a result with `actions`, including the
+    /// Bookmark section for `bookmarkPath`.
+    func resultMenuForTesting(actions: [UIAction] = [], bookmarkPath: String?) -> UIMenu {
+        makeResultMenu(actions, bookmarkPath: bookmarkPath)
+    }
+
     /// Testing hook to run a query immediately without waiting for the typing debounce.
     func runGlobalSearchForTesting(
         query: String,
@@ -1475,6 +1481,18 @@ extension SearchViewController: UICollectionViewDelegate {
         }
     }
 
+    /// A result's menu, with Bookmark / Remove Bookmark in its own section like the
+    /// Files menu. Files in any Space can be bookmarked; folders cannot.
+    private func makeResultMenu(_ actions: [UIAction], bookmarkPath: String?) -> UIMenu {
+        var children: [UIMenuElement] = actions
+        if let bookmarkPath, !bookmarkPath.isEmpty,
+           let bookmark = BookmarkMenuAction.make(store: store, path: bookmarkPath, presenter: self)
+        {
+            children.append(UIMenu(options: .displayInline, children: [bookmark]))
+        }
+        return UIMenu(children: children)
+    }
+
     func collectionView(
         _ collectionView: UICollectionView,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
@@ -1544,7 +1562,7 @@ extension SearchViewController: UICollectionViewDelegate {
                 ) { _ in
                     UIPasteboard.general.string = item.path
                 })
-                return UIMenu(children: actions)
+                return self.makeResultMenu(actions, bookmarkPath: item.isDir ? nil : item.path)
             }
 
         case .fileGroup(let spacePath, let group):
@@ -1605,7 +1623,7 @@ extension SearchViewController: UICollectionViewDelegate {
                         UIPasteboard.general.string = path
                     })
                 }
-                return UIMenu(children: actions)
+                return self.makeResultMenu(actions, bookmarkPath: group.path)
             }
 
         case .contentMatch(
@@ -1667,7 +1685,7 @@ extension SearchViewController: UICollectionViewDelegate {
                         UIPasteboard.general.string = filePath
                     })
                 }
-                return UIMenu(children: actions)
+                return self.makeResultMenu(actions, bookmarkPath: filePath)
             }
         }
     }

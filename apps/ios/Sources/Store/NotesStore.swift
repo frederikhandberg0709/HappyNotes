@@ -346,32 +346,44 @@ final class NotesStore {
         }
     }
 
-    /// Bookmarks live in the active Space's `.happynotes/bookmarks.json`, so only
-    /// files inside the active Space can be bookmarked (a note opened from
-    /// Search in another Space cannot).
+    /// Root of the Space that holds `path`: the active Space first, then any other
+    /// registered Space (Global Search lists files from all of them). Bookmarks live
+    /// in that Space's `.happynotes/bookmarks.json`.
+    func bookmarkSpaceRoot(forPath path: String) -> String? {
+        let target = BookmarkManager.normalizePath(path)
+        let candidates = [activeWorkspace()].compactMap { $0 } + spaces().map(\.path)
+        return candidates
+            .filter { target.hasPrefix(BookmarkManager.normalizePath($0) + "/") }
+            .max { BookmarkManager.normalizePath($0).count < BookmarkManager.normalizePath($1).count }
+    }
+
+    /// Whether `path` is a file inside a Space, so it can be bookmarked.
     func canBookmark(path: String) -> Bool {
-        guard let workspace = activeWorkspace() else { return false }
-        let root = BookmarkManager.normalizePath(workspace)
-        return BookmarkManager.normalizePath(path).hasPrefix(root + "/")
+        bookmarkSpaceRoot(forPath: path) != nil
     }
 
     func isBookmarked(path: String) -> Bool {
+        guard let spaceRoot = bookmarkSpaceRoot(forPath: path) else { return false }
         let normalized = BookmarkManager.normalizePath(path)
-        return performInteractive { $0.isBookmarked(path: normalized) }
+        // Another Space's bookmarks.json is read from disk, which needs its scope.
+        return (try? bookmarkManager.withAccess(toPath: normalized) {
+            performInteractive { $0.isBookmarkedInSpace(spaceRoot: spaceRoot, path: normalized) }
+        }) ?? performInteractive { $0.isBookmarkedInSpace(spaceRoot: spaceRoot, path: normalized) }
     }
 
-    /// Adds or removes a bookmark. Writes `bookmarks.json` inside the Space, so it
-    /// runs on the background FFI queue with security-scoped access to the Space.
+    /// Adds or removes a bookmark in the Space that holds `path`. Writes that
+    /// Space's `bookmarks.json`, so it runs on the background FFI queue with
+    /// security-scoped access. Only the active Space's change posts
+    /// `bookmarksDidChangeNotification`; another Space's bookmarks load when it opens.
     func setBookmarked(_ bookmarked: Bool, path: String) async throws {
+        guard let spaceRoot = bookmarkSpaceRoot(forPath: path) else {
+            throw NotesError.Message(message: "Only files inside a Space can be bookmarked.")
+        }
         let bookmarkManager = self.bookmarkManager
         let normalized = BookmarkManager.normalizePath(path)
         try await performBackground { controller in
             try bookmarkManager.withAccess(toPath: normalized) {
-                if bookmarked {
-                    try controller.addBookmark(path: normalized)
-                } else {
-                    try controller.removeBookmark(path: normalized)
-                }
+                try controller.setBookmarkedInSpace(spaceRoot: spaceRoot, path: normalized, bookmarked: bookmarked)
             }
         }
     }

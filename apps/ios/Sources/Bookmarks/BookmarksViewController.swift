@@ -476,3 +476,34 @@ enum BookmarkDateFormatting {
         return date.formatted(date: .long, time: .shortened)
     }
 }
+
+// MARK: - Bookmark Menu Action
+
+/// The "Bookmark" / "Remove Bookmark" item (desktop's labels) shared by every file
+/// menu: Files, Search results, and the open note's menu.
+@MainActor
+enum BookmarkMenuAction {
+    /// Returns nil for folders and for files outside every Space, which can't be bookmarked.
+    static func make(store: NotesStore, path: String, isDirectory: Bool = false, presenter: UIViewController) -> UIAction? {
+        guard !isDirectory, store.canBookmark(path: path) else { return nil }
+        let isBookmarked = store.isBookmarked(path: path)
+        return UIAction(
+            title: isBookmarked ? "Remove Bookmark" : "Bookmark",
+            image: UIImage(systemName: isBookmarked ? "bookmark.slash" : "bookmark")
+        ) { [weak presenter] _ in
+            Task { @MainActor in
+                do {
+                    try await store.setBookmarked(!isBookmarked, path: path)
+                } catch {
+                    let alert = UIAlertController(
+                        title: "Could Not Update Bookmarks",
+                        message: error.localizedDescription,
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "OK", style: .default))
+                    presenter?.present(alert, animated: true)
+                }
+            }
+        }
+    }
+}

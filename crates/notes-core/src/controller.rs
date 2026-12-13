@@ -477,6 +477,52 @@ impl NotesController {
         self.bookmarks.refresh_from_disk()
     }
 
+    /// Whether `path` is bookmarked in the Space at `space_root`, which need not be the
+    /// active workspace (Global Search lists files from every Space).
+    pub fn is_bookmarked_in_space(&self, space_root: &Path, path: &Path) -> bool {
+        if self.is_active_workspace(space_root) {
+            return self.bookmarks.is_bookmarked_path(path);
+        }
+        BookmarkStore::for_workspace(space_root.to_path_buf()).is_bookmarked_path(path)
+    }
+
+    /// Adds or removes a bookmark in the Space at `space_root`. The active workspace
+    /// goes through the live store (moving its revision); any other Space has its own
+    /// `bookmarks.json` updated, which loads when that Space is opened.
+    pub fn set_bookmarked_in_space(
+        &mut self,
+        space_root: &Path,
+        path: &Path,
+        bookmarked: bool,
+    ) -> Result<(), String> {
+        let mut other_space;
+        let store = if self.is_active_workspace(space_root) {
+            &mut self.bookmarks
+        } else {
+            other_space = BookmarkStore::for_workspace(space_root.to_path_buf());
+            &mut other_space
+        };
+        if store.workspace_root().is_none() {
+            return Err("The Space folder does not exist.".into());
+        }
+        if bookmarked {
+            store.add_bookmark(path)
+        } else {
+            store.remove_bookmark(path)
+        }
+    }
+
+    fn is_active_workspace(&self, folder: &Path) -> bool {
+        let Some(active) = self.active_workspace.as_deref() else {
+            return false;
+        };
+        active == folder
+            || matches!(
+                (std::fs::canonicalize(active), std::fs::canonicalize(folder)),
+                (Ok(a), Ok(b)) if a == b
+            )
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------
@@ -809,6 +855,48 @@ mod tests {
     use crate::canvas::{NewCard, Position};
     use crate::settings::ThemeMode;
     use std::fs;
+
+    #[test]
+    fn bookmarks_files_in_spaces_other_than_the_active_one() {
+        let root = std::env::temp_dir().join(format!(
+            "notes_core_space_bookmarks_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = root.join("app_data");
+        let spaces_parent = root.join("spaces");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&spaces_parent).unwrap();
+        let mut controller = NotesController::new(StoragePaths::in_dir(&data_dir));
+
+        let other = controller.create_space(&spaces_parent, "Other").unwrap();
+        let other_note = other.join("Plan.md");
+        fs::write(&other_note, "# Plan").unwrap();
+        let active = controller.create_space(&spaces_parent, "Active").unwrap();
+        let active_note = active.join("Ideas.md");
+        fs::write(&active_note, "# Ideas").unwrap();
+        assert_eq!(controller.active_workspace(), Some(active.as_path()));
+
+        // Another Space: written to its own bookmarks.json, active list untouched.
+        let revision = controller.revisions().bookmarks;
+        controller.set_bookmarked_in_space(&other, &other_note, true).unwrap();
+        assert!(controller.is_bookmarked_in_space(&other, &other_note));
+        assert!(controller.bookmarks().is_empty());
+        assert_eq!(controller.revisions().bookmarks, revision);
+
+        // The active Space goes through the live store.
+        controller.set_bookmarked_in_space(&active, &active_note, true).unwrap();
+        assert!(controller.is_bookmarked(&active_note));
+        assert!(controller.revisions().bookmarks != revision);
+
+        // Opening the other Space shows its bookmark; removing it works there too.
+        controller.open_workspace(other.clone()).unwrap();
+        assert_eq!(controller.bookmarks().len(), 1);
+        controller.set_bookmarked_in_space(&active, &active_note, false).unwrap();
+        assert!(!controller.is_bookmarked_in_space(&active, &active_note));
+        assert!(controller.set_bookmarked_in_space(&root.join("missing"), &active_note, true).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn controller_end_to_end_workspace_note_canvas_bookmark_search_and_settings() {

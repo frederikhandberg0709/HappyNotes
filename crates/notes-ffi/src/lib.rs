@@ -345,6 +345,27 @@ impl NotesController {
         guard.refresh_bookmarks()
     }
 
+    /// Whether `path` is bookmarked in the Space at `space_root` (any registered Space,
+    /// not only the active one).
+    pub fn is_bookmarked_in_space(&self, space_root: String, path: String) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.is_bookmarked_in_space(Path::new(&space_root), Path::new(&path))
+    }
+
+    /// Adds or removes a bookmark in the Space at `space_root`. For the active
+    /// workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
+    /// `bookmarks.json` updated.
+    pub fn set_bookmarked_in_space(
+        &self,
+        space_root: String,
+        path: String,
+        bookmarked: bool,
+    ) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.set_bookmarked_in_space(Path::new(&space_root), Path::new(&path), bookmarked)?;
+        Ok(())
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------

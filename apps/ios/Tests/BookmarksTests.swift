@@ -181,6 +181,52 @@ final class BookmarksTests: XCTestCase {
         XCTAssertEqual(navigation.viewControllers.count, 1)
     }
 
+    func testSearchResultsInAnySpaceCanBeBookmarked() async throws {
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+        let store = NotesStore(
+            dataDirectory: tempDir.appendingPathComponent("AppData", isDirectory: true),
+            httpFetcher: nil,
+            trashProvider: FileManagerTrashProvider(),
+            notificationCenter: NotificationCenter()
+        )
+        let other = try await store.createSpace(inParent: spacesParent, name: "Work")
+        let otherNote = try writeNote("Plan.md", in: URL(fileURLWithPath: other.path))
+        let active = try await store.createSpace(inParent: spacesParent, name: "Personal")
+        let activeNote = try writeNote("Ideas.md", in: URL(fileURLWithPath: active.path))
+        let folder = URL(fileURLWithPath: active.path).appendingPathComponent("Folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let search = SearchViewController(store: store)
+        host(search)
+
+        // A result in the open Space and one in another Space both get the item.
+        for path in [activeNote.path, otherNote.path] {
+            let menu = search.resultMenuForTesting(bookmarkPath: path)
+            XCTAssertEqual(flattenMenuActions(menu).map(\.title), ["Bookmark"], path)
+        }
+        // Folders and files outside every Space don't.
+        XCTAssertTrue(flattenMenuActions(search.resultMenuForTesting(bookmarkPath: nil)).isEmpty)
+        let outside = tempDir.appendingPathComponent("Outside.md").path
+        XCTAssertTrue(flattenMenuActions(search.resultMenuForTesting(bookmarkPath: outside)).isEmpty)
+
+        // Bookmarking in another Space writes that Space's list, not the open one.
+        try await store.setBookmarked(true, path: otherNote.path)
+        XCTAssertTrue(store.isBookmarked(path: otherNote.path))
+        XCTAssertTrue(store.bookmarks().isEmpty)
+        XCTAssertEqual(
+            flattenMenuActions(search.resultMenuForTesting(bookmarkPath: otherNote.path)).map(\.title),
+            ["Remove Bookmark"]
+        )
+
+        // It shows up once that Space is open.
+        try await store.openExistingSpace(other)
+        XCTAssertEqual(store.bookmarks().map(\.path), ["Plan.md"])
+
+        try await store.setBookmarked(false, path: otherNote.path)
+        XCTAssertFalse(store.isBookmarked(path: otherNote.path))
+    }
+
     func testNoSpaceShowsEmptyState() {
         let store = NotesStore(
             dataDirectory: tempDir.appendingPathComponent("AppData", isDirectory: true),
