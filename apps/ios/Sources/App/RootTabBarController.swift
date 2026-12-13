@@ -180,12 +180,19 @@ extension RootTabBarController: UITabBarControllerDelegate {
         if tab.identifier == TabID.files.rawValue && selectedTab?.identifier == TabID.files.rawValue {
             filesController.popFilesToRoot(animated: true)
         }
+        // Re-tapping the already-selected Search tab focuses its search field.
+        if tab is UISearchTab, selectedTab is UISearchTab {
+            searchViewController.focusSearchField()
+        }
         return true
     }
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         if viewController === filesController && selectedViewController === filesController {
             filesController.popFilesToRoot(animated: true)
+        }
+        if viewController === searchController && selectedViewController === searchController {
+            searchViewController.focusSearchField()
         }
         return true
     }

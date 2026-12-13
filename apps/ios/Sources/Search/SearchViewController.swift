@@ -50,11 +50,13 @@ final class SearchViewController: UIViewController {
 
     private enum SearchSection: Hashable {
         case openSpaceEmptyNotice
+        case otherSpacesDivider
         case space(SpaceSectionID)
     }
 
     private enum SearchRow: Hashable {
         case openSpaceEmptyNotice(spaceName: String)
+        case otherSpacesDivider(count: Int, showsLine: Bool)
         case pathItem(spacePath: String, item: PathSearchMatchDto)
         case fileGroup(spacePath: String, group: FileSearchGroupDto)
         case contentMatch(
@@ -87,24 +89,12 @@ final class SearchViewController: UIViewController {
     private var collapsedSpacePaths: Set<String> = []
     private var collapsedFileKeys: Set<String> = []
     private var isSearching = false
+    private var isPreservingQueryOnDeactivate = false
     private var lastObservedActiveWorkspace: String?
 
     private var searchGeneration: UInt64 = 0
     private var searchTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
-
-    private lazy var scopeControl: UISegmentedControl = {
-        let control = UISegmentedControl(items: Scope.allCases.map(\.title))
-        control.selectedSegmentIndex = scope.rawValue
-        control.accessibilityLabel = "Search Scope"
-        control.addAction(UIAction { [weak self] action in
-            guard let control = action.sender as? UISegmentedControl,
-                  let scope = Scope(rawValue: control.selectedSegmentIndex)
-            else { return }
-            self?.setScope(scope)
-        }, for: .valueChanged)
-        return control
-    }()
 
     private lazy var searchController: UISearchController = {
         let controller = UISearchController(searchResultsController: nil)
@@ -119,15 +109,36 @@ final class SearchViewController: UIViewController {
         searchBar.autocapitalizationType = .none
         searchBar.autocorrectionType = .no
         searchBar.spellCheckingType = .no
+        searchBar.smartQuotesType = .no
+        searchBar.smartDashesType = .no
+        searchBar.smartInsertDeleteType = .no
+        searchBar.searchTextField.inlinePredictionType = .no
         searchBar.returnKeyType = .search
         searchBar.accessibilityLabel = "Search"
+
+        // The Global/Document switcher is the search bar's native scope bar,
+        // always shown. Living inside the navigation bar, it shares the bar's
+        // collapse behavior and translucent scroll-edge treatment.
+        searchBar.scopeButtonTitles = Scope.allCases.map(\.title)
+        searchBar.selectedScopeButtonIndex = scope.rawValue
+        controller.scopeBarActivation = .manual
+        searchBar.showsScopeBar = true
         return controller
     }()
 
     private let optionsBarButton = UIBarButtonItem()
 
-    // Top controls stack (scope switcher + collapsible summary/filter chips strip)
+    // Floating strip under the navigation bar: the collapsible summary/filter
+    // chips row, plus a sticky header naming the Space whose results are
+    // scrolling beneath it.
     private let headerStack = UIStackView()
+    private let statusWrapper = UIView()
+    private let stickyContainer = UIView()
+    private let stickyHeader = SpaceSearchSectionHeaderView()
+    private var stickyLeadingConstraint: NSLayoutConstraint!
+    private var stickyTrailingConstraint: NSLayoutConstraint!
+    private var stickySectionIndex: Int?
+    private var stickyBackground: UIVisualEffectView?
     private let statusContainer = UIStackView()
     private let summaryRow = UIStackView()
     private let activityIndicator = UIActivityIndicatorView(style: .medium)
@@ -135,7 +146,7 @@ final class SearchViewController: UIViewController {
     private let chipsScrollView = UIScrollView()
     private let chipsStack = UIStackView()
 
-    private var collectionView: UICollectionView!
+    private var collectionView: OverlayHostingCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<SearchSection, SearchRow>!
     private let emptyStateView = UIContentUnavailableView(configuration: .empty())
 
@@ -143,6 +154,14 @@ final class SearchViewController: UIViewController {
         self.store = store
         super.init(nibName: nil, bundle: nil)
         title = "Search"
+        // Large at rest, collapsing to an inline "Search" title while scrolling
+        // (matching Files).
+        navigationItem.largeTitleDisplayMode = .automatic
+        // Navigation item chrome is set up before the view loads: attaching the
+        // search controller from viewDidLoad makes UIKit lay the stretching
+        // large title out beneath the search field on pull-down.
+        configureSearchField()
+        configureOptionsBarButton()
     }
 
     @available(*, unavailable)
@@ -157,16 +176,22 @@ final class SearchViewController: UIViewController {
         }
     }
 
+    /// The results list is the root view. UIKit only lays out a stretching
+    /// large title correctly (above the stacked search bar on pull-down) when
+    /// the scroll view it tracks is the view controller's own view.
+    override func loadView() {
+        collectionView = OverlayHostingCollectionView(frame: .zero, collectionViewLayout: makeLayout())
+        view = collectionView
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-        navigationItem.largeTitleDisplayMode = .always
 
-        configureSearchField()
-        configureOptionsBarButton()
         configureHeaderControls()
         configureCollectionView()
         configureEmptyStateView()
+        configureHeaderOverlay()
         registerObservers()
 
         lastObservedActiveWorkspace = store.activeWorkspace().map(BookmarkManager.normalizePath)
@@ -196,8 +221,9 @@ final class SearchViewController: UIViewController {
     func setScope(_ scope: Scope) {
         guard scope != self.scope else { return }
         self.scope = scope
-        if scopeControl.selectedSegmentIndex != scope.rawValue {
-            scopeControl.selectedSegmentIndex = scope.rawValue
+        let searchBar = searchController.searchBar
+        if searchBar.selectedScopeButtonIndex != scope.rawValue {
+            searchBar.selectedScopeButtonIndex = scope.rawValue
         }
         searchController.searchBar.placeholder = currentSearchPlaceholder()
         updateOptionsBarButton()
@@ -216,6 +242,13 @@ final class SearchViewController: UIViewController {
             applySnapshot(for: nil, animated: false)
             refreshChromeAndEmptyState()
         }
+    }
+
+    /// Activates the search field and shows the keyboard (re-tapping the
+    /// Search tab while it is already selected).
+    func focusSearchField() {
+        loadViewIfNeeded()
+        searchController.searchBar.becomeFirstResponder()
     }
 
     /// Testing hook to run a query immediately without waiting for the typing debounce.
@@ -269,6 +302,15 @@ final class SearchViewController: UIViewController {
 
     private func configureOptionsBarButton() {
         optionsBarButton.accessibilityLabel = "Search Options"
+        optionsBarButton.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self else {
+                    completion([])
+                    return
+                }
+                completion(self.makeOptionsMenuElements())
+            },
+        ])
         navigationItem.rightBarButtonItem = optionsBarButton
         updateOptionsBarButton()
     }
@@ -284,10 +326,9 @@ final class SearchViewController: UIViewController {
             : "line.3.horizontal.decrease.circle"
         optionsBarButton.image = UIImage(systemName: symbolName)
         optionsBarButton.tintColor = active ? .tintColor : nil
-        optionsBarButton.menu = makeOptionsMenu()
     }
 
-    private func makeOptionsMenu() -> UIMenu {
+    private func makeOptionsMenuElements() -> [UIMenuElement] {
         let matchOptionsMenu = UIMenu(
             title: "Match Options",
             options: .displayInline,
@@ -356,23 +397,27 @@ final class SearchViewController: UIViewController {
             }
         }
 
-        return UIMenu(children: children)
+        return children
     }
 
     private func configureHeaderControls() {
-        headerStack.translatesAutoresizingMaskIntoConstraints = false
         headerStack.axis = .vertical
-        headerStack.spacing = 8
+        headerStack.spacing = 0
+        headerStack.preservesSuperviewLayoutMargins = true
         headerStack.setContentHuggingPriority(.required, for: .vertical)
         headerStack.setContentCompressionResistancePriority(.required, for: .vertical)
-        view.addSubview(headerStack)
-
-        scopeControl.setContentHuggingPriority(.required, for: .vertical)
-        headerStack.addArrangedSubview(scopeControl)
+        collectionView.addSubview(headerStack)
+        collectionView.overlayView = headerStack
+        collectionView.onLayoutSubviews = { [weak self] in
+            self?.layoutHeaderOverlay()
+        }
 
         statusContainer.axis = .vertical
         statusContainer.spacing = 6
         statusContainer.isHidden = true
+        statusContainer.isLayoutMarginsRelativeArrangement = true
+        statusContainer.preservesSuperviewLayoutMargins = true
+        statusContainer.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0)
         statusContainer.setContentHuggingPriority(.required, for: .vertical)
         statusContainer.setContentCompressionResistancePriority(.required, for: .vertical)
         headerStack.addArrangedSubview(statusContainer)
@@ -426,30 +471,48 @@ final class SearchViewController: UIViewController {
         ])
         statusContainer.addArrangedSubview(chipsScrollView)
 
-        let guide = view.layoutMarginsGuide
+        // Sticky Space header. Clipped so the next Space can push it up and out.
+        stickyContainer.clipsToBounds = true
+        stickyContainer.isHidden = true
+        stickyHeader.translatesAutoresizingMaskIntoConstraints = false
+        stickyContainer.addSubview(stickyHeader)
+        stickyLeadingConstraint = stickyHeader.leadingAnchor.constraint(equalTo: stickyContainer.leadingAnchor, constant: 20)
+        stickyTrailingConstraint = stickyContainer.trailingAnchor.constraint(equalTo: stickyHeader.trailingAnchor, constant: 20)
         NSLayoutConstraint.activate([
-            headerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            headerStack.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            headerStack.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            stickyHeader.topAnchor.constraint(equalTo: stickyContainer.topAnchor),
+            // Extra room below so the scroll edge blur finishes past the text.
+            stickyHeader.bottomAnchor.constraint(equalTo: stickyContainer.bottomAnchor, constant: -6),
+            stickyLeadingConstraint,
+            stickyTrailingConstraint,
         ])
+        headerStack.addArrangedSubview(stickyContainer)
     }
 
-    private func configureCollectionView() {
-        let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
+    private func makeLayout() -> UICollectionViewCompositionalLayout {
+        UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
+            let sectionID = self?.dataSource.sectionIdentifier(for: sectionIndex)
+
             var listConfig = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-            listConfig.showsSeparators = true
+            if case .otherSpacesDivider = sectionID {
+                listConfig.showsSeparators = false
+            } else {
+                listConfig.showsSeparators = true
+            }
 
             let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
 
-            if let sectionID = self?.dataSource.sectionIdentifier(for: sectionIndex) {
+            if let sectionID {
                 switch sectionID {
                 case .openSpaceEmptyNotice:
                     section.contentInsets.top = 6
                     section.contentInsets.bottom = 6
+                case .otherSpacesDivider:
+                    section.contentInsets.top = 0
+                    section.contentInsets.bottom = 0
                 case .space(let info):
                     let headerSize = NSCollectionLayoutSize(
                         widthDimension: .fractionalWidth(1.0),
-                        heightDimension: .estimated(info.isOpenSpace ? 44 : 68)
+                        heightDimension: .estimated(info.isOpenSpace ? 50 : 44)
                     )
                     let header = NSCollectionLayoutBoundarySupplementaryItem(
                         layoutSize: headerSize,
@@ -463,21 +526,16 @@ final class SearchViewController: UIViewController {
             }
             return section
         }
+    }
 
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
+    private func configureCollectionView() {
+        // Full-bleed under the navigation bar, which tracks this list: rows
+        // scroll beneath its translucent edge, and the large title collapses
+        // to an inline "Search" while scrolling.
         collectionView.backgroundColor = .systemGroupedBackground
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .onDrag
         collectionView.delegate = self
-        view.addSubview(collectionView)
-
-        NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 4),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
 
         let emptyOpenSpaceRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, spaceName in
             var content = cell.defaultContentConfiguration()
@@ -549,32 +607,16 @@ final class SearchViewController: UIViewController {
             cell.configure(match: match, isOpenSpace: isOpenSpace)
         }
 
+        let otherSpacesDividerRegistration = UICollectionView.CellRegistration<SearchOtherSpacesDividerCell, (Int, Bool)> { cell, _, payload in
+            let (count, showsLine) = payload
+            cell.configure(otherSpacesCount: count, showsLine: showsLine)
+        }
+
         let headerRegistration = UICollectionView.SupplementaryRegistration<SpaceSearchSectionHeaderView>(
             elementKind: SpaceSearchSectionHeaderView.elementKind
         ) { [weak self] headerView, _, indexPath in
-            guard let self,
-                  let sectionID = self.dataSource.sectionIdentifier(for: indexPath.section),
-                  case .space(let info) = sectionID,
-                  let spaceResult = self.spaceResultsByPath[info.spacePath]
-            else { return }
-
-            let otherSpaces = (self.latestResponse?.spaces ?? []).filter { !$0.isOpenSpace }
-            let isFirstOther = !info.isOpenSpace && otherSpaces.first?.spacePath == info.spacePath
-            let hasSectionAbove = indexPath.section > 0
-
-            headerView.configure(
-                spaceName: spaceResult.spaceName,
-                icon: spaceResult.icon,
-                isOpenSpace: spaceResult.isOpenSpace,
-                isCollapsed: self.collapsedSpacePaths.contains(spaceResult.spacePath),
-                summaryText: self.spaceSummaryText(for: spaceResult),
-                showOtherSpacesDivider: isFirstOther,
-                otherSpacesCount: otherSpaces.count,
-                showSeparatorAboveOtherSpaces: isFirstOther && hasSectionAbove,
-                bookmarkManager: self.store.bookmarkManager
-            ) { [weak self] in
-                self?.toggleSpaceCollapsed(spacePath: spaceResult.spacePath)
-            }
+            guard let self else { return }
+            self.configureSectionHeader(headerView, at: indexPath)
         }
 
         dataSource = UICollectionViewDiffableDataSource<SearchSection, SearchRow>(
@@ -586,6 +628,12 @@ final class SearchViewController: UIViewController {
                     using: emptyOpenSpaceRegistration,
                     for: indexPath,
                     item: spaceName
+                )
+            case .otherSpacesDivider(let count, let showsLine):
+                return collectionView.dequeueConfiguredReusableCell(
+                    using: otherSpacesDividerRegistration,
+                    for: indexPath,
+                    item: (count, showsLine)
                 )
             case .pathItem(_, let item):
                 return collectionView.dequeueConfiguredReusableCell(
@@ -618,20 +666,167 @@ final class SearchViewController: UIViewController {
     }
 
     private func configureEmptyStateView() {
-        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        // UIContentUnavailableView has a non-zero intrinsic height; keep its
-        // hugging/compression priorities at fittingSizeLevel so it never pulls
-        // headerStack downward while hidden or visible.
-        emptyStateView.setContentHuggingPriority(.fittingSizeLevel, for: .vertical)
-        emptyStateView.setContentCompressionResistancePriority(.fittingSizeLevel, for: .vertical)
-        view.addSubview(emptyStateView)
+        // As the list's background view it stays put while the list scrolls.
+        collectionView.backgroundView = emptyStateView
+    }
 
-        NSLayoutConstraint.activate([
-            emptyStateView.topAnchor.constraint(equalTo: headerStack.bottomAnchor),
-            emptyStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            emptyStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            emptyStateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+    /// Floats the status strip and sticky Space header over the results. On
+    /// iOS 26+ they join the navigation bar's scroll edge effect, so rows
+    /// passing beneath them blur like they do under the bar itself; earlier
+    /// versions get a material background while the list is scrolled.
+    private func configureHeaderOverlay() {
+        if #available(iOS 26.0, *) {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = collectionView
+            interaction.edge = .top
+            headerStack.addInteraction(interaction)
+        } else {
+            let background = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+            background.translatesAutoresizingMaskIntoConstraints = false
+            background.isUserInteractionEnabled = false
+            background.isHidden = true
+            headerStack.insertSubview(background, at: 0)
+            NSLayoutConstraint.activate([
+                background.topAnchor.constraint(equalTo: headerStack.topAnchor),
+                background.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
+                background.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
+                background.bottomAnchor.constraint(equalTo: headerStack.bottomAnchor),
+            ])
+            stickyBackground = background
+        }
+    }
+
+    /// Pins the floating strip just below the navigation bar (it lives inside
+    /// the scrolling list, so it is re-positioned on every scroll), and keeps
+    /// the first row below the status strip while that is showing. The
+    /// navigation bar's own height comes from the automatic safe-area inset.
+    private func layoutHeaderOverlay() {
+        let bounds = collectionView.bounds
+        let size = headerStack.systemLayoutSizeFitting(
+            CGSize(width: bounds.width, height: 0),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        let frame = CGRect(
+            x: bounds.minX,
+            y: bounds.minY + collectionView.safeAreaInsets.top,
+            width: bounds.width,
+            height: size.height
+        )
+        if headerStack.frame != frame {
+            headerStack.frame = frame
+            headerStack.layoutIfNeeded()
+        }
+
+        let topInset = statusContainer.isHidden ? 0 : statusContainer.frame.height
+        guard abs(collectionView.contentInset.top - topInset) > 0.5 else { return }
+        let wasAtTop = collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top + 0.5
+        collectionView.contentInset.top = topInset
+        collectionView.verticalScrollIndicatorInsets.top = topInset
+        if wasAtTop {
+            collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
+        }
+    }
+
+    /// Top edge of a section in content coordinates: its Space header, or its
+    /// first row for header-less sections.
+    private func sectionTopY(_ sectionIndex: Int, id: SearchSection) -> CGFloat? {
+        let layout = collectionView.collectionViewLayout
+        let indexPath = IndexPath(item: 0, section: sectionIndex)
+        if case .space = id {
+            return layout.layoutAttributesForSupplementaryView(
+                ofKind: SpaceSearchSectionHeaderView.elementKind,
+                at: indexPath
+            )?.frame.minY
+        }
+        guard collectionView.numberOfItems(inSection: sectionIndex) > 0 else { return nil }
+        return layout.layoutAttributesForItem(at: indexPath)?.frame.minY
+    }
+
+    /// Shows a floating copy of the header for the Space whose results are
+    /// scrolling under the navigation bar, pushed up by the next section as it
+    /// arrives. The in-list header it stands in for is hidden meanwhile so its
+    /// text never shows twice.
+    private func updateStickySpaceHeader() {
+        guard let collectionView, let dataSource else { return }
+        let pinLine = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let sections = dataSource.snapshot().sectionIdentifiers
+
+        var current: (index: Int, info: SpaceSectionID, headerFrame: CGRect)?
+        var nextTop: CGFloat?
+        for (index, id) in sections.enumerated() {
+            guard let top = sectionTopY(index, id: id) else { continue }
+            if top < pinLine - 0.5 {
+                if case .space(let info) = id,
+                   let frame = collectionView.collectionViewLayout.layoutAttributesForSupplementaryView(
+                       ofKind: SpaceSearchSectionHeaderView.elementKind,
+                       at: IndexPath(item: 0, section: index)
+                   )?.frame
+                {
+                    current = (index, info, frame)
+                } else {
+                    current = nil
+                }
+            } else {
+                nextTop = top
+                break
+            }
+        }
+
+        if let current, let spaceResult = spaceResultsByPath[current.info.spacePath] {
+            if stickySectionIndex != current.index || stickyContainer.isHidden {
+                stickyHeader.configure(
+                    spaceName: spaceResult.spaceName,
+                    icon: spaceResult.icon,
+                    isOpenSpace: spaceResult.isOpenSpace,
+                    isCollapsed: collapsedSpacePaths.contains(spaceResult.spacePath),
+                    bookmarkManager: store.bookmarkManager
+                ) { [weak self] in
+                    self?.toggleSpaceCollapsed(spacePath: spaceResult.spacePath)
+                }
+            }
+            stickyLeadingConstraint.constant = current.headerFrame.minX
+            stickyTrailingConstraint.constant = collectionView.bounds.width - current.headerFrame.maxX
+            stickySectionIndex = current.index
+            stickyContainer.isHidden = false
+
+            let height = current.headerFrame.height + 6
+            let push = nextTop.map { min(0, $0 - (pinLine + height)) } ?? 0
+            stickyHeader.transform = CGAffineTransform(translationX: 0, y: push)
+        } else {
+            stickySectionIndex = nil
+            stickyContainer.isHidden = true
+            stickyHeader.transform = .identity
+        }
+
+        let isScrolled = collectionView.contentOffset.y > -collectionView.adjustedContentInset.top + 0.5
+        stickyBackground?.isHidden = !isScrolled || headerStack.bounds.height < 1
+
+        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(
+            ofKind: SpaceSearchSectionHeaderView.elementKind
+        ) {
+            collectionView.supplementaryView(
+                forElementKind: SpaceSearchSectionHeaderView.elementKind,
+                at: indexPath
+            )?.alpha = indexPath.section == stickySectionIndex ? 0 : 1
+        }
+    }
+
+    private func configureSectionHeader(_ headerView: SpaceSearchSectionHeaderView, at indexPath: IndexPath) {
+        guard let sectionID = dataSource.sectionIdentifier(for: indexPath.section),
+              case .space(let info) = sectionID,
+              let spaceResult = spaceResultsByPath[info.spacePath]
+        else { return }
+
+        headerView.configure(
+            spaceName: spaceResult.spaceName,
+            icon: spaceResult.icon,
+            isOpenSpace: spaceResult.isOpenSpace,
+            isCollapsed: collapsedSpacePaths.contains(spaceResult.spacePath),
+            bookmarkManager: store.bookmarkManager
+        ) { [weak self] in
+            self?.toggleSpaceCollapsed(spacePath: spaceResult.spacePath)
+        }
     }
 
     private func registerObservers() {
@@ -789,6 +984,7 @@ final class SearchViewController: UIViewController {
               !response.spaces.isEmpty
         else {
             dataSource.apply(snapshot, animatingDifferences: animated)
+            refreshStickySpaceHeaderAfterDataChange()
             return
         }
 
@@ -804,7 +1000,22 @@ final class SearchViewController: UIViewController {
             snapshot.appendItems([.openSpaceEmptyNotice(spaceName: openSpaceName)], toSection: .openSpaceEmptyNotice)
         }
 
+        let otherSpacesCount = response.spaces.filter { !$0.isOpenSpace }.count
+        var insertedOtherSpacesDivider = false
+
         for spaceResult in response.spaces {
+            // "OTHER SPACES" banner above the first non-open Space, as its own
+            // row so it scrolls away rather than sticking with the Space header.
+            if !spaceResult.isOpenSpace, !insertedOtherSpacesDivider {
+                insertedOtherSpacesDivider = true
+                let showsLine = snapshot.numberOfSections > 0
+                snapshot.appendSections([.otherSpacesDivider])
+                snapshot.appendItems(
+                    [.otherSpacesDivider(count: otherSpacesCount, showsLine: showsLine)],
+                    toSection: .otherSpacesDivider
+                )
+            }
+
             let sectionID = SearchSection.space(
                 SpaceSectionID(spacePath: spaceResult.spacePath, isOpenSpace: spaceResult.isOpenSpace)
             )
@@ -848,6 +1059,13 @@ final class SearchViewController: UIViewController {
         }
 
         dataSource.apply(snapshot, animatingDifferences: animated)
+        refreshStickySpaceHeaderAfterDataChange()
+    }
+
+    private func refreshStickySpaceHeaderAfterDataChange() {
+        stickySectionIndex = nil
+        collectionView.layoutIfNeeded()
+        updateStickySpaceHeader()
     }
 
     private func toggleSpaceCollapsed(spacePath: String) {
@@ -923,30 +1141,11 @@ final class SearchViewController: UIViewController {
             guard let headerView = collectionView.supplementaryView(
                 forElementKind: SpaceSearchSectionHeaderView.elementKind,
                 at: indexPath
-            ) as? SpaceSearchSectionHeaderView,
-                  let sectionID = dataSource.sectionIdentifier(for: indexPath.section),
-                  case .space(let info) = sectionID,
-                  let spaceResult = spaceResultsByPath[info.spacePath]
-            else { continue }
-
-            let otherSpaces = (latestResponse?.spaces ?? []).filter { !$0.isOpenSpace }
-            let isFirstOther = !info.isOpenSpace && otherSpaces.first?.spacePath == info.spacePath
-            let hasSectionAbove = indexPath.section > 0
-
-            headerView.configure(
-                spaceName: spaceResult.spaceName,
-                icon: spaceResult.icon,
-                isOpenSpace: spaceResult.isOpenSpace,
-                isCollapsed: collapsedSpacePaths.contains(spaceResult.spacePath),
-                summaryText: spaceSummaryText(for: spaceResult),
-                showOtherSpacesDivider: isFirstOther,
-                otherSpacesCount: otherSpaces.count,
-                showSeparatorAboveOtherSpaces: isFirstOther && hasSectionAbove,
-                bookmarkManager: store.bookmarkManager
-            ) { [weak self] in
-                self?.toggleSpaceCollapsed(spacePath: spaceResult.spacePath)
-            }
+            ) as? SpaceSearchSectionHeaderView else { continue }
+            configureSectionHeader(headerView, at: indexPath)
         }
+        stickySectionIndex = nil
+        updateStickySpaceHeader()
     }
 
     private func fileCollapseKey(spacePath: String, groupKey: String) -> String {
@@ -968,10 +1167,14 @@ final class SearchViewController: UIViewController {
             return
         }
 
-        let showStatus = !searchQuery.isEmpty || hasActiveFilters
+        let hasRegexError = !searchQuery.isEmpty && latestResponse?.error != nil
+        let showSummaryRow = isSearching || hasRegexError
+        let showStatus = showSummaryRow || hasActiveFilters
         statusContainer.isHidden = !showStatus
         guard showStatus else {
             activityIndicator.stopAnimating()
+            summaryRow.isHidden = true
+            summaryLabel.text = nil
             return
         }
 
@@ -980,22 +1183,15 @@ final class SearchViewController: UIViewController {
             summaryRow.isHidden = false
             summaryLabel.text = "Searching…"
             summaryLabel.textColor = .secondaryLabel
+        } else if let error = latestResponse?.error, !searchQuery.isEmpty {
+            activityIndicator.stopAnimating()
+            summaryRow.isHidden = false
+            summaryLabel.text = error
+            summaryLabel.textColor = .systemRed
         } else {
             activityIndicator.stopAnimating()
-            if searchQuery.isEmpty {
-                summaryRow.isHidden = true
-                summaryLabel.text = nil
-            } else if let error = latestResponse?.error {
-                summaryRow.isHidden = false
-                summaryLabel.text = error
-                summaryLabel.textColor = .systemRed
-            } else if let response = latestResponse {
-                summaryRow.isHidden = false
-                summaryLabel.textColor = .secondaryLabel
-                summaryLabel.text = overallSummaryText(for: response)
-            } else {
-                summaryRow.isHidden = true
-            }
+            summaryRow.isHidden = true
+            summaryLabel.text = nil
         }
     }
 
@@ -1011,7 +1207,7 @@ final class SearchViewController: UIViewController {
         }
 
         if currentSpaceOnly {
-            let label = currentOpenSpaceName().map { "\($0) Only" } ?? "Current Space"
+            let label = currentOpenSpaceName() ?? "Current Space"
             chipsStack.addArrangedSubview(makeFilterChip(title: label) { [weak self] in
                 self?.setCurrentSpaceOnly(false)
             })
@@ -1129,28 +1325,17 @@ final class SearchViewController: UIViewController {
         var configuration = UIContentUnavailableConfiguration.empty()
         configuration.image = UIImage(systemName: "magnifyingglass")
 
-        let spaces = store.spaces()
         let openName = currentOpenSpaceName()
 
-        if spaces.isEmpty {
+        if openName == nil {
             configuration.text = "No Spaces Yet"
             configuration.secondaryText = "Open or create a Space in Files to search across your notes and folders."
         } else if currentSpaceOnly, let openName {
             configuration.text = "Search in \(openName)"
-            configuration.secondaryText = "Find files, folders, and text inside your open Space."
-        } else if let openName {
-            let otherCount = max(0, spaces.count - 1)
-            configuration.text = "Search Across Spaces"
-            if otherCount == 0 {
-                configuration.secondaryText = "Find files, folders, and text in \(openName)."
-            } else if otherCount == 1 {
-                configuration.secondaryText = "Searches \(openName) first, plus 1 other Space."
-            } else {
-                configuration.secondaryText = "Searches \(openName) first, plus \(otherCount) other Spaces."
-            }
+            configuration.secondaryText = "Find files, folders, and text in \(openName)."
         } else {
             configuration.text = "Search Across Spaces"
-            configuration.secondaryText = "Find files, folders, and note contents across your Spaces."
+            configuration.secondaryText = "Find files, folders, and text across your Spaces."
         }
 
         return configuration
@@ -1168,52 +1353,14 @@ final class SearchViewController: UIViewController {
         }
     }
 
+    /// Reads the active Space's display name from in-memory controller state
+    /// without resolving security-scoped bookmarks or touching disk on the main thread.
     private func currentOpenSpaceName() -> String? {
-        guard let activePath = store.activeWorkspace().map(BookmarkManager.normalizePath) else {
+        guard let activePath = store.activeWorkspace(), !activePath.isEmpty else {
             return nil
         }
-        if let match = store.spaces().first(where: { BookmarkManager.normalizePath($0.path) == activePath }) {
-            return match.name
-        }
-        let fallback = URL(fileURLWithPath: activePath).lastPathComponent
-        return fallback.isEmpty ? nil : fallback
-    }
-
-    private func spaceSummaryText(for space: SpaceSearchResultDto) -> String {
-        let items = space.totalItemMatches
-        let matches = space.totalContentMatches
-        let suffix = space.truncated ? "+" : ""
-
-        if items > 0 && matches > 0 {
-            let itemWord = items == 1 ? "item" : "items"
-            let matchWord = matches == 1 ? "match" : "matches"
-            return "\(items) \(itemWord) · \(matches)\(suffix) \(matchWord)"
-        }
-        if items > 0 {
-            return "\(items)\(suffix) \(items == 1 ? "item" : "items")"
-        }
-        return "\(matches)\(suffix) \(matches == 1 ? "match" : "matches")"
-    }
-
-    private func overallSummaryText(for response: MultiSpaceSearchResponseDto) -> String {
-        guard !response.spaces.isEmpty else {
-            return "No results"
-        }
-
-        var parts: [String] = []
-        if response.totalItemMatches > 0 {
-            let count = response.totalItemMatches
-            parts.append("\(count) \(count == 1 ? "item" : "items")")
-        }
-        if response.totalContentMatches > 0 {
-            let matches = response.totalContentMatches
-            let files = response.totalContentFiles
-            let matchLabel = response.truncated ? "\(matches)+" : "\(matches)"
-            parts.append("\(matchLabel) \(matches == 1 ? "match" : "matches") in \(files) \(files == 1 ? "file" : "files")")
-        }
-        let spaceCount = response.spaces.count
-        let spacePhrase = spaceCount == 1 ? "1 Space" : "\(spaceCount) Spaces"
-        return "\(parts.joined(separator: " · ")) across \(spacePhrase)"
+        let name = URL(fileURLWithPath: activePath).lastPathComponent
+        return name.isEmpty ? nil : name
     }
 
     // MARK: - Selection Helpers
@@ -1245,7 +1392,13 @@ final class SearchViewController: UIViewController {
 // MARK: - UISearchResultsUpdating & UISearchBarDelegate
 
 extension SearchViewController: UISearchResultsUpdating, UISearchBarDelegate {
+    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
+        guard let scope = Scope(rawValue: selectedScope) else { return }
+        setScope(scope)
+    }
+
     func updateSearchResults(for searchController: UISearchController) {
+        guard !isPreservingQueryOnDeactivate else { return }
         let nextQuery = searchController.searchBar.text ?? ""
         guard nextQuery != searchQuery else { return }
         searchQuery = nextQuery
@@ -1268,15 +1421,52 @@ extension SearchViewController: UISearchResultsUpdating, UISearchBarDelegate {
             scheduleSearch(debounced: false)
         }
     }
+
+    /// Once the keyboard goes away (scrolling, tapping a result, Search key),
+    /// leave the search controller's active state but keep the query and its
+    /// results. UIKit hides the navigation bar's title while search is active,
+    /// so this lets the inline "Search" title show while browsing results.
+    /// Deferred a turn so a Cancel tap, which also ends editing, deactivates
+    /// (and clears) through UIKit first.
+    func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
+        DispatchQueue.main.async { [weak self] in
+            self?.deactivateSearchPreservingQuery()
+        }
+    }
+
+    private func deactivateSearchPreservingQuery() {
+        guard searchController.isActive, !searchController.searchBar.isFirstResponder else { return }
+        let text = searchController.searchBar.text
+        isPreservingQueryOnDeactivate = true
+        searchController.isActive = false
+        searchController.searchBar.text = text
+        isPreservingQueryOnDeactivate = false
+    }
 }
 
 // MARK: - UICollectionViewDelegate
 
 extension SearchViewController: UICollectionViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateStickySpaceHeader()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplaySupplementaryView view: UICollectionReusableView,
+        forElementKind elementKind: String,
+        at indexPath: IndexPath
+    ) {
+        view.alpha = indexPath.section == stickySectionIndex ? 0 : 1
+    }
+
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
         guard let row = dataSource.itemIdentifier(for: indexPath) else { return false }
-        if case .openSpaceEmptyNotice = row {
+        switch row {
+        case .openSpaceEmptyNotice, .otherSpacesDivider:
             return false
+        default:
+            break
         }
         return true
     }
@@ -1288,7 +1478,7 @@ extension SearchViewController: UICollectionViewDelegate {
         dismissKeyboardPreservingQuery()
 
         switch row {
-        case .openSpaceEmptyNotice:
+        case .openSpaceEmptyNotice, .otherSpacesDivider:
             break
         case .pathItem(let spacePath, let item):
             if item.isDir {
@@ -1376,7 +1566,7 @@ extension SearchViewController: UICollectionViewDelegate {
         guard let row = dataSource.itemIdentifier(for: indexPath) else { return nil }
 
         switch row {
-        case .openSpaceEmptyNotice:
+        case .openSpaceEmptyNotice, .otherSpacesDivider:
             return nil
 
         case .pathItem(let spacePath, let item):
@@ -1562,6 +1752,23 @@ extension SearchViewController: UICollectionViewDelegate {
                 }
                 return UIMenu(children: actions)
             }
+        }
+    }
+}
+
+// MARK: - Overlay Hosting Collection View
+
+/// Collection view that keeps one overlay subview on top of its cells and lets
+/// its owner re-position it on every layout pass (each scroll step).
+final class OverlayHostingCollectionView: UICollectionView {
+    weak var overlayView: UIView?
+    var onLayoutSubviews: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayoutSubviews?()
+        if let overlayView, subviews.last !== overlayView {
+            bringSubviewToFront(overlayView)
         }
     }
 }

@@ -2,25 +2,18 @@ import UIKit
 
 // MARK: - Space Section Header
 
-/// Section header separating each Space's search results.
+/// Section header naming the Space that the results below belong to. The
+/// search screen also uses one outside the list as the sticky header shown
+/// under the navigation bar while that Space's results scroll beneath it.
 ///
-/// The currently open Space renders prominently with a larger icon, bold title,
-/// and tinted "Current Space" badge. The first non-open Space optionally displays
-/// a clear "Other Spaces" divider above its header so users always know at a
-/// glance which Space each result belongs to.
+/// The currently open Space renders prominently with a larger icon and bold
+/// title.
 final class SpaceSearchSectionHeaderView: UICollectionReusableView {
     static let elementKind = "SpaceSearchSectionHeader"
-
-    private let outerStack = UIStackView()
-    private let otherSpacesBanner = UIView()
-    private let dividerLine = UIView()
-    private let otherSpacesLabel = UILabel()
 
     private let headerControl = UIControl()
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
-    private let currentSpaceBadge = PaddingLabel()
-    private let countLabel = UILabel()
     private let chevronImageView = UIImageView()
 
     private var iconWidthConstraint: NSLayoutConstraint!
@@ -42,22 +35,10 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
         icon: SpaceIconDto,
         isOpenSpace: Bool,
         isCollapsed: Bool,
-        summaryText: String,
-        showOtherSpacesDivider: Bool,
-        otherSpacesCount: Int,
-        showSeparatorAboveOtherSpaces: Bool,
         bookmarkManager: BookmarkManager,
         onToggleCollapse: @escaping () -> Void
     ) {
         self.onToggleCollapse = onToggleCollapse
-
-        otherSpacesBanner.isHidden = !showOtherSpacesDivider
-        dividerLine.isHidden = !showSeparatorAboveOtherSpaces
-        if otherSpacesCount > 1 {
-            otherSpacesLabel.text = "OTHER SPACES · \(otherSpacesCount)"
-        } else {
-            otherSpacesLabel.text = "OTHER SPACES"
-        }
 
         let iconSize: CGFloat = isOpenSpace ? 28 : 22
         let cornerRadius: CGFloat = isOpenSpace ? 7 : 5.5
@@ -88,12 +69,6 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
             nameLabel.textColor = .secondaryLabel
         }
 
-        currentSpaceBadge.isHidden = !isOpenSpace
-
-        countLabel.text = summaryText
-        countLabel.font = .preferredFont(forTextStyle: isOpenSpace ? .footnote : .caption1)
-        countLabel.textColor = isOpenSpace ? .secondaryLabel : .tertiaryLabel
-
         let chevronConfig = UIImage.SymbolConfiguration(
             pointSize: isOpenSpace ? 13 : 12,
             weight: .semibold
@@ -104,48 +79,13 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
         )
         chevronImageView.tintColor = isOpenSpace ? .secondaryLabel : .tertiaryLabel
 
-        headerControl.accessibilityLabel = isOpenSpace
-            ? "\(spaceName), Current Space, \(summaryText)"
-            : "\(spaceName), \(summaryText)"
+        headerControl.accessibilityLabel = spaceName
         headerControl.accessibilityHint = isCollapsed
             ? "Double-tap to expand results in this Space"
             : "Double-tap to collapse results in this Space"
     }
 
     private func configureViews() {
-        outerStack.translatesAutoresizingMaskIntoConstraints = false
-        outerStack.axis = .vertical
-        outerStack.spacing = 6
-        addSubview(outerStack)
-
-        // "OTHER SPACES" separator banner
-        otherSpacesBanner.translatesAutoresizingMaskIntoConstraints = false
-        dividerLine.translatesAutoresizingMaskIntoConstraints = false
-        dividerLine.backgroundColor = .separator
-        otherSpacesBanner.addSubview(dividerLine)
-
-        otherSpacesLabel.translatesAutoresizingMaskIntoConstraints = false
-        let sectionFont = UIFont.preferredFont(forTextStyle: .caption1)
-        otherSpacesLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
-            for: .systemFont(ofSize: sectionFont.pointSize, weight: .semibold)
-        )
-        otherSpacesLabel.adjustsFontForContentSizeCategory = true
-        otherSpacesLabel.textColor = .secondaryLabel
-        otherSpacesBanner.addSubview(otherSpacesLabel)
-
-        NSLayoutConstraint.activate([
-            dividerLine.topAnchor.constraint(equalTo: otherSpacesBanner.topAnchor, constant: 4),
-            dividerLine.leadingAnchor.constraint(equalTo: otherSpacesBanner.leadingAnchor),
-            dividerLine.trailingAnchor.constraint(equalTo: otherSpacesBanner.trailingAnchor),
-            dividerLine.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
-
-            otherSpacesLabel.topAnchor.constraint(equalTo: dividerLine.bottomAnchor, constant: 12),
-            otherSpacesLabel.leadingAnchor.constraint(equalTo: otherSpacesBanner.leadingAnchor, constant: 4),
-            otherSpacesLabel.trailingAnchor.constraint(equalTo: otherSpacesBanner.trailingAnchor, constant: -4),
-            otherSpacesLabel.bottomAnchor.constraint(equalTo: otherSpacesBanner.bottomAnchor, constant: -2),
-        ])
-        outerStack.addArrangedSubview(otherSpacesBanner)
-
         // Interactive Space header row
         headerControl.translatesAutoresizingMaskIntoConstraints = false
         headerControl.isAccessibilityElement = true
@@ -153,6 +93,7 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
         headerControl.addAction(UIAction { [weak self] _ in
             self?.onToggleCollapse?()
         }, for: .touchUpInside)
+        addSubview(headerControl)
 
         let rowStack = UIStackView()
         rowStack.translatesAutoresizingMaskIntoConstraints = false
@@ -173,27 +114,8 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        currentSpaceBadge.text = "Current Space"
-        let badgeBase = UIFont.preferredFont(forTextStyle: .caption2)
-        currentSpaceBadge.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
-            for: .systemFont(ofSize: badgeBase.pointSize, weight: .semibold)
-        )
-        currentSpaceBadge.adjustsFontForContentSizeCategory = true
-        currentSpaceBadge.textColor = .tintColor
-        currentSpaceBadge.backgroundColor = UIColor.tintColor.withAlphaComponent(0.14)
-        currentSpaceBadge.layer.cornerRadius = 9
-        currentSpaceBadge.layer.cornerCurve = .continuous
-        currentSpaceBadge.clipsToBounds = true
-        currentSpaceBadge.edgeInsets = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
-        currentSpaceBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
-        currentSpaceBadge.setContentHuggingPriority(.required, for: .horizontal)
-
         let spacer = UIView()
         spacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
-
-        countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        countLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         chevronImageView.contentMode = .scaleAspectFit
         chevronImageView.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -201,9 +123,7 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
 
         rowStack.addArrangedSubview(iconImageView)
         rowStack.addArrangedSubview(nameLabel)
-        rowStack.addArrangedSubview(currentSpaceBadge)
         rowStack.addArrangedSubview(spacer)
-        rowStack.addArrangedSubview(countLabel)
         rowStack.addArrangedSubview(chevronImageView)
 
         NSLayoutConstraint.activate([
@@ -212,13 +132,81 @@ final class SpaceSearchSectionHeaderView: UICollectionReusableView {
             rowStack.trailingAnchor.constraint(equalTo: headerControl.trailingAnchor, constant: -4),
             rowStack.bottomAnchor.constraint(equalTo: headerControl.bottomAnchor, constant: -6),
 
-            outerStack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            outerStack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            outerStack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            outerStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            headerControl.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            headerControl.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerControl.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerControl.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
+    }
+}
 
-        outerStack.addArrangedSubview(headerControl)
+// MARK: - Other Spaces Divider Cell
+
+/// Non-interactive "OTHER SPACES" banner row placed above the first non-open
+/// Space. It lives in its own section (not inside the sticky Space header) so it
+/// scrolls away naturally instead of pinning to the top.
+final class SearchOtherSpacesDividerCell: UICollectionViewListCell {
+    private let dividerLine = UIView()
+    private let titleLabel = UILabel()
+    private var labelTopToLine: NSLayoutConstraint!
+    private var labelTopToContent: NSLayoutConstraint!
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configureViews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func configure(otherSpacesCount: Int, showsLine: Bool) {
+        titleLabel.text = otherSpacesCount > 1
+            ? "OTHER SPACES · \(otherSpacesCount)"
+            : "OTHER SPACES"
+        dividerLine.isHidden = !showsLine
+        labelTopToLine.isActive = showsLine
+        labelTopToContent.isActive = !showsLine
+
+        isAccessibilityElement = true
+        accessibilityTraits = .header
+        accessibilityLabel = otherSpacesCount > 1
+            ? "Other Spaces, \(otherSpacesCount)"
+            : "Other Spaces"
+    }
+
+    private func configureViews() {
+        automaticallyUpdatesBackgroundConfiguration = false
+        backgroundConfiguration = .clear()
+
+        dividerLine.translatesAutoresizingMaskIntoConstraints = false
+        dividerLine.backgroundColor = .separator
+        contentView.addSubview(dividerLine)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        let sectionFont = UIFont.preferredFont(forTextStyle: .caption1)
+        titleLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+            for: .systemFont(ofSize: sectionFont.pointSize, weight: .semibold)
+        )
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .secondaryLabel
+        contentView.addSubview(titleLabel)
+
+        labelTopToLine = titleLabel.topAnchor.constraint(equalTo: dividerLine.bottomAnchor, constant: 12)
+        labelTopToContent = titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8)
+
+        NSLayoutConstraint.activate([
+            dividerLine.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            dividerLine.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            dividerLine.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            dividerLine.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+
+            labelTopToLine,
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
+            titleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+        ])
     }
 }
 
