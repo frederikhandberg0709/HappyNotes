@@ -45,4 +45,20 @@ In a line containing both bold and italic spans, entering the bold span reveals 
 - Composition text stays in the platform editor until the input method commits it, preserving the logical source caret across reveal transitions.
 - One document history covers committed typing and structural edits. Reveal or collapse creates no edit, undo entry, or save. Opening and saving an unchanged note preserves its bytes verbatim.
 
+## iOS storage access and file coordination
+
+On iOS and iPadOS, `notes-core` continues to perform synchronous plain-path filesystem I/O with zero Apple-specific callbacks or FFI hooks. All platform storage mediation lives at the Swift boundary in `apps/ios/Sources/Storage`:
+
+- **Security-scoped bookmarks (`BookmarkManager`)** persist bookmark blobs keyed by the canonical Space root path Rust stores, resolve stale bookmarks automatically, and wrap every FFI call touching a Space in balanced `startAccessingSecurityScopedResource()` / `stopAccessingSecurityScopedResource()` scopes.
+- **File coordination in Swift (`FileCoordinatorHelper`)** wraps Space FFI reads, writes, renames, moves, and deletions in `NSFileCoordinator(filePresenter:)` on `NotesStore`'s serial background FFI queue. Coordinating in Swift around FFI calls (rather than adding an FFI callback hook into `notes-core` or restricting supported locations) avoids lock inversion between `NotesController`'s Rust `Mutex` and `NSFileCoordinator`/`NSFilePresenter`, keeps `notes-core` platform-independent, and supports iCloud Drive, On My iPhone/iPad, and third-party File Providers (including automatic placeholder download/materialization).
+- **External change detection (`WorkspaceMonitor`)** registers an `NSFilePresenter` on the active Space root (passed to `NSFileCoordinator(filePresenter:)` to suppress self-echoes and paused on scene backgrounding) paired with a `DispatchSourceFileSystemObject` watcher on the active directory for immediate updates on local writes.
+
+## iOS live Markdown hidden syntax (TextKit 1)
+
+`NoteEditorViewController` explicitly uses **TextKit 1** (`MarkdownTextStorage` → `NSLayoutManager` with `MarkdownLayoutManagerDelegate` → `NSTextContainer` → `UITextView(frame:textContainer:)`) rather than TextKit 2:
+
+- **Zero-width hidden glyphs with 1:1 UTF-16 indices:** `MarkdownTextStorage` always holds the exact unmodified Markdown source from `NoteSession`. Ranges in `MarkdownFormattingDto.hidden` (and `collapsed_ranges`) receive `.happyNotesHiddenSyntax`; `MarkdownLayoutManagerDelegate` replaces their glyphs with `.null` (`CGGlyph(0)`) and `.zeroAdvancement` control-character actions so even long hidden link destinations occupy `0.0pt` while every UTF-16 offset remains identical between UIKit and Rust. TextKit 2 lacks a glyph-substitution hook (`NSTextContentStorageDelegate` operates only at paragraph granularity, and tiny-font workarounds leave nonzero horizontal advance that breaks caret rects and hit-testing).
+- **Targeted glyph invalidation:** `MarkdownPresentationApplier` tracks the active hidden ranges and calls `invalidateGlyphs(forCharacterRange:)` + `invalidateLayout(forCharacterRange:)` on the symmetric difference whenever the caret enters or leaves a formatted span.
+- **IME composition safety:** presentation updates are deferred whenever `textView.markedTextRange != nil`, never mutating attributes or characters inside active composition; committed text syncs back to `NoteSession` as soon as `markedTextRange` clears.
+
 See [responsibilities.md](responsibilities.md) for interface boundaries, [milestones.md](milestones.md) for exit criteria, and [backend-decoupling-plan.md](backend-decoupling-plan.md) for the decoupling roadmap.

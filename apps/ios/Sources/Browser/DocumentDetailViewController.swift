@@ -1,17 +1,29 @@
 import UIKit
 
-/// Minimal Milestone 1 root screen verifying end-to-end UIKit <-> NotesFFI wiring
-/// and revision-driven refreshes from `NotesStore`.
-final class RootViewController: UIViewController {
+/// Secondary detail column of the 3-column split view.
+///
+/// Displays the selected file's metadata (with faded extension matching desktop)
+/// or an overview status card showing `notes-core` version and revision counters
+/// when no file is selected. Milestones 3 and 6 will replace this detail view
+/// with `NoteEditorViewController` and `CanvasViewController`.
+final class DocumentDetailViewController: UIViewController {
     private let store: NotesStore
     private var changeObserver: NSObjectProtocol?
 
+    private var selectedEntry: FileEntryDto?
+    private var selectedSpace: SpaceDto?
+
     private let scrollView = UIScrollView()
     private let contentWrapper = UIView()
+    private let iconContainer = UIView()
+    private let iconImageView = UIImageView()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
     private let cardView = UIView()
 
+    private let primaryRowTitleLabel = UILabel()
+    private let primaryRowValueLabel = UILabel()
     private let coreVersionValueLabel = UILabel()
-    private let spacesCountValueLabel = UILabel()
     private let revisionsValueLabel = UILabel()
 
     init(store: NotesStore) {
@@ -33,6 +45,7 @@ final class RootViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        navigationItem.largeTitleDisplayMode = .never
 
         configureLayout()
         updateBorderAppearance()
@@ -46,11 +59,27 @@ final class RootViewController: UIViewController {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.refreshFromStore()
+                self?.refreshContent()
             }
         }
 
-        refreshFromStore()
+        refreshContent()
+    }
+
+    func showFile(_ entry: FileEntryDto, inSpace space: SpaceDto) {
+        selectedEntry = entry
+        selectedSpace = space
+        if isViewLoaded {
+            refreshContent()
+        }
+    }
+
+    func clearSelection() {
+        selectedEntry = nil
+        selectedSpace = nil
+        if isViewLoaded {
+            refreshContent()
+        }
     }
 
     private func configureLayout() {
@@ -75,36 +104,29 @@ final class RootViewController: UIViewController {
         headerStack.alignment = .center
         headerStack.spacing = 10
 
-        let iconContainer = UIView()
         iconContainer.translatesAutoresizingMaskIntoConstraints = false
         iconContainer.backgroundColor = .secondarySystemBackground
         iconContainer.layer.cornerRadius = 18
         iconContainer.layer.cornerCurve = .continuous
 
-        let iconConfig = UIImage.SymbolConfiguration(pointSize: 28, weight: .medium)
-        let iconView = UIImageView(image: UIImage(systemName: "doc.richtext", withConfiguration: iconConfig))
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.tintColor = .label
-        iconView.contentMode = .scaleAspectFit
-        iconContainer.addSubview(iconView)
+        iconImageView.translatesAutoresizingMaskIntoConstraints = false
+        iconImageView.tintColor = .label
+        iconImageView.contentMode = .scaleAspectFit
+        iconContainer.addSubview(iconImageView)
 
         NSLayoutConstraint.activate([
             iconContainer.widthAnchor.constraint(equalToConstant: 64),
             iconContainer.heightAnchor.constraint(equalToConstant: 64),
-            iconView.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: iconContainer.centerYAnchor),
+            iconImageView.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
+            iconImageView.centerYAnchor.constraint(equalTo: iconContainer.centerYAnchor),
         ])
 
-        let titleLabel = UILabel()
-        titleLabel.text = "HappyNotes"
-        titleLabel.font = .preferredFont(forTextStyle: .largeTitle)
+        titleLabel.font = .preferredFont(forTextStyle: .title1)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
 
-        let subtitleLabel = UILabel()
-        subtitleLabel.text = "Local-first Markdown & Infinite Canvas"
         subtitleLabel.font = .preferredFont(forTextStyle: .subheadline)
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = .secondaryLabel
@@ -116,7 +138,7 @@ final class RootViewController: UIViewController {
         headerStack.addArrangedSubview(subtitleLabel)
         stack.addArrangedSubview(headerStack)
 
-        // Info card
+        // Metadata card
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.backgroundColor = .secondarySystemBackground
         cardView.layer.cornerRadius = 16
@@ -130,12 +152,11 @@ final class RootViewController: UIViewController {
         cardView.addSubview(rowsStack)
 
         coreVersionValueLabel.accessibilityIdentifier = "coreVersionValueLabel"
-        spacesCountValueLabel.accessibilityIdentifier = "spacesCountValueLabel"
         revisionsValueLabel.accessibilityIdentifier = "revisionsValueLabel"
 
-        rowsStack.addArrangedSubview(makeRow(title: "Core", valueLabel: coreVersionValueLabel, monospaced: true))
+        rowsStack.addArrangedSubview(makeRow(titleLabel: primaryRowTitleLabel, valueLabel: primaryRowValueLabel, monospaced: false))
         rowsStack.addArrangedSubview(makeSeparator())
-        rowsStack.addArrangedSubview(makeRow(title: "Spaces", valueLabel: spacesCountValueLabel, monospaced: false))
+        rowsStack.addArrangedSubview(makeRow(title: "Core", valueLabel: coreVersionValueLabel, monospaced: true))
         rowsStack.addArrangedSubview(makeSeparator())
         rowsStack.addArrangedSubview(makeRow(title: "Revisions", valueLabel: revisionsValueLabel, monospaced: true))
 
@@ -148,7 +169,7 @@ final class RootViewController: UIViewController {
 
         stack.addArrangedSubview(cardView)
 
-        let maxWidthConstraint = stack.widthAnchor.constraint(lessThanOrEqualToConstant: 440)
+        let maxWidthConstraint = stack.widthAnchor.constraint(lessThanOrEqualToConstant: 460)
         let preferredWidthConstraint = stack.widthAnchor.constraint(
             equalTo: contentWrapper.widthAnchor,
             constant: -40
@@ -180,6 +201,12 @@ final class RootViewController: UIViewController {
     }
 
     private func makeRow(title: String, valueLabel: UILabel, monospaced: Bool) -> UIView {
+        let label = UILabel()
+        label.text = title
+        return makeRow(titleLabel: label, valueLabel: valueLabel, monospaced: monospaced)
+    }
+
+    private func makeRow(titleLabel: UILabel, valueLabel: UILabel, monospaced: Bool) -> UIView {
         let row = UIStackView()
         row.axis = .horizontal
         row.alignment = .center
@@ -187,8 +214,6 @@ final class RootViewController: UIViewController {
         row.isLayoutMarginsRelativeArrangement = true
         row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
 
-        let titleLabel = UILabel()
-        titleLabel.text = title
         titleLabel.font = .preferredFont(forTextStyle: .body)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .secondaryLabel
@@ -205,7 +230,10 @@ final class RootViewController: UIViewController {
         valueLabel.adjustsFontForContentSizeCategory = true
         valueLabel.textColor = .label
         valueLabel.textAlignment = .right
-        valueLabel.numberOfLines = 0
+        valueLabel.numberOfLines = 1
+        valueLabel.adjustsFontSizeToFitWidth = true
+        valueLabel.minimumScaleFactor = 0.8
+        valueLabel.lineBreakMode = .byTruncatingMiddle
 
         row.addArrangedSubview(titleLabel)
         row.addArrangedSubview(valueLabel)
@@ -233,13 +261,45 @@ final class RootViewController: UIViewController {
         cardView.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
     }
 
-    private func refreshFromStore() {
-        let version = store.coreVersion
-        let spaceCount = store.spaces().count
+    private func refreshContent() {
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 28, weight: .medium)
         let rev = store.revisions
 
-        coreVersionValueLabel.text = "notes-core \(version)"
-        spacesCountValueLabel.text = "\(spaceCount)"
+        if let entry = selectedEntry {
+            title = FileDisplayFormatting.plainDisplayName(for: entry)
+            iconImageView.image = UIImage(
+                systemName: FileDisplayFormatting.symbolName(for: entry.kind),
+                withConfiguration: symbolConfig
+            )
+            titleLabel.attributedText = FileDisplayFormatting.attributedDisplayName(
+                for: entry,
+                font: .preferredFont(forTextStyle: .title1)
+            )
+            subtitleLabel.text = FileDisplayFormatting.kindDescription(for: entry.kind)
+
+            primaryRowTitleLabel.text = "Location"
+            primaryRowValueLabel.text = relativePath(for: entry, in: selectedSpace)
+        } else {
+            title = nil
+            iconImageView.image = UIImage(systemName: "doc.richtext", withConfiguration: symbolConfig)
+            titleLabel.text = "HappyNotes"
+            subtitleLabel.text = "Select a note or canvas from your Space"
+
+            primaryRowTitleLabel.text = "Spaces"
+            primaryRowValueLabel.text = "\(store.spaces().count)"
+        }
+
+        coreVersionValueLabel.text = "notes-core \(store.coreVersion)"
         revisionsValueLabel.text = "S\(rev.spaces) · W\(rev.workspace) · B\(rev.bookmarks) · C\(rev.settings)"
+    }
+
+    private func relativePath(for entry: FileEntryDto, in space: SpaceDto?) -> String {
+        guard let space else { return entry.name }
+        let root = BookmarkManager.normalizePath(space.path)
+        let target = BookmarkManager.normalizePath(entry.path)
+        if target.hasPrefix(root + "/") {
+            return space.name + "/" + String(target.dropFirst(root.count + 1))
+        }
+        return entry.name
     }
 }

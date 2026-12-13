@@ -10,7 +10,7 @@
 		A00000090000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000006 /* Assets.xcassets */; };
 		A00000090000000000000002 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000007 /* AppDelegate.swift */; };
 		A00000090000000000000003 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000008 /* SceneDelegate.swift */; };
-		A00000090000000000000004 /* RootViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000009 /* RootViewController.swift */; };
+		A00000090000000000000004 /* MainSplitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000009 /* MainSplitViewController.swift */; };
 		A00000090000000000000005 /* NotesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000A /* NotesStore.swift */; };
 		A00000090000000000000006 /* URLSessionHttpFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000B /* URLSessionHttpFetcher.swift */; };
 		A00000090000000000000007 /* FileManagerTrashProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000C /* FileManagerTrashProvider.swift */; };
@@ -18,6 +18,22 @@
 		A00000090000000000000009 /* NotesStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000E /* NotesStoreTests.swift */; };
 		A0000009000000000000000A /* URLSessionHttpFetcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000000F /* URLSessionHttpFetcherTests.swift */; };
 		A0000009000000000000000B /* FileManagerTrashProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000010 /* FileManagerTrashProviderTests.swift */; };
+		A0000009000000000000000C /* BookmarkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000011 /* BookmarkManager.swift */; };
+		A0000009000000000000000D /* FileCoordinatorHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000012 /* FileCoordinatorHelper.swift */; };
+		A0000009000000000000000E /* WorkspaceMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000013 /* WorkspaceMonitor.swift */; };
+		A0000009000000000000000F /* FileDisplayFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000014 /* FileDisplayFormatting.swift */; };
+		A00000090000000000000010 /* BreadcrumbBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000015 /* BreadcrumbBarView.swift */; };
+		A00000090000000000000011 /* FolderDestinationPickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000016 /* FolderDestinationPickerViewController.swift */; };
+		A00000090000000000000012 /* SpacesSidebarViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000017 /* SpacesSidebarViewController.swift */; };
+		A00000090000000000000013 /* FileBrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000018 /* FileBrowserViewController.swift */; };
+		A00000090000000000000014 /* DocumentDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000019 /* DocumentDetailViewController.swift */; };
+		A00000090000000000000015 /* BookmarkManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000001A /* BookmarkManagerTests.swift */; };
+		A00000090000000000000016 /* WorkspaceOperationsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000001B /* WorkspaceOperationsTests.swift */; };
+		A00000090000000000000017 /* MarkdownTextStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000001C /* MarkdownTextStorage.swift */; };
+		A00000090000000000000018 /* MarkdownPresentationApplier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000001D /* MarkdownPresentationApplier.swift */; };
+		A00000090000000000000019 /* EditorFormattingAccessoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000001E /* EditorFormattingAccessoryView.swift */; };
+		A0000009000000000000001A /* NoteEditorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000001F /* NoteEditorViewController.swift */; };
+		A0000009000000000000001B /* LiveMarkdownEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000020 /* LiveMarkdownEditorTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -39,7 +55,7 @@
 		A00000080000000000000006 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A00000080000000000000007 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A00000080000000000000008 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
-		A00000080000000000000009 /* RootViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000009 /* MainSplitViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainSplitViewController.swift; sourceTree = "<group>"; };
 		A0000008000000000000000A /* NotesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesStore.swift; sourceTree = "<group>"; };
 		A0000008000000000000000B /* URLSessionHttpFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLSessionHttpFetcher.swift; sourceTree = "<group>"; };
 		A0000008000000000000000C /* FileManagerTrashProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileManagerTrashProvider.swift; sourceTree = "<group>"; };
@@ -47,6 +63,22 @@
 		A0000008000000000000000E /* NotesStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesStoreTests.swift; sourceTree = "<group>"; };
 		A0000008000000000000000F /* URLSessionHttpFetcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLSessionHttpFetcherTests.swift; sourceTree = "<group>"; };
 		A00000080000000000000010 /* FileManagerTrashProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileManagerTrashProviderTests.swift; sourceTree = "<group>"; };
+		A00000080000000000000011 /* BookmarkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkManager.swift; sourceTree = "<group>"; };
+		A00000080000000000000012 /* FileCoordinatorHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileCoordinatorHelper.swift; sourceTree = "<group>"; };
+		A00000080000000000000013 /* WorkspaceMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceMonitor.swift; sourceTree = "<group>"; };
+		A00000080000000000000014 /* FileDisplayFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDisplayFormatting.swift; sourceTree = "<group>"; };
+		A00000080000000000000015 /* BreadcrumbBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BreadcrumbBarView.swift; sourceTree = "<group>"; };
+		A00000080000000000000016 /* FolderDestinationPickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderDestinationPickerViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000017 /* SpacesSidebarViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesSidebarViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000018 /* FileBrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowserViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000019 /* DocumentDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentDetailViewController.swift; sourceTree = "<group>"; };
+		A0000008000000000000001A /* BookmarkManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkManagerTests.swift; sourceTree = "<group>"; };
+		A0000008000000000000001B /* WorkspaceOperationsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOperationsTests.swift; sourceTree = "<group>"; };
+		A0000008000000000000001C /* MarkdownTextStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownTextStorage.swift; sourceTree = "<group>"; };
+		A0000008000000000000001D /* MarkdownPresentationApplier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownPresentationApplier.swift; sourceTree = "<group>"; };
+		A0000008000000000000001E /* EditorFormattingAccessoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorFormattingAccessoryView.swift; sourceTree = "<group>"; };
+		A0000008000000000000001F /* NoteEditorViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteEditorViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000020 /* LiveMarkdownEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMarkdownEditorTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -109,6 +141,9 @@
 			isa = PBXGroup;
 			children = (
 				A00000070000000000000006 /* App */,
+				A0000007000000000000000B /* Browser */,
+				A0000007000000000000000C /* Editor */,
+				A0000007000000000000000A /* Storage */,
 				A00000070000000000000007 /* Store */,
 				A00000070000000000000008 /* Generated */,
 			);
@@ -120,7 +155,7 @@
 			children = (
 				A00000080000000000000007 /* AppDelegate.swift */,
 				A00000080000000000000008 /* SceneDelegate.swift */,
-				A00000080000000000000009 /* RootViewController.swift */,
+				A00000080000000000000009 /* MainSplitViewController.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -149,8 +184,45 @@
 				A0000008000000000000000E /* NotesStoreTests.swift */,
 				A0000008000000000000000F /* URLSessionHttpFetcherTests.swift */,
 				A00000080000000000000010 /* FileManagerTrashProviderTests.swift */,
+				A0000008000000000000001A /* BookmarkManagerTests.swift */,
+				A0000008000000000000001B /* WorkspaceOperationsTests.swift */,
+				A00000080000000000000020 /* LiveMarkdownEditorTests.swift */,
 			);
 			path = Tests;
+			sourceTree = "<group>";
+		};
+		A0000007000000000000000A /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				A00000080000000000000011 /* BookmarkManager.swift */,
+				A00000080000000000000012 /* FileCoordinatorHelper.swift */,
+				A00000080000000000000013 /* WorkspaceMonitor.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
+		A0000007000000000000000B /* Browser */ = {
+			isa = PBXGroup;
+			children = (
+				A00000080000000000000014 /* FileDisplayFormatting.swift */,
+				A00000080000000000000015 /* BreadcrumbBarView.swift */,
+				A00000080000000000000016 /* FolderDestinationPickerViewController.swift */,
+				A00000080000000000000017 /* SpacesSidebarViewController.swift */,
+				A00000080000000000000018 /* FileBrowserViewController.swift */,
+				A00000080000000000000019 /* DocumentDetailViewController.swift */,
+			);
+			path = Browser;
+			sourceTree = "<group>";
+		};
+		A0000007000000000000000C /* Editor */ = {
+			isa = PBXGroup;
+			children = (
+				A0000008000000000000001C /* MarkdownTextStorage.swift */,
+				A0000008000000000000001D /* MarkdownPresentationApplier.swift */,
+				A0000008000000000000001E /* EditorFormattingAccessoryView.swift */,
+				A0000008000000000000001F /* NoteEditorViewController.swift */,
+			);
+			path = Editor;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -287,10 +359,23 @@
 				A00000090000000000000008 /* NotesFFI.swift in Sources */,
 				A00000090000000000000002 /* AppDelegate.swift in Sources */,
 				A00000090000000000000003 /* SceneDelegate.swift in Sources */,
-				A00000090000000000000004 /* RootViewController.swift in Sources */,
+				A00000090000000000000004 /* MainSplitViewController.swift in Sources */,
 				A00000090000000000000005 /* NotesStore.swift in Sources */,
 				A00000090000000000000006 /* URLSessionHttpFetcher.swift in Sources */,
 				A00000090000000000000007 /* FileManagerTrashProvider.swift in Sources */,
+				A0000009000000000000000C /* BookmarkManager.swift in Sources */,
+				A0000009000000000000000D /* FileCoordinatorHelper.swift in Sources */,
+				A0000009000000000000000E /* WorkspaceMonitor.swift in Sources */,
+				A0000009000000000000000F /* FileDisplayFormatting.swift in Sources */,
+				A00000090000000000000010 /* BreadcrumbBarView.swift in Sources */,
+				A00000090000000000000011 /* FolderDestinationPickerViewController.swift in Sources */,
+				A00000090000000000000012 /* SpacesSidebarViewController.swift in Sources */,
+				A00000090000000000000013 /* FileBrowserViewController.swift in Sources */,
+				A00000090000000000000014 /* DocumentDetailViewController.swift in Sources */,
+				A00000090000000000000017 /* MarkdownTextStorage.swift in Sources */,
+				A00000090000000000000018 /* MarkdownPresentationApplier.swift in Sources */,
+				A00000090000000000000019 /* EditorFormattingAccessoryView.swift in Sources */,
+				A0000009000000000000001A /* NoteEditorViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -301,6 +386,9 @@
 				A00000090000000000000009 /* NotesStoreTests.swift in Sources */,
 				A0000009000000000000000A /* URLSessionHttpFetcherTests.swift in Sources */,
 				A0000009000000000000000B /* FileManagerTrashProviderTests.swift in Sources */,
+				A00000090000000000000015 /* BookmarkManagerTests.swift in Sources */,
+				A00000090000000000000016 /* WorkspaceOperationsTests.swift in Sources */,
+				A0000009000000000000001B /* LiveMarkdownEditorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,7 +1,8 @@
 import Foundation
 
 /// Single app-level owner of `NotesController`, its cached revision counters,
-/// and the FFI threading policy for HappyNotes on iOS and iPadOS.
+/// security-scoped Space bookmarks, file coordination, and the FFI threading
+/// policy for HappyNotes on iOS and iPadOS.
 ///
 /// ## FFI Dispatch Policy
 ///
@@ -13,17 +14,21 @@ import Foundation
 ///      `livePresentation`, formatting, keystroke handlers, outline, collapse)
 ///    - Open `CanvasSession` gestures, guide snapping, and undo/redo
 ///    - Lightweight `NotesController` state reads and fast mutations (`version`,
-///      `revisions`, `activeWorkspace`, `spaces`, `bookmarks`, `settings`)
+///      `revisions`, `activeWorkspace`, `spaces`, `bookmarks`, `settings`,
+///      `ancestorFolders`)
 ///
 /// 2. **Serial background queue (`performBackground`)** — off-main-thread lane
 ///    backed by a dedicated serial `DispatchQueue` (`.userInitiated`) for slow,
-///    filesystem-scanning, or network-backed `NotesController` calls:
+///    filesystem-scanning, file-coordinated, or network-backed `NotesController`
+///    calls:
 ///    - `searchWorkspace`
 ///    - `refreshQuickOpen` / `searchQuickOpen`
 ///    - `fetchLinkPreview` (**hard requirement:** invokes `PlatformHttpFetcher.get`
 ///      synchronously from Rust and MUST NEVER run on the main thread)
-///    - Large `listDirectory` scans, `folderStats`, `moveItems`, `duplicateItem`,
-///      `trashItem`, and `rewriteClosedCanvases`
+///    - Coordinated Space & workspace I/O (`openSpace`, `createSpace`,
+///      `listDirectory`, `folderStats`, `createMarkdownFile`, `createCanvasFile`,
+///      `createFolder`, `renameItem`, `moveItems`, `duplicateItem`, `trashItem`,
+///      `rewriteClosedCanvases`)
 ///
 /// > Note: `NotesController` currently serializes calls behind a single Rust
 /// > `Mutex` in `crates/notes-ffi/src/lib.rs`, so long background calls can
@@ -48,20 +53,26 @@ final class NotesStore {
         static let tabs = ChangeSet(rawValue: 1 << 4)
     }
 
-    static let didChangeNotification = Notification.Name("NotesStoreDidChangeNotification")
-    static let spacesDidChangeNotification = Notification.Name("NotesStoreSpacesDidChangeNotification")
-    static let workspaceDidChangeNotification = Notification.Name("NotesStoreWorkspaceDidChangeNotification")
-    static let bookmarksDidChangeNotification = Notification.Name("NotesStoreBookmarksDidChangeNotification")
-    static let settingsDidChangeNotification = Notification.Name("NotesStoreSettingsDidChangeNotification")
-    static let tabsDidChangeNotification = Notification.Name("NotesStoreTabsDidChangeNotification")
+    nonisolated static let didChangeNotification = Notification.Name("NotesStoreDidChangeNotification")
+    nonisolated static let spacesDidChangeNotification = Notification.Name("NotesStoreSpacesDidChangeNotification")
+    nonisolated static let workspaceDidChangeNotification = Notification.Name("NotesStoreWorkspaceDidChangeNotification")
+    nonisolated static let bookmarksDidChangeNotification = Notification.Name("NotesStoreBookmarksDidChangeNotification")
+    nonisolated static let settingsDidChangeNotification = Notification.Name("NotesStoreSettingsDidChangeNotification")
+    nonisolated static let tabsDidChangeNotification = Notification.Name("NotesStoreTabsDidChangeNotification")
 
-    static let changedSlicesKey = "changedSlices"
-    static let revisionsKey = "revisions"
+    /// Posted when external filesystem changes (Files app, iCloud sync, or
+    /// another app) are observed inside the active Space.
+    nonisolated static let externalDirectoryChangeNotification = Notification.Name("NotesStoreExternalDirectoryChangeNotification")
+
+    nonisolated static let changedSlicesKey = "changedSlices"
+    nonisolated static let revisionsKey = "revisions"
+    nonisolated static let changedDirectoryPathKey = "changedDirectoryPath"
 
     static let shared = NotesStore()
 
     let dataDirectoryURL: URL
     let notificationCenter: NotificationCenter
+    let bookmarkManager: BookmarkManager
 
     /// Single serial background queue for slow FFI calls (see FFI Dispatch Policy).
     private let backgroundQueue = DispatchQueue(
@@ -70,6 +81,14 @@ final class NotesStore {
     )
 
     private let controller: NotesController
+    private lazy var workspaceMonitor: WorkspaceMonitor = WorkspaceMonitor(
+        bookmarkManager: bookmarkManager
+    ) { [weak self] changedPath in
+        guard let self else { return }
+        Task { @MainActor [weak self] in
+            await self?.handleExternalChange(changedPath: changedPath)
+        }
+    }
 
     /// Cached monotonic revision counters from Rust.
     private(set) var revisions: ControllerRevisionsDto
@@ -103,6 +122,8 @@ final class NotesStore {
             withIntermediateDirectories: true
         )
 
+        self.bookmarkManager = BookmarkManager(dataDirectory: dataDirectory)
+
         let controller = NotesController.withPlatformHooks(
             dataDir: dataDirectory.path,
             httpFetcher: httpFetcher,
@@ -122,13 +143,49 @@ final class NotesStore {
         return baseURL.appendingPathComponent("HappyNotes", isDirectory: true)
     }
 
+    static func localDocumentsDirectoryURL(fileManager: FileManager = .default) -> URL {
+        (try? fileManager.url(
+            for: .documentDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )) ?? fileManager.temporaryDirectory
+    }
+
+    // MARK: - External Change Monitoring Lifecycle
+
+    func monitorWorkspace(spaceRoot: String?, directoryPath: String?) {
+        workspaceMonitor.monitor(spaceRoot: spaceRoot, directoryPath: directoryPath)
+    }
+
+    func pauseExternalMonitoring() {
+        workspaceMonitor.pause()
+    }
+
+    func resumeExternalMonitoring() {
+        workspaceMonitor.resume()
+    }
+
+    private func handleExternalChange(changedPath: String?) async {
+        await reloadSpaces()
+        var userInfo: [AnyHashable: Any] = [:]
+        if let changedPath {
+            userInfo[Self.changedDirectoryPathKey] = changedPath
+        }
+        notificationCenter.post(
+            name: Self.externalDirectoryChangeNotification,
+            object: self,
+            userInfo: userInfo
+        )
+    }
+
     // MARK: - FFI Dispatch Entry Points
 
     /// Runs an interactive or lightweight `NotesController` call synchronously on
     /// the main thread and emits revision notifications for any counters that moved.
     ///
-    /// Never call slow scanning or network-backed methods (such as
-    /// `fetchLinkPreview` or `searchWorkspace`) inside this closure.
+    /// Never call slow scanning, file-coordinated, or network-backed methods
+    /// (such as `fetchLinkPreview` or `searchWorkspace`) inside this closure.
     @discardableResult
     func performInteractive<T>(_ operation: (NotesController) throws -> T) rethrows -> T {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -138,9 +195,9 @@ final class NotesStore {
         return try operation(controller)
     }
 
-    /// Runs a slow, filesystem-scanning, or network-backed `NotesController` call
-    /// on the serial background FFI queue, then reconciles revision counters on
-    /// the main actor before returning.
+    /// Runs a slow, filesystem-scanning, file-coordinated, or network-backed
+    /// `NotesController` call on the serial background FFI queue, then reconciles
+    /// revision counters on the main actor before returning.
     func performBackground<T: Sendable>(
         _ operation: @escaping @Sendable (NotesController) throws -> T
     ) async throws -> T {
@@ -229,14 +286,20 @@ final class NotesStore {
         return changed
     }
 
-    // MARK: - Convenience Snapshots & Guarded Calls
+    // MARK: - Spaces
 
     func spaces() -> [SpaceDto] {
-        performInteractive { $0.spaces() }
+        bookmarkManager.withAccessToAllBookmarks {
+            performInteractive { $0.spaces() }
+        }
     }
 
     func activeWorkspace() -> String? {
         performInteractive { $0.activeWorkspace() }
+    }
+
+    func spaceAccessState(for space: SpaceDto) -> SpaceAccessState {
+        bookmarkManager.accessState(forSpacePath: space.path)
     }
 
     func bookmarks() -> [BookmarkDto] {
@@ -247,11 +310,527 @@ final class NotesStore {
         performInteractive { $0.settings() }
     }
 
+    func ancestorFolders(path: String) -> [String] {
+        performInteractive { $0.ancestorFolders(path: path) }
+    }
+
+    /// Opens a user-picked folder as a Space, persisting its security-scoped
+    /// bookmark keyed by the canonical path Rust stores.
+    @discardableResult
+    func openSpace(at folderURL: URL) async throws -> SpaceDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        let openedPath: String = try await performBackground { controller in
+            let started = folderURL.startAccessingSecurityScopedResource()
+            defer {
+                if started {
+                    folderURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            try FileCoordinatorHelper.coordinateWriting(
+                at: folderURL,
+                options: .forMerging,
+                presenter: presenter
+            ) { coordinatedURL in
+                try controller.openWorkspace(folder: coordinatedURL.path)
+            }
+
+            let canonicalPath = controller.activeWorkspace() ?? BookmarkManager.normalizePath(folderURL.path)
+            _ = try? bookmarkManager.saveBookmark(for: folderURL, underSpacePath: canonicalPath)
+            return canonicalPath
+        }
+
+        if let match = spaces().first(where: { BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(openedPath) }) {
+            return match
+        }
+        return SpaceDto(
+            path: openedPath,
+            name: URL(fileURLWithPath: openedPath).lastPathComponent,
+            displayPath: openedPath,
+            lastOpenedMs: 0,
+            pinned: false,
+            icon: .none
+        )
+    }
+
+    /// Creates a new Space folder inside `parentURL`, opens it, and saves a
+    /// persistent security-scoped bookmark (falling back to the parent folder's
+    /// bookmark if the File Provider disallows child bookmarks).
+    @discardableResult
+    func createSpace(inParent parentURL: URL, name: String) async throws -> SpaceDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        let createdPath: String = try await performBackground { controller in
+            let started = parentURL.startAccessingSecurityScopedResource()
+            defer {
+                if started {
+                    parentURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let path = try FileCoordinatorHelper.coordinateWriting(
+                at: parentURL,
+                options: .forMerging,
+                presenter: presenter
+            ) { coordinatedParent in
+                try controller.createSpace(parentDir: coordinatedParent.path, name: name)
+            }
+
+            let createdURL = URL(fileURLWithPath: path)
+            do {
+                try bookmarkManager.saveBookmark(for: createdURL, underSpacePath: path)
+            } catch {
+                try? bookmarkManager.associateBookmark(from: parentURL, withSpacePath: path)
+            }
+            return path
+        }
+
+        if let match = spaces().first(where: { BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(createdPath) }) {
+            return match
+        }
+        return SpaceDto(
+            path: createdPath,
+            name: URL(fileURLWithPath: createdPath).lastPathComponent,
+            displayPath: createdPath,
+            lastOpenedMs: 0,
+            pinned: false,
+            icon: .none
+        )
+    }
+
+    /// Opens an already-registered Space via its stored security-scoped bookmark.
+    func openExistingSpace(_ space: SpaceDto) async throws {
+        let state = spaceAccessState(for: space)
+        switch state {
+        case .accessible:
+            break
+        case .missing:
+            throw SpaceAccessError.missingFolder(path: space.path)
+        case .permissionRevoked:
+            throw SpaceAccessError.permissionRevoked(path: space.path)
+        }
+
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+        let spacePath = space.path
+
+        try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: spacePath) {
+                let url = URL(fileURLWithPath: spacePath)
+                try FileCoordinatorHelper.coordinateReading(
+                    at: url,
+                    options: .withoutChanges,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.openWorkspace(folder: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    /// Re-authorizes a missing or permission-revoked Space with a newly picked
+    /// folder URL, removing the stale entry if the path changed.
+    @discardableResult
+    func reauthorizeSpace(_ oldSpace: SpaceDto, with newURL: URL) async throws -> SpaceDto {
+        let wasPinned = oldSpace.pinned
+        let opened = try await openSpace(at: newURL)
+        if BookmarkManager.normalizePath(oldSpace.path) != BookmarkManager.normalizePath(opened.path) {
+            removeSpace(path: oldSpace.path)
+        }
+        if wasPinned {
+            setSpacePinned(path: opened.path, pinned: true)
+        }
+        return spaces().first(where: { BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(opened.path) }) ?? opened
+    }
+
+    func setSpacePinned(path: String, pinned: Bool) {
+        performInteractive { $0.setSpacePinned(path: path, pinned: pinned) }
+    }
+
+    func removeSpace(path: String) {
+        bookmarkManager.removeBookmark(forSpaceRoot: path)
+        performInteractive { $0.removeSpace(path: path) }
+    }
+
+    func setSpaceEmoji(folder: String, emoji: String) async throws {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: folder) {
+                let url = URL(fileURLWithPath: folder)
+                try FileCoordinatorHelper.coordinateWriting(
+                    at: url,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { _ in
+                    try controller.setSpaceEmoji(folder: folder, emoji: emoji)
+                }
+            }
+        }
+    }
+
+    func setSpaceImage(folder: String, imageURL: URL) async throws {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        try await performBackground { controller in
+            let imageAccessStarted = imageURL.startAccessingSecurityScopedResource()
+            defer {
+                if imageAccessStarted {
+                    imageURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            try bookmarkManager.withAccess(toPath: folder) {
+                let folderURL = URL(fileURLWithPath: folder)
+                try FileCoordinatorHelper.coordinateWriting(
+                    at: folderURL,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { _ in
+                    try controller.setSpaceImage(folder: folder, imagePath: imageURL.path)
+                }
+            }
+        }
+    }
+
+    func clearSpaceIcon(folder: String) async throws {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: folder) {
+                let folderURL = URL(fileURLWithPath: folder)
+                try FileCoordinatorHelper.coordinateWriting(
+                    at: folderURL,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { _ in
+                    try controller.clearSpaceIcon(folder: folder)
+                }
+            }
+        }
+    }
+
+    func reloadSpaces() async {
+        let bookmarkManager = self.bookmarkManager
+        await performBackground { controller in
+            bookmarkManager.withAccessToAllBookmarks {
+                controller.reloadSpaces()
+            }
+        }
+    }
+
+    // MARK: - Workspace Filesystem Operations (Coordinated & Background)
+
+    func listDirectory(folder: String) async throws -> [FileEntryDto] {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: folder) {
+                let url = URL(fileURLWithPath: folder)
+                return try FileCoordinatorHelper.coordinateReading(
+                    at: url,
+                    options: .withoutChanges,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.listDirectory(folder: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    func folderStats(folder: String) async throws -> FolderStatsDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: folder) {
+                let url = URL(fileURLWithPath: folder)
+                return try FileCoordinatorHelper.coordinateReading(
+                    at: url,
+                    options: .withoutChanges,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.folderStats(folder: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func createMarkdownFile(in folder: String) async throws -> FileEntryDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: folder) {
+                let url = URL(fileURLWithPath: folder)
+                return try FileCoordinatorHelper.coordinateWriting(
+                    at: url,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.createMarkdownFile(folder: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func createCanvasFile(in folder: String) async throws -> FileEntryDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: folder) {
+                let url = URL(fileURLWithPath: folder)
+                return try FileCoordinatorHelper.coordinateWriting(
+                    at: url,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.createCanvasFile(folder: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func createFolder(in parent: String) async throws -> FileEntryDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: parent) {
+                let url = URL(fileURLWithPath: parent)
+                return try FileCoordinatorHelper.coordinateWriting(
+                    at: url,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.createFolder(parent: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    /// Renames `entry` to `newName` and rewrites relative references in closed
+    /// `.canvas.json` files inside the active workspace, matching desktop.
+    @discardableResult
+    func renameItem(
+        entry: FileEntryDto,
+        newName: String
+    ) async throws -> (newPath: String, rewriteReport: ClosedCanvasRewriteReportDto) {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+        let currentURL = URL(fileURLWithPath: entry.path)
+        let targetURL = currentURL.deletingLastPathComponent().appendingPathComponent(newName)
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: entry.path) {
+                let newPath = try FileCoordinatorHelper.coordinateRename(
+                    from: currentURL,
+                    to: targetURL,
+                    presenter: presenter
+                ) { _, _ in
+                    try controller.renameItem(currentPath: entry.path, newName: newName)
+                }
+
+                let report: ClosedCanvasRewriteReportDto
+                if newPath != entry.path {
+                    let relocation = ReferenceRelocationDto(
+                        oldPath: entry.path,
+                        newPath: newPath,
+                        isDir: entry.isDir
+                    )
+                    report = controller.rewriteClosedCanvases(relocations: [relocation])
+                } else {
+                    report = ClosedCanvasRewriteReportDto(
+                        scanned: 0,
+                        updated: 0,
+                        skippedOpen: 0,
+                        skippedUnreadable: 0
+                    )
+                }
+                return (newPath, report)
+            }
+        }
+    }
+
+    /// Moves `entries` into `destinationDir` and rewrites relative references in
+    /// closed `.canvas.json` files inside the active workspace, matching desktop.
+    @discardableResult
+    func moveItems(
+        entries: [FileEntryDto],
+        to destinationDir: String
+    ) async throws -> (outcome: MoveItemsOutcomeDto, rewriteReport: ClosedCanvasRewriteReportDto) {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+        let sourcePaths = entries.map(\.path)
+        let sourceURLs = sourcePaths.map { URL(fileURLWithPath: $0) }
+        let destinationURL = URL(fileURLWithPath: destinationDir)
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: destinationDir) {
+                let outcome = try FileCoordinatorHelper.coordinateMoving(
+                    sources: sourceURLs,
+                    destinationFolder: destinationURL,
+                    presenter: presenter
+                ) {
+                    controller.moveItems(sourcePaths: sourcePaths, destinationDir: destinationDir)
+                }
+
+                let report: ClosedCanvasRewriteReportDto
+                if !outcome.moved.isEmpty {
+                    let relocations = outcome.moved.map {
+                        ReferenceRelocationDto(
+                            oldPath: $0.oldPath,
+                            newPath: $0.newPath,
+                            isDir: $0.isDir
+                        )
+                    }
+                    report = controller.rewriteClosedCanvases(relocations: relocations)
+                } else {
+                    report = ClosedCanvasRewriteReportDto(
+                        scanned: 0,
+                        updated: 0,
+                        skippedOpen: 0,
+                        skippedUnreadable: 0
+                    )
+                }
+                return (outcome, report)
+            }
+        }
+    }
+
+    @discardableResult
+    func duplicateItem(path: String) async throws -> FileEntryDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+        let parentURL = URL(fileURLWithPath: path).deletingLastPathComponent()
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: path) {
+                try FileCoordinatorHelper.coordinateWriting(
+                    at: parentURL,
+                    options: .forMerging,
+                    presenter: presenter
+                ) { _ in
+                    try controller.duplicateItem(sourcePath: path)
+                }
+            }
+        }
+    }
+
+    func trashItem(path: String) async throws {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+        let itemURL = URL(fileURLWithPath: path)
+
+        try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: path) {
+                try FileCoordinatorHelper.coordinateWriting(
+                    at: itemURL,
+                    options: .forDeleting,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.trashItem(path: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
     /// Always executes on the serial background queue so `PlatformHttpFetcher.get`
     /// never blocks the main thread.
     func fetchLinkPreview(pageUrl: String) async throws -> CachedLinkPreviewDto {
         try await performBackground { controller in
             try controller.fetchLinkPreview(pageUrl: pageUrl)
+        }
+    }
+
+    // MARK: - Note Sessions (Coordinated I/O + Main-Thread Editing)
+
+    /// Opens a `NoteSession` on the background queue with security-scoped access
+    /// and `NSFileCoordinator` reading coordination (materializing iCloud Drive
+    /// placeholders if needed). Interactive editing calls on the returned
+    /// `NoteSession` run synchronously on the main thread per the FFI Dispatch Policy.
+    func openNoteSession(path: String) async throws -> NoteSession {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: path) {
+                let url = URL(fileURLWithPath: path)
+                return try FileCoordinatorHelper.coordinateReading(
+                    at: url,
+                    options: [],
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try controller.openNoteSession(path: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    /// Checks whether the backing file for `session` changed on disk since it was
+    /// opened or last saved, wrapped in security-scoped access.
+    func noteSessionDiskChanged(_ session: NoteSession, path: String) throws -> Bool {
+        try bookmarkManager.withAccess(toPath: path) {
+            try session.diskChanged()
+        }
+    }
+
+    /// Saves `session` back to its file using `NSFileCoordinator` writing access
+    /// on the background queue. Preserves original bytes verbatim if unmodified.
+    @discardableResult
+    func saveNoteSession(_ session: NoteSession, path: String) async throws -> UInt64 {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { _ in
+            try bookmarkManager.withAccess(toPath: path) {
+                let url = URL(fileURLWithPath: path)
+                return try FileCoordinatorHelper.coordinateWriting(
+                    at: url,
+                    options: [],
+                    presenter: presenter
+                ) { _ in
+                    try session.save()
+                }
+            }
+        }
+    }
+
+    /// Saves `session` to a new path (for example during a Save As conflict resolution)
+    /// using `NSFileCoordinator` writing access on the background queue.
+    @discardableResult
+    func saveNoteSessionAs(_ session: NoteSession, to destinationPath: String) async throws -> UInt64 {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+
+        return try await performBackground { _ in
+            try bookmarkManager.withAccess(toPath: destinationPath) {
+                let url = URL(fileURLWithPath: destinationPath)
+                return try FileCoordinatorHelper.coordinateWriting(
+                    at: url,
+                    options: .forReplacing,
+                    presenter: presenter
+                ) { coordinatedURL in
+                    try session.saveAs(path: coordinatedURL.path)
+                }
+            }
+        }
+    }
+
+    func closeNoteSession(_ session: NoteSession) {
+        performInteractive { controller in
+            _ = controller.closeNoteSession(sessionId: session.id())
         }
     }
 }

@@ -3,13 +3,13 @@ import XCTest
 
 final class FileManagerTrashProviderTests: XCTestCase {
     func testInvokesTrashHandlerWithFileURL() throws {
-        var trashedURLs: [URL] = []
+        let recorded = URLRecorder()
         let provider = FileManagerTrashProvider { url in
-            trashedURLs.append(url)
+            recorded.append(url)
         }
 
         try provider.trashPath(path: "/tmp/example-note.md")
-        XCTAssertEqual(trashedURLs, [URL(fileURLWithPath: "/tmp/example-note.md")])
+        XCTAssertEqual(recorded.values, [URL(fileURLWithPath: "/tmp/example-note.md")])
     }
 
     func testEmptyPathThrowsPresentableError() {
@@ -50,5 +50,22 @@ final class FileManagerTrashProviderTests: XCTestCase {
             }
             XCTAssertFalse(message.isEmpty)
         }
+    }
+}
+
+private final class URLRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        storage.append(url)
+        lock.unlock()
+    }
+
+    var values: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
     }
 }
