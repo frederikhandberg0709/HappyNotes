@@ -240,6 +240,48 @@ final class BookmarksTests: XCTestCase {
         XCTAssertEqual(screen.emptyStateTextForTesting, "No Space Open")
     }
 
+    func testFilterMatchesAreHighlightedInNameAndFolder() {
+        XCTAssertEqual(
+            BookmarksViewController.matchRanges(of: "sho", in: "Cut shortcut").map { [$0.start, $0.end] },
+            [[4, 7]]
+        )
+        XCTAssertEqual(
+            BookmarksViewController.matchRanges(of: "SHO", in: "Shopping shoes").map { [$0.start, $0.end] },
+            [[0, 3], [9, 12]]
+        )
+        XCTAssertTrue(BookmarksViewController.matchRanges(of: "", in: "Ideas").isEmpty)
+        // UTF-16 offsets, so emoji before a match don't shift the highlight.
+        XCTAssertEqual(
+            BookmarksViewController.matchRanges(of: "plan", in: "🚀 Plan").map { [$0.start, $0.end] },
+            [[3, 7]]
+        )
+
+        let bookmark = BookmarkDto(
+            path: "Shop/Shopping.canvas.json",
+            absolutePath: "/tmp/Shop/Shopping.canvas.json",
+            name: "Shopping.canvas.json",
+            baseName: "Shopping",
+            visibleExtension: ".canvas",
+            relativeDir: "Shop",
+            kind: .canvas,
+            bookmarkedAt: "2026-12-05T13:45:12Z",
+            exists: true
+        )
+        let cell = UICollectionViewListCell()
+        BookmarksViewController.configure(cell, with: bookmark, filter: "sho")
+        let content = try? XCTUnwrap(cell.contentConfiguration as? UIListContentConfiguration)
+        let name = content?.attributedText
+        let folder = content?.secondaryAttributedText
+        XCTAssertEqual(name?.string, "Shopping.canvas")
+        XCTAssertNotNil(name?.attribute(.backgroundColor, at: 0, effectiveRange: nil), "Match in the name is highlighted")
+        XCTAssertNil(name?.attribute(.backgroundColor, at: 4, effectiveRange: nil), "The rest of the name is not")
+        XCTAssertNotNil(folder?.attribute(.backgroundColor, at: 0, effectiveRange: nil), "Match in the folder is highlighted")
+
+        BookmarksViewController.configure(cell, with: bookmark, filter: "")
+        let plain = (cell.contentConfiguration as? UIListContentConfiguration)?.attributedText
+        XCTAssertNil(plain?.attribute(.backgroundColor, at: 0, effectiveRange: nil), "No filter, no highlight")
+    }
+
     func testShortDatesMatchDesktop() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
@@ -279,7 +321,10 @@ final class BookmarksTests: XCTestCase {
         let nav = UINavigationController(rootViewController: screen)
         nav.navigationBar.prefersLargeTitles = true
         let window = host(nav)
-        for (style, name): (UIUserInterfaceStyle, String) in [(.light, "light"), (.dark, "dark")] {
+        for (style, name, filter): (UIUserInterfaceStyle, String, String) in [
+            (.light, "light", ""), (.dark, "dark", ""), (.dark, "dark-filtered", "id"),
+        ] {
+            screen.setFilterForTesting(filter)
             window.overrideUserInterfaceStyle = style
             window.layoutIfNeeded()
             try? await Task.sleep(nanoseconds: 300_000_000)

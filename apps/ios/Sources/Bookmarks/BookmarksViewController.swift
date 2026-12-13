@@ -98,8 +98,12 @@ final class BookmarksViewController: UIViewController {
         applySnapshot(animated: animated)
     }
 
+    private var trimmedFilterQuery: String {
+        filterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var visibleBookmarks: [BookmarkDto] {
-        let query = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = trimmedFilterQuery.lowercased()
         guard !query.isEmpty else { return allBookmarks }
         // Desktop filters on the Space-relative path, so folder names match too.
         return allBookmarks.filter { $0.path.lowercased().contains(query) }
@@ -197,7 +201,7 @@ final class BookmarksViewController: UIViewController {
 
         let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, path in
             guard let self, let bookmark = self.bookmarksByPath[path] else { return }
-            Self.configure(cell, with: bookmark)
+            Self.configure(cell, with: bookmark, filter: self.trimmedFilterQuery)
         }
         let headerRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: Self.headerElementKind
@@ -222,18 +226,29 @@ final class BookmarksViewController: UIViewController {
         header.contentConfiguration = content
     }
 
-    private static func configure(_ cell: UICollectionViewListCell, with bookmark: BookmarkDto) {
+    /// Highlights `filter` in the name and folder the same way Search highlights
+    /// its matches (the filter matches the Space-relative path, so folders count).
+    static func configure(_ cell: UICollectionViewListCell, with bookmark: BookmarkDto, filter: String) {
         var content = bookmark.relativeDir.isEmpty ? cell.defaultContentConfiguration() : .subtitleCell()
         let missing = !bookmark.exists
-        content.attributedText = FileDisplayFormatting.attributedFileName(
+        content.attributedText = FileDisplayFormatting.attributedHighlightedFileName(
             baseName: bookmark.baseName,
             visibleExtension: bookmark.visibleExtension,
+            baseMatches: matchRanges(of: filter, in: bookmark.baseName),
+            extensionMatches: matchRanges(of: filter, in: bookmark.visibleExtension),
+            font: content.textProperties.font,
             textColor: missing ? .secondaryLabel : .label
         )
         content.textProperties.numberOfLines = 1
         if !bookmark.relativeDir.isEmpty {
-            content.secondaryText = bookmark.relativeDir
-            content.secondaryTextProperties.color = .secondaryLabel
+            content.secondaryAttributedText = FileDisplayFormatting.attributedHighlightedFileName(
+                baseName: bookmark.relativeDir,
+                visibleExtension: "",
+                baseMatches: matchRanges(of: filter, in: bookmark.relativeDir),
+                extensionMatches: [],
+                font: content.secondaryTextProperties.font,
+                textColor: .secondaryLabel
+            )
             content.secondaryTextProperties.numberOfLines = 1
             content.secondaryTextProperties.lineBreakMode = .byTruncatingHead
         }
@@ -379,6 +394,22 @@ final class BookmarksViewController: UIViewController {
             UIMenu(options: .displayInline, children: [reveal, copyPath]),
             UIMenu(options: .displayInline, children: [remove]),
         ])
+    }
+
+    /// Case-insensitive, non-overlapping UTF-16 ranges of `query` in `text`.
+    static func matchRanges(of query: String, in text: String) -> [TextRangeDto] {
+        guard !query.isEmpty, !text.isEmpty else { return [] }
+        let haystack = text as NSString
+        var ranges: [TextRangeDto] = []
+        var searchRange = NSRange(location: 0, length: haystack.length)
+        while searchRange.length > 0 {
+            let found = haystack.range(of: query, options: [.caseInsensitive], range: searchRange)
+            guard found.location != NSNotFound, found.length > 0 else { break }
+            ranges.append(TextRangeDto(start: UInt32(found.location), end: UInt32(NSMaxRange(found))))
+            let next = NSMaxRange(found)
+            searchRange = NSRange(location: next, length: haystack.length - next)
+        }
+        return ranges
     }
 
     private static func fileEntry(for bookmark: BookmarkDto) -> FileEntryDto {
