@@ -1,0 +1,459 @@
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use notes_ffi::{
+    CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto, CanvasSizeDto,
+    EntryKindDto, GuideRectDto, HttpResponseDto, InlineFormatDto, NewCanvasCardDto,
+    NotesController, NotesError, PlatformHttpFetcher, PlatformTrashProvider,
+    PresentationRequestDto, SearchOptionsDto, SpaceIconDto, ThemeModeDto,
+};
+
+const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
+
+struct TempWorkspace {
+    root: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new(label: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "notes_ffi_{label}_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        Self { root }
+    }
+
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn end_to_end_space_note_editor_search_canvas_relink_and_closed_canvas_rewrite() {
+    let tmp = TempWorkspace::new("round_trip");
+    let data_dir = tmp.path().join("app_data");
+    let spaces_parent = tmp.path().join("spaces");
+    let external_dir = tmp.path().join("external");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&spaces_parent).unwrap();
+    fs::create_dir_all(&external_dir).unwrap();
+
+    let controller = NotesController::new(data_dir.to_string_lossy().into_owned());
+    assert_eq!(controller.version(), notes_core::core_version());
+    assert!(!controller.supported_code_languages().is_empty());
+
+    // 1. Create and open a Space, set an emoji icon, verify SpaceDto & revisions.
+    let space_path = controller
+        .create_space(spaces_parent.to_string_lossy().into_owned(), "Work".into())
+        .expect("create space");
+    assert_eq!(controller.active_workspace().as_deref(), Some(space_path.as_str()));
+    controller
+        .set_space_emoji(space_path.clone(), "📝".into())
+        .expect("set emoji");
+    let spaces = controller.spaces();
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].name, "Work");
+    assert_eq!(
+        spaces[0].icon,
+        SpaceIconDto::Emoji {
+            emoji: "📝".into()
+        }
+    );
+    let rev0 = controller.revisions();
+    assert!(rev0.spaces > 0);
+    assert!(rev0.workspace > 0);
+
+    // 2. Create a note, open a NoteSession, edit with UTF-16 commands, render live presentation + math,
+    //    collapse a heading, search & replace inside the note, and save.
+    let note_entry = controller
+        .create_markdown_file(space_path.clone())
+        .expect("create note");
+    assert_eq!(note_entry.kind, EntryKindDto::Markdown);
+
+    let note = controller
+        .open_note_session(note_entry.path.clone())
+        .expect("open note");
+    let initial_source = "# Roadmap 🚀\n\nLaunch mobile apps with $E = mc^2$.\n\n## Details\nKeep beta targets aligned.\n";
+    let rev_after_edit = note
+        .set_source(initial_source.to_string())
+        .expect("set source");
+    assert!(rev_after_edit > 1);
+    assert!(note.is_modified().unwrap());
+
+    // Apply a UTF-16 inline bold edit on "Launch" (starts after "# Roadmap 🚀\n\n" = 14 UTF-16 units).
+    let launch_start = initial_source[..initial_source.find("Launch").unwrap()]
+        .encode_utf16()
+        .count() as i32;
+    let bold_edit = note
+        .toggle_inline_format(launch_start, launch_start + 6, InlineFormatDto::Bold)
+        .expect("toggle bold")
+        .expect("expected edit");
+    assert!(note.apply_utf16_edit(bold_edit).unwrap());
+    assert!(note.source().unwrap().contains("**Launch**"));
+
+    // Live presentation produces headings, outline, and typeset math SVG/data URI.
+    let presentation = note
+        .live_presentation(PresentationRequestDto {
+            selection_start: -1,
+            selection_end: -1,
+            reading_mode: false,
+            table_heights: HashMap::new(),
+            media_heights: HashMap::new(),
+            link_color_hex: "#4275d6".into(),
+            math_size: 16.0,
+            math_ink_color: "#111111ff".into(),
+            text_width: 600.0,
+            device_pixel_ratio: 2.0,
+        })
+        .expect("live presentation");
+    assert_eq!(presentation.headings.len(), 2);
+    assert_eq!(presentation.math.len(), 1);
+    assert!(presentation.math[0]
+        .data_uri
+        .starts_with("data:image/svg+xml,"));
+    assert!(presentation.math[0].svg.contains("<svg"));
+    assert_eq!(note.document_outline().unwrap().len(), 2);
+
+    // Collapse the second heading, then search for "beta" to auto-expand it and replace with "GA".
+    let toggle = note
+        .toggle_heading_collapse(1, 0, 0)
+        .unwrap()
+        .expect("collapsible heading");
+    assert!(toggle.collapsed);
+
+    let search_hit = note
+        .update_search(
+            "beta".into(),
+            SearchOptionsDto::default(),
+            false,
+            0,
+            false,
+            true,
+            "rgba(66,117,214,0.2)".into(),
+            "rgba(66,117,214,0.9)".into(),
+            "rgb(255,255,255)".into(),
+        )
+        .unwrap();
+    assert_eq!(search_hit.count, 1);
+    assert!(search_hit.expanded_heading);
+
+    let replaced = note
+        .replace_active_match(
+            "GA".into(),
+            "rgba(66,117,214,0.2)".into(),
+            "rgba(66,117,214,0.9)".into(),
+            "rgb(255,255,255)".into(),
+        )
+        .unwrap()
+        .expect("replaced active match");
+    assert_eq!(replaced.replaced_count, Some(1));
+    assert!(note.source().unwrap().contains("GA targets"));
+
+    note.save().expect("save note");
+    assert!(!note.is_modified().unwrap());
+
+    // Bookmark the note and rename it; verify bookmark and open NoteSession follow.
+    controller
+        .add_bookmark(note_entry.path.clone())
+        .expect("bookmark");
+    assert!(controller.is_bookmarked(note_entry.path.clone()));
+    let renamed_note_path = controller
+        .rename_item(note_entry.path.clone(), "Roadmap.md".into())
+        .expect("rename note");
+    assert!(controller.is_bookmarked(renamed_note_path.clone()));
+    assert_eq!(note.path().unwrap().as_deref(), Some(renamed_note_path.as_str()));
+
+    // 3. Workspace search & Quick Open find the renamed, saved note.
+    let ws_search = controller.search_workspace(
+        vec![],
+        None,
+        "GA targets".into(),
+        SearchOptionsDto::default(),
+    );
+    assert_eq!(ws_search.total_files, 1);
+    assert_eq!(ws_search.groups[0].name, "Roadmap.md");
+
+    let indexed = controller.refresh_quick_open(vec![], vec![], 0, None);
+    assert!(indexed >= 1);
+    let qo = controller.search_quick_open("roadmap".into(), 10);
+    assert_eq!(qo.items[0].name, "Roadmap.md");
+
+    // 4. Create two canvases referencing a workspace image + the note:
+    //    one closed on disk, one open in CanvasSession.
+    let img_path = Path::new(&space_path).join("diagram.png");
+    fs::write(&img_path, TINY_PNG).unwrap();
+    let ext_img_path = external_dir.join("updated.png");
+    fs::write(&ext_img_path, TINY_PNG).unwrap();
+
+    let closed_canvas_entry = controller
+        .create_canvas_file(space_path.clone())
+        .expect("create closed canvas");
+    let closed_canvas = controller
+        .open_canvas_session(closed_canvas_entry.path.clone())
+        .expect("open closed canvas");
+    let closed_card_id = closed_canvas
+        .insert_card(
+            NewCanvasCardDto::File {
+                path: renamed_note_path.clone(),
+            },
+            CanvasPositionDto { x: 0.0, y: 0.0 },
+            1.0,
+        )
+        .expect("insert markdown card");
+    assert!(!closed_card_id.is_empty());
+    closed_canvas.save().expect("save closed canvas");
+    assert!(closed_canvas.close());
+    // Calling a method on a closed session handle returns SessionNotFound.
+    assert!(matches!(
+        closed_canvas.state(),
+        Err(NotesError::SessionNotFound { .. })
+    ));
+
+    let open_canvas_entry = controller
+        .create_canvas_file(space_path.clone())
+        .expect("create open canvas");
+    let open_canvas = controller
+        .open_canvas_session(open_canvas_entry.path.clone())
+        .expect("open canvas");
+    let text_card_id = open_canvas
+        .insert_card(
+            NewCanvasCardDto::Text {
+                text: "Architecture".into(),
+            },
+            CanvasPositionDto { x: 100.0, y: 100.0 },
+            1.0,
+        )
+        .expect("insert text card");
+    let img_card_id = open_canvas
+        .insert_card(
+            NewCanvasCardDto::File {
+                path: img_path.to_string_lossy().into_owned(),
+            },
+            CanvasPositionDto { x: 400.0, y: 100.0 },
+            1.0,
+        )
+        .expect("insert image card");
+    let note_card_id = open_canvas
+        .insert_card(
+            NewCanvasCardDto::File {
+                path: renamed_note_path.clone(),
+            },
+            CanvasPositionDto { x: 100.0, y: 400.0 },
+            1.0,
+        )
+        .expect("insert note card");
+
+    // Verify geometry edit, undo/redo, and snapping guide session.
+    assert!(open_canvas
+        .set_geometry(
+            text_card_id.clone(),
+            CanvasPositionDto { x: 120.0, y: 100.0 },
+            CanvasSizeDto {
+                width: 240.0,
+                height: 160.0
+            },
+        )
+        .unwrap());
+    assert!(open_canvas.can_undo().unwrap());
+    assert!(open_canvas.undo().unwrap());
+    assert!(open_canvas.can_redo().unwrap());
+    assert!(open_canvas.redo().unwrap());
+
+    open_canvas
+        .begin_guide_session(vec![GuideRectDto {
+            x: 120.0,
+            y: 100.0,
+            width: 240.0,
+            height: 160.0,
+        }])
+        .unwrap();
+    let snapped = open_canvas
+        .snap_move(
+            GuideRectDto {
+                x: 122.0,
+                y: 300.0,
+                width: 200.0,
+                height: 120.0,
+            },
+            6.0,
+        )
+        .unwrap();
+    assert!(snapped.snapped_x);
+    assert!((snapped.x - 120.0).abs() < 1e-6);
+    assert!(!snapped.alignment_guides.is_empty());
+    open_canvas.end_guide_session().unwrap();
+
+    // Relink the image card to an external PNG — should import into the Space's media folder.
+    let relink: CanvasRelinkResultDto = open_canvas
+        .relink_card(
+            img_card_id.clone(),
+            ext_img_path.to_string_lossy().into_owned(),
+        )
+        .expect("relink card");
+    assert!(relink.changed);
+    assert!(relink.copied);
+    assert!(Path::new(&relink.resolved_path).is_file());
+    open_canvas.save().expect("save open canvas");
+
+    // 5. Rename the referenced note via controller.rename_item -> updates BOTH the open canvas
+    //    and the closed canvas on disk!
+    let renamed_again = controller
+        .rename_item(renamed_note_path.clone(), "LaunchPlan.md".into())
+        .expect("rename note again");
+    assert_eq!(note.path().unwrap().as_deref(), Some(renamed_again.as_str()));
+
+    let open_state = open_canvas.state().unwrap();
+    let open_note_card = open_state
+        .cards
+        .iter()
+        .find(|c| c.id == note_card_id)
+        .expect("note card in open canvas");
+    assert_eq!(
+        open_note_card.relative_path.as_deref(),
+        Some("LaunchPlan.md")
+    );
+
+    // Reopen the closed canvas from disk and verify its reference was rewritten automatically.
+    let reopened_closed = controller
+        .open_canvas_session(closed_canvas_entry.path.clone())
+        .expect("reopen closed canvas");
+    let closed_state = reopened_closed.state().unwrap();
+    assert_eq!(closed_state.cards.len(), 1);
+    assert_eq!(
+        closed_state.cards[0].relative_path.as_deref(),
+        Some("LaunchPlan.md")
+    );
+
+    // Also rename a file-backed card from inside CanvasSession (base name preserves `.md`)
+    // and verify FileRenamed propagation to the other open canvas.
+    let rename_outcome = open_canvas
+        .rename_card(note_card_id.clone(), "FinalPlan".into())
+        .expect("rename card");
+    assert!(matches!(
+        rename_outcome,
+        CanvasRenameCardResultDto::FileRenamed { .. }
+    ));
+    let reopened_state = reopened_closed.state().unwrap();
+    assert_eq!(
+        reopened_state.cards[0].relative_path.as_deref(),
+        Some("FinalPlan.md")
+    );
+
+    // Cross-workspace copy & paste of a file-backed image card imports the media into Space B.
+    let copy_payload = open_canvas
+        .build_copy_payload(vec![img_card_id.clone()])
+        .unwrap()
+        .expect("copy payload");
+    assert!(!copy_payload.serialized_cards.is_empty());
+
+    let space_b = controller
+        .create_space(spaces_parent.to_string_lossy().into_owned(), "Personal".into())
+        .expect("create space B");
+    let canvas_b_entry = controller
+        .create_canvas_file(space_b.clone())
+        .expect("create canvas B");
+    let canvas_b = controller
+        .open_canvas_session(canvas_b_entry.path.clone())
+        .expect("open canvas B");
+    let pasted = canvas_b
+        .paste_cards(
+            copy_payload.serialized_cards,
+            CanvasPositionDto { x: 50.0, y: 50.0 },
+        )
+        .expect("paste cards")
+        .expect("paste result");
+    assert_eq!(pasted.ids.len(), 1);
+    assert_eq!(pasted.imported_files, 1);
+    let state_b = canvas_b.state().unwrap();
+    assert_eq!(state_b.cards.len(), 1);
+    assert!(state_b.cards[0]
+        .resolved_path
+        .as_deref()
+        .is_some_and(|p| Path::new(p).is_file()));
+
+    // 6. Update settings and verify persistence across controller restart.
+    let mut settings = controller.settings();
+    settings.appearance.theme = ThemeModeDto::Dark;
+    settings.general.auto_save = false;
+    let updated_settings = controller
+        .update_settings(settings)
+        .expect("update settings");
+    assert_eq!(updated_settings.appearance.theme, ThemeModeDto::Dark);
+
+    let reloaded = NotesController::new(data_dir.to_string_lossy().into_owned());
+    assert_eq!(reloaded.settings().appearance.theme, ThemeModeDto::Dark);
+    assert!(!reloaded.settings().general.auto_save);
+    assert_eq!(reloaded.spaces().len(), 2);
+}
+
+#[test]
+fn platform_callback_hooks_power_link_previews_and_trash() {
+    struct MockHttp;
+    impl PlatformHttpFetcher for MockHttp {
+        fn get(&self, url: String, _max_bytes: u64) -> Result<HttpResponseDto, NotesError> {
+            Ok(HttpResponseDto {
+                status: 200,
+                content_type: Some("text/html; charset=utf-8".into()),
+                final_url: Some(url),
+                body: b"<html><head><meta property=\"og:title\" content=\"HappyNotes Mobile\"></head></html>"
+                    .to_vec(),
+            })
+        }
+    }
+
+    struct MockTrash {
+        trashed: Arc<Mutex<Vec<String>>>,
+    }
+    impl PlatformTrashProvider for MockTrash {
+        fn trash_path(&self, path: String) -> Result<(), NotesError> {
+            self.trashed.lock().unwrap().push(path.clone());
+            let _ = fs::remove_file(&path);
+            Ok(())
+        }
+    }
+
+    let tmp = TempWorkspace::new("callbacks");
+    let data_dir = tmp.path().join("data");
+    let spaces_dir = tmp.path().join("spaces");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&spaces_dir).unwrap();
+
+    let trashed_log = Arc::new(Mutex::new(Vec::new()));
+    let controller = NotesController::with_platform_hooks(
+        data_dir.to_string_lossy().into_owned(),
+        Some(Box::new(MockHttp)),
+        Some(Box::new(MockTrash {
+            trashed: Arc::clone(&trashed_log),
+        })),
+    );
+    let space = controller
+        .create_space(spaces_dir.to_string_lossy().into_owned(), "Hooks".into())
+        .unwrap();
+
+    // Link preview uses the platform HTTP callback and caches in `.happynotes/link-previews`.
+    let preview = controller
+        .fetch_link_preview("https://example.com/article".into())
+        .expect("fetch preview");
+    assert_eq!(preview.title, "HappyNotes Mobile");
+    assert_eq!(preview.website, "example.com");
+    assert!(preview.has_details);
+
+    // Trashing a bookmarked note invokes the platform trash callback and prunes the bookmark.
+    let note = controller.create_markdown_file(space).unwrap();
+    controller.add_bookmark(note.path.clone()).unwrap();
+    assert!(controller.is_bookmarked(note.path.clone()));
+    controller.trash_item(note.path.clone()).unwrap();
+    assert!(!controller.is_bookmarked(note.path.clone()));
+    assert_eq!(trashed_log.lock().unwrap().as_slice(), &[note.path]);
+}

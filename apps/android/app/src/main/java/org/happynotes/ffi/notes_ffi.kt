@@ -708,6 +708,50 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfacePlatformHttpFetcherMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`url`: RustBuffer.ByValue,`maxBytes`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformTrashProviderMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`path`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "get")
+internal open class UniffiVTableCallbackInterfacePlatformHttpFetcher(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `get`: UniffiCallbackInterfacePlatformHttpFetcherMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `get`: UniffiCallbackInterfacePlatformHttpFetcherMethod0? = null,
+    ): UniffiVTableCallbackInterfacePlatformHttpFetcher(`uniffiFree`,`uniffiClone`,`get`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfacePlatformHttpFetcher) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `get` = other.`get`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "trashPath")
+internal open class UniffiVTableCallbackInterfacePlatformTrashProvider(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `trashPath`: UniffiCallbackInterfacePlatformTrashProviderMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `trashPath`: UniffiCallbackInterfacePlatformTrashProviderMethod0? = null,
+    ): UniffiVTableCallbackInterfacePlatformTrashProvider(`uniffiFree`,`uniffiClone`,`trashPath`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfacePlatformTrashProvider) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `trashPath` = other.`trashPath`
+    }
+
+}
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
@@ -733,9 +777,327 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_active_workspace(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_add_bookmark(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_ancestor_folders(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_bookmarks(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_clear_space_icon(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_close_canvas_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_close_note_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_create_canvas_file(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_create_folder(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_create_markdown_file(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_create_space(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_duplicate_item(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_fetch_link_preview(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_folder_stats(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_list_directory(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_move_items(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_open_canvas_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_open_note_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_open_workspace(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_reload_spaces(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_remove_bookmark(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_remove_space(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_rename_item(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_revisions(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_search_quick_open(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_search_workspace(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_set_space_emoji(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_set_space_image(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_set_space_pinned(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_settings(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_spaces(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_supported_code_languages(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_trash_item(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_update_settings(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_version(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_add_to_folder(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_begin_guide_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_build_copy_payload(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_can_redo(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_can_undo(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_close(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_collect_attachments(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_disk_changed(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_duplicate_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_end_guide_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_group_cards(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_id(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_insert_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_is_modified(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_measure_distances(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_move_cards(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_note_excerpt(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_paste_cards(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_redo(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_relink_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_remove_cards(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_rename_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_rename_folder(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_reorder_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_reorder_card_step(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_resolve_reference(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_revision(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_save(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_save_as(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_set_geometry(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_set_guide_viewport(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_snap_free_resize(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_snap_move(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_snap_uniform_resize(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_state(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_take_out_of_folder(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_undo(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_ungroup_cards(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_update_markdown_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_update_text_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_update_web_card(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_active_formats(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_apply_format_action(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_apply_slash_command(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_apply_utf16_edit(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_cell_at_position(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_clear_search(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_close(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_code_block_content_at(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_code_block_enter(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_code_block_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_collapsed_arrow_target(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_context_menu_selection(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_cut_paragraph(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_disk_changed(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_document_attachments(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_document_media(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_document_outline(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_document_revision(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_duplicate_paragraph(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_expand_headings_for_range(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_file_url(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_format_table(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_heading_tap_position(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_id(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_insert_code_block(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_insert_line(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_insert_note_link(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_insert_table(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_invalidate_formatting_cache(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_is_in_table(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_is_modified(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_link_at_position(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_list_backspace(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_list_enter(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_list_line_content_start(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_list_shift_enter(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_list_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_live_presentation(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_media_link_at_position(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_move_paragraph(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_navigate_search(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_paragraph_focus_range(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_path(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_position_after_table(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_position_before_table(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_prepare_live_preview(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_reading_selected_text(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_reconcile_collapsed_state(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_repair_collapsed_caret(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_replace_active_match(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_replace_all_matches(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_reset_media_state(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_save(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_save_as(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_set_code_block_language(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_set_source(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_set_table_cell(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_source(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_source_formatting(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_source_table_selection(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_add_column(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_add_row(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_append_column(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_append_row(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_arrow_entry(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_delete_column(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_delete_row(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_delete_table(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_enter(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_insert_line_break(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_move_column(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_table_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_toggle_checkbox_at(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_toggle_heading_collapse(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_toggle_inline_format(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_toggle_list(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_toggle_task_completion(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notesession_update_search(
+    ): Int
     external fun uniffi_notes_ffi_checksum_constructor_notescontroller_new(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_constructor_notescontroller_with_platform_hooks(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_platformhttpfetcher_get(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_platformtrashprovider_trash_path(
     ): Int
     external fun ffi_notes_ffi_uniffi_contract_version(
     ): Int
@@ -754,6 +1116,8 @@ internal object UniffiLib {
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "notes_ffi"))
         uniffiEnsureInitialized()
+        uniffiCallbackInterfacePlatformHttpFetcher.register(this)
+        uniffiCallbackInterfacePlatformTrashProvider.register(this)
         
     }
 
@@ -762,10 +1126,336 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_notes_ffi_fn_free_notescontroller(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_notes_ffi_fn_constructor_notescontroller_new(uniffi_out_err: Pointer, 
+    external fun uniffi_notes_ffi_fn_constructor_notescontroller_new(`dataDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_notes_ffi_fn_constructor_notescontroller_with_platform_hooks(`dataDir`: RustBuffer.ByValue,`httpFetcher`: RustBuffer.ByValue,`trashProvider`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notescontroller_active_workspace(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_add_bookmark(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_ancestor_folders(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_bookmarks(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_clear_space_icon(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_close_canvas_session(`ptr`: Long,`sessionId`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_close_note_session(`ptr`: Long,`sessionId`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_create_canvas_file(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_create_folder(`ptr`: Long,`parent`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_create_markdown_file(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_create_space(`ptr`: Long,`parentDir`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_duplicate_item(`ptr`: Long,`sourcePath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_fetch_link_preview(`ptr`: Long,`pageUrl`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_folder_stats(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_list_directory(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_move_items(`ptr`: Long,`sourcePaths`: RustBuffer.ByValue,`destinationDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_open_canvas_session(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notescontroller_open_note_session(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notescontroller_open_workspace(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_refresh_quick_open(`ptr`: Long,`openTabs`: RustBuffer.ByValue,`recentFiles`: RustBuffer.ByValue,`activeTabId`: Int,`activeFile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notescontroller_reload_spaces(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_remove_bookmark(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_remove_space(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_rename_item(`ptr`: Long,`currentPath`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_revisions(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_rewrite_closed_canvases(`ptr`: Long,`relocations`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_search_quick_open(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_search_workspace(`ptr`: Long,`openTabs`: RustBuffer.ByValue,`activeFile`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_set_space_emoji(`ptr`: Long,`folder`: RustBuffer.ByValue,`emoji`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_set_space_image(`ptr`: Long,`folder`: RustBuffer.ByValue,`imagePath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_set_space_pinned(`ptr`: Long,`path`: RustBuffer.ByValue,`pinned`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_settings(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_spaces(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_supported_code_languages(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_trash_item(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_update_settings(`ptr`: Long,`settings`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_version(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_clone_canvassession(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_free_canvassession(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_canvassession_add_to_folder(`ptr`: Long,`folderId`: RustBuffer.ByValue,`cardIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_begin_guide_session(`ptr`: Long,`references`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_canvassession_build_copy_payload(`ptr`: Long,`cardIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_can_redo(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_can_undo(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_close(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_collect_attachments(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_disk_changed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_duplicate_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_end_guide_session(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_canvassession_group_cards(`ptr`: Long,`cardIds`: RustBuffer.ByValue,`minimumWidth`: Double,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_id(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_canvassession_insert_card(`ptr`: Long,`card`: RustBuffer.ByValue,`position`: RustBuffer.ByValue,`scale`: Double,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_is_modified(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_measure_distances(`ptr`: Long,`source`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_move_cards(`ptr`: Long,`cardIds`: RustBuffer.ByValue,`delta`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_note_excerpt(`ptr`: Long,`reference`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_paste_cards(`ptr`: Long,`serialized`: RustBuffer.ByValue,`position`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_redo(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_relink_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_remove_cards(`ptr`: Long,`cardIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_rename_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_rename_folder(`ptr`: Long,`folderId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_reorder_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`toFront`: Byte,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_reorder_card_step(`ptr`: Long,`cardId`: RustBuffer.ByValue,`forward`: Byte,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_resolve_reference(`ptr`: Long,`reference`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_revision(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_canvassession_save(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_canvassession_save_as(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_canvassession_set_geometry(`ptr`: Long,`cardId`: RustBuffer.ByValue,`position`: RustBuffer.ByValue,`size`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_set_guide_viewport(`ptr`: Long,`rect`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_canvassession_snap_free_resize(`ptr`: Long,`rect`: RustBuffer.ByValue,`edgeX`: Int,`edgeY`: Int,`minWidth`: Double,`minHeight`: Double,`threshold`: Double,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_snap_move(`ptr`: Long,`rect`: RustBuffer.ByValue,`threshold`: Double,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_snap_uniform_resize(`ptr`: Long,`rect`: RustBuffer.ByValue,`rawScale`: Double,`minScale`: Double,`edgeX`: Int,`edgeY`: Int,`fromCenter`: Byte,`threshold`: Double,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_state(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_take_out_of_folder(`ptr`: Long,`cardId`: RustBuffer.ByValue,`position`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_undo(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_ungroup_cards(`ptr`: Long,`cardIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_update_markdown_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`fontSizePoints`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_update_text_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`markdown`: RustBuffer.ByValue,`fontSizePoints`: RustBuffer.ByValue,`backgroundColor`: RustBuffer.ByValue,`borderColor`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_update_web_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`url`: RustBuffer.ByValue,`scrollOffset`: RustBuffer.ByValue,`magnification`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_clone_notesession(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_free_notesession(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notesession_active_formats(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_apply_format_action(`ptr`: Long,`start`: Int,`end`: Int,`action`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_apply_slash_command(`ptr`: Long,`start`: Int,`end`: Int,`command`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_apply_utf16_edit(`ptr`: Long,`edit`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_cell_at_position(`ptr`: Long,`position`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_clear_search(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_close(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_code_block_content_at(`ptr`: Long,`blockStart`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_code_block_enter(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_code_block_tab(`ptr`: Long,`start`: Int,`end`: Int,`backwards`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_collapsed_arrow_target(`ptr`: Long,`position`: Int,`direction`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notesession_context_menu_selection(`ptr`: Long,`selectionStart`: Int,`selectionEnd`: Int,`formattedStart`: Int,`formattedEnd`: Int,`sourceMode`: Byte,`onText`: Byte,`hitPosition`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_cut_paragraph(`ptr`: Long,`position`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_disk_changed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_document_attachments(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_document_media(`ptr`: Long,`start`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_document_outline(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_document_revision(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notesession_duplicate_paragraph(`ptr`: Long,`start`: Int,`end`: Int,`direction`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_expand_headings_for_range(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_file_url(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_format_table(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_heading_tap_position(`ptr`: Long,`position`: Int,`previousStart`: Int,`previousEnd`: Int,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notesession_id(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notesession_insert_code_block(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_insert_line(`ptr`: Long,`start`: Int,`end`: Int,`position`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_insert_note_link(`ptr`: Long,`start`: Int,`end`: Int,`targetPath`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_insert_table(`ptr`: Long,`start`: Int,`end`: Int,`columns`: Int,`rows`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_invalidate_formatting_cache(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notesession_is_in_table(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_is_modified(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_link_at_position(`ptr`: Long,`utf16Position`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_list_backspace(`ptr`: Long,`position`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_list_enter(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_list_line_content_start(`ptr`: Long,`position`: Int,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notesession_list_shift_enter(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_list_tab(`ptr`: Long,`start`: Int,`end`: Int,`backwards`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_live_presentation(`ptr`: Long,`request`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_media_link_at_position(`ptr`: Long,`utf16Position`: Int,`allowRemoteMedia`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_move_paragraph(`ptr`: Long,`start`: Int,`end`: Int,`direction`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_navigate_search(`ptr`: Long,`delta`: Int,`matchBgCss`: RustBuffer.ByValue,`activeBgCss`: RustBuffer.ByValue,`activeFgCss`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_paragraph_focus_range(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_path(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_position_after_table(`ptr`: Long,`tableEnd`: Int,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notesession_position_before_table(`ptr`: Long,`tableStart`: Int,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notesession_prepare_live_preview(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_reading_selected_text(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_reconcile_collapsed_state(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notesession_repair_collapsed_caret(`ptr`: Long,`position`: Int,`previousPosition`: Int,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notesession_replace_active_match(`ptr`: Long,`replacement`: RustBuffer.ByValue,`matchBgCss`: RustBuffer.ByValue,`activeBgCss`: RustBuffer.ByValue,`activeFgCss`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_replace_all_matches(`ptr`: Long,`replacement`: RustBuffer.ByValue,`matchBgCss`: RustBuffer.ByValue,`activeBgCss`: RustBuffer.ByValue,`activeFgCss`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_reset_media_state(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notesession_save(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notesession_save_as(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notesession_set_code_block_language(`ptr`: Long,`blockStart`: Int,`language`: RustBuffer.ByValue,`selectionStart`: Int,`selectionEnd`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_set_source(`ptr`: Long,`source`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notesession_set_table_cell(`ptr`: Long,`tableStart`: Int,`row`: Int,`col`: Int,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_source(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_source_formatting(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_source_table_selection(`ptr`: Long,`tableStart`: Int,`row`: Int,`col`: Int,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_add_column(`ptr`: Long,`start`: Int,`end`: Int,`side`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_add_row(`ptr`: Long,`start`: Int,`end`: Int,`position`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_append_column(`ptr`: Long,`tableStart`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_append_row(`ptr`: Long,`tableStart`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_arrow_entry(`ptr`: Long,`position`: Int,`direction`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_delete_column(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_delete_row(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_delete_table(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_enter(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_insert_line_break(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_move_column(`ptr`: Long,`tableStart`: Int,`fromCol`: Int,`toCol`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_table_tab(`ptr`: Long,`start`: Int,`end`: Int,`backwards`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_toggle_checkbox_at(`ptr`: Long,`lineStart`: Int,`selectionStart`: Int,`selectionEnd`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_toggle_heading_collapse(`ptr`: Long,`headingIndex`: Int,`selectionStart`: Int,`selectionEnd`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_toggle_inline_format(`ptr`: Long,`start`: Int,`end`: Int,`format`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_toggle_list(`ptr`: Long,`start`: Int,`end`: Int,`kind`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_toggle_task_completion(`ptr`: Long,`start`: Int,`end`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notesession_update_search(`ptr`: Long,`query`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,`readingMode`: Byte,`anchorPos`: Int,`preserveActive`: Byte,`autoExpand`: Byte,`matchBgCss`: RustBuffer.ByValue,`activeBgCss`: RustBuffer.ByValue,`activeFgCss`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_init_callback_vtable_platformhttpfetcher(`vtable`: UniffiVTableCallbackInterfacePlatformHttpFetcher,
+    ): Unit
+    external fun uniffi_notes_ffi_fn_init_callback_vtable_platformtrashprovider(`vtable`: UniffiVTableCallbackInterfacePlatformTrashProvider,
+    ): Unit
     external fun ffi_notes_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_notes_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -885,10 +1575,487 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_active_workspace() and 0xFFFF) != 62666) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_add_bookmark() and 0xFFFF) != 4900) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_ancestor_folders() and 0xFFFF) != 31128) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_bookmarks() and 0xFFFF) != 33607) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_clear_space_icon() and 0xFFFF) != 45948) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_close_canvas_session() and 0xFFFF) != 10089) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_close_note_session() and 0xFFFF) != 63903) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_create_canvas_file() and 0xFFFF) != 51793) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_create_folder() and 0xFFFF) != 34043) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_create_markdown_file() and 0xFFFF) != 61396) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_create_space() and 0xFFFF) != 8872) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_duplicate_item() and 0xFFFF) != 44728) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_fetch_link_preview() and 0xFFFF) != 26693) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_folder_stats() and 0xFFFF) != 2947) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked() and 0xFFFF) != 11219) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_list_directory() and 0xFFFF) != 17451) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_move_items() and 0xFFFF) != 782) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_canvas_session() and 0xFFFF) != 52618) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_note_session() and 0xFFFF) != 2789) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_workspace() and 0xFFFF) != 14022) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open() and 0xFFFF) != 30490) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_reload_spaces() and 0xFFFF) != 18495) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_remove_bookmark() and 0xFFFF) != 52127) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_remove_space() and 0xFFFF) != 23581) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_rename_item() and 0xFFFF) != 40182) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_revisions() and 0xFFFF) != 17092) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases() and 0xFFFF) != 47562) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_search_quick_open() and 0xFFFF) != 64884) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_search_workspace() and 0xFFFF) != 11296) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_set_space_emoji() and 0xFFFF) != 11844) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_set_space_image() and 0xFFFF) != 9062) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_set_space_pinned() and 0xFFFF) != 8651) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_settings() and 0xFFFF) != 13054) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_spaces() and 0xFFFF) != 48672) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_supported_code_languages() and 0xFFFF) != 16982) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_trash_item() and 0xFFFF) != 3311) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_update_settings() and 0xFFFF) != 20975) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_version() and 0xFFFF) != 54659) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_notes_ffi_checksum_constructor_notescontroller_new() and 0xFFFF) != 61339) {
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_add_to_folder() and 0xFFFF) != 19049) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_begin_guide_session() and 0xFFFF) != 26776) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_build_copy_payload() and 0xFFFF) != 27225) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_can_redo() and 0xFFFF) != 16772) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_can_undo() and 0xFFFF) != 31001) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_close() and 0xFFFF) != 9534) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_collect_attachments() and 0xFFFF) != 37688) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_disk_changed() and 0xFFFF) != 43360) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_duplicate_card() and 0xFFFF) != 31516) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_end_guide_session() and 0xFFFF) != 33961) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_group_cards() and 0xFFFF) != 31368) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_id() and 0xFFFF) != 39864) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_insert_card() and 0xFFFF) != 4310) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_is_modified() and 0xFFFF) != 26182) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_measure_distances() and 0xFFFF) != 26805) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_move_cards() and 0xFFFF) != 54125) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_note_excerpt() and 0xFFFF) != 43128) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_paste_cards() and 0xFFFF) != 22298) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_redo() and 0xFFFF) != 38471) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_relink_card() and 0xFFFF) != 55763) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_remove_cards() and 0xFFFF) != 32691) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_rename_card() and 0xFFFF) != 14740) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_rename_folder() and 0xFFFF) != 18773) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_reorder_card() and 0xFFFF) != 26901) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_reorder_card_step() and 0xFFFF) != 40852) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_resolve_reference() and 0xFFFF) != 22902) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_revision() and 0xFFFF) != 4555) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_save() and 0xFFFF) != 656) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_save_as() and 0xFFFF) != 59127) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_set_geometry() and 0xFFFF) != 48268) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_set_guide_viewport() and 0xFFFF) != 43675) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_snap_free_resize() and 0xFFFF) != 64846) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_snap_move() and 0xFFFF) != 39127) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_snap_uniform_resize() and 0xFFFF) != 55157) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_state() and 0xFFFF) != 41625) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_take_out_of_folder() and 0xFFFF) != 37577) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_undo() and 0xFFFF) != 22808) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_ungroup_cards() and 0xFFFF) != 46060) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_update_markdown_card() and 0xFFFF) != 24137) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_update_text_card() and 0xFFFF) != 9446) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_update_web_card() and 0xFFFF) != 17310) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_active_formats() and 0xFFFF) != 27694) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_apply_format_action() and 0xFFFF) != 48316) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_apply_slash_command() and 0xFFFF) != 41699) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_apply_utf16_edit() and 0xFFFF) != 45317) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_cell_at_position() and 0xFFFF) != 21292) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_clear_search() and 0xFFFF) != 43168) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_close() and 0xFFFF) != 45833) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_code_block_content_at() and 0xFFFF) != 29585) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_code_block_enter() and 0xFFFF) != 43153) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_code_block_tab() and 0xFFFF) != 31600) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_collapsed_arrow_target() and 0xFFFF) != 6345) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_context_menu_selection() and 0xFFFF) != 65199) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_cut_paragraph() and 0xFFFF) != 28764) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_disk_changed() and 0xFFFF) != 12311) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_document_attachments() and 0xFFFF) != 58398) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_document_media() and 0xFFFF) != 58619) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_document_outline() and 0xFFFF) != 28818) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_document_revision() and 0xFFFF) != 35873) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_duplicate_paragraph() and 0xFFFF) != 37770) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_expand_headings_for_range() and 0xFFFF) != 20719) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_file_url() and 0xFFFF) != 26902) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_format_table() and 0xFFFF) != 30227) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_heading_tap_position() and 0xFFFF) != 22533) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_id() and 0xFFFF) != 8182) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_insert_code_block() and 0xFFFF) != 21389) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_insert_line() and 0xFFFF) != 32766) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_insert_note_link() and 0xFFFF) != 49804) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_insert_table() and 0xFFFF) != 38977) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_invalidate_formatting_cache() and 0xFFFF) != 12017) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_is_in_table() and 0xFFFF) != 53885) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_is_modified() and 0xFFFF) != 55604) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_link_at_position() and 0xFFFF) != 48340) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_list_backspace() and 0xFFFF) != 31575) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_list_enter() and 0xFFFF) != 44645) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_list_line_content_start() and 0xFFFF) != 39923) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_list_shift_enter() and 0xFFFF) != 10400) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_list_tab() and 0xFFFF) != 18279) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_live_presentation() and 0xFFFF) != 38117) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_media_link_at_position() and 0xFFFF) != 26127) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_move_paragraph() and 0xFFFF) != 38741) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_navigate_search() and 0xFFFF) != 42152) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_paragraph_focus_range() and 0xFFFF) != 50073) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_path() and 0xFFFF) != 29727) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_position_after_table() and 0xFFFF) != 56620) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_position_before_table() and 0xFFFF) != 55456) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_prepare_live_preview() and 0xFFFF) != 53793) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_reading_selected_text() and 0xFFFF) != 51701) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_reconcile_collapsed_state() and 0xFFFF) != 63181) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_repair_collapsed_caret() and 0xFFFF) != 7234) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_replace_active_match() and 0xFFFF) != 7921) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_replace_all_matches() and 0xFFFF) != 41901) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_reset_media_state() and 0xFFFF) != 40209) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_save() and 0xFFFF) != 45381) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_save_as() and 0xFFFF) != 48985) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_set_code_block_language() and 0xFFFF) != 34409) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_set_source() and 0xFFFF) != 28190) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_set_table_cell() and 0xFFFF) != 17698) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_source() and 0xFFFF) != 47084) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_source_formatting() and 0xFFFF) != 27864) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_source_table_selection() and 0xFFFF) != 14590) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_add_column() and 0xFFFF) != 28232) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_add_row() and 0xFFFF) != 48290) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_append_column() and 0xFFFF) != 2743) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_append_row() and 0xFFFF) != 31485) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_arrow_entry() and 0xFFFF) != 64684) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_delete_column() and 0xFFFF) != 33457) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_delete_row() and 0xFFFF) != 8944) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_delete_table() and 0xFFFF) != 48881) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_enter() and 0xFFFF) != 22782) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_insert_line_break() and 0xFFFF) != 23812) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_move_column() and 0xFFFF) != 23986) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_table_tab() and 0xFFFF) != 9791) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_toggle_checkbox_at() and 0xFFFF) != 28372) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_toggle_heading_collapse() and 0xFFFF) != 48368) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_toggle_inline_format() and 0xFFFF) != 62625) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_toggle_list() and 0xFFFF) != 54200) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_toggle_task_completion() and 0xFFFF) != 10434) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_update_search() and 0xFFFF) != 59888) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_constructor_notescontroller_new() and 0xFFFF) != 20563) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_constructor_notescontroller_with_platform_hooks() and 0xFFFF) != 1461) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_platformhttpfetcher_get() and 0xFFFF) != 21761) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_platformtrashprovider_trash_path() and 0xFFFF) != 26342) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -982,7 +2149,38 @@ object UniffiWithHandle
  *
  * @suppress
  * */
-object NoHandle
+object NoHandle// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
+internal const val IDX_CALLBACK_FREE = 0
+// Callback return codes
+internal const val UNIFFI_CALLBACK_SUCCESS = 0
+internal const val UNIFFI_CALLBACK_ERROR = 1
+internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
+
+/**
+ * @suppress
+ */
+public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+    internal val handleMap = UniffiHandleMap<CallbackInterface>()
+
+    internal fun drop(handle: Long) {
+        handleMap.remove(handle)
+    }
+
+    override fun lift(value: Long): CallbackInterface {
+        return handleMap.get(value)
+    }
+
+    override fun read(buf: ByteBuffer) = lift(buf.getLong())
+
+    override fun lower(value: CallbackInterface) = handleMap.insert(value)
+
+    override fun allocationSize(value: CallbackInterface) = 8UL
+
+    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
 /**
  * The cleaner interface for Object finalization code to run.
  * This is the entry point to any implementation that we're using.
@@ -1051,6 +2249,198 @@ private class JavaLangRefCleanable(
 /**
  * @suppress
  */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
     // Note: we don't inherit from FfiConverterRustBuffer, because we use a
     // special encoding when lowering/lifting.  We can use `RustBuffer.len` to
@@ -1102,6 +2492,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
     }
 }
 
@@ -1202,9 +2611,2704 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 
 /**
- * Top-level facade exposed to Swift and Kotlin frontends.
+ * Active infinite canvas session handle backed by [`NotesController`].
+ */
+public interface CanvasSessionInterface {
+    
+    fun `addToFolder`(`folderId`: kotlin.String, `cardIds`: List<kotlin.String>): kotlin.Boolean
+    
+    fun `beginGuideSession`(`references`: List<GuideRectDto>)
+    
+    fun `buildCopyPayload`(`cardIds`: List<kotlin.String>): CanvasCopyPayloadDto?
+    
+    fun `canRedo`(): kotlin.Boolean
+    
+    fun `canUndo`(): kotlin.Boolean
+    
+    fun `close`(): kotlin.Boolean
+    
+    fun `collectAttachments`(): List<GroupedAttachmentDto>
+    
+    fun `diskChanged`(): kotlin.Boolean
+    
+    fun `duplicateCard`(`cardId`: kotlin.String): kotlin.String?
+    
+    fun `endGuideSession`()
+    
+    fun `groupCards`(`cardIds`: List<kotlin.String>, `minimumWidth`: kotlin.Double): kotlin.String?
+    
+    fun `id`(): kotlin.ULong
+    
+    fun `insertCard`(`card`: NewCanvasCardDto, `position`: CanvasPositionDto, `scale`: kotlin.Double): kotlin.String
+    
+    fun `isModified`(): kotlin.Boolean
+    
+    fun `measureDistances`(`source`: GuideRectDto, `target`: GuideRectDto): List<SpacingGuideDto>
+    
+    fun `moveCards`(`cardIds`: List<kotlin.String>, `delta`: CanvasPositionDto): kotlin.Boolean
+    
+    fun `noteExcerpt`(`reference`: kotlin.String): kotlin.String?
+    
+    fun `pasteCards`(`serialized`: kotlin.String, `position`: CanvasPositionDto): CanvasPasteResultDto?
+    
+    fun `redo`(): kotlin.Boolean
+    
+    fun `relinkCard`(`cardId`: kotlin.String, `filePath`: kotlin.String): CanvasRelinkResultDto
+    
+    fun `removeCards`(`cardIds`: List<kotlin.String>): kotlin.Boolean
+    
+    fun `renameCard`(`cardId`: kotlin.String, `newName`: kotlin.String): CanvasRenameCardResultDto
+    
+    fun `renameFolder`(`folderId`: kotlin.String, `title`: kotlin.String): kotlin.Boolean
+    
+    fun `reorderCard`(`cardId`: kotlin.String, `toFront`: kotlin.Boolean): kotlin.Boolean
+    
+    fun `reorderCardStep`(`cardId`: kotlin.String, `forward`: kotlin.Boolean): kotlin.Boolean
+    
+    fun `resolveReference`(`reference`: kotlin.String): kotlin.String?
+    
+    fun `revision`(): kotlin.ULong
+    
+    fun `save`(): kotlin.ULong
+    
+    fun `saveAs`(`path`: kotlin.String): kotlin.ULong
+    
+    fun `setGeometry`(`cardId`: kotlin.String, `position`: CanvasPositionDto, `size`: CanvasSizeDto): kotlin.Boolean
+    
+    fun `setGuideViewport`(`rect`: GuideRectDto)
+    
+    fun `snapFreeResize`(`rect`: GuideRectDto, `edgeX`: kotlin.Int, `edgeY`: kotlin.Int, `minWidth`: kotlin.Double, `minHeight`: kotlin.Double, `threshold`: kotlin.Double): CanvasGuideResultDto
+    
+    fun `snapMove`(`rect`: GuideRectDto, `threshold`: kotlin.Double): CanvasGuideResultDto
+    
+    fun `snapUniformResize`(`rect`: GuideRectDto, `rawScale`: kotlin.Double, `minScale`: kotlin.Double, `edgeX`: kotlin.Int, `edgeY`: kotlin.Int, `fromCenter`: kotlin.Boolean, `threshold`: kotlin.Double): CanvasGuideResultDto
+    
+    fun `state`(): CanvasStateDto
+    
+    fun `takeOutOfFolder`(`cardId`: kotlin.String, `position`: CanvasPositionDto): kotlin.Boolean
+    
+    fun `undo`(): kotlin.Boolean
+    
+    fun `ungroupCards`(`cardIds`: List<kotlin.String>): List<kotlin.String>
+    
+    fun `updateMarkdownCard`(`cardId`: kotlin.String, `fontSizePoints`: kotlin.Double?): kotlin.Boolean
+    
+    fun `updateTextCard`(`cardId`: kotlin.String, `markdown`: kotlin.String?, `fontSizePoints`: kotlin.Double?, `backgroundColor`: kotlin.String?, `borderColor`: kotlin.String?): kotlin.Boolean
+    
+    fun `updateWebCard`(`cardId`: kotlin.String, `url`: kotlin.String?, `scrollOffset`: CanvasPositionDto?, `magnification`: kotlin.Double?): kotlin.Boolean
+    
+    companion object
+}
+
+/**
+ * Active infinite canvas session handle backed by [`NotesController`].
+ */
+open class CanvasSession: Disposable, AutoCloseable, CanvasSessionInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_notes_ffi_fn_free_canvassession(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_notes_ffi_fn_clone_canvassession(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    @Throws(NotesException::class)override fun `addToFolder`(`folderId`: kotlin.String, `cardIds`: List<kotlin.String>): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_add_to_folder(
+        it,
+        
+        FfiConverterString.lower(`folderId`),
+        FfiConverterSequenceString.lower(`cardIds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `beginGuideSession`(`references`: List<GuideRectDto>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_begin_guide_session(
+        it,
+        
+        FfiConverterSequenceTypeGuideRectDto.lower(`references`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `buildCopyPayload`(`cardIds`: List<kotlin.String>): CanvasCopyPayloadDto? {
+            return FfiConverterOptionalTypeCanvasCopyPayloadDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_build_copy_payload(
+        it,
+        
+        FfiConverterSequenceString.lower(`cardIds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `canRedo`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_can_redo(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `canUndo`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_can_undo(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `close`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_close(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `collectAttachments`(): List<GroupedAttachmentDto> {
+            return FfiConverterSequenceTypeGroupedAttachmentDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_collect_attachments(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `diskChanged`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_disk_changed(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `duplicateCard`(`cardId`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_duplicate_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `endGuideSession`()
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_end_guide_session(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `groupCards`(`cardIds`: List<kotlin.String>, `minimumWidth`: kotlin.Double): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_group_cards(
+        it,
+        
+        FfiConverterSequenceString.lower(`cardIds`),
+        FfiConverterDouble.lower(`minimumWidth`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `id`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_id(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `insertCard`(`card`: NewCanvasCardDto, `position`: CanvasPositionDto, `scale`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_insert_card(
+        it,
+        
+        FfiConverterTypeNewCanvasCardDto.lower(`card`),
+        FfiConverterTypeCanvasPositionDto.lower(`position`),
+        FfiConverterDouble.lower(`scale`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `isModified`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_is_modified(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `measureDistances`(`source`: GuideRectDto, `target`: GuideRectDto): List<SpacingGuideDto> {
+            return FfiConverterSequenceTypeSpacingGuideDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_measure_distances(
+        it,
+        
+        FfiConverterTypeGuideRectDto.lower(`source`),
+        FfiConverterTypeGuideRectDto.lower(`target`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `moveCards`(`cardIds`: List<kotlin.String>, `delta`: CanvasPositionDto): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_move_cards(
+        it,
+        
+        FfiConverterSequenceString.lower(`cardIds`),
+        FfiConverterTypeCanvasPositionDto.lower(`delta`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `noteExcerpt`(`reference`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_note_excerpt(
+        it,
+        
+        FfiConverterString.lower(`reference`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `pasteCards`(`serialized`: kotlin.String, `position`: CanvasPositionDto): CanvasPasteResultDto? {
+            return FfiConverterOptionalTypeCanvasPasteResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_paste_cards(
+        it,
+        
+        FfiConverterString.lower(`serialized`),
+        FfiConverterTypeCanvasPositionDto.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `redo`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_redo(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `relinkCard`(`cardId`: kotlin.String, `filePath`: kotlin.String): CanvasRelinkResultDto {
+            return FfiConverterTypeCanvasRelinkResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_relink_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterString.lower(`filePath`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `removeCards`(`cardIds`: List<kotlin.String>): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_remove_cards(
+        it,
+        
+        FfiConverterSequenceString.lower(`cardIds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `renameCard`(`cardId`: kotlin.String, `newName`: kotlin.String): CanvasRenameCardResultDto {
+            return FfiConverterTypeCanvasRenameCardResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_rename_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterString.lower(`newName`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `renameFolder`(`folderId`: kotlin.String, `title`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_rename_folder(
+        it,
+        
+        FfiConverterString.lower(`folderId`),
+        FfiConverterString.lower(`title`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `reorderCard`(`cardId`: kotlin.String, `toFront`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_reorder_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterBoolean.lower(`toFront`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `reorderCardStep`(`cardId`: kotlin.String, `forward`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_reorder_card_step(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterBoolean.lower(`forward`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `resolveReference`(`reference`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_resolve_reference(
+        it,
+        
+        FfiConverterString.lower(`reference`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `revision`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_revision(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `save`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_save(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `saveAs`(`path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_save_as(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `setGeometry`(`cardId`: kotlin.String, `position`: CanvasPositionDto, `size`: CanvasSizeDto): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_set_geometry(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterTypeCanvasPositionDto.lower(`position`),
+        FfiConverterTypeCanvasSizeDto.lower(`size`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `setGuideViewport`(`rect`: GuideRectDto)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_set_guide_viewport(
+        it,
+        
+        FfiConverterTypeGuideRectDto.lower(`rect`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `snapFreeResize`(`rect`: GuideRectDto, `edgeX`: kotlin.Int, `edgeY`: kotlin.Int, `minWidth`: kotlin.Double, `minHeight`: kotlin.Double, `threshold`: kotlin.Double): CanvasGuideResultDto {
+            return FfiConverterTypeCanvasGuideResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_snap_free_resize(
+        it,
+        
+        FfiConverterTypeGuideRectDto.lower(`rect`),
+        FfiConverterInt.lower(`edgeX`),
+        FfiConverterInt.lower(`edgeY`),
+        FfiConverterDouble.lower(`minWidth`),
+        FfiConverterDouble.lower(`minHeight`),
+        FfiConverterDouble.lower(`threshold`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `snapMove`(`rect`: GuideRectDto, `threshold`: kotlin.Double): CanvasGuideResultDto {
+            return FfiConverterTypeCanvasGuideResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_snap_move(
+        it,
+        
+        FfiConverterTypeGuideRectDto.lower(`rect`),
+        FfiConverterDouble.lower(`threshold`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `snapUniformResize`(`rect`: GuideRectDto, `rawScale`: kotlin.Double, `minScale`: kotlin.Double, `edgeX`: kotlin.Int, `edgeY`: kotlin.Int, `fromCenter`: kotlin.Boolean, `threshold`: kotlin.Double): CanvasGuideResultDto {
+            return FfiConverterTypeCanvasGuideResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_snap_uniform_resize(
+        it,
+        
+        FfiConverterTypeGuideRectDto.lower(`rect`),
+        FfiConverterDouble.lower(`rawScale`),
+        FfiConverterDouble.lower(`minScale`),
+        FfiConverterInt.lower(`edgeX`),
+        FfiConverterInt.lower(`edgeY`),
+        FfiConverterBoolean.lower(`fromCenter`),
+        FfiConverterDouble.lower(`threshold`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `state`(): CanvasStateDto {
+            return FfiConverterTypeCanvasStateDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_state(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `takeOutOfFolder`(`cardId`: kotlin.String, `position`: CanvasPositionDto): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_take_out_of_folder(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterTypeCanvasPositionDto.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `undo`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_undo(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `ungroupCards`(`cardIds`: List<kotlin.String>): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_ungroup_cards(
+        it,
+        
+        FfiConverterSequenceString.lower(`cardIds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `updateMarkdownCard`(`cardId`: kotlin.String, `fontSizePoints`: kotlin.Double?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_update_markdown_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterOptionalDouble.lower(`fontSizePoints`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `updateTextCard`(`cardId`: kotlin.String, `markdown`: kotlin.String?, `fontSizePoints`: kotlin.Double?, `backgroundColor`: kotlin.String?, `borderColor`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_update_text_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterOptionalString.lower(`markdown`),
+        FfiConverterOptionalDouble.lower(`fontSizePoints`),
+        FfiConverterOptionalString.lower(`backgroundColor`),
+        FfiConverterOptionalString.lower(`borderColor`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `updateWebCard`(`cardId`: kotlin.String, `url`: kotlin.String?, `scrollOffset`: CanvasPositionDto?, `magnification`: kotlin.Double?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_update_web_card(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterOptionalString.lower(`url`),
+        FfiConverterOptionalTypeCanvasPositionDto.lower(`scrollOffset`),
+        FfiConverterOptionalDouble.lower(`magnification`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasSession: FfiConverter<CanvasSession, Long> {
+    override fun lower(value: CanvasSession): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): CanvasSession {
+        return CanvasSession(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): CanvasSession {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: CanvasSession) = 8UL
+
+    override fun write(value: CanvasSession, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Active note + live Markdown editor session handle backed by [`NotesController`].
+ */
+public interface NoteSessionInterface {
+    
+    fun `activeFormats`(`start`: kotlin.Int, `end`: kotlin.Int): ActiveFormatsDto?
+    
+    fun `applyFormatAction`(`start`: kotlin.Int, `end`: kotlin.Int, `action`: kotlin.String): Utf16TextEditDto?
+    
+    fun `applySlashCommand`(`start`: kotlin.Int, `end`: kotlin.Int, `command`: kotlin.String): Utf16TextEditDto?
+    
+    fun `applyUtf16Edit`(`edit`: Utf16TextEditDto): kotlin.Boolean
+    
+    fun `cellAtPosition`(`position`: kotlin.Int): TableCellPositionDto?
+    
+    fun `clearSearch`(): kotlin.Boolean
+    
+    fun `close`(): kotlin.Boolean
+    
+    fun `codeBlockContentAt`(`blockStart`: kotlin.Int): kotlin.String?
+    
+    fun `codeBlockEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `codeBlockTab`(`start`: kotlin.Int, `end`: kotlin.Int, `backwards`: kotlin.Boolean): Utf16TextEditDto?
+    
+    fun `collapsedArrowTarget`(`position`: kotlin.Int, `direction`: kotlin.String): kotlin.Int
+    
+    fun `contextMenuSelection`(`selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int, `formattedStart`: kotlin.Int, `formattedEnd`: kotlin.Int, `sourceMode`: kotlin.Boolean, `onText`: kotlin.Boolean, `hitPosition`: kotlin.Int): Utf16SelectionDto?
+    
+    fun `cutParagraph`(`position`: kotlin.Int): CutParagraphResultDto?
+    
+    fun `diskChanged`(): kotlin.Boolean
+    
+    fun `documentAttachments`(): List<GroupedAttachmentDto>
+    
+    fun `documentMedia`(`start`: kotlin.Int): DocumentMediaSequenceDto
+    
+    fun `documentOutline`(): List<OutlineEntryDto>
+    
+    fun `documentRevision`(): kotlin.ULong
+    
+    fun `duplicateParagraph`(`start`: kotlin.Int, `end`: kotlin.Int, `direction`: ParagraphDuplicateDirectionDto): Utf16TextEditDto?
+    
+    fun `expandHeadingsForRange`(`start`: kotlin.Int, `end`: kotlin.Int): kotlin.Boolean
+    
+    fun `fileUrl`(): kotlin.String?
+    
+    fun `formatTable`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `headingTapPosition`(`position`: kotlin.Int, `previousStart`: kotlin.Int, `previousEnd`: kotlin.Int): kotlin.Int
+    
+    fun `id`(): kotlin.ULong
+    
+    fun `insertCodeBlock`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `insertLine`(`start`: kotlin.Int, `end`: kotlin.Int, `position`: LineInsertPositionDto): Utf16TextEditDto?
+    
+    fun `insertNoteLink`(`start`: kotlin.Int, `end`: kotlin.Int, `targetPath`: kotlin.String, `label`: kotlin.String): Utf16TextEditDto?
+    
+    fun `insertTable`(`start`: kotlin.Int, `end`: kotlin.Int, `columns`: kotlin.Int, `rows`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `invalidateFormattingCache`()
+    
+    fun `isInTable`(`start`: kotlin.Int, `end`: kotlin.Int): kotlin.Boolean
+    
+    fun `isModified`(): kotlin.Boolean
+    
+    fun `linkAtPosition`(`utf16Position`: kotlin.Int): kotlin.String?
+    
+    fun `listBackspace`(`position`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `listEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `listLineContentStart`(`position`: kotlin.Int): kotlin.Int
+    
+    fun `listShiftEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `listTab`(`start`: kotlin.Int, `end`: kotlin.Int, `backwards`: kotlin.Boolean): Utf16ListTabResultDto
+    
+    fun `livePresentation`(`request`: PresentationRequestDto): EditorPresentationDto
+    
+    fun `mediaLinkAtPosition`(`utf16Position`: kotlin.Int, `allowRemoteMedia`: kotlin.Boolean): ResolvedMediaLinkDto?
+    
+    fun `moveParagraph`(`start`: kotlin.Int, `end`: kotlin.Int, `direction`: ParagraphMoveDirectionDto): Utf16TextEditDto?
+    
+    fun `navigateSearch`(`delta`: kotlin.Int, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto
+    
+    fun `paragraphFocusRange`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16SelectionDto?
+    
+    fun `path`(): kotlin.String?
+    
+    fun `positionAfterTable`(`tableEnd`: kotlin.Int): kotlin.Int
+    
+    fun `positionBeforeTable`(`tableStart`: kotlin.Int): kotlin.Int
+    
+    fun `prepareLivePreview`(`start`: kotlin.Int, `end`: kotlin.Int): LivePreviewTableSelectionDto?
+    
+    fun `readingSelectedText`(`start`: kotlin.Int, `end`: kotlin.Int): kotlin.String
+    
+    fun `reconcileCollapsedState`(): kotlin.Boolean
+    
+    fun `repairCollapsedCaret`(`position`: kotlin.Int, `previousPosition`: kotlin.Int): kotlin.Int
+    
+    fun `replaceActiveMatch`(`replacement`: kotlin.String, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto?
+    
+    fun `replaceAllMatches`(`replacement`: kotlin.String, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto?
+    
+    fun `resetMediaState`()
+    
+    fun `save`(): kotlin.ULong
+    
+    fun `saveAs`(`path`: kotlin.String): kotlin.ULong
+    
+    fun `setCodeBlockLanguage`(`blockStart`: kotlin.Int, `language`: kotlin.String, `selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `setSource`(`source`: kotlin.String): kotlin.ULong
+    
+    fun `setTableCell`(`tableStart`: kotlin.Int, `row`: kotlin.Int, `col`: kotlin.Int, `text`: kotlin.String): Utf16TextEditDto?
+    
+    fun `source`(): kotlin.String
+    
+    fun `sourceFormatting`(): MarkdownFormattingDto
+    
+    fun `sourceTableSelection`(`tableStart`: kotlin.Int, `row`: kotlin.Int, `col`: kotlin.Int, `start`: kotlin.Int, `end`: kotlin.Int): Utf16SelectionDto?
+    
+    fun `tableAddColumn`(`start`: kotlin.Int, `end`: kotlin.Int, `side`: ColumnSideDto): Utf16TextEditDto?
+    
+    fun `tableAddRow`(`start`: kotlin.Int, `end`: kotlin.Int, `position`: LineInsertPositionDto): Utf16TextEditDto?
+    
+    fun `tableAppendColumn`(`tableStart`: kotlin.Int): TableAppendResultDto?
+    
+    fun `tableAppendRow`(`tableStart`: kotlin.Int): TableAppendResultDto?
+    
+    fun `tableArrowEntry`(`position`: kotlin.Int, `direction`: kotlin.String): TableArrowEntryDto?
+    
+    fun `tableDeleteColumn`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `tableDeleteRow`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `tableDeleteTable`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `tableEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `tableInsertLineBreak`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `tableMoveColumn`(`tableStart`: kotlin.Int, `fromCol`: kotlin.Int, `toCol`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `tableTab`(`start`: kotlin.Int, `end`: kotlin.Int, `backwards`: kotlin.Boolean): Utf16TableTabResultDto?
+    
+    fun `toggleCheckboxAt`(`lineStart`: kotlin.Int, `selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `toggleHeadingCollapse`(`headingIndex`: kotlin.Int, `selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int): ToggleHeadingResultDto?
+    
+    fun `toggleInlineFormat`(`start`: kotlin.Int, `end`: kotlin.Int, `format`: InlineFormatDto): Utf16TextEditDto?
+    
+    fun `toggleList`(`start`: kotlin.Int, `end`: kotlin.Int, `kind`: ListToggleKindDto): Utf16TextEditDto?
+    
+    fun `toggleTaskCompletion`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto?
+    
+    fun `updateSearch`(`query`: kotlin.String, `options`: SearchOptionsDto, `readingMode`: kotlin.Boolean, `anchorPos`: kotlin.Int, `preserveActive`: kotlin.Boolean, `autoExpand`: kotlin.Boolean, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto
+    
+    companion object
+}
+
+/**
+ * Active note + live Markdown editor session handle backed by [`NotesController`].
+ */
+open class NoteSession: Disposable, AutoCloseable, NoteSessionInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_notes_ffi_fn_free_notesession(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_notes_ffi_fn_clone_notesession(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    @Throws(NotesException::class)override fun `activeFormats`(`start`: kotlin.Int, `end`: kotlin.Int): ActiveFormatsDto? {
+            return FfiConverterOptionalTypeActiveFormatsDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_active_formats(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `applyFormatAction`(`start`: kotlin.Int, `end`: kotlin.Int, `action`: kotlin.String): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_apply_format_action(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterString.lower(`action`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `applySlashCommand`(`start`: kotlin.Int, `end`: kotlin.Int, `command`: kotlin.String): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_apply_slash_command(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterString.lower(`command`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `applyUtf16Edit`(`edit`: Utf16TextEditDto): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_apply_utf16_edit(
+        it,
+        
+        FfiConverterTypeUtf16TextEditDto.lower(`edit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `cellAtPosition`(`position`: kotlin.Int): TableCellPositionDto? {
+            return FfiConverterOptionalTypeTableCellPositionDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_cell_at_position(
+        it,
+        
+        FfiConverterInt.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `clearSearch`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_clear_search(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `close`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_close(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `codeBlockContentAt`(`blockStart`: kotlin.Int): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_code_block_content_at(
+        it,
+        
+        FfiConverterInt.lower(`blockStart`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `codeBlockEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_code_block_enter(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `codeBlockTab`(`start`: kotlin.Int, `end`: kotlin.Int, `backwards`: kotlin.Boolean): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_code_block_tab(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterBoolean.lower(`backwards`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `collapsedArrowTarget`(`position`: kotlin.Int, `direction`: kotlin.String): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_collapsed_arrow_target(
+        it,
+        
+        FfiConverterInt.lower(`position`),
+        FfiConverterString.lower(`direction`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `contextMenuSelection`(`selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int, `formattedStart`: kotlin.Int, `formattedEnd`: kotlin.Int, `sourceMode`: kotlin.Boolean, `onText`: kotlin.Boolean, `hitPosition`: kotlin.Int): Utf16SelectionDto? {
+            return FfiConverterOptionalTypeUtf16SelectionDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_context_menu_selection(
+        it,
+        
+        FfiConverterInt.lower(`selectionStart`),
+        FfiConverterInt.lower(`selectionEnd`),
+        FfiConverterInt.lower(`formattedStart`),
+        FfiConverterInt.lower(`formattedEnd`),
+        FfiConverterBoolean.lower(`sourceMode`),
+        FfiConverterBoolean.lower(`onText`),
+        FfiConverterInt.lower(`hitPosition`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `cutParagraph`(`position`: kotlin.Int): CutParagraphResultDto? {
+            return FfiConverterOptionalTypeCutParagraphResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_cut_paragraph(
+        it,
+        
+        FfiConverterInt.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `diskChanged`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_disk_changed(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `documentAttachments`(): List<GroupedAttachmentDto> {
+            return FfiConverterSequenceTypeGroupedAttachmentDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_document_attachments(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `documentMedia`(`start`: kotlin.Int): DocumentMediaSequenceDto {
+            return FfiConverterTypeDocumentMediaSequenceDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_document_media(
+        it,
+        
+        FfiConverterInt.lower(`start`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `documentOutline`(): List<OutlineEntryDto> {
+            return FfiConverterSequenceTypeOutlineEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_document_outline(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `documentRevision`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_document_revision(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `duplicateParagraph`(`start`: kotlin.Int, `end`: kotlin.Int, `direction`: ParagraphDuplicateDirectionDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_duplicate_paragraph(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeParagraphDuplicateDirectionDto.lower(`direction`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `expandHeadingsForRange`(`start`: kotlin.Int, `end`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_expand_headings_for_range(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `fileUrl`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_file_url(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `formatTable`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_format_table(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `headingTapPosition`(`position`: kotlin.Int, `previousStart`: kotlin.Int, `previousEnd`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_heading_tap_position(
+        it,
+        
+        FfiConverterInt.lower(`position`),
+        FfiConverterInt.lower(`previousStart`),
+        FfiConverterInt.lower(`previousEnd`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `id`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_id(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `insertCodeBlock`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_insert_code_block(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `insertLine`(`start`: kotlin.Int, `end`: kotlin.Int, `position`: LineInsertPositionDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_insert_line(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeLineInsertPositionDto.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `insertNoteLink`(`start`: kotlin.Int, `end`: kotlin.Int, `targetPath`: kotlin.String, `label`: kotlin.String): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_insert_note_link(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterString.lower(`targetPath`),
+        FfiConverterString.lower(`label`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `insertTable`(`start`: kotlin.Int, `end`: kotlin.Int, `columns`: kotlin.Int, `rows`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_insert_table(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterInt.lower(`columns`),
+        FfiConverterInt.lower(`rows`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `invalidateFormattingCache`()
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_invalidate_formatting_cache(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `isInTable`(`start`: kotlin.Int, `end`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_is_in_table(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `isModified`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_is_modified(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `linkAtPosition`(`utf16Position`: kotlin.Int): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_link_at_position(
+        it,
+        
+        FfiConverterInt.lower(`utf16Position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `listBackspace`(`position`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_list_backspace(
+        it,
+        
+        FfiConverterInt.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `listEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_list_enter(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `listLineContentStart`(`position`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_list_line_content_start(
+        it,
+        
+        FfiConverterInt.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `listShiftEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_list_shift_enter(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `listTab`(`start`: kotlin.Int, `end`: kotlin.Int, `backwards`: kotlin.Boolean): Utf16ListTabResultDto {
+            return FfiConverterTypeUtf16ListTabResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_list_tab(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterBoolean.lower(`backwards`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `livePresentation`(`request`: PresentationRequestDto): EditorPresentationDto {
+            return FfiConverterTypeEditorPresentationDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_live_presentation(
+        it,
+        
+        FfiConverterTypePresentationRequestDto.lower(`request`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `mediaLinkAtPosition`(`utf16Position`: kotlin.Int, `allowRemoteMedia`: kotlin.Boolean): ResolvedMediaLinkDto? {
+            return FfiConverterOptionalTypeResolvedMediaLinkDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_media_link_at_position(
+        it,
+        
+        FfiConverterInt.lower(`utf16Position`),
+        FfiConverterBoolean.lower(`allowRemoteMedia`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `moveParagraph`(`start`: kotlin.Int, `end`: kotlin.Int, `direction`: ParagraphMoveDirectionDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_move_paragraph(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeParagraphMoveDirectionDto.lower(`direction`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `navigateSearch`(`delta`: kotlin.Int, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto {
+            return FfiConverterTypeEditorSearchResponseDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_navigate_search(
+        it,
+        
+        FfiConverterInt.lower(`delta`),
+        FfiConverterString.lower(`matchBgCss`),
+        FfiConverterString.lower(`activeBgCss`),
+        FfiConverterString.lower(`activeFgCss`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `paragraphFocusRange`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16SelectionDto? {
+            return FfiConverterOptionalTypeUtf16SelectionDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_paragraph_focus_range(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `path`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_path(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `positionAfterTable`(`tableEnd`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_position_after_table(
+        it,
+        
+        FfiConverterInt.lower(`tableEnd`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `positionBeforeTable`(`tableStart`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_position_before_table(
+        it,
+        
+        FfiConverterInt.lower(`tableStart`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `prepareLivePreview`(`start`: kotlin.Int, `end`: kotlin.Int): LivePreviewTableSelectionDto? {
+            return FfiConverterOptionalTypeLivePreviewTableSelectionDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_prepare_live_preview(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `readingSelectedText`(`start`: kotlin.Int, `end`: kotlin.Int): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_reading_selected_text(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `reconcileCollapsedState`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_reconcile_collapsed_state(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `repairCollapsedCaret`(`position`: kotlin.Int, `previousPosition`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_repair_collapsed_caret(
+        it,
+        
+        FfiConverterInt.lower(`position`),
+        FfiConverterInt.lower(`previousPosition`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `replaceActiveMatch`(`replacement`: kotlin.String, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto? {
+            return FfiConverterOptionalTypeEditorSearchResponseDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_replace_active_match(
+        it,
+        
+        FfiConverterString.lower(`replacement`),
+        FfiConverterString.lower(`matchBgCss`),
+        FfiConverterString.lower(`activeBgCss`),
+        FfiConverterString.lower(`activeFgCss`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `replaceAllMatches`(`replacement`: kotlin.String, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto? {
+            return FfiConverterOptionalTypeEditorSearchResponseDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_replace_all_matches(
+        it,
+        
+        FfiConverterString.lower(`replacement`),
+        FfiConverterString.lower(`matchBgCss`),
+        FfiConverterString.lower(`activeBgCss`),
+        FfiConverterString.lower(`activeFgCss`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `resetMediaState`()
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_reset_media_state(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `save`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_save(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `saveAs`(`path`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_save_as(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `setCodeBlockLanguage`(`blockStart`: kotlin.Int, `language`: kotlin.String, `selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_set_code_block_language(
+        it,
+        
+        FfiConverterInt.lower(`blockStart`),
+        FfiConverterString.lower(`language`),
+        FfiConverterInt.lower(`selectionStart`),
+        FfiConverterInt.lower(`selectionEnd`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `setSource`(`source`: kotlin.String): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_set_source(
+        it,
+        
+        FfiConverterString.lower(`source`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `setTableCell`(`tableStart`: kotlin.Int, `row`: kotlin.Int, `col`: kotlin.Int, `text`: kotlin.String): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_set_table_cell(
+        it,
+        
+        FfiConverterInt.lower(`tableStart`),
+        FfiConverterInt.lower(`row`),
+        FfiConverterInt.lower(`col`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `source`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_source(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `sourceFormatting`(): MarkdownFormattingDto {
+            return FfiConverterTypeMarkdownFormattingDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_source_formatting(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `sourceTableSelection`(`tableStart`: kotlin.Int, `row`: kotlin.Int, `col`: kotlin.Int, `start`: kotlin.Int, `end`: kotlin.Int): Utf16SelectionDto? {
+            return FfiConverterOptionalTypeUtf16SelectionDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_source_table_selection(
+        it,
+        
+        FfiConverterInt.lower(`tableStart`),
+        FfiConverterInt.lower(`row`),
+        FfiConverterInt.lower(`col`),
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableAddColumn`(`start`: kotlin.Int, `end`: kotlin.Int, `side`: ColumnSideDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_add_column(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeColumnSideDto.lower(`side`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableAddRow`(`start`: kotlin.Int, `end`: kotlin.Int, `position`: LineInsertPositionDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_add_row(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeLineInsertPositionDto.lower(`position`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableAppendColumn`(`tableStart`: kotlin.Int): TableAppendResultDto? {
+            return FfiConverterOptionalTypeTableAppendResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_append_column(
+        it,
+        
+        FfiConverterInt.lower(`tableStart`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableAppendRow`(`tableStart`: kotlin.Int): TableAppendResultDto? {
+            return FfiConverterOptionalTypeTableAppendResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_append_row(
+        it,
+        
+        FfiConverterInt.lower(`tableStart`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableArrowEntry`(`position`: kotlin.Int, `direction`: kotlin.String): TableArrowEntryDto? {
+            return FfiConverterOptionalTypeTableArrowEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_arrow_entry(
+        it,
+        
+        FfiConverterInt.lower(`position`),
+        FfiConverterString.lower(`direction`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableDeleteColumn`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_delete_column(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableDeleteRow`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_delete_row(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableDeleteTable`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_delete_table(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableEnter`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_enter(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableInsertLineBreak`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_insert_line_break(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableMoveColumn`(`tableStart`: kotlin.Int, `fromCol`: kotlin.Int, `toCol`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_move_column(
+        it,
+        
+        FfiConverterInt.lower(`tableStart`),
+        FfiConverterInt.lower(`fromCol`),
+        FfiConverterInt.lower(`toCol`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `tableTab`(`start`: kotlin.Int, `end`: kotlin.Int, `backwards`: kotlin.Boolean): Utf16TableTabResultDto? {
+            return FfiConverterOptionalTypeUtf16TableTabResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_table_tab(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterBoolean.lower(`backwards`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `toggleCheckboxAt`(`lineStart`: kotlin.Int, `selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_toggle_checkbox_at(
+        it,
+        
+        FfiConverterInt.lower(`lineStart`),
+        FfiConverterInt.lower(`selectionStart`),
+        FfiConverterInt.lower(`selectionEnd`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `toggleHeadingCollapse`(`headingIndex`: kotlin.Int, `selectionStart`: kotlin.Int, `selectionEnd`: kotlin.Int): ToggleHeadingResultDto? {
+            return FfiConverterOptionalTypeToggleHeadingResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_toggle_heading_collapse(
+        it,
+        
+        FfiConverterInt.lower(`headingIndex`),
+        FfiConverterInt.lower(`selectionStart`),
+        FfiConverterInt.lower(`selectionEnd`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `toggleInlineFormat`(`start`: kotlin.Int, `end`: kotlin.Int, `format`: InlineFormatDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_toggle_inline_format(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeInlineFormatDto.lower(`format`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `toggleList`(`start`: kotlin.Int, `end`: kotlin.Int, `kind`: ListToggleKindDto): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_toggle_list(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),
+        FfiConverterTypeListToggleKindDto.lower(`kind`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `toggleTaskCompletion`(`start`: kotlin.Int, `end`: kotlin.Int): Utf16TextEditDto? {
+            return FfiConverterOptionalTypeUtf16TextEditDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_toggle_task_completion(
+        it,
+        
+        FfiConverterInt.lower(`start`),
+        FfiConverterInt.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `updateSearch`(`query`: kotlin.String, `options`: SearchOptionsDto, `readingMode`: kotlin.Boolean, `anchorPos`: kotlin.Int, `preserveActive`: kotlin.Boolean, `autoExpand`: kotlin.Boolean, `matchBgCss`: kotlin.String, `activeBgCss`: kotlin.String, `activeFgCss`: kotlin.String): EditorSearchResponseDto {
+            return FfiConverterTypeEditorSearchResponseDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_update_search(
+        it,
+        
+        FfiConverterString.lower(`query`),
+        FfiConverterTypeSearchOptionsDto.lower(`options`),
+        FfiConverterBoolean.lower(`readingMode`),
+        FfiConverterInt.lower(`anchorPos`),
+        FfiConverterBoolean.lower(`preserveActive`),
+        FfiConverterBoolean.lower(`autoExpand`),
+        FfiConverterString.lower(`matchBgCss`),
+        FfiConverterString.lower(`activeBgCss`),
+        FfiConverterString.lower(`activeFgCss`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNoteSession: FfiConverter<NoteSession, Long> {
+    override fun lower(value: NoteSession): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): NoteSession {
+        return NoteSession(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): NoteSession {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: NoteSession) = 8UL
+
+    override fun write(value: NoteSession, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Top-level UniFFI facade coordinating storage, spaces, workspace CRUD, bookmarks,
+ * settings, search, quick-open, link previews, and open note/canvas sessions.
  */
 public interface NotesControllerInterface {
+    
+    fun `activeWorkspace`(): kotlin.String?
+    
+    fun `addBookmark`(`path`: kotlin.String)
+    
+    fun `ancestorFolders`(`path`: kotlin.String): List<kotlin.String>
+    
+    fun `bookmarks`(): List<BookmarkDto>
+    
+    fun `clearSpaceIcon`(`folder`: kotlin.String)
+    
+    fun `closeCanvasSession`(`sessionId`: kotlin.ULong): kotlin.Boolean
+    
+    fun `closeNoteSession`(`sessionId`: kotlin.ULong): kotlin.Boolean
+    
+    fun `createCanvasFile`(`folder`: kotlin.String): FileEntryDto
+    
+    fun `createFolder`(`parent`: kotlin.String): FileEntryDto
+    
+    fun `createMarkdownFile`(`folder`: kotlin.String): FileEntryDto
+    
+    fun `createSpace`(`parentDir`: kotlin.String, `name`: kotlin.String): kotlin.String
+    
+    fun `duplicateItem`(`sourcePath`: kotlin.String): FileEntryDto
+    
+    fun `fetchLinkPreview`(`pageUrl`: kotlin.String): CachedLinkPreviewDto
+    
+    fun `folderStats`(`folder`: kotlin.String): FolderStatsDto
+    
+    fun `isBookmarked`(`path`: kotlin.String): kotlin.Boolean
+    
+    fun `listDirectory`(`folder`: kotlin.String): List<FileEntryDto>
+    
+    fun `moveItems`(`sourcePaths`: List<kotlin.String>, `destinationDir`: kotlin.String): MoveItemsOutcomeDto
+    
+    fun `openCanvasSession`(`path`: kotlin.String): CanvasSession
+    
+    fun `openNoteSession`(`path`: kotlin.String): NoteSession
+    
+    fun `openWorkspace`(`folder`: kotlin.String)
+    
+    fun `refreshQuickOpen`(`openTabs`: List<QuickOpenTabInputDto>, `recentFiles`: List<QuickOpenRecentInputDto>, `activeTabId`: kotlin.Int, `activeFile`: kotlin.String?): kotlin.ULong
+    
+    fun `reloadSpaces`()
+    
+    fun `removeBookmark`(`path`: kotlin.String)
+    
+    fun `removeSpace`(`path`: kotlin.String)
+    
+    fun `renameItem`(`currentPath`: kotlin.String, `newName`: kotlin.String): kotlin.String
+    
+    /**
+     * Monotonic revision counters for each state slice (for frontend cache invalidation).
+     */
+    fun `revisions`(): ControllerRevisionsDto
+    
+    fun `rewriteClosedCanvases`(`relocations`: List<ReferenceRelocationDto>): ClosedCanvasRewriteReportDto
+    
+    fun `searchQuickOpen`(`query`: kotlin.String, `limit`: kotlin.UInt): QuickOpenResponseDto
+    
+    fun `searchWorkspace`(`openTabs`: List<OpenTabSearchInputDto>, `activeFile`: kotlin.String?, `query`: kotlin.String, `options`: SearchOptionsDto): SearchResponseDto
+    
+    fun `setSpaceEmoji`(`folder`: kotlin.String, `emoji`: kotlin.String)
+    
+    fun `setSpaceImage`(`folder`: kotlin.String, `imagePath`: kotlin.String)
+    
+    fun `setSpacePinned`(`path`: kotlin.String, `pinned`: kotlin.Boolean)
+    
+    fun `settings`(): SettingsDto
+    
+    fun `spaces`(): List<SpaceDto>
+    
+    /**
+     * Supported syntax-highlighting languages for fenced code blocks.
+     */
+    fun `supportedCodeLanguages`(): List<CodeLanguageInfoDto>
+    
+    fun `trashItem`(`path`: kotlin.String)
+    
+    fun `updateSettings`(`settings`: SettingsDto): SettingsDto
     
     /**
      * Returns the semantic version of the underlying `notes-core` crate.
@@ -1215,7 +5319,8 @@ public interface NotesControllerInterface {
 }
 
 /**
- * Top-level facade exposed to Swift and Kotlin frontends.
+ * Top-level UniFFI facade coordinating storage, spaces, workspace CRUD, bookmarks,
+ * settings, search, quick-open, link previews, and open note/canvas sessions.
  */
 open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
 {
@@ -1242,14 +5347,15 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         this.cleanable = null
     }
     /**
-     * Creates a new `NotesController` instance.
+     * Creates a new `NotesController` storing app data inside `data_dir`.
      */
-    constructor() :
+    constructor(`dataDir`: kotlin.String) :
         this(UniffiWithHandle, 
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_notes_ffi_fn_constructor_notescontroller_new(
     
-        _status)
+        
+        FfiConverterString.lower(`dataDir`),_status)
 }
     )
 
@@ -1334,6 +5440,545 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         }
     }
 
+    override fun `activeWorkspace`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_active_workspace(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `addBookmark`(`path`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_add_bookmark(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    
+    
+
+    override fun `ancestorFolders`(`path`: kotlin.String): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_ancestor_folders(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `bookmarks`(): List<BookmarkDto> {
+            return FfiConverterSequenceTypeBookmarkDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_bookmarks(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `clearSpaceIcon`(`folder`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_clear_space_icon(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    
+    
+
+    override fun `closeCanvasSession`(`sessionId`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_close_canvas_session(
+        it,
+        
+        FfiConverterULong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `closeNoteSession`(`sessionId`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_close_note_session(
+        it,
+        
+        FfiConverterULong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `createCanvasFile`(`folder`: kotlin.String): FileEntryDto {
+            return FfiConverterTypeFileEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_create_canvas_file(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `createFolder`(`parent`: kotlin.String): FileEntryDto {
+            return FfiConverterTypeFileEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_create_folder(
+        it,
+        
+        FfiConverterString.lower(`parent`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `createMarkdownFile`(`folder`: kotlin.String): FileEntryDto {
+            return FfiConverterTypeFileEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_create_markdown_file(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `createSpace`(`parentDir`: kotlin.String, `name`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_create_space(
+        it,
+        
+        FfiConverterString.lower(`parentDir`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `duplicateItem`(`sourcePath`: kotlin.String): FileEntryDto {
+            return FfiConverterTypeFileEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_duplicate_item(
+        it,
+        
+        FfiConverterString.lower(`sourcePath`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `fetchLinkPreview`(`pageUrl`: kotlin.String): CachedLinkPreviewDto {
+            return FfiConverterTypeCachedLinkPreviewDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_fetch_link_preview(
+        it,
+        
+        FfiConverterString.lower(`pageUrl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `folderStats`(`folder`: kotlin.String): FolderStatsDto {
+            return FfiConverterTypeFolderStatsDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_folder_stats(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `isBookmarked`(`path`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `listDirectory`(`folder`: kotlin.String): List<FileEntryDto> {
+            return FfiConverterSequenceTypeFileEntryDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_list_directory(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `moveItems`(`sourcePaths`: List<kotlin.String>, `destinationDir`: kotlin.String): MoveItemsOutcomeDto {
+            return FfiConverterTypeMoveItemsOutcomeDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_move_items(
+        it,
+        
+        FfiConverterSequenceString.lower(`sourcePaths`),
+        FfiConverterString.lower(`destinationDir`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `openCanvasSession`(`path`: kotlin.String): CanvasSession {
+            return FfiConverterTypeCanvasSession.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_open_canvas_session(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `openNoteSession`(`path`: kotlin.String): NoteSession {
+            return FfiConverterTypeNoteSession.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_open_note_session(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `openWorkspace`(`folder`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_open_workspace(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    
+    
+
+    override fun `refreshQuickOpen`(`openTabs`: List<QuickOpenTabInputDto>, `recentFiles`: List<QuickOpenRecentInputDto>, `activeTabId`: kotlin.Int, `activeFile`: kotlin.String?): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_refresh_quick_open(
+        it,
+        
+        FfiConverterSequenceTypeQuickOpenTabInputDto.lower(`openTabs`),
+        FfiConverterSequenceTypeQuickOpenRecentInputDto.lower(`recentFiles`),
+        FfiConverterInt.lower(`activeTabId`),
+        FfiConverterOptionalString.lower(`activeFile`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `reloadSpaces`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_reload_spaces(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `removeBookmark`(`path`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_remove_bookmark(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    
+    
+
+    override fun `removeSpace`(`path`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_remove_space(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `renameItem`(`currentPath`: kotlin.String, `newName`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_rename_item(
+        it,
+        
+        FfiConverterString.lower(`currentPath`),
+        FfiConverterString.lower(`newName`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Monotonic revision counters for each state slice (for frontend cache invalidation).
+     */override fun `revisions`(): ControllerRevisionsDto {
+            return FfiConverterTypeControllerRevisionsDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_revisions(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `rewriteClosedCanvases`(`relocations`: List<ReferenceRelocationDto>): ClosedCanvasRewriteReportDto {
+            return FfiConverterTypeClosedCanvasRewriteReportDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_rewrite_closed_canvases(
+        it,
+        
+        FfiConverterSequenceTypeReferenceRelocationDto.lower(`relocations`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `searchQuickOpen`(`query`: kotlin.String, `limit`: kotlin.UInt): QuickOpenResponseDto {
+            return FfiConverterTypeQuickOpenResponseDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_search_quick_open(
+        it,
+        
+        FfiConverterString.lower(`query`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `searchWorkspace`(`openTabs`: List<OpenTabSearchInputDto>, `activeFile`: kotlin.String?, `query`: kotlin.String, `options`: SearchOptionsDto): SearchResponseDto {
+            return FfiConverterTypeSearchResponseDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_search_workspace(
+        it,
+        
+        FfiConverterSequenceTypeOpenTabSearchInputDto.lower(`openTabs`),
+        FfiConverterOptionalString.lower(`activeFile`),
+        FfiConverterString.lower(`query`),
+        FfiConverterTypeSearchOptionsDto.lower(`options`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `setSpaceEmoji`(`folder`: kotlin.String, `emoji`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_set_space_emoji(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`emoji`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `setSpaceImage`(`folder`: kotlin.String, `imagePath`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_set_space_image(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`imagePath`),_status)
+}
+    }
+    
+    
+
+    override fun `setSpacePinned`(`path`: kotlin.String, `pinned`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_set_space_pinned(
+        it,
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterBoolean.lower(`pinned`),_status)
+}
+    }
+    
+    
+
+    override fun `settings`(): SettingsDto {
+            return FfiConverterTypeSettingsDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_settings(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `spaces`(): List<SpaceDto> {
+            return FfiConverterSequenceTypeSpaceDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_spaces(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Supported syntax-highlighting languages for fenced code blocks.
+     */override fun `supportedCodeLanguages`(): List<CodeLanguageInfoDto> {
+            return FfiConverterSequenceTypeCodeLanguageInfoDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_supported_code_languages(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `trashItem`(`path`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_trash_item(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(NotesException::class)override fun `updateSettings`(`settings`: SettingsDto): SettingsDto {
+            return FfiConverterTypeSettingsDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_update_settings(
+        it,
+        
+        FfiConverterTypeSettingsDto.lower(`settings`),_status)
+}
+    }
+    )
+    }
+    
+
     
     /**
      * Returns the semantic version of the underlying `notes-core` crate.
@@ -1356,11 +6001,26 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
 
 
     
-    
+    companion object {
+        
     /**
-     * @suppress
-     */
-    companion object
+     * Creates a new `NotesController` with platform-supplied HTTP fetcher and OS Trash hooks.
+     */ fun `withPlatformHooks`(`dataDir`: kotlin.String, `httpFetcher`: PlatformHttpFetcher?, `trashProvider`: PlatformTrashProvider?): NotesController {
+            return FfiConverterTypeNotesController.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_constructor_notescontroller_with_platform_hooks(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterOptionalTypePlatformHttpFetcher.lower(`httpFetcher`),
+        FfiConverterOptionalTypePlatformTrashProvider.lower(`trashProvider`),_status)
+}
+    )
+    }
+    
+
+        
+    }
     
 }
 
@@ -1385,6 +6045,7595 @@ public object FfiConverterTypeNotesController: FfiConverter<NotesController, Lon
 
     override fun write(value: NotesController, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+data class ActiveFormatsDto (
+    var `bold`: kotlin.Boolean
+    , 
+    var `italic`: kotlin.Boolean
+    , 
+    var `strikethrough`: kotlin.Boolean
+    , 
+    var `highlight`: kotlin.Boolean
+    , 
+    var `link`: kotlin.Boolean
+    , 
+    var `bulletList`: kotlin.Boolean
+    , 
+    var `numberedList`: kotlin.Boolean
+    , 
+    var `checklist`: kotlin.Boolean
+    , 
+    var `block`: BlockTypeDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeActiveFormatsDto: FfiConverterRustBuffer<ActiveFormatsDto> {
+    override fun read(buf: ByteBuffer): ActiveFormatsDto {
+        return ActiveFormatsDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeBlockTypeDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ActiveFormatsDto) = (
+            FfiConverterBoolean.allocationSize(value.`bold`) +
+            FfiConverterBoolean.allocationSize(value.`italic`) +
+            FfiConverterBoolean.allocationSize(value.`strikethrough`) +
+            FfiConverterBoolean.allocationSize(value.`highlight`) +
+            FfiConverterBoolean.allocationSize(value.`link`) +
+            FfiConverterBoolean.allocationSize(value.`bulletList`) +
+            FfiConverterBoolean.allocationSize(value.`numberedList`) +
+            FfiConverterBoolean.allocationSize(value.`checklist`) +
+            FfiConverterTypeBlockTypeDto.allocationSize(value.`block`)
+    )
+
+    override fun write(value: ActiveFormatsDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`bold`, buf)
+            FfiConverterBoolean.write(value.`italic`, buf)
+            FfiConverterBoolean.write(value.`strikethrough`, buf)
+            FfiConverterBoolean.write(value.`highlight`, buf)
+            FfiConverterBoolean.write(value.`link`, buf)
+            FfiConverterBoolean.write(value.`bulletList`, buf)
+            FfiConverterBoolean.write(value.`numberedList`, buf)
+            FfiConverterBoolean.write(value.`checklist`, buf)
+            FfiConverterTypeBlockTypeDto.write(value.`block`, buf)
+    }
+}
+
+
+
+data class AlignmentGuideDto (
+    var `orientation`: GuideOrientationDto
+    , 
+    var `position`: kotlin.Double
+    , 
+    var `start`: kotlin.Double
+    , 
+    var `end`: kotlin.Double
+    , 
+    var `markers`: List<kotlin.Double>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAlignmentGuideDto: FfiConverterRustBuffer<AlignmentGuideDto> {
+    override fun read(buf: ByteBuffer): AlignmentGuideDto {
+        return AlignmentGuideDto(
+            FfiConverterTypeGuideOrientationDto.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterSequenceDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AlignmentGuideDto) = (
+            FfiConverterTypeGuideOrientationDto.allocationSize(value.`orientation`) +
+            FfiConverterDouble.allocationSize(value.`position`) +
+            FfiConverterDouble.allocationSize(value.`start`) +
+            FfiConverterDouble.allocationSize(value.`end`) +
+            FfiConverterSequenceDouble.allocationSize(value.`markers`)
+    )
+
+    override fun write(value: AlignmentGuideDto, buf: ByteBuffer) {
+            FfiConverterTypeGuideOrientationDto.write(value.`orientation`, buf)
+            FfiConverterDouble.write(value.`position`, buf)
+            FfiConverterDouble.write(value.`start`, buf)
+            FfiConverterDouble.write(value.`end`, buf)
+            FfiConverterSequenceDouble.write(value.`markers`, buf)
+    }
+}
+
+
+
+data class AppearanceSettingsDto (
+    var `windowStyle`: WindowStyleDto
+    , 
+    var `theme`: ThemeModeDto
+    , 
+    var `lightBackgrounds`: BackgroundShadesDto
+    , 
+    var `darkBackgrounds`: BackgroundShadesDto
+    , 
+    var `panelBackgroundOpacity`: kotlin.Double
+    , 
+    var `primaryColor`: kotlin.String
+    , 
+    var `blurBackgroundOpacity`: kotlin.Double?
+    , 
+    var `glassTint`: kotlin.Double
+    , 
+    var `hoverBackgroundOpacity`: kotlin.Double
+    , 
+    var `selectedBackgroundOpacity`: kotlin.Double
+    , 
+    var `clickBackgroundOpacity`: kotlin.Double
+    , 
+    var `preferredSidebarWidth`: kotlin.Int
+    , 
+    var `sidebarShown`: kotlin.Boolean
+    , 
+    var `canvasHoverLabels`: kotlin.Boolean
+    , 
+    var `canvasHoverScale`: kotlin.Boolean
+    , 
+    var `canvasObjectGuidelines`: kotlin.Boolean
+    , 
+    var `canvasMarkdownSyntax`: kotlin.Boolean
+    , 
+    var `canvasCornerRadius`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAppearanceSettingsDto: FfiConverterRustBuffer<AppearanceSettingsDto> {
+    override fun read(buf: ByteBuffer): AppearanceSettingsDto {
+        return AppearanceSettingsDto(
+            FfiConverterTypeWindowStyleDto.read(buf),
+            FfiConverterTypeThemeModeDto.read(buf),
+            FfiConverterTypeBackgroundShadesDto.read(buf),
+            FfiConverterTypeBackgroundShadesDto.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AppearanceSettingsDto) = (
+            FfiConverterTypeWindowStyleDto.allocationSize(value.`windowStyle`) +
+            FfiConverterTypeThemeModeDto.allocationSize(value.`theme`) +
+            FfiConverterTypeBackgroundShadesDto.allocationSize(value.`lightBackgrounds`) +
+            FfiConverterTypeBackgroundShadesDto.allocationSize(value.`darkBackgrounds`) +
+            FfiConverterDouble.allocationSize(value.`panelBackgroundOpacity`) +
+            FfiConverterString.allocationSize(value.`primaryColor`) +
+            FfiConverterOptionalDouble.allocationSize(value.`blurBackgroundOpacity`) +
+            FfiConverterDouble.allocationSize(value.`glassTint`) +
+            FfiConverterDouble.allocationSize(value.`hoverBackgroundOpacity`) +
+            FfiConverterDouble.allocationSize(value.`selectedBackgroundOpacity`) +
+            FfiConverterDouble.allocationSize(value.`clickBackgroundOpacity`) +
+            FfiConverterInt.allocationSize(value.`preferredSidebarWidth`) +
+            FfiConverterBoolean.allocationSize(value.`sidebarShown`) +
+            FfiConverterBoolean.allocationSize(value.`canvasHoverLabels`) +
+            FfiConverterBoolean.allocationSize(value.`canvasHoverScale`) +
+            FfiConverterBoolean.allocationSize(value.`canvasObjectGuidelines`) +
+            FfiConverterBoolean.allocationSize(value.`canvasMarkdownSyntax`) +
+            FfiConverterInt.allocationSize(value.`canvasCornerRadius`)
+    )
+
+    override fun write(value: AppearanceSettingsDto, buf: ByteBuffer) {
+            FfiConverterTypeWindowStyleDto.write(value.`windowStyle`, buf)
+            FfiConverterTypeThemeModeDto.write(value.`theme`, buf)
+            FfiConverterTypeBackgroundShadesDto.write(value.`lightBackgrounds`, buf)
+            FfiConverterTypeBackgroundShadesDto.write(value.`darkBackgrounds`, buf)
+            FfiConverterDouble.write(value.`panelBackgroundOpacity`, buf)
+            FfiConverterString.write(value.`primaryColor`, buf)
+            FfiConverterOptionalDouble.write(value.`blurBackgroundOpacity`, buf)
+            FfiConverterDouble.write(value.`glassTint`, buf)
+            FfiConverterDouble.write(value.`hoverBackgroundOpacity`, buf)
+            FfiConverterDouble.write(value.`selectedBackgroundOpacity`, buf)
+            FfiConverterDouble.write(value.`clickBackgroundOpacity`, buf)
+            FfiConverterInt.write(value.`preferredSidebarWidth`, buf)
+            FfiConverterBoolean.write(value.`sidebarShown`, buf)
+            FfiConverterBoolean.write(value.`canvasHoverLabels`, buf)
+            FfiConverterBoolean.write(value.`canvasHoverScale`, buf)
+            FfiConverterBoolean.write(value.`canvasObjectGuidelines`, buf)
+            FfiConverterBoolean.write(value.`canvasMarkdownSyntax`, buf)
+            FfiConverterInt.write(value.`canvasCornerRadius`, buf)
+    }
+}
+
+
+
+data class AttachmentOccurrenceDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `line`: kotlin.Int
+    , 
+    var `rawMarkdown`: kotlin.String
+    , 
+    var `reference`: kotlin.String
+    , 
+    var `cardId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAttachmentOccurrenceDto: FfiConverterRustBuffer<AttachmentOccurrenceDto> {
+    override fun read(buf: ByteBuffer): AttachmentOccurrenceDto {
+        return AttachmentOccurrenceDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AttachmentOccurrenceDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`line`) +
+            FfiConverterString.allocationSize(value.`rawMarkdown`) +
+            FfiConverterString.allocationSize(value.`reference`) +
+            FfiConverterString.allocationSize(value.`cardId`)
+    )
+
+    override fun write(value: AttachmentOccurrenceDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`line`, buf)
+            FfiConverterString.write(value.`rawMarkdown`, buf)
+            FfiConverterString.write(value.`reference`, buf)
+            FfiConverterString.write(value.`cardId`, buf)
+    }
+}
+
+
+
+data class BackgroundShadesDto (
+    var `app`: kotlin.Int
+    , 
+    var `panels`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBackgroundShadesDto: FfiConverterRustBuffer<BackgroundShadesDto> {
+    override fun read(buf: ByteBuffer): BackgroundShadesDto {
+        return BackgroundShadesDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BackgroundShadesDto) = (
+            FfiConverterInt.allocationSize(value.`app`) +
+            FfiConverterInt.allocationSize(value.`panels`)
+    )
+
+    override fun write(value: BackgroundShadesDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`app`, buf)
+            FfiConverterInt.write(value.`panels`, buf)
+    }
+}
+
+
+
+data class BookmarkDto (
+    var `path`: kotlin.String
+    , 
+    var `absolutePath`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `relativeDir`: kotlin.String
+    , 
+    var `kind`: EntryKindDto
+    , 
+    var `bookmarkedAt`: kotlin.String
+    , 
+    var `exists`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBookmarkDto: FfiConverterRustBuffer<BookmarkDto> {
+    override fun read(buf: ByteBuffer): BookmarkDto {
+        return BookmarkDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeEntryKindDto.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BookmarkDto) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`absolutePath`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterString.allocationSize(value.`relativeDir`) +
+            FfiConverterTypeEntryKindDto.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`bookmarkedAt`) +
+            FfiConverterBoolean.allocationSize(value.`exists`)
+    )
+
+    override fun write(value: BookmarkDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`absolutePath`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterString.write(value.`relativeDir`, buf)
+            FfiConverterTypeEntryKindDto.write(value.`kind`, buf)
+            FfiConverterString.write(value.`bookmarkedAt`, buf)
+            FfiConverterBoolean.write(value.`exists`, buf)
+    }
+}
+
+
+
+data class CachedLinkPreviewDto (
+    var `title`: kotlin.String
+    , 
+    var `website`: kotlin.String
+    , 
+    var `imagePath`: kotlin.String?
+    , 
+    var `hasDetails`: kotlin.Boolean
+    , 
+    var `noImageRecorded`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCachedLinkPreviewDto: FfiConverterRustBuffer<CachedLinkPreviewDto> {
+    override fun read(buf: ByteBuffer): CachedLinkPreviewDto {
+        return CachedLinkPreviewDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CachedLinkPreviewDto) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`website`) +
+            FfiConverterOptionalString.allocationSize(value.`imagePath`) +
+            FfiConverterBoolean.allocationSize(value.`hasDetails`) +
+            FfiConverterBoolean.allocationSize(value.`noImageRecorded`)
+    )
+
+    override fun write(value: CachedLinkPreviewDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`website`, buf)
+            FfiConverterOptionalString.write(value.`imagePath`, buf)
+            FfiConverterBoolean.write(value.`hasDetails`, buf)
+            FfiConverterBoolean.write(value.`noImageRecorded`, buf)
+    }
+}
+
+
+
+data class CanvasCardDto (
+    var `id`: kotlin.String
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `position`: CanvasPositionDto
+    , 
+    var `size`: CanvasSizeDto
+    , 
+    var `zIndex`: kotlin.Long
+    , 
+    var `folderId`: kotlin.String?
+    , 
+    var `title`: kotlin.String?
+    , 
+    var `markdownSource`: kotlin.String?
+    , 
+    var `relativePath`: kotlin.String?
+    , 
+    var `resolvedPath`: kotlin.String?
+    , 
+    var `fileUrl`: kotlin.String?
+    , 
+    var `url`: kotlin.String?
+    , 
+    var `backgroundColor`: kotlin.String?
+    , 
+    var `borderColor`: kotlin.String?
+    , 
+    var `fontSizePoints`: kotlin.Double?
+    , 
+    var `contentScale`: kotlin.Double
+    , 
+    var `scrollOffset`: CanvasPositionDto?
+    , 
+    var `magnification`: kotlin.Double?
+    , 
+    var `fieldsJson`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasCardDto: FfiConverterRustBuffer<CanvasCardDto> {
+    override fun read(buf: ByteBuffer): CanvasCardDto {
+        return CanvasCardDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeCanvasPositionDto.read(buf),
+            FfiConverterTypeCanvasSizeDto.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalTypeCanvasPositionDto.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasCardDto) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterTypeCanvasPositionDto.allocationSize(value.`position`) +
+            FfiConverterTypeCanvasSizeDto.allocationSize(value.`size`) +
+            FfiConverterLong.allocationSize(value.`zIndex`) +
+            FfiConverterOptionalString.allocationSize(value.`folderId`) +
+            FfiConverterOptionalString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`markdownSource`) +
+            FfiConverterOptionalString.allocationSize(value.`relativePath`) +
+            FfiConverterOptionalString.allocationSize(value.`resolvedPath`) +
+            FfiConverterOptionalString.allocationSize(value.`fileUrl`) +
+            FfiConverterOptionalString.allocationSize(value.`url`) +
+            FfiConverterOptionalString.allocationSize(value.`backgroundColor`) +
+            FfiConverterOptionalString.allocationSize(value.`borderColor`) +
+            FfiConverterOptionalDouble.allocationSize(value.`fontSizePoints`) +
+            FfiConverterDouble.allocationSize(value.`contentScale`) +
+            FfiConverterOptionalTypeCanvasPositionDto.allocationSize(value.`scrollOffset`) +
+            FfiConverterOptionalDouble.allocationSize(value.`magnification`) +
+            FfiConverterString.allocationSize(value.`fieldsJson`)
+    )
+
+    override fun write(value: CanvasCardDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterTypeCanvasPositionDto.write(value.`position`, buf)
+            FfiConverterTypeCanvasSizeDto.write(value.`size`, buf)
+            FfiConverterLong.write(value.`zIndex`, buf)
+            FfiConverterOptionalString.write(value.`folderId`, buf)
+            FfiConverterOptionalString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`markdownSource`, buf)
+            FfiConverterOptionalString.write(value.`relativePath`, buf)
+            FfiConverterOptionalString.write(value.`resolvedPath`, buf)
+            FfiConverterOptionalString.write(value.`fileUrl`, buf)
+            FfiConverterOptionalString.write(value.`url`, buf)
+            FfiConverterOptionalString.write(value.`backgroundColor`, buf)
+            FfiConverterOptionalString.write(value.`borderColor`, buf)
+            FfiConverterOptionalDouble.write(value.`fontSizePoints`, buf)
+            FfiConverterDouble.write(value.`contentScale`, buf)
+            FfiConverterOptionalTypeCanvasPositionDto.write(value.`scrollOffset`, buf)
+            FfiConverterOptionalDouble.write(value.`magnification`, buf)
+            FfiConverterString.write(value.`fieldsJson`, buf)
+    }
+}
+
+
+
+data class CanvasCopyPayloadDto (
+    var `serializedCards`: kotlin.String
+    , 
+    var `plainText`: kotlin.String
+    , 
+    var `filePaths`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasCopyPayloadDto: FfiConverterRustBuffer<CanvasCopyPayloadDto> {
+    override fun read(buf: ByteBuffer): CanvasCopyPayloadDto {
+        return CanvasCopyPayloadDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasCopyPayloadDto) = (
+            FfiConverterString.allocationSize(value.`serializedCards`) +
+            FfiConverterString.allocationSize(value.`plainText`) +
+            FfiConverterSequenceString.allocationSize(value.`filePaths`)
+    )
+
+    override fun write(value: CanvasCopyPayloadDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`serializedCards`, buf)
+            FfiConverterString.write(value.`plainText`, buf)
+            FfiConverterSequenceString.write(value.`filePaths`, buf)
+    }
+}
+
+
+
+data class CanvasGuideResultDto (
+    var `x`: kotlin.Double
+    , 
+    var `y`: kotlin.Double
+    , 
+    var `width`: kotlin.Double
+    , 
+    var `height`: kotlin.Double
+    , 
+    var `scale`: kotlin.Double
+    , 
+    var `snappedX`: kotlin.Boolean
+    , 
+    var `snappedY`: kotlin.Boolean
+    , 
+    var `alignmentGuides`: List<AlignmentGuideDto>
+    , 
+    var `spacingGuides`: List<SpacingGuideDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasGuideResultDto: FfiConverterRustBuffer<CanvasGuideResultDto> {
+    override fun read(buf: ByteBuffer): CanvasGuideResultDto {
+        return CanvasGuideResultDto(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeAlignmentGuideDto.read(buf),
+            FfiConverterSequenceTypeSpacingGuideDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasGuideResultDto) = (
+            FfiConverterDouble.allocationSize(value.`x`) +
+            FfiConverterDouble.allocationSize(value.`y`) +
+            FfiConverterDouble.allocationSize(value.`width`) +
+            FfiConverterDouble.allocationSize(value.`height`) +
+            FfiConverterDouble.allocationSize(value.`scale`) +
+            FfiConverterBoolean.allocationSize(value.`snappedX`) +
+            FfiConverterBoolean.allocationSize(value.`snappedY`) +
+            FfiConverterSequenceTypeAlignmentGuideDto.allocationSize(value.`alignmentGuides`) +
+            FfiConverterSequenceTypeSpacingGuideDto.allocationSize(value.`spacingGuides`)
+    )
+
+    override fun write(value: CanvasGuideResultDto, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`x`, buf)
+            FfiConverterDouble.write(value.`y`, buf)
+            FfiConverterDouble.write(value.`width`, buf)
+            FfiConverterDouble.write(value.`height`, buf)
+            FfiConverterDouble.write(value.`scale`, buf)
+            FfiConverterBoolean.write(value.`snappedX`, buf)
+            FfiConverterBoolean.write(value.`snappedY`, buf)
+            FfiConverterSequenceTypeAlignmentGuideDto.write(value.`alignmentGuides`, buf)
+            FfiConverterSequenceTypeSpacingGuideDto.write(value.`spacingGuides`, buf)
+    }
+}
+
+
+
+data class CanvasPasteResultDto (
+    var `ids`: List<kotlin.String>
+    , 
+    var `skipped`: kotlin.ULong
+    , 
+    var `importedFiles`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasPasteResultDto: FfiConverterRustBuffer<CanvasPasteResultDto> {
+    override fun read(buf: ByteBuffer): CanvasPasteResultDto {
+        return CanvasPasteResultDto(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasPasteResultDto) = (
+            FfiConverterSequenceString.allocationSize(value.`ids`) +
+            FfiConverterULong.allocationSize(value.`skipped`) +
+            FfiConverterULong.allocationSize(value.`importedFiles`)
+    )
+
+    override fun write(value: CanvasPasteResultDto, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`ids`, buf)
+            FfiConverterULong.write(value.`skipped`, buf)
+            FfiConverterULong.write(value.`importedFiles`, buf)
+    }
+}
+
+
+
+data class CanvasPositionDto (
+    var `x`: kotlin.Double
+    , 
+    var `y`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasPositionDto: FfiConverterRustBuffer<CanvasPositionDto> {
+    override fun read(buf: ByteBuffer): CanvasPositionDto {
+        return CanvasPositionDto(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasPositionDto) = (
+            FfiConverterDouble.allocationSize(value.`x`) +
+            FfiConverterDouble.allocationSize(value.`y`)
+    )
+
+    override fun write(value: CanvasPositionDto, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`x`, buf)
+            FfiConverterDouble.write(value.`y`, buf)
+    }
+}
+
+
+
+data class CanvasRelinkResultDto (
+    var `changed`: kotlin.Boolean
+    , 
+    var `relativePath`: kotlin.String
+    , 
+    var `resolvedPath`: kotlin.String
+    , 
+    var `copied`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasRelinkResultDto: FfiConverterRustBuffer<CanvasRelinkResultDto> {
+    override fun read(buf: ByteBuffer): CanvasRelinkResultDto {
+        return CanvasRelinkResultDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasRelinkResultDto) = (
+            FfiConverterBoolean.allocationSize(value.`changed`) +
+            FfiConverterString.allocationSize(value.`relativePath`) +
+            FfiConverterString.allocationSize(value.`resolvedPath`) +
+            FfiConverterBoolean.allocationSize(value.`copied`)
+    )
+
+    override fun write(value: CanvasRelinkResultDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`changed`, buf)
+            FfiConverterString.write(value.`relativePath`, buf)
+            FfiConverterString.write(value.`resolvedPath`, buf)
+            FfiConverterBoolean.write(value.`copied`, buf)
+    }
+}
+
+
+
+data class CanvasSizeDto (
+    var `width`: kotlin.Double
+    , 
+    var `height`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasSizeDto: FfiConverterRustBuffer<CanvasSizeDto> {
+    override fun read(buf: ByteBuffer): CanvasSizeDto {
+        return CanvasSizeDto(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasSizeDto) = (
+            FfiConverterDouble.allocationSize(value.`width`) +
+            FfiConverterDouble.allocationSize(value.`height`)
+    )
+
+    override fun write(value: CanvasSizeDto, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`width`, buf)
+            FfiConverterDouble.write(value.`height`, buf)
+    }
+}
+
+
+
+data class CanvasStateDto (
+    var `sessionId`: kotlin.ULong
+    , 
+    var `path`: kotlin.String?
+    , 
+    var `referenceRoot`: kotlin.String?
+    , 
+    var `revision`: kotlin.ULong
+    , 
+    var `isModified`: kotlin.Boolean
+    , 
+    var `diskChanged`: kotlin.Boolean
+    , 
+    var `canUndo`: kotlin.Boolean
+    , 
+    var `canRedo`: kotlin.Boolean
+    , 
+    var `cards`: List<CanvasCardDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasStateDto: FfiConverterRustBuffer<CanvasStateDto> {
+    override fun read(buf: ByteBuffer): CanvasStateDto {
+        return CanvasStateDto(
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeCanvasCardDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasStateDto) = (
+            FfiConverterULong.allocationSize(value.`sessionId`) +
+            FfiConverterOptionalString.allocationSize(value.`path`) +
+            FfiConverterOptionalString.allocationSize(value.`referenceRoot`) +
+            FfiConverterULong.allocationSize(value.`revision`) +
+            FfiConverterBoolean.allocationSize(value.`isModified`) +
+            FfiConverterBoolean.allocationSize(value.`diskChanged`) +
+            FfiConverterBoolean.allocationSize(value.`canUndo`) +
+            FfiConverterBoolean.allocationSize(value.`canRedo`) +
+            FfiConverterSequenceTypeCanvasCardDto.allocationSize(value.`cards`)
+    )
+
+    override fun write(value: CanvasStateDto, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`sessionId`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
+            FfiConverterOptionalString.write(value.`referenceRoot`, buf)
+            FfiConverterULong.write(value.`revision`, buf)
+            FfiConverterBoolean.write(value.`isModified`, buf)
+            FfiConverterBoolean.write(value.`diskChanged`, buf)
+            FfiConverterBoolean.write(value.`canUndo`, buf)
+            FfiConverterBoolean.write(value.`canRedo`, buf)
+            FfiConverterSequenceTypeCanvasCardDto.write(value.`cards`, buf)
+    }
+}
+
+
+
+data class ClosedCanvasRewriteReportDto (
+    var `scanned`: kotlin.ULong
+    , 
+    var `updated`: kotlin.ULong
+    , 
+    var `skippedOpen`: kotlin.ULong
+    , 
+    var `skippedUnreadable`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeClosedCanvasRewriteReportDto: FfiConverterRustBuffer<ClosedCanvasRewriteReportDto> {
+    override fun read(buf: ByteBuffer): ClosedCanvasRewriteReportDto {
+        return ClosedCanvasRewriteReportDto(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ClosedCanvasRewriteReportDto) = (
+            FfiConverterULong.allocationSize(value.`scanned`) +
+            FfiConverterULong.allocationSize(value.`updated`) +
+            FfiConverterULong.allocationSize(value.`skippedOpen`) +
+            FfiConverterULong.allocationSize(value.`skippedUnreadable`)
+    )
+
+    override fun write(value: ClosedCanvasRewriteReportDto, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`scanned`, buf)
+            FfiConverterULong.write(value.`updated`, buf)
+            FfiConverterULong.write(value.`skippedOpen`, buf)
+            FfiConverterULong.write(value.`skippedUnreadable`, buf)
+    }
+}
+
+
+
+data class CodeBlockFormatDto (
+    var `hasCard`: kotlin.Boolean
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `openingStart`: kotlin.Int
+    , 
+    var `openingEnd`: kotlin.Int
+    , 
+    var `openingActive`: kotlin.Boolean
+    , 
+    var `closingStart`: kotlin.Int
+    , 
+    var `closingEnd`: kotlin.Int
+    , 
+    var `closingActive`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCodeBlockFormatDto: FfiConverterRustBuffer<CodeBlockFormatDto> {
+    override fun read(buf: ByteBuffer): CodeBlockFormatDto {
+        return CodeBlockFormatDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CodeBlockFormatDto) = (
+            FfiConverterBoolean.allocationSize(value.`hasCard`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`openingStart`) +
+            FfiConverterInt.allocationSize(value.`openingEnd`) +
+            FfiConverterBoolean.allocationSize(value.`openingActive`) +
+            FfiConverterInt.allocationSize(value.`closingStart`) +
+            FfiConverterInt.allocationSize(value.`closingEnd`) +
+            FfiConverterBoolean.allocationSize(value.`closingActive`)
+    )
+
+    override fun write(value: CodeBlockFormatDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`hasCard`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`openingStart`, buf)
+            FfiConverterInt.write(value.`openingEnd`, buf)
+            FfiConverterBoolean.write(value.`openingActive`, buf)
+            FfiConverterInt.write(value.`closingStart`, buf)
+            FfiConverterInt.write(value.`closingEnd`, buf)
+            FfiConverterBoolean.write(value.`closingActive`, buf)
+    }
+}
+
+
+
+data class CodeLanguageInfoDto (
+    var `id`: kotlin.String
+    , 
+    var `displayName`: kotlin.String
+    , 
+    var `aliases`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCodeLanguageInfoDto: FfiConverterRustBuffer<CodeLanguageInfoDto> {
+    override fun read(buf: ByteBuffer): CodeLanguageInfoDto {
+        return CodeLanguageInfoDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CodeLanguageInfoDto) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`displayName`) +
+            FfiConverterSequenceString.allocationSize(value.`aliases`)
+    )
+
+    override fun write(value: CodeLanguageInfoDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`displayName`, buf)
+            FfiConverterSequenceString.write(value.`aliases`, buf)
+    }
+}
+
+
+
+data class ControllerRevisionsDto (
+    var `spaces`: kotlin.ULong
+    , 
+    var `workspace`: kotlin.ULong
+    , 
+    var `bookmarks`: kotlin.ULong
+    , 
+    var `settings`: kotlin.ULong
+    , 
+    var `tabs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeControllerRevisionsDto: FfiConverterRustBuffer<ControllerRevisionsDto> {
+    override fun read(buf: ByteBuffer): ControllerRevisionsDto {
+        return ControllerRevisionsDto(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ControllerRevisionsDto) = (
+            FfiConverterULong.allocationSize(value.`spaces`) +
+            FfiConverterULong.allocationSize(value.`workspace`) +
+            FfiConverterULong.allocationSize(value.`bookmarks`) +
+            FfiConverterULong.allocationSize(value.`settings`) +
+            FfiConverterULong.allocationSize(value.`tabs`)
+    )
+
+    override fun write(value: ControllerRevisionsDto, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`spaces`, buf)
+            FfiConverterULong.write(value.`workspace`, buf)
+            FfiConverterULong.write(value.`bookmarks`, buf)
+            FfiConverterULong.write(value.`settings`, buf)
+            FfiConverterULong.write(value.`tabs`, buf)
+    }
+}
+
+
+
+data class CutParagraphResultDto (
+    var `edit`: Utf16TextEditDto
+    , 
+    var `clipboard`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCutParagraphResultDto: FfiConverterRustBuffer<CutParagraphResultDto> {
+    override fun read(buf: ByteBuffer): CutParagraphResultDto {
+        return CutParagraphResultDto(
+            FfiConverterTypeUtf16TextEditDto.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CutParagraphResultDto) = (
+            FfiConverterTypeUtf16TextEditDto.allocationSize(value.`edit`) +
+            FfiConverterString.allocationSize(value.`clipboard`)
+    )
+
+    override fun write(value: CutParagraphResultDto, buf: ByteBuffer) {
+            FfiConverterTypeUtf16TextEditDto.write(value.`edit`, buf)
+            FfiConverterString.write(value.`clipboard`, buf)
+    }
+}
+
+
+
+data class DocumentMediaSequenceDto (
+    var `items`: List<ResolvedMediaLinkDto>
+    , 
+    var `index`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDocumentMediaSequenceDto: FfiConverterRustBuffer<DocumentMediaSequenceDto> {
+    override fun read(buf: ByteBuffer): DocumentMediaSequenceDto {
+        return DocumentMediaSequenceDto(
+            FfiConverterSequenceTypeResolvedMediaLinkDto.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DocumentMediaSequenceDto) = (
+            FfiConverterSequenceTypeResolvedMediaLinkDto.allocationSize(value.`items`) +
+            FfiConverterInt.allocationSize(value.`index`)
+    )
+
+    override fun write(value: DocumentMediaSequenceDto, buf: ByteBuffer) {
+            FfiConverterSequenceTypeResolvedMediaLinkDto.write(value.`items`, buf)
+            FfiConverterInt.write(value.`index`, buf)
+    }
+}
+
+
+
+data class EditorPresentationDto (
+    var `formatting`: MarkdownFormattingDto
+    , 
+    var `math`: List<RenderedMathOverlayDto>
+    , 
+    var `tables`: List<RenderedTableDto>
+    , 
+    var `media`: List<RenderedMediaDto>
+    , 
+    var `listMarkers`: List<RenderedListMarkerDto>
+    , 
+    var `headings`: List<RenderedHeadingDto>
+    , 
+    var `codeBlocks`: List<RenderedCodeBlockDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEditorPresentationDto: FfiConverterRustBuffer<EditorPresentationDto> {
+    override fun read(buf: ByteBuffer): EditorPresentationDto {
+        return EditorPresentationDto(
+            FfiConverterTypeMarkdownFormattingDto.read(buf),
+            FfiConverterSequenceTypeRenderedMathOverlayDto.read(buf),
+            FfiConverterSequenceTypeRenderedTableDto.read(buf),
+            FfiConverterSequenceTypeRenderedMediaDto.read(buf),
+            FfiConverterSequenceTypeRenderedListMarkerDto.read(buf),
+            FfiConverterSequenceTypeRenderedHeadingDto.read(buf),
+            FfiConverterSequenceTypeRenderedCodeBlockDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EditorPresentationDto) = (
+            FfiConverterTypeMarkdownFormattingDto.allocationSize(value.`formatting`) +
+            FfiConverterSequenceTypeRenderedMathOverlayDto.allocationSize(value.`math`) +
+            FfiConverterSequenceTypeRenderedTableDto.allocationSize(value.`tables`) +
+            FfiConverterSequenceTypeRenderedMediaDto.allocationSize(value.`media`) +
+            FfiConverterSequenceTypeRenderedListMarkerDto.allocationSize(value.`listMarkers`) +
+            FfiConverterSequenceTypeRenderedHeadingDto.allocationSize(value.`headings`) +
+            FfiConverterSequenceTypeRenderedCodeBlockDto.allocationSize(value.`codeBlocks`)
+    )
+
+    override fun write(value: EditorPresentationDto, buf: ByteBuffer) {
+            FfiConverterTypeMarkdownFormattingDto.write(value.`formatting`, buf)
+            FfiConverterSequenceTypeRenderedMathOverlayDto.write(value.`math`, buf)
+            FfiConverterSequenceTypeRenderedTableDto.write(value.`tables`, buf)
+            FfiConverterSequenceTypeRenderedMediaDto.write(value.`media`, buf)
+            FfiConverterSequenceTypeRenderedListMarkerDto.write(value.`listMarkers`, buf)
+            FfiConverterSequenceTypeRenderedHeadingDto.write(value.`headings`, buf)
+            FfiConverterSequenceTypeRenderedCodeBlockDto.write(value.`codeBlocks`, buf)
+    }
+}
+
+
+
+data class EditorSearchResponseDto (
+    var `count`: kotlin.Int
+    , 
+    var `activeIndex`: kotlin.Int
+    , 
+    var `activeStart`: kotlin.Int
+    , 
+    var `activeEnd`: kotlin.Int
+    , 
+    var `error`: kotlin.String
+    , 
+    var `tableIndex`: kotlin.Int
+    , 
+    var `tableRow`: kotlin.Int
+    , 
+    var `tableCol`: kotlin.Int
+    , 
+    var `needsTableRefresh`: kotlin.Boolean
+    , 
+    var `expandedHeading`: kotlin.Boolean
+    , 
+    var `replacedCount`: kotlin.Int?
+    , 
+    var `matchUtf16Ranges`: List<kotlin.Int>
+    , 
+    var `activeUtf16Ranges`: List<kotlin.Int>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEditorSearchResponseDto: FfiConverterRustBuffer<EditorSearchResponseDto> {
+    override fun read(buf: ByteBuffer): EditorSearchResponseDto {
+        return EditorSearchResponseDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EditorSearchResponseDto) = (
+            FfiConverterInt.allocationSize(value.`count`) +
+            FfiConverterInt.allocationSize(value.`activeIndex`) +
+            FfiConverterInt.allocationSize(value.`activeStart`) +
+            FfiConverterInt.allocationSize(value.`activeEnd`) +
+            FfiConverterString.allocationSize(value.`error`) +
+            FfiConverterInt.allocationSize(value.`tableIndex`) +
+            FfiConverterInt.allocationSize(value.`tableRow`) +
+            FfiConverterInt.allocationSize(value.`tableCol`) +
+            FfiConverterBoolean.allocationSize(value.`needsTableRefresh`) +
+            FfiConverterBoolean.allocationSize(value.`expandedHeading`) +
+            FfiConverterOptionalInt.allocationSize(value.`replacedCount`) +
+            FfiConverterSequenceInt.allocationSize(value.`matchUtf16Ranges`) +
+            FfiConverterSequenceInt.allocationSize(value.`activeUtf16Ranges`)
+    )
+
+    override fun write(value: EditorSearchResponseDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`count`, buf)
+            FfiConverterInt.write(value.`activeIndex`, buf)
+            FfiConverterInt.write(value.`activeStart`, buf)
+            FfiConverterInt.write(value.`activeEnd`, buf)
+            FfiConverterString.write(value.`error`, buf)
+            FfiConverterInt.write(value.`tableIndex`, buf)
+            FfiConverterInt.write(value.`tableRow`, buf)
+            FfiConverterInt.write(value.`tableCol`, buf)
+            FfiConverterBoolean.write(value.`needsTableRefresh`, buf)
+            FfiConverterBoolean.write(value.`expandedHeading`, buf)
+            FfiConverterOptionalInt.write(value.`replacedCount`, buf)
+            FfiConverterSequenceInt.write(value.`matchUtf16Ranges`, buf)
+            FfiConverterSequenceInt.write(value.`activeUtf16Ranges`, buf)
+    }
+}
+
+
+
+data class ExtensionLineDto (
+    var `orientation`: GuideOrientationDto
+    , 
+    var `position`: kotlin.Double
+    , 
+    var `start`: kotlin.Double
+    , 
+    var `end`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeExtensionLineDto: FfiConverterRustBuffer<ExtensionLineDto> {
+    override fun read(buf: ByteBuffer): ExtensionLineDto {
+        return ExtensionLineDto(
+            FfiConverterTypeGuideOrientationDto.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ExtensionLineDto) = (
+            FfiConverterTypeGuideOrientationDto.allocationSize(value.`orientation`) +
+            FfiConverterDouble.allocationSize(value.`position`) +
+            FfiConverterDouble.allocationSize(value.`start`) +
+            FfiConverterDouble.allocationSize(value.`end`)
+    )
+
+    override fun write(value: ExtensionLineDto, buf: ByteBuffer) {
+            FfiConverterTypeGuideOrientationDto.write(value.`orientation`, buf)
+            FfiConverterDouble.write(value.`position`, buf)
+            FfiConverterDouble.write(value.`start`, buf)
+            FfiConverterDouble.write(value.`end`, buf)
+    }
+}
+
+
+
+data class FileEntryDto (
+    var `name`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `path`: kotlin.String
+    , 
+    var `fileUrl`: kotlin.String
+    , 
+    var `isDir`: kotlin.Boolean
+    , 
+    var `kind`: EntryKindDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFileEntryDto: FfiConverterRustBuffer<FileEntryDto> {
+    override fun read(buf: ByteBuffer): FileEntryDto {
+        return FileEntryDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeEntryKindDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FileEntryDto) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`fileUrl`) +
+            FfiConverterBoolean.allocationSize(value.`isDir`) +
+            FfiConverterTypeEntryKindDto.allocationSize(value.`kind`)
+    )
+
+    override fun write(value: FileEntryDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
+            FfiConverterBoolean.write(value.`isDir`, buf)
+            FfiConverterTypeEntryKindDto.write(value.`kind`, buf)
+    }
+}
+
+
+
+data class FileSearchGroupDto (
+    var `key`: kotlin.String
+    , 
+    var `url`: kotlin.String
+    , 
+    var `path`: kotlin.String?
+    , 
+    var `tabId`: kotlin.Int
+    , 
+    var `name`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `relativeDir`: kotlin.String
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `isOpenTab`: kotlin.Boolean
+    , 
+    var `isActiveTab`: kotlin.Boolean
+    , 
+    var `matchCount`: kotlin.ULong
+    , 
+    var `truncated`: kotlin.Boolean
+    , 
+    var `matches`: List<GlobalSearchLineMatchDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFileSearchGroupDto: FfiConverterRustBuffer<FileSearchGroupDto> {
+    override fun read(buf: ByteBuffer): FileSearchGroupDto {
+        return FileSearchGroupDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeGlobalSearchLineMatchDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FileSearchGroupDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterOptionalString.allocationSize(value.`path`) +
+            FfiConverterInt.allocationSize(value.`tabId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterString.allocationSize(value.`relativeDir`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterBoolean.allocationSize(value.`isOpenTab`) +
+            FfiConverterBoolean.allocationSize(value.`isActiveTab`) +
+            FfiConverterULong.allocationSize(value.`matchCount`) +
+            FfiConverterBoolean.allocationSize(value.`truncated`) +
+            FfiConverterSequenceTypeGlobalSearchLineMatchDto.allocationSize(value.`matches`)
+    )
+
+    override fun write(value: FileSearchGroupDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
+            FfiConverterInt.write(value.`tabId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterString.write(value.`relativeDir`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterBoolean.write(value.`isOpenTab`, buf)
+            FfiConverterBoolean.write(value.`isActiveTab`, buf)
+            FfiConverterULong.write(value.`matchCount`, buf)
+            FfiConverterBoolean.write(value.`truncated`, buf)
+            FfiConverterSequenceTypeGlobalSearchLineMatchDto.write(value.`matches`, buf)
+    }
+}
+
+
+
+data class FolderStatsDto (
+    var `fileCount`: kotlin.ULong
+    , 
+    var `folderCount`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFolderStatsDto: FfiConverterRustBuffer<FolderStatsDto> {
+    override fun read(buf: ByteBuffer): FolderStatsDto {
+        return FolderStatsDto(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FolderStatsDto) = (
+            FfiConverterULong.allocationSize(value.`fileCount`) +
+            FfiConverterULong.allocationSize(value.`folderCount`)
+    )
+
+    override fun write(value: FolderStatsDto, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`fileCount`, buf)
+            FfiConverterULong.write(value.`folderCount`, buf)
+    }
+}
+
+
+
+data class GeneralSettingsDto (
+    var `autoSave`: kotlin.Boolean
+    , 
+    var `mediaFolderMode`: MediaFolderModeDto
+    , 
+    var `mediaFolderPath`: kotlin.String
+    , 
+    var `fullWidthToolbar`: kotlin.Boolean
+    , 
+    var `floatingSidebars`: kotlin.Boolean
+    , 
+    var `sidebarBlur`: kotlin.Boolean
+    , 
+    var `sidebarBlurRadius`: kotlin.Int
+    , 
+    var `sidebarOpacity`: kotlin.Double
+    , 
+    var `sidebarBorderOpacity`: kotlin.Double
+    , 
+    var `spaceSwitcherInSidebar`: kotlin.Boolean
+    , 
+    var `canvasNameLabels`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGeneralSettingsDto: FfiConverterRustBuffer<GeneralSettingsDto> {
+    override fun read(buf: ByteBuffer): GeneralSettingsDto {
+        return GeneralSettingsDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeMediaFolderModeDto.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GeneralSettingsDto) = (
+            FfiConverterBoolean.allocationSize(value.`autoSave`) +
+            FfiConverterTypeMediaFolderModeDto.allocationSize(value.`mediaFolderMode`) +
+            FfiConverterString.allocationSize(value.`mediaFolderPath`) +
+            FfiConverterBoolean.allocationSize(value.`fullWidthToolbar`) +
+            FfiConverterBoolean.allocationSize(value.`floatingSidebars`) +
+            FfiConverterBoolean.allocationSize(value.`sidebarBlur`) +
+            FfiConverterInt.allocationSize(value.`sidebarBlurRadius`) +
+            FfiConverterDouble.allocationSize(value.`sidebarOpacity`) +
+            FfiConverterDouble.allocationSize(value.`sidebarBorderOpacity`) +
+            FfiConverterBoolean.allocationSize(value.`spaceSwitcherInSidebar`) +
+            FfiConverterBoolean.allocationSize(value.`canvasNameLabels`)
+    )
+
+    override fun write(value: GeneralSettingsDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`autoSave`, buf)
+            FfiConverterTypeMediaFolderModeDto.write(value.`mediaFolderMode`, buf)
+            FfiConverterString.write(value.`mediaFolderPath`, buf)
+            FfiConverterBoolean.write(value.`fullWidthToolbar`, buf)
+            FfiConverterBoolean.write(value.`floatingSidebars`, buf)
+            FfiConverterBoolean.write(value.`sidebarBlur`, buf)
+            FfiConverterInt.write(value.`sidebarBlurRadius`, buf)
+            FfiConverterDouble.write(value.`sidebarOpacity`, buf)
+            FfiConverterDouble.write(value.`sidebarBorderOpacity`, buf)
+            FfiConverterBoolean.write(value.`spaceSwitcherInSidebar`, buf)
+            FfiConverterBoolean.write(value.`canvasNameLabels`, buf)
+    }
+}
+
+
+
+data class GlobalSearchLineMatchDto (
+    var `lineNumber`: kotlin.ULong
+    , 
+    var `utf16Start`: kotlin.ULong
+    , 
+    var `utf16End`: kotlin.ULong
+    , 
+    var `snippet`: kotlin.String
+    , 
+    var `highlightStart`: kotlin.ULong
+    , 
+    var `highlightEnd`: kotlin.ULong
+    , 
+    var `cardId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGlobalSearchLineMatchDto: FfiConverterRustBuffer<GlobalSearchLineMatchDto> {
+    override fun read(buf: ByteBuffer): GlobalSearchLineMatchDto {
+        return GlobalSearchLineMatchDto(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GlobalSearchLineMatchDto) = (
+            FfiConverterULong.allocationSize(value.`lineNumber`) +
+            FfiConverterULong.allocationSize(value.`utf16Start`) +
+            FfiConverterULong.allocationSize(value.`utf16End`) +
+            FfiConverterString.allocationSize(value.`snippet`) +
+            FfiConverterULong.allocationSize(value.`highlightStart`) +
+            FfiConverterULong.allocationSize(value.`highlightEnd`) +
+            FfiConverterString.allocationSize(value.`cardId`)
+    )
+
+    override fun write(value: GlobalSearchLineMatchDto, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`lineNumber`, buf)
+            FfiConverterULong.write(value.`utf16Start`, buf)
+            FfiConverterULong.write(value.`utf16End`, buf)
+            FfiConverterString.write(value.`snippet`, buf)
+            FfiConverterULong.write(value.`highlightStart`, buf)
+            FfiConverterULong.write(value.`highlightEnd`, buf)
+            FfiConverterString.write(value.`cardId`, buf)
+    }
+}
+
+
+
+data class GroupedAttachmentDto (
+    var `id`: kotlin.String
+    , 
+    var `fileName`: kotlin.String
+    , 
+    var `displayPath`: kotlin.String
+    , 
+    var `reference`: kotlin.String
+    , 
+    var `markdownSyntax`: kotlin.String
+    , 
+    var `fileUrl`: kotlin.String
+    , 
+    var `localPath`: kotlin.String
+    , 
+    var `freshnessKey`: kotlin.String
+    , 
+    var `format`: kotlin.String
+    , 
+    var `sizeBytes`: kotlin.Long
+    , 
+    var `sizeText`: kotlin.String
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `category`: kotlin.String
+    , 
+    var `isImage`: kotlin.Boolean
+    , 
+    var `isVideo`: kotlin.Boolean
+    , 
+    var `isRemote`: kotlin.Boolean
+    , 
+    var `isMissing`: kotlin.Boolean
+    , 
+    var `canPreview`: kotlin.Boolean
+    , 
+    var `host`: kotlin.String
+    , 
+    var `alt`: kotlin.String
+    , 
+    var `occurrences`: List<AttachmentOccurrenceDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupedAttachmentDto: FfiConverterRustBuffer<GroupedAttachmentDto> {
+    override fun read(buf: ByteBuffer): GroupedAttachmentDto {
+        return GroupedAttachmentDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeAttachmentOccurrenceDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupedAttachmentDto) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`fileName`) +
+            FfiConverterString.allocationSize(value.`displayPath`) +
+            FfiConverterString.allocationSize(value.`reference`) +
+            FfiConverterString.allocationSize(value.`markdownSyntax`) +
+            FfiConverterString.allocationSize(value.`fileUrl`) +
+            FfiConverterString.allocationSize(value.`localPath`) +
+            FfiConverterString.allocationSize(value.`freshnessKey`) +
+            FfiConverterString.allocationSize(value.`format`) +
+            FfiConverterLong.allocationSize(value.`sizeBytes`) +
+            FfiConverterString.allocationSize(value.`sizeText`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`category`) +
+            FfiConverterBoolean.allocationSize(value.`isImage`) +
+            FfiConverterBoolean.allocationSize(value.`isVideo`) +
+            FfiConverterBoolean.allocationSize(value.`isRemote`) +
+            FfiConverterBoolean.allocationSize(value.`isMissing`) +
+            FfiConverterBoolean.allocationSize(value.`canPreview`) +
+            FfiConverterString.allocationSize(value.`host`) +
+            FfiConverterString.allocationSize(value.`alt`) +
+            FfiConverterSequenceTypeAttachmentOccurrenceDto.allocationSize(value.`occurrences`)
+    )
+
+    override fun write(value: GroupedAttachmentDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`fileName`, buf)
+            FfiConverterString.write(value.`displayPath`, buf)
+            FfiConverterString.write(value.`reference`, buf)
+            FfiConverterString.write(value.`markdownSyntax`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
+            FfiConverterString.write(value.`localPath`, buf)
+            FfiConverterString.write(value.`freshnessKey`, buf)
+            FfiConverterString.write(value.`format`, buf)
+            FfiConverterLong.write(value.`sizeBytes`, buf)
+            FfiConverterString.write(value.`sizeText`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`category`, buf)
+            FfiConverterBoolean.write(value.`isImage`, buf)
+            FfiConverterBoolean.write(value.`isVideo`, buf)
+            FfiConverterBoolean.write(value.`isRemote`, buf)
+            FfiConverterBoolean.write(value.`isMissing`, buf)
+            FfiConverterBoolean.write(value.`canPreview`, buf)
+            FfiConverterString.write(value.`host`, buf)
+            FfiConverterString.write(value.`alt`, buf)
+            FfiConverterSequenceTypeAttachmentOccurrenceDto.write(value.`occurrences`, buf)
+    }
+}
+
+
+
+data class GuideRectDto (
+    var `x`: kotlin.Double
+    , 
+    var `y`: kotlin.Double
+    , 
+    var `width`: kotlin.Double
+    , 
+    var `height`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGuideRectDto: FfiConverterRustBuffer<GuideRectDto> {
+    override fun read(buf: ByteBuffer): GuideRectDto {
+        return GuideRectDto(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GuideRectDto) = (
+            FfiConverterDouble.allocationSize(value.`x`) +
+            FfiConverterDouble.allocationSize(value.`y`) +
+            FfiConverterDouble.allocationSize(value.`width`) +
+            FfiConverterDouble.allocationSize(value.`height`)
+    )
+
+    override fun write(value: GuideRectDto, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`x`, buf)
+            FfiConverterDouble.write(value.`y`, buf)
+            FfiConverterDouble.write(value.`width`, buf)
+            FfiConverterDouble.write(value.`height`, buf)
+    }
+}
+
+
+
+data class HeadingFormatDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `level`: kotlin.UByte
+    , 
+    var `topMargin`: kotlin.Int
+    , 
+    var `bottomMargin`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHeadingFormatDto: FfiConverterRustBuffer<HeadingFormatDto> {
+    override fun read(buf: ByteBuffer): HeadingFormatDto {
+        return HeadingFormatDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HeadingFormatDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterUByte.allocationSize(value.`level`) +
+            FfiConverterInt.allocationSize(value.`topMargin`) +
+            FfiConverterInt.allocationSize(value.`bottomMargin`)
+    )
+
+    override fun write(value: HeadingFormatDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterUByte.write(value.`level`, buf)
+            FfiConverterInt.write(value.`topMargin`, buf)
+            FfiConverterInt.write(value.`bottomMargin`, buf)
+    }
+}
+
+
+
+data class HttpResponseDto (
+    var `status`: kotlin.UShort
+    , 
+    var `contentType`: kotlin.String?
+    , 
+    var `finalUrl`: kotlin.String?
+    , 
+    var `body`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHttpResponseDto: FfiConverterRustBuffer<HttpResponseDto> {
+    override fun read(buf: ByteBuffer): HttpResponseDto {
+        return HttpResponseDto(
+            FfiConverterUShort.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HttpResponseDto) = (
+            FfiConverterUShort.allocationSize(value.`status`) +
+            FfiConverterOptionalString.allocationSize(value.`contentType`) +
+            FfiConverterOptionalString.allocationSize(value.`finalUrl`) +
+            FfiConverterByteArray.allocationSize(value.`body`)
+    )
+
+    override fun write(value: HttpResponseDto, buf: ByteBuffer) {
+            FfiConverterUShort.write(value.`status`, buf)
+            FfiConverterOptionalString.write(value.`contentType`, buf)
+            FfiConverterOptionalString.write(value.`finalUrl`, buf)
+            FfiConverterByteArray.write(value.`body`, buf)
+    }
+}
+
+
+
+data class InlineMathFormatDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `width`: kotlin.Double
+    , 
+    var `ascent`: kotlin.Double
+    , 
+    var `descent`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInlineMathFormatDto: FfiConverterRustBuffer<InlineMathFormatDto> {
+    override fun read(buf: ByteBuffer): InlineMathFormatDto {
+        return InlineMathFormatDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: InlineMathFormatDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterDouble.allocationSize(value.`width`) +
+            FfiConverterDouble.allocationSize(value.`ascent`) +
+            FfiConverterDouble.allocationSize(value.`descent`)
+    )
+
+    override fun write(value: InlineMathFormatDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterDouble.write(value.`width`, buf)
+            FfiConverterDouble.write(value.`ascent`, buf)
+            FfiConverterDouble.write(value.`descent`, buf)
+    }
+}
+
+
+
+data class ListBlockFormatDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `leftMargin`: kotlin.Int
+    , 
+    var `separatorPos`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeListBlockFormatDto: FfiConverterRustBuffer<ListBlockFormatDto> {
+    override fun read(buf: ByteBuffer): ListBlockFormatDto {
+        return ListBlockFormatDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ListBlockFormatDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`leftMargin`) +
+            FfiConverterInt.allocationSize(value.`separatorPos`)
+    )
+
+    override fun write(value: ListBlockFormatDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`leftMargin`, buf)
+            FfiConverterInt.write(value.`separatorPos`, buf)
+    }
+}
+
+
+
+data class LivePreviewTableSelectionDto (
+    var `tableIndex`: kotlin.Int
+    , 
+    var `row`: kotlin.Int
+    , 
+    var `col`: kotlin.Int
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLivePreviewTableSelectionDto: FfiConverterRustBuffer<LivePreviewTableSelectionDto> {
+    override fun read(buf: ByteBuffer): LivePreviewTableSelectionDto {
+        return LivePreviewTableSelectionDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LivePreviewTableSelectionDto) = (
+            FfiConverterInt.allocationSize(value.`tableIndex`) +
+            FfiConverterInt.allocationSize(value.`row`) +
+            FfiConverterInt.allocationSize(value.`col`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`)
+    )
+
+    override fun write(value: LivePreviewTableSelectionDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`tableIndex`, buf)
+            FfiConverterInt.write(value.`row`, buf)
+            FfiConverterInt.write(value.`col`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+    }
+}
+
+
+
+data class MarkdownEditorSettingsDto (
+    var `textScale`: kotlin.Double
+    , 
+    var `defaultSourceMode`: kotlin.Boolean
+    , 
+    var `mediaAlignment`: MediaAlignmentDto
+    , 
+    var `paginatedEditorWidth`: kotlin.Double
+    , 
+    var `singlePageEditorWidth`: kotlin.Double
+    , 
+    var `fullWidthEditorWidth`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMarkdownEditorSettingsDto: FfiConverterRustBuffer<MarkdownEditorSettingsDto> {
+    override fun read(buf: ByteBuffer): MarkdownEditorSettingsDto {
+        return MarkdownEditorSettingsDto(
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeMediaAlignmentDto.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MarkdownEditorSettingsDto) = (
+            FfiConverterDouble.allocationSize(value.`textScale`) +
+            FfiConverterBoolean.allocationSize(value.`defaultSourceMode`) +
+            FfiConverterTypeMediaAlignmentDto.allocationSize(value.`mediaAlignment`) +
+            FfiConverterDouble.allocationSize(value.`paginatedEditorWidth`) +
+            FfiConverterDouble.allocationSize(value.`singlePageEditorWidth`) +
+            FfiConverterDouble.allocationSize(value.`fullWidthEditorWidth`)
+    )
+
+    override fun write(value: MarkdownEditorSettingsDto, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`textScale`, buf)
+            FfiConverterBoolean.write(value.`defaultSourceMode`, buf)
+            FfiConverterTypeMediaAlignmentDto.write(value.`mediaAlignment`, buf)
+            FfiConverterDouble.write(value.`paginatedEditorWidth`, buf)
+            FfiConverterDouble.write(value.`singlePageEditorWidth`, buf)
+            FfiConverterDouble.write(value.`fullWidthEditorWidth`, buf)
+    }
+}
+
+
+
+data class MarkdownFormattingDto (
+    var `headings`: List<HeadingFormatDto>
+    , 
+    var `listBlocks`: List<ListBlockFormatDto>
+    , 
+    var `tables`: List<TableBlockFormatDto>
+    , 
+    var `media`: List<MediaBlockFormatDto>
+    , 
+    var `codeBlocks`: List<CodeBlockFormatDto>
+    , 
+    var `syntaxTokens`: List<SyntaxHighlightSpanDto>
+    , 
+    var `inlineCode`: List<kotlin.Int>
+    , 
+    var `inlineMath`: List<InlineMathFormatDto>
+    , 
+    var `mathSource`: List<kotlin.Int>
+    , 
+    var `mathTokens`: List<SyntaxHighlightSpanDto>
+    , 
+    var `tablePipes`: List<kotlin.Int>
+    , 
+    var `bold`: List<kotlin.Int>
+    , 
+    var `italic`: List<kotlin.Int>
+    , 
+    var `highlight`: List<kotlin.Int>
+    , 
+    var `strikethrough`: List<kotlin.Int>
+    , 
+    var `checkedTasks`: List<kotlin.Int>
+    , 
+    var `links`: List<kotlin.Int>
+    , 
+    var `brokenLinks`: List<kotlin.Int>
+    , 
+    var `revealed`: List<kotlin.Int>
+    , 
+    var `hidden`: List<kotlin.Int>
+    , 
+    var `collapsedRanges`: List<kotlin.Int>
+    , 
+    var `readingDecorations`: List<ReadingDecorationDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMarkdownFormattingDto: FfiConverterRustBuffer<MarkdownFormattingDto> {
+    override fun read(buf: ByteBuffer): MarkdownFormattingDto {
+        return MarkdownFormattingDto(
+            FfiConverterSequenceTypeHeadingFormatDto.read(buf),
+            FfiConverterSequenceTypeListBlockFormatDto.read(buf),
+            FfiConverterSequenceTypeTableBlockFormatDto.read(buf),
+            FfiConverterSequenceTypeMediaBlockFormatDto.read(buf),
+            FfiConverterSequenceTypeCodeBlockFormatDto.read(buf),
+            FfiConverterSequenceTypeSyntaxHighlightSpanDto.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceTypeInlineMathFormatDto.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceTypeSyntaxHighlightSpanDto.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceTypeReadingDecorationDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MarkdownFormattingDto) = (
+            FfiConverterSequenceTypeHeadingFormatDto.allocationSize(value.`headings`) +
+            FfiConverterSequenceTypeListBlockFormatDto.allocationSize(value.`listBlocks`) +
+            FfiConverterSequenceTypeTableBlockFormatDto.allocationSize(value.`tables`) +
+            FfiConverterSequenceTypeMediaBlockFormatDto.allocationSize(value.`media`) +
+            FfiConverterSequenceTypeCodeBlockFormatDto.allocationSize(value.`codeBlocks`) +
+            FfiConverterSequenceTypeSyntaxHighlightSpanDto.allocationSize(value.`syntaxTokens`) +
+            FfiConverterSequenceInt.allocationSize(value.`inlineCode`) +
+            FfiConverterSequenceTypeInlineMathFormatDto.allocationSize(value.`inlineMath`) +
+            FfiConverterSequenceInt.allocationSize(value.`mathSource`) +
+            FfiConverterSequenceTypeSyntaxHighlightSpanDto.allocationSize(value.`mathTokens`) +
+            FfiConverterSequenceInt.allocationSize(value.`tablePipes`) +
+            FfiConverterSequenceInt.allocationSize(value.`bold`) +
+            FfiConverterSequenceInt.allocationSize(value.`italic`) +
+            FfiConverterSequenceInt.allocationSize(value.`highlight`) +
+            FfiConverterSequenceInt.allocationSize(value.`strikethrough`) +
+            FfiConverterSequenceInt.allocationSize(value.`checkedTasks`) +
+            FfiConverterSequenceInt.allocationSize(value.`links`) +
+            FfiConverterSequenceInt.allocationSize(value.`brokenLinks`) +
+            FfiConverterSequenceInt.allocationSize(value.`revealed`) +
+            FfiConverterSequenceInt.allocationSize(value.`hidden`) +
+            FfiConverterSequenceInt.allocationSize(value.`collapsedRanges`) +
+            FfiConverterSequenceTypeReadingDecorationDto.allocationSize(value.`readingDecorations`)
+    )
+
+    override fun write(value: MarkdownFormattingDto, buf: ByteBuffer) {
+            FfiConverterSequenceTypeHeadingFormatDto.write(value.`headings`, buf)
+            FfiConverterSequenceTypeListBlockFormatDto.write(value.`listBlocks`, buf)
+            FfiConverterSequenceTypeTableBlockFormatDto.write(value.`tables`, buf)
+            FfiConverterSequenceTypeMediaBlockFormatDto.write(value.`media`, buf)
+            FfiConverterSequenceTypeCodeBlockFormatDto.write(value.`codeBlocks`, buf)
+            FfiConverterSequenceTypeSyntaxHighlightSpanDto.write(value.`syntaxTokens`, buf)
+            FfiConverterSequenceInt.write(value.`inlineCode`, buf)
+            FfiConverterSequenceTypeInlineMathFormatDto.write(value.`inlineMath`, buf)
+            FfiConverterSequenceInt.write(value.`mathSource`, buf)
+            FfiConverterSequenceTypeSyntaxHighlightSpanDto.write(value.`mathTokens`, buf)
+            FfiConverterSequenceInt.write(value.`tablePipes`, buf)
+            FfiConverterSequenceInt.write(value.`bold`, buf)
+            FfiConverterSequenceInt.write(value.`italic`, buf)
+            FfiConverterSequenceInt.write(value.`highlight`, buf)
+            FfiConverterSequenceInt.write(value.`strikethrough`, buf)
+            FfiConverterSequenceInt.write(value.`checkedTasks`, buf)
+            FfiConverterSequenceInt.write(value.`links`, buf)
+            FfiConverterSequenceInt.write(value.`brokenLinks`, buf)
+            FfiConverterSequenceInt.write(value.`revealed`, buf)
+            FfiConverterSequenceInt.write(value.`hidden`, buf)
+            FfiConverterSequenceInt.write(value.`collapsedRanges`, buf)
+            FfiConverterSequenceTypeReadingDecorationDto.write(value.`readingDecorations`, buf)
+    }
+}
+
+
+
+data class MediaBlockFormatDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `active`: kotlin.Boolean
+    , 
+    var `reservedHeight`: kotlin.Int
+    , 
+    var `topMargin`: kotlin.Int
+    , 
+    var `bottomMargin`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaBlockFormatDto: FfiConverterRustBuffer<MediaBlockFormatDto> {
+    override fun read(buf: ByteBuffer): MediaBlockFormatDto {
+        return MediaBlockFormatDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaBlockFormatDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterBoolean.allocationSize(value.`active`) +
+            FfiConverterInt.allocationSize(value.`reservedHeight`) +
+            FfiConverterInt.allocationSize(value.`topMargin`) +
+            FfiConverterInt.allocationSize(value.`bottomMargin`)
+    )
+
+    override fun write(value: MediaBlockFormatDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterBoolean.write(value.`active`, buf)
+            FfiConverterInt.write(value.`reservedHeight`, buf)
+            FfiConverterInt.write(value.`topMargin`, buf)
+            FfiConverterInt.write(value.`bottomMargin`, buf)
+    }
+}
+
+
+
+data class MoveItemsOutcomeDto (
+    var `moved`: List<MovedItemDto>
+    , 
+    var `error`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMoveItemsOutcomeDto: FfiConverterRustBuffer<MoveItemsOutcomeDto> {
+    override fun read(buf: ByteBuffer): MoveItemsOutcomeDto {
+        return MoveItemsOutcomeDto(
+            FfiConverterSequenceTypeMovedItemDto.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MoveItemsOutcomeDto) = (
+            FfiConverterSequenceTypeMovedItemDto.allocationSize(value.`moved`) +
+            FfiConverterOptionalString.allocationSize(value.`error`)
+    )
+
+    override fun write(value: MoveItemsOutcomeDto, buf: ByteBuffer) {
+            FfiConverterSequenceTypeMovedItemDto.write(value.`moved`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
+    }
+}
+
+
+
+data class MovedItemDto (
+    var `oldPath`: kotlin.String
+    , 
+    var `newPath`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `isDir`: kotlin.Boolean
+    , 
+    var `kind`: EntryKindDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMovedItemDto: FfiConverterRustBuffer<MovedItemDto> {
+    override fun read(buf: ByteBuffer): MovedItemDto {
+        return MovedItemDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeEntryKindDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MovedItemDto) = (
+            FfiConverterString.allocationSize(value.`oldPath`) +
+            FfiConverterString.allocationSize(value.`newPath`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`isDir`) +
+            FfiConverterTypeEntryKindDto.allocationSize(value.`kind`)
+    )
+
+    override fun write(value: MovedItemDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`oldPath`, buf)
+            FfiConverterString.write(value.`newPath`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`isDir`, buf)
+            FfiConverterTypeEntryKindDto.write(value.`kind`, buf)
+    }
+}
+
+
+
+data class OpenTabSearchInputDto (
+    var `id`: kotlin.Int
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    , 
+    var `fileUrl`: kotlin.String
+    , 
+    var `text`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOpenTabSearchInputDto: FfiConverterRustBuffer<OpenTabSearchInputDto> {
+    override fun read(buf: ByteBuffer): OpenTabSearchInputDto {
+        return OpenTabSearchInputDto(
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OpenTabSearchInputDto) = (
+            FfiConverterInt.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`fileUrl`) +
+            FfiConverterOptionalString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: OpenTabSearchInputDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`id`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
+            FfiConverterOptionalString.write(value.`text`, buf)
+    }
+}
+
+
+
+data class OutlineEntryDto (
+    var `key`: kotlin.String
+    , 
+    var `headingIndex`: kotlin.Int
+    , 
+    var `level`: kotlin.Int
+    , 
+    var `depth`: kotlin.Int
+    , 
+    var `parentIndex`: kotlin.Int
+    , 
+    var `hasChildren`: kotlin.Boolean
+    , 
+    var `title`: kotlin.String
+    , 
+    var `rawMarkdown`: kotlin.String
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `contentStart`: kotlin.Int
+    , 
+    var `contentEnd`: kotlin.Int
+    , 
+    var `sectionStart`: kotlin.Int
+    , 
+    var `sectionEnd`: kotlin.Int
+    , 
+    var `lineNumber`: kotlin.Int
+    , 
+    var `collapsible`: kotlin.Boolean
+    , 
+    var `sectionCollapsed`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOutlineEntryDto: FfiConverterRustBuffer<OutlineEntryDto> {
+    override fun read(buf: ByteBuffer): OutlineEntryDto {
+        return OutlineEntryDto(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OutlineEntryDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterInt.allocationSize(value.`headingIndex`) +
+            FfiConverterInt.allocationSize(value.`level`) +
+            FfiConverterInt.allocationSize(value.`depth`) +
+            FfiConverterInt.allocationSize(value.`parentIndex`) +
+            FfiConverterBoolean.allocationSize(value.`hasChildren`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`rawMarkdown`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`contentStart`) +
+            FfiConverterInt.allocationSize(value.`contentEnd`) +
+            FfiConverterInt.allocationSize(value.`sectionStart`) +
+            FfiConverterInt.allocationSize(value.`sectionEnd`) +
+            FfiConverterInt.allocationSize(value.`lineNumber`) +
+            FfiConverterBoolean.allocationSize(value.`collapsible`) +
+            FfiConverterBoolean.allocationSize(value.`sectionCollapsed`)
+    )
+
+    override fun write(value: OutlineEntryDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterInt.write(value.`headingIndex`, buf)
+            FfiConverterInt.write(value.`level`, buf)
+            FfiConverterInt.write(value.`depth`, buf)
+            FfiConverterInt.write(value.`parentIndex`, buf)
+            FfiConverterBoolean.write(value.`hasChildren`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`rawMarkdown`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`contentStart`, buf)
+            FfiConverterInt.write(value.`contentEnd`, buf)
+            FfiConverterInt.write(value.`sectionStart`, buf)
+            FfiConverterInt.write(value.`sectionEnd`, buf)
+            FfiConverterInt.write(value.`lineNumber`, buf)
+            FfiConverterBoolean.write(value.`collapsible`, buf)
+            FfiConverterBoolean.write(value.`sectionCollapsed`, buf)
+    }
+}
+
+
+
+data class PresentationRequestDto (
+    var `selectionStart`: kotlin.Int
+    , 
+    var `selectionEnd`: kotlin.Int
+    , 
+    var `readingMode`: kotlin.Boolean
+    , 
+    var `tableHeights`: Map<kotlin.String, kotlin.Int>
+    , 
+    var `mediaHeights`: Map<kotlin.String, kotlin.Int>
+    , 
+    var `linkColorHex`: kotlin.String
+    , 
+    var `mathSize`: kotlin.Double
+    , 
+    var `mathInkColor`: kotlin.String
+    , 
+    var `textWidth`: kotlin.Double
+    , 
+    var `devicePixelRatio`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePresentationRequestDto: FfiConverterRustBuffer<PresentationRequestDto> {
+    override fun read(buf: ByteBuffer): PresentationRequestDto {
+        return PresentationRequestDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterMapStringInt.read(buf),
+            FfiConverterMapStringInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PresentationRequestDto) = (
+            FfiConverterInt.allocationSize(value.`selectionStart`) +
+            FfiConverterInt.allocationSize(value.`selectionEnd`) +
+            FfiConverterBoolean.allocationSize(value.`readingMode`) +
+            FfiConverterMapStringInt.allocationSize(value.`tableHeights`) +
+            FfiConverterMapStringInt.allocationSize(value.`mediaHeights`) +
+            FfiConverterString.allocationSize(value.`linkColorHex`) +
+            FfiConverterDouble.allocationSize(value.`mathSize`) +
+            FfiConverterString.allocationSize(value.`mathInkColor`) +
+            FfiConverterDouble.allocationSize(value.`textWidth`) +
+            FfiConverterDouble.allocationSize(value.`devicePixelRatio`)
+    )
+
+    override fun write(value: PresentationRequestDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`selectionStart`, buf)
+            FfiConverterInt.write(value.`selectionEnd`, buf)
+            FfiConverterBoolean.write(value.`readingMode`, buf)
+            FfiConverterMapStringInt.write(value.`tableHeights`, buf)
+            FfiConverterMapStringInt.write(value.`mediaHeights`, buf)
+            FfiConverterString.write(value.`linkColorHex`, buf)
+            FfiConverterDouble.write(value.`mathSize`, buf)
+            FfiConverterString.write(value.`mathInkColor`, buf)
+            FfiConverterDouble.write(value.`textWidth`, buf)
+            FfiConverterDouble.write(value.`devicePixelRatio`, buf)
+    }
+}
+
+
+
+data class QuickOpenHitDto (
+    var `key`: kotlin.String
+    , 
+    var `url`: kotlin.String
+    , 
+    var `path`: kotlin.String?
+    , 
+    var `tabId`: kotlin.Int
+    , 
+    var `name`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `relativeDir`: kotlin.String
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `isOpenTab`: kotlin.Boolean
+    , 
+    var `isActiveTab`: kotlin.Boolean
+    , 
+    var `isRecent`: kotlin.Boolean
+    , 
+    var `inWorkspace`: kotlin.Boolean
+    , 
+    var `modifiedMs`: kotlin.ULong
+    , 
+    var `baseMatches`: List<TextRangeDto>
+    , 
+    var `extensionMatches`: List<TextRangeDto>
+    , 
+    var `dirMatches`: List<TextRangeDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQuickOpenHitDto: FfiConverterRustBuffer<QuickOpenHitDto> {
+    override fun read(buf: ByteBuffer): QuickOpenHitDto {
+        return QuickOpenHitDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QuickOpenHitDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterOptionalString.allocationSize(value.`path`) +
+            FfiConverterInt.allocationSize(value.`tabId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterString.allocationSize(value.`relativeDir`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterBoolean.allocationSize(value.`isOpenTab`) +
+            FfiConverterBoolean.allocationSize(value.`isActiveTab`) +
+            FfiConverterBoolean.allocationSize(value.`isRecent`) +
+            FfiConverterBoolean.allocationSize(value.`inWorkspace`) +
+            FfiConverterULong.allocationSize(value.`modifiedMs`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`baseMatches`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`extensionMatches`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`dirMatches`)
+    )
+
+    override fun write(value: QuickOpenHitDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
+            FfiConverterInt.write(value.`tabId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterString.write(value.`relativeDir`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterBoolean.write(value.`isOpenTab`, buf)
+            FfiConverterBoolean.write(value.`isActiveTab`, buf)
+            FfiConverterBoolean.write(value.`isRecent`, buf)
+            FfiConverterBoolean.write(value.`inWorkspace`, buf)
+            FfiConverterULong.write(value.`modifiedMs`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`baseMatches`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`extensionMatches`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`dirMatches`, buf)
+    }
+}
+
+
+
+data class QuickOpenRecentInputDto (
+    var `url`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `kind`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQuickOpenRecentInputDto: FfiConverterRustBuffer<QuickOpenRecentInputDto> {
+    override fun read(buf: ByteBuffer): QuickOpenRecentInputDto {
+        return QuickOpenRecentInputDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QuickOpenRecentInputDto) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`kind`)
+    )
+
+    override fun write(value: QuickOpenRecentInputDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+    }
+}
+
+
+
+data class QuickOpenResponseDto (
+    var `items`: List<QuickOpenHitDto>
+    , 
+    var `totalMatches`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQuickOpenResponseDto: FfiConverterRustBuffer<QuickOpenResponseDto> {
+    override fun read(buf: ByteBuffer): QuickOpenResponseDto {
+        return QuickOpenResponseDto(
+            FfiConverterSequenceTypeQuickOpenHitDto.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QuickOpenResponseDto) = (
+            FfiConverterSequenceTypeQuickOpenHitDto.allocationSize(value.`items`) +
+            FfiConverterULong.allocationSize(value.`totalMatches`)
+    )
+
+    override fun write(value: QuickOpenResponseDto, buf: ByteBuffer) {
+            FfiConverterSequenceTypeQuickOpenHitDto.write(value.`items`, buf)
+            FfiConverterULong.write(value.`totalMatches`, buf)
+    }
+}
+
+
+
+data class QuickOpenTabInputDto (
+    var `id`: kotlin.Int
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    , 
+    var `fileUrl`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQuickOpenTabInputDto: FfiConverterRustBuffer<QuickOpenTabInputDto> {
+    override fun read(buf: ByteBuffer): QuickOpenTabInputDto {
+        return QuickOpenTabInputDto(
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QuickOpenTabInputDto) = (
+            FfiConverterInt.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`fileUrl`)
+    )
+
+    override fun write(value: QuickOpenTabInputDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`id`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
+    }
+}
+
+
+
+data class ReadingDecorationDto (
+    var `kind`: kotlin.String
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReadingDecorationDto: FfiConverterRustBuffer<ReadingDecorationDto> {
+    override fun read(buf: ByteBuffer): ReadingDecorationDto {
+        return ReadingDecorationDto(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReadingDecorationDto) = (
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`)
+    )
+
+    override fun write(value: ReadingDecorationDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+    }
+}
+
+
+
+data class ReferenceRelocationDto (
+    var `oldPath`: kotlin.String
+    , 
+    var `newPath`: kotlin.String
+    , 
+    var `isDir`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReferenceRelocationDto: FfiConverterRustBuffer<ReferenceRelocationDto> {
+    override fun read(buf: ByteBuffer): ReferenceRelocationDto {
+        return ReferenceRelocationDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReferenceRelocationDto) = (
+            FfiConverterString.allocationSize(value.`oldPath`) +
+            FfiConverterString.allocationSize(value.`newPath`) +
+            FfiConverterBoolean.allocationSize(value.`isDir`)
+    )
+
+    override fun write(value: ReferenceRelocationDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`oldPath`, buf)
+            FfiConverterString.write(value.`newPath`, buf)
+            FfiConverterBoolean.write(value.`isDir`, buf)
+    }
+}
+
+
+
+data class RenderedCellDto (
+    var `row`: kotlin.Int
+    , 
+    var `col`: kotlin.Int
+    , 
+    var `isHeader`: kotlin.Boolean
+    , 
+    var `html`: kotlin.String
+    , 
+    var `rawText`: kotlin.String
+    , 
+    var `plainText`: kotlin.String
+    , 
+    var `editPosition`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedCellDto: FfiConverterRustBuffer<RenderedCellDto> {
+    override fun read(buf: ByteBuffer): RenderedCellDto {
+        return RenderedCellDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedCellDto) = (
+            FfiConverterInt.allocationSize(value.`row`) +
+            FfiConverterInt.allocationSize(value.`col`) +
+            FfiConverterBoolean.allocationSize(value.`isHeader`) +
+            FfiConverterString.allocationSize(value.`html`) +
+            FfiConverterString.allocationSize(value.`rawText`) +
+            FfiConverterString.allocationSize(value.`plainText`) +
+            FfiConverterInt.allocationSize(value.`editPosition`)
+    )
+
+    override fun write(value: RenderedCellDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`row`, buf)
+            FfiConverterInt.write(value.`col`, buf)
+            FfiConverterBoolean.write(value.`isHeader`, buf)
+            FfiConverterString.write(value.`html`, buf)
+            FfiConverterString.write(value.`rawText`, buf)
+            FfiConverterString.write(value.`plainText`, buf)
+            FfiConverterInt.write(value.`editPosition`, buf)
+    }
+}
+
+
+
+data class RenderedCodeBlockDto (
+    var `key`: kotlin.String
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `openingStart`: kotlin.Int
+    , 
+    var `openingEnd`: kotlin.Int
+    , 
+    var `openingActive`: kotlin.Boolean
+    , 
+    var `hasClosingFence`: kotlin.Boolean
+    , 
+    var `closingStart`: kotlin.Int
+    , 
+    var `closingEnd`: kotlin.Int
+    , 
+    var `closingActive`: kotlin.Boolean
+    , 
+    var `language`: kotlin.String
+    , 
+    var `canonicalLanguage`: kotlin.String
+    , 
+    var `displayLanguage`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedCodeBlockDto: FfiConverterRustBuffer<RenderedCodeBlockDto> {
+    override fun read(buf: ByteBuffer): RenderedCodeBlockDto {
+        return RenderedCodeBlockDto(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedCodeBlockDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`openingStart`) +
+            FfiConverterInt.allocationSize(value.`openingEnd`) +
+            FfiConverterBoolean.allocationSize(value.`openingActive`) +
+            FfiConverterBoolean.allocationSize(value.`hasClosingFence`) +
+            FfiConverterInt.allocationSize(value.`closingStart`) +
+            FfiConverterInt.allocationSize(value.`closingEnd`) +
+            FfiConverterBoolean.allocationSize(value.`closingActive`) +
+            FfiConverterString.allocationSize(value.`language`) +
+            FfiConverterString.allocationSize(value.`canonicalLanguage`) +
+            FfiConverterString.allocationSize(value.`displayLanguage`)
+    )
+
+    override fun write(value: RenderedCodeBlockDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`openingStart`, buf)
+            FfiConverterInt.write(value.`openingEnd`, buf)
+            FfiConverterBoolean.write(value.`openingActive`, buf)
+            FfiConverterBoolean.write(value.`hasClosingFence`, buf)
+            FfiConverterInt.write(value.`closingStart`, buf)
+            FfiConverterInt.write(value.`closingEnd`, buf)
+            FfiConverterBoolean.write(value.`closingActive`, buf)
+            FfiConverterString.write(value.`language`, buf)
+            FfiConverterString.write(value.`canonicalLanguage`, buf)
+            FfiConverterString.write(value.`displayLanguage`, buf)
+    }
+}
+
+
+
+data class RenderedHeadingDto (
+    var `key`: kotlin.String
+    , 
+    var `headingIndex`: kotlin.Int
+    , 
+    var `level`: kotlin.Int
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `contentStart`: kotlin.Int
+    , 
+    var `trailingEnd`: kotlin.Int
+    , 
+    var `bodyStart`: kotlin.Int
+    , 
+    var `bodyEnd`: kotlin.Int
+    , 
+    var `collapsed`: kotlin.Boolean
+    , 
+    var `title`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedHeadingDto: FfiConverterRustBuffer<RenderedHeadingDto> {
+    override fun read(buf: ByteBuffer): RenderedHeadingDto {
+        return RenderedHeadingDto(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedHeadingDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterInt.allocationSize(value.`headingIndex`) +
+            FfiConverterInt.allocationSize(value.`level`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`contentStart`) +
+            FfiConverterInt.allocationSize(value.`trailingEnd`) +
+            FfiConverterInt.allocationSize(value.`bodyStart`) +
+            FfiConverterInt.allocationSize(value.`bodyEnd`) +
+            FfiConverterBoolean.allocationSize(value.`collapsed`) +
+            FfiConverterString.allocationSize(value.`title`)
+    )
+
+    override fun write(value: RenderedHeadingDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterInt.write(value.`headingIndex`, buf)
+            FfiConverterInt.write(value.`level`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`contentStart`, buf)
+            FfiConverterInt.write(value.`trailingEnd`, buf)
+            FfiConverterInt.write(value.`bodyStart`, buf)
+            FfiConverterInt.write(value.`bodyEnd`, buf)
+            FfiConverterBoolean.write(value.`collapsed`, buf)
+            FfiConverterString.write(value.`title`, buf)
+    }
+}
+
+
+
+data class RenderedListMarkerDto (
+    var `lineStart`: kotlin.Int
+    , 
+    var `contentStart`: kotlin.Int
+    , 
+    var `depth`: kotlin.Int
+    , 
+    var `isOrdered`: kotlin.Boolean
+    , 
+    var `isTask`: kotlin.Boolean
+    , 
+    var `isChecked`: kotlin.Boolean
+    , 
+    var `label`: kotlin.String
+    , 
+    var `gutterWidth`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedListMarkerDto: FfiConverterRustBuffer<RenderedListMarkerDto> {
+    override fun read(buf: ByteBuffer): RenderedListMarkerDto {
+        return RenderedListMarkerDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedListMarkerDto) = (
+            FfiConverterInt.allocationSize(value.`lineStart`) +
+            FfiConverterInt.allocationSize(value.`contentStart`) +
+            FfiConverterInt.allocationSize(value.`depth`) +
+            FfiConverterBoolean.allocationSize(value.`isOrdered`) +
+            FfiConverterBoolean.allocationSize(value.`isTask`) +
+            FfiConverterBoolean.allocationSize(value.`isChecked`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterInt.allocationSize(value.`gutterWidth`)
+    )
+
+    override fun write(value: RenderedListMarkerDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`lineStart`, buf)
+            FfiConverterInt.write(value.`contentStart`, buf)
+            FfiConverterInt.write(value.`depth`, buf)
+            FfiConverterBoolean.write(value.`isOrdered`, buf)
+            FfiConverterBoolean.write(value.`isTask`, buf)
+            FfiConverterBoolean.write(value.`isChecked`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterInt.write(value.`gutterWidth`, buf)
+    }
+}
+
+
+
+data class RenderedMathOverlayDto (
+    var `start`: kotlin.Int
+    , 
+    var `editPosition`: kotlin.Int
+    , 
+    var `display`: kotlin.Boolean
+    , 
+    var `svg`: kotlin.String
+    , 
+    var `dataUri`: kotlin.String
+    , 
+    var `width`: kotlin.Double
+    , 
+    var `height`: kotlin.Double
+    , 
+    var `ascent`: kotlin.Double
+    , 
+    var `descent`: kotlin.Double
+    , 
+    var `previewEnd`: kotlin.Int?
+    , 
+    var `previewOffset`: kotlin.Int?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedMathOverlayDto: FfiConverterRustBuffer<RenderedMathOverlayDto> {
+    override fun read(buf: ByteBuffer): RenderedMathOverlayDto {
+        return RenderedMathOverlayDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalInt.read(buf),
+            FfiConverterOptionalInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedMathOverlayDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`editPosition`) +
+            FfiConverterBoolean.allocationSize(value.`display`) +
+            FfiConverterString.allocationSize(value.`svg`) +
+            FfiConverterString.allocationSize(value.`dataUri`) +
+            FfiConverterDouble.allocationSize(value.`width`) +
+            FfiConverterDouble.allocationSize(value.`height`) +
+            FfiConverterDouble.allocationSize(value.`ascent`) +
+            FfiConverterDouble.allocationSize(value.`descent`) +
+            FfiConverterOptionalInt.allocationSize(value.`previewEnd`) +
+            FfiConverterOptionalInt.allocationSize(value.`previewOffset`)
+    )
+
+    override fun write(value: RenderedMathOverlayDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`editPosition`, buf)
+            FfiConverterBoolean.write(value.`display`, buf)
+            FfiConverterString.write(value.`svg`, buf)
+            FfiConverterString.write(value.`dataUri`, buf)
+            FfiConverterDouble.write(value.`width`, buf)
+            FfiConverterDouble.write(value.`height`, buf)
+            FfiConverterDouble.write(value.`ascent`, buf)
+            FfiConverterDouble.write(value.`descent`, buf)
+            FfiConverterOptionalInt.write(value.`previewEnd`, buf)
+            FfiConverterOptionalInt.write(value.`previewOffset`, buf)
+    }
+}
+
+
+
+data class RenderedMediaDto (
+    var `occurrenceId`: kotlin.String
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `paragraphStart`: kotlin.Int
+    , 
+    var `paragraphEnd`: kotlin.Int
+    , 
+    var `active`: kotlin.Boolean
+    , 
+    var `isWiki`: kotlin.Boolean
+    , 
+    var `isVideo`: kotlin.Boolean
+    , 
+    var `reference`: kotlin.String
+    , 
+    var `fileUrl`: kotlin.String
+    , 
+    var `fileName`: kotlin.String
+    , 
+    var `freshnessKey`: kotlin.String
+    , 
+    var `alt`: kotlin.String
+    , 
+    var `uuid`: kotlin.String
+    , 
+    var `requestedWidth`: kotlin.Double
+    , 
+    var `reservedHeight`: kotlin.Int
+    , 
+    var `stackOffset`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedMediaDto: FfiConverterRustBuffer<RenderedMediaDto> {
+    override fun read(buf: ByteBuffer): RenderedMediaDto {
+        return RenderedMediaDto(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedMediaDto) = (
+            FfiConverterString.allocationSize(value.`occurrenceId`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`paragraphStart`) +
+            FfiConverterInt.allocationSize(value.`paragraphEnd`) +
+            FfiConverterBoolean.allocationSize(value.`active`) +
+            FfiConverterBoolean.allocationSize(value.`isWiki`) +
+            FfiConverterBoolean.allocationSize(value.`isVideo`) +
+            FfiConverterString.allocationSize(value.`reference`) +
+            FfiConverterString.allocationSize(value.`fileUrl`) +
+            FfiConverterString.allocationSize(value.`fileName`) +
+            FfiConverterString.allocationSize(value.`freshnessKey`) +
+            FfiConverterString.allocationSize(value.`alt`) +
+            FfiConverterString.allocationSize(value.`uuid`) +
+            FfiConverterDouble.allocationSize(value.`requestedWidth`) +
+            FfiConverterInt.allocationSize(value.`reservedHeight`) +
+            FfiConverterInt.allocationSize(value.`stackOffset`)
+    )
+
+    override fun write(value: RenderedMediaDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`occurrenceId`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`paragraphStart`, buf)
+            FfiConverterInt.write(value.`paragraphEnd`, buf)
+            FfiConverterBoolean.write(value.`active`, buf)
+            FfiConverterBoolean.write(value.`isWiki`, buf)
+            FfiConverterBoolean.write(value.`isVideo`, buf)
+            FfiConverterString.write(value.`reference`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
+            FfiConverterString.write(value.`fileName`, buf)
+            FfiConverterString.write(value.`freshnessKey`, buf)
+            FfiConverterString.write(value.`alt`, buf)
+            FfiConverterString.write(value.`uuid`, buf)
+            FfiConverterDouble.write(value.`requestedWidth`, buf)
+            FfiConverterInt.write(value.`reservedHeight`, buf)
+            FfiConverterInt.write(value.`stackOffset`, buf)
+    }
+}
+
+
+
+data class RenderedTableDto (
+    var `key`: kotlin.String
+    , 
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `columns`: kotlin.Int
+    , 
+    var `rowCount`: kotlin.Int
+    , 
+    var `cells`: List<RenderedCellDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderedTableDto: FfiConverterRustBuffer<RenderedTableDto> {
+    override fun read(buf: ByteBuffer): RenderedTableDto {
+        return RenderedTableDto(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterSequenceTypeRenderedCellDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderedTableDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`columns`) +
+            FfiConverterInt.allocationSize(value.`rowCount`) +
+            FfiConverterSequenceTypeRenderedCellDto.allocationSize(value.`cells`)
+    )
+
+    override fun write(value: RenderedTableDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`columns`, buf)
+            FfiConverterInt.write(value.`rowCount`, buf)
+            FfiConverterSequenceTypeRenderedCellDto.write(value.`cells`, buf)
+    }
+}
+
+
+
+data class ResolvedMediaLinkDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `fileUrl`: kotlin.String
+    , 
+    var `fileName`: kotlin.String
+    , 
+    var `alt`: kotlin.String
+    , 
+    var `kind`: kotlin.String
+    , 
+    var `isVideo`: kotlin.Boolean
+    , 
+    var `isRemote`: kotlin.Boolean
+    , 
+    var `isMissing`: kotlin.Boolean
+    , 
+    var `canPreview`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeResolvedMediaLinkDto: FfiConverterRustBuffer<ResolvedMediaLinkDto> {
+    override fun read(buf: ByteBuffer): ResolvedMediaLinkDto {
+        return ResolvedMediaLinkDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ResolvedMediaLinkDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterString.allocationSize(value.`fileUrl`) +
+            FfiConverterString.allocationSize(value.`fileName`) +
+            FfiConverterString.allocationSize(value.`alt`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterBoolean.allocationSize(value.`isVideo`) +
+            FfiConverterBoolean.allocationSize(value.`isRemote`) +
+            FfiConverterBoolean.allocationSize(value.`isMissing`) +
+            FfiConverterBoolean.allocationSize(value.`canPreview`)
+    )
+
+    override fun write(value: ResolvedMediaLinkDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
+            FfiConverterString.write(value.`fileName`, buf)
+            FfiConverterString.write(value.`alt`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterBoolean.write(value.`isVideo`, buf)
+            FfiConverterBoolean.write(value.`isRemote`, buf)
+            FfiConverterBoolean.write(value.`isMissing`, buf)
+            FfiConverterBoolean.write(value.`canPreview`, buf)
+    }
+}
+
+
+
+data class SearchOptionsDto (
+    var `caseSensitive`: kotlin.Boolean
+    , 
+    var `wholeWord`: kotlin.Boolean
+    , 
+    var `useRegex`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSearchOptionsDto: FfiConverterRustBuffer<SearchOptionsDto> {
+    override fun read(buf: ByteBuffer): SearchOptionsDto {
+        return SearchOptionsDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SearchOptionsDto) = (
+            FfiConverterBoolean.allocationSize(value.`caseSensitive`) +
+            FfiConverterBoolean.allocationSize(value.`wholeWord`) +
+            FfiConverterBoolean.allocationSize(value.`useRegex`)
+    )
+
+    override fun write(value: SearchOptionsDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`caseSensitive`, buf)
+            FfiConverterBoolean.write(value.`wholeWord`, buf)
+            FfiConverterBoolean.write(value.`useRegex`, buf)
+    }
+}
+
+
+
+data class SearchResponseDto (
+    var `error`: kotlin.String?
+    , 
+    var `totalMatches`: kotlin.ULong
+    , 
+    var `totalFiles`: kotlin.ULong
+    , 
+    var `scannedFiles`: kotlin.ULong
+    , 
+    var `truncated`: kotlin.Boolean
+    , 
+    var `groups`: List<FileSearchGroupDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSearchResponseDto: FfiConverterRustBuffer<SearchResponseDto> {
+    override fun read(buf: ByteBuffer): SearchResponseDto {
+        return SearchResponseDto(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeFileSearchGroupDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SearchResponseDto) = (
+            FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterULong.allocationSize(value.`totalMatches`) +
+            FfiConverterULong.allocationSize(value.`totalFiles`) +
+            FfiConverterULong.allocationSize(value.`scannedFiles`) +
+            FfiConverterBoolean.allocationSize(value.`truncated`) +
+            FfiConverterSequenceTypeFileSearchGroupDto.allocationSize(value.`groups`)
+    )
+
+    override fun write(value: SearchResponseDto, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterULong.write(value.`totalMatches`, buf)
+            FfiConverterULong.write(value.`totalFiles`, buf)
+            FfiConverterULong.write(value.`scannedFiles`, buf)
+            FfiConverterBoolean.write(value.`truncated`, buf)
+            FfiConverterSequenceTypeFileSearchGroupDto.write(value.`groups`, buf)
+    }
+}
+
+
+
+data class SettingsDto (
+    var `version`: kotlin.UInt
+    , 
+    var `general`: GeneralSettingsDto
+    , 
+    var `appearance`: AppearanceSettingsDto
+    , 
+    var `markdownEditor`: MarkdownEditorSettingsDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSettingsDto: FfiConverterRustBuffer<SettingsDto> {
+    override fun read(buf: ByteBuffer): SettingsDto {
+        return SettingsDto(
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeGeneralSettingsDto.read(buf),
+            FfiConverterTypeAppearanceSettingsDto.read(buf),
+            FfiConverterTypeMarkdownEditorSettingsDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SettingsDto) = (
+            FfiConverterUInt.allocationSize(value.`version`) +
+            FfiConverterTypeGeneralSettingsDto.allocationSize(value.`general`) +
+            FfiConverterTypeAppearanceSettingsDto.allocationSize(value.`appearance`) +
+            FfiConverterTypeMarkdownEditorSettingsDto.allocationSize(value.`markdownEditor`)
+    )
+
+    override fun write(value: SettingsDto, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`version`, buf)
+            FfiConverterTypeGeneralSettingsDto.write(value.`general`, buf)
+            FfiConverterTypeAppearanceSettingsDto.write(value.`appearance`, buf)
+            FfiConverterTypeMarkdownEditorSettingsDto.write(value.`markdownEditor`, buf)
+    }
+}
+
+
+
+data class SpaceDto (
+    var `path`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `displayPath`: kotlin.String
+    , 
+    var `lastOpenedMs`: kotlin.Long
+    , 
+    var `pinned`: kotlin.Boolean
+    , 
+    var `icon`: SpaceIconDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSpaceDto: FfiConverterRustBuffer<SpaceDto> {
+    override fun read(buf: ByteBuffer): SpaceDto {
+        return SpaceDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeSpaceIconDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SpaceDto) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`displayPath`) +
+            FfiConverterLong.allocationSize(value.`lastOpenedMs`) +
+            FfiConverterBoolean.allocationSize(value.`pinned`) +
+            FfiConverterTypeSpaceIconDto.allocationSize(value.`icon`)
+    )
+
+    override fun write(value: SpaceDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`displayPath`, buf)
+            FfiConverterLong.write(value.`lastOpenedMs`, buf)
+            FfiConverterBoolean.write(value.`pinned`, buf)
+            FfiConverterTypeSpaceIconDto.write(value.`icon`, buf)
+    }
+}
+
+
+
+data class SpacingGuideDto (
+    var `orientation`: GuideOrientationDto
+    , 
+    var `start`: kotlin.Double
+    , 
+    var `end`: kotlin.Double
+    , 
+    var `crossPosition`: kotlin.Double
+    , 
+    var `distance`: kotlin.Double
+    , 
+    var `extension`: ExtensionLineDto?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSpacingGuideDto: FfiConverterRustBuffer<SpacingGuideDto> {
+    override fun read(buf: ByteBuffer): SpacingGuideDto {
+        return SpacingGuideDto(
+            FfiConverterTypeGuideOrientationDto.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalTypeExtensionLineDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SpacingGuideDto) = (
+            FfiConverterTypeGuideOrientationDto.allocationSize(value.`orientation`) +
+            FfiConverterDouble.allocationSize(value.`start`) +
+            FfiConverterDouble.allocationSize(value.`end`) +
+            FfiConverterDouble.allocationSize(value.`crossPosition`) +
+            FfiConverterDouble.allocationSize(value.`distance`) +
+            FfiConverterOptionalTypeExtensionLineDto.allocationSize(value.`extension`)
+    )
+
+    override fun write(value: SpacingGuideDto, buf: ByteBuffer) {
+            FfiConverterTypeGuideOrientationDto.write(value.`orientation`, buf)
+            FfiConverterDouble.write(value.`start`, buf)
+            FfiConverterDouble.write(value.`end`, buf)
+            FfiConverterDouble.write(value.`crossPosition`, buf)
+            FfiConverterDouble.write(value.`distance`, buf)
+            FfiConverterOptionalTypeExtensionLineDto.write(value.`extension`, buf)
+    }
+}
+
+
+
+data class SyntaxHighlightSpanDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `kind`: kotlin.UByte
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyntaxHighlightSpanDto: FfiConverterRustBuffer<SyntaxHighlightSpanDto> {
+    override fun read(buf: ByteBuffer): SyntaxHighlightSpanDto {
+        return SyntaxHighlightSpanDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyntaxHighlightSpanDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterUByte.allocationSize(value.`kind`)
+    )
+
+    override fun write(value: SyntaxHighlightSpanDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterUByte.write(value.`kind`, buf)
+    }
+}
+
+
+
+data class TableAppendResultDto (
+    var `edit`: Utf16TextEditDto
+    , 
+    var `index`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTableAppendResultDto: FfiConverterRustBuffer<TableAppendResultDto> {
+    override fun read(buf: ByteBuffer): TableAppendResultDto {
+        return TableAppendResultDto(
+            FfiConverterTypeUtf16TextEditDto.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TableAppendResultDto) = (
+            FfiConverterTypeUtf16TextEditDto.allocationSize(value.`edit`) +
+            FfiConverterInt.allocationSize(value.`index`)
+    )
+
+    override fun write(value: TableAppendResultDto, buf: ByteBuffer) {
+            FfiConverterTypeUtf16TextEditDto.write(value.`edit`, buf)
+            FfiConverterInt.write(value.`index`, buf)
+    }
+}
+
+
+
+data class TableArrowEntryDto (
+    var `tableIndex`: kotlin.Int
+    , 
+    var `row`: kotlin.Int
+    , 
+    var `col`: kotlin.Int
+    , 
+    var `atEnd`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTableArrowEntryDto: FfiConverterRustBuffer<TableArrowEntryDto> {
+    override fun read(buf: ByteBuffer): TableArrowEntryDto {
+        return TableArrowEntryDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TableArrowEntryDto) = (
+            FfiConverterInt.allocationSize(value.`tableIndex`) +
+            FfiConverterInt.allocationSize(value.`row`) +
+            FfiConverterInt.allocationSize(value.`col`) +
+            FfiConverterBoolean.allocationSize(value.`atEnd`)
+    )
+
+    override fun write(value: TableArrowEntryDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`tableIndex`, buf)
+            FfiConverterInt.write(value.`row`, buf)
+            FfiConverterInt.write(value.`col`, buf)
+            FfiConverterBoolean.write(value.`atEnd`, buf)
+    }
+}
+
+
+
+data class TableBlockFormatDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `headerStart`: kotlin.Int
+    , 
+    var `headerEnd`: kotlin.Int
+    , 
+    var `delimiterStart`: kotlin.Int
+    , 
+    var `delimiterEnd`: kotlin.Int
+    , 
+    var `active`: kotlin.Boolean
+    , 
+    var `renderedHeight`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTableBlockFormatDto: FfiConverterRustBuffer<TableBlockFormatDto> {
+    override fun read(buf: ByteBuffer): TableBlockFormatDto {
+        return TableBlockFormatDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TableBlockFormatDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`headerStart`) +
+            FfiConverterInt.allocationSize(value.`headerEnd`) +
+            FfiConverterInt.allocationSize(value.`delimiterStart`) +
+            FfiConverterInt.allocationSize(value.`delimiterEnd`) +
+            FfiConverterBoolean.allocationSize(value.`active`) +
+            FfiConverterInt.allocationSize(value.`renderedHeight`)
+    )
+
+    override fun write(value: TableBlockFormatDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`headerStart`, buf)
+            FfiConverterInt.write(value.`headerEnd`, buf)
+            FfiConverterInt.write(value.`delimiterStart`, buf)
+            FfiConverterInt.write(value.`delimiterEnd`, buf)
+            FfiConverterBoolean.write(value.`active`, buf)
+            FfiConverterInt.write(value.`renderedHeight`, buf)
+    }
+}
+
+
+
+data class TableCellPositionDto (
+    var `tableIndex`: kotlin.Int
+    , 
+    var `row`: kotlin.Int
+    , 
+    var `col`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTableCellPositionDto: FfiConverterRustBuffer<TableCellPositionDto> {
+    override fun read(buf: ByteBuffer): TableCellPositionDto {
+        return TableCellPositionDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TableCellPositionDto) = (
+            FfiConverterInt.allocationSize(value.`tableIndex`) +
+            FfiConverterInt.allocationSize(value.`row`) +
+            FfiConverterInt.allocationSize(value.`col`)
+    )
+
+    override fun write(value: TableCellPositionDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`tableIndex`, buf)
+            FfiConverterInt.write(value.`row`, buf)
+            FfiConverterInt.write(value.`col`, buf)
+    }
+}
+
+
+
+data class TextRangeDto (
+    var `start`: kotlin.UInt
+    , 
+    var `end`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTextRangeDto: FfiConverterRustBuffer<TextRangeDto> {
+    override fun read(buf: ByteBuffer): TextRangeDto {
+        return TextRangeDto(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TextRangeDto) = (
+            FfiConverterUInt.allocationSize(value.`start`) +
+            FfiConverterUInt.allocationSize(value.`end`)
+    )
+
+    override fun write(value: TextRangeDto, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`start`, buf)
+            FfiConverterUInt.write(value.`end`, buf)
+    }
+}
+
+
+
+data class ToggleHeadingResultDto (
+    var `collapsed`: kotlin.Boolean
+    , 
+    var `moveCursorTo`: kotlin.Int
+    , 
+    var `bodyStart`: kotlin.Int
+    , 
+    var `bodyEnd`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeToggleHeadingResultDto: FfiConverterRustBuffer<ToggleHeadingResultDto> {
+    override fun read(buf: ByteBuffer): ToggleHeadingResultDto {
+        return ToggleHeadingResultDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ToggleHeadingResultDto) = (
+            FfiConverterBoolean.allocationSize(value.`collapsed`) +
+            FfiConverterInt.allocationSize(value.`moveCursorTo`) +
+            FfiConverterInt.allocationSize(value.`bodyStart`) +
+            FfiConverterInt.allocationSize(value.`bodyEnd`)
+    )
+
+    override fun write(value: ToggleHeadingResultDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`collapsed`, buf)
+            FfiConverterInt.write(value.`moveCursorTo`, buf)
+            FfiConverterInt.write(value.`bodyStart`, buf)
+            FfiConverterInt.write(value.`bodyEnd`, buf)
+    }
+}
+
+
+
+data class Utf16SelectionDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUtf16SelectionDto: FfiConverterRustBuffer<Utf16SelectionDto> {
+    override fun read(buf: ByteBuffer): Utf16SelectionDto {
+        return Utf16SelectionDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Utf16SelectionDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`)
+    )
+
+    override fun write(value: Utf16SelectionDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+    }
+}
+
+
+
+data class Utf16TextEditDto (
+    var `start`: kotlin.Int
+    , 
+    var `end`: kotlin.Int
+    , 
+    var `replacement`: kotlin.String
+    , 
+    var `selectionStart`: kotlin.Int
+    , 
+    var `selectionEnd`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUtf16TextEditDto: FfiConverterRustBuffer<Utf16TextEditDto> {
+    override fun read(buf: ByteBuffer): Utf16TextEditDto {
+        return Utf16TextEditDto(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Utf16TextEditDto) = (
+            FfiConverterInt.allocationSize(value.`start`) +
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterString.allocationSize(value.`replacement`) +
+            FfiConverterInt.allocationSize(value.`selectionStart`) +
+            FfiConverterInt.allocationSize(value.`selectionEnd`)
+    )
+
+    override fun write(value: Utf16TextEditDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`start`, buf)
+            FfiConverterInt.write(value.`end`, buf)
+            FfiConverterString.write(value.`replacement`, buf)
+            FfiConverterInt.write(value.`selectionStart`, buf)
+            FfiConverterInt.write(value.`selectionEnd`, buf)
+    }
+}
+
+
+
+sealed class BlockTypeDto {
+    
+    object Paragraph : BlockTypeDto()
+    
+    
+    data class Heading(
+        val `level`: kotlin.UByte) : BlockTypeDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object Quote : BlockTypeDto()
+    
+    
+    object BulletList : BlockTypeDto()
+    
+    
+    object NumberedList : BlockTypeDto()
+    
+    
+    object Checklist : BlockTypeDto()
+    
+    
+    object Code : BlockTypeDto()
+    
+    
+    object Mixed : BlockTypeDto()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBlockTypeDto : FfiConverterRustBuffer<BlockTypeDto>{
+    override fun read(buf: ByteBuffer): BlockTypeDto {
+        return when(buf.getInt()) {
+            1 -> BlockTypeDto.Paragraph
+            2 -> BlockTypeDto.Heading(
+                FfiConverterUByte.read(buf),
+                )
+            3 -> BlockTypeDto.Quote
+            4 -> BlockTypeDto.BulletList
+            5 -> BlockTypeDto.NumberedList
+            6 -> BlockTypeDto.Checklist
+            7 -> BlockTypeDto.Code
+            8 -> BlockTypeDto.Mixed
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: BlockTypeDto): ULong = when(value) {
+        is BlockTypeDto.Paragraph -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is BlockTypeDto.Heading -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUByte.allocationSize(value.`level`)
+            )
+        }
+        is BlockTypeDto.Quote -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is BlockTypeDto.BulletList -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is BlockTypeDto.NumberedList -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is BlockTypeDto.Checklist -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is BlockTypeDto.Code -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is BlockTypeDto.Mixed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: BlockTypeDto, buf: ByteBuffer) {
+        when(value) {
+            is BlockTypeDto.Paragraph -> {
+                buf.putInt(1)
+                Unit
+            }
+            is BlockTypeDto.Heading -> {
+                buf.putInt(2)
+                FfiConverterUByte.write(value.`level`, buf)
+                Unit
+            }
+            is BlockTypeDto.Quote -> {
+                buf.putInt(3)
+                Unit
+            }
+            is BlockTypeDto.BulletList -> {
+                buf.putInt(4)
+                Unit
+            }
+            is BlockTypeDto.NumberedList -> {
+                buf.putInt(5)
+                Unit
+            }
+            is BlockTypeDto.Checklist -> {
+                buf.putInt(6)
+                Unit
+            }
+            is BlockTypeDto.Code -> {
+                buf.putInt(7)
+                Unit
+            }
+            is BlockTypeDto.Mixed -> {
+                buf.putInt(8)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+sealed class CanvasRenameCardResultDto {
+    
+    object Unchanged : CanvasRenameCardResultDto()
+    
+    
+    object CardRenamed : CanvasRenameCardResultDto()
+    
+    
+    data class FileRenamed(
+        val `oldPath`: kotlin.String, 
+        val `newPath`: kotlin.String, 
+        val `newName`: kotlin.String) : CanvasRenameCardResultDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasRenameCardResultDto : FfiConverterRustBuffer<CanvasRenameCardResultDto>{
+    override fun read(buf: ByteBuffer): CanvasRenameCardResultDto {
+        return when(buf.getInt()) {
+            1 -> CanvasRenameCardResultDto.Unchanged
+            2 -> CanvasRenameCardResultDto.CardRenamed
+            3 -> CanvasRenameCardResultDto.FileRenamed(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: CanvasRenameCardResultDto): ULong = when(value) {
+        is CanvasRenameCardResultDto.Unchanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CanvasRenameCardResultDto.CardRenamed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CanvasRenameCardResultDto.FileRenamed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`oldPath`)
+                + FfiConverterString.allocationSize(value.`newPath`)
+                + FfiConverterString.allocationSize(value.`newName`)
+            )
+        }
+    }
+
+    override fun write(value: CanvasRenameCardResultDto, buf: ByteBuffer) {
+        when(value) {
+            is CanvasRenameCardResultDto.Unchanged -> {
+                buf.putInt(1)
+                Unit
+            }
+            is CanvasRenameCardResultDto.CardRenamed -> {
+                buf.putInt(2)
+                Unit
+            }
+            is CanvasRenameCardResultDto.FileRenamed -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`oldPath`, buf)
+                FfiConverterString.write(value.`newPath`, buf)
+                FfiConverterString.write(value.`newName`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class ColumnSideDto {
+    
+    LEFT,
+    RIGHT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeColumnSideDto: FfiConverterRustBuffer<ColumnSideDto> {
+    override fun read(buf: ByteBuffer) = try {
+        ColumnSideDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ColumnSideDto) = 4UL
+
+    override fun write(value: ColumnSideDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class EntryKindDto {
+    
+    FOLDER,
+    MARKDOWN,
+    CANVAS,
+    IMAGE,
+    VIDEO,
+    FILE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEntryKindDto: FfiConverterRustBuffer<EntryKindDto> {
+    override fun read(buf: ByteBuffer) = try {
+        EntryKindDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: EntryKindDto) = 4UL
+
+    override fun write(value: EntryKindDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class GuideOrientationDto {
+    
+    VERTICAL,
+    HORIZONTAL;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGuideOrientationDto: FfiConverterRustBuffer<GuideOrientationDto> {
+    override fun read(buf: ByteBuffer) = try {
+        GuideOrientationDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: GuideOrientationDto) = 4UL
+
+    override fun write(value: GuideOrientationDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class InlineFormatDto {
+    
+    BOLD,
+    ITALIC,
+    HIGHLIGHT,
+    STRIKETHROUGH;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInlineFormatDto: FfiConverterRustBuffer<InlineFormatDto> {
+    override fun read(buf: ByteBuffer) = try {
+        InlineFormatDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: InlineFormatDto) = 4UL
+
+    override fun write(value: InlineFormatDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class LineInsertPositionDto {
+    
+    ABOVE,
+    BELOW;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLineInsertPositionDto: FfiConverterRustBuffer<LineInsertPositionDto> {
+    override fun read(buf: ByteBuffer) = try {
+        LineInsertPositionDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: LineInsertPositionDto) = 4UL
+
+    override fun write(value: LineInsertPositionDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class ListToggleKindDto {
+    
+    BULLET,
+    ORDERED,
+    TASK;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeListToggleKindDto: FfiConverterRustBuffer<ListToggleKindDto> {
+    override fun read(buf: ByteBuffer) = try {
+        ListToggleKindDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ListToggleKindDto) = 4UL
+
+    override fun write(value: ListToggleKindDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class MediaAlignmentDto {
+    
+    LEFT,
+    CENTER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaAlignmentDto: FfiConverterRustBuffer<MediaAlignmentDto> {
+    override fun read(buf: ByteBuffer) = try {
+        MediaAlignmentDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MediaAlignmentDto) = 4UL
+
+    override fun write(value: MediaAlignmentDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class MediaFolderModeDto {
+    
+    SPACE_SUBFOLDER,
+    SPACE_ROOT,
+    CURRENT_FILE_FOLDER,
+    CURRENT_FILE_SUBFOLDER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaFolderModeDto: FfiConverterRustBuffer<MediaFolderModeDto> {
+    override fun read(buf: ByteBuffer) = try {
+        MediaFolderModeDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MediaFolderModeDto) = 4UL
+
+    override fun write(value: MediaFolderModeDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+sealed class NewCanvasCardDto {
+    
+    data class Text(
+        val `text`: kotlin.String) : NewCanvasCardDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Link(
+        val `url`: kotlin.String) : NewCanvasCardDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Web(
+        val `url`: kotlin.String) : NewCanvasCardDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object Folder : NewCanvasCardDto()
+    
+    
+    data class File(
+        val `path`: kotlin.String) : NewCanvasCardDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNewCanvasCardDto : FfiConverterRustBuffer<NewCanvasCardDto>{
+    override fun read(buf: ByteBuffer): NewCanvasCardDto {
+        return when(buf.getInt()) {
+            1 -> NewCanvasCardDto.Text(
+                FfiConverterString.read(buf),
+                )
+            2 -> NewCanvasCardDto.Link(
+                FfiConverterString.read(buf),
+                )
+            3 -> NewCanvasCardDto.Web(
+                FfiConverterString.read(buf),
+                )
+            4 -> NewCanvasCardDto.Folder
+            5 -> NewCanvasCardDto.File(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NewCanvasCardDto): ULong = when(value) {
+        is NewCanvasCardDto.Text -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`text`)
+            )
+        }
+        is NewCanvasCardDto.Link -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`url`)
+            )
+        }
+        is NewCanvasCardDto.Web -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`url`)
+            )
+        }
+        is NewCanvasCardDto.Folder -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NewCanvasCardDto.File -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`path`)
+            )
+        }
+    }
+
+    override fun write(value: NewCanvasCardDto, buf: ByteBuffer) {
+        when(value) {
+            is NewCanvasCardDto.Text -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`text`, buf)
+                Unit
+            }
+            is NewCanvasCardDto.Link -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`url`, buf)
+                Unit
+            }
+            is NewCanvasCardDto.Web -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`url`, buf)
+                Unit
+            }
+            is NewCanvasCardDto.Folder -> {
+                buf.putInt(4)
+                Unit
+            }
+            is NewCanvasCardDto.File -> {
+                buf.putInt(5)
+                FfiConverterString.write(value.`path`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Typed error returned across the UniFFI boundary to Swift and Kotlin callers.
+ */
+sealed class NotesException: kotlin.Exception() {
+    
+    class Message(
+        
+        val `message`: kotlin.String
+        ) : NotesException() {
+        override val message
+            get() = "message=${ `message` }"
+    }
+    
+    class SessionNotFound(
+        
+        val `sessionId`: kotlin.ULong
+        ) : NotesException() {
+        override val message
+            get() = "sessionId=${ `sessionId` }"
+    }
+    
+    class InvalidId(
+        
+        val `value`: kotlin.String
+        ) : NotesException() {
+        override val message
+            get() = "value=${ `value` }"
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<NotesException> {
+        override fun lift(error_buf: RustBuffer.ByValue): NotesException = FfiConverterTypeNotesError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNotesError : FfiConverterRustBuffer<NotesException> {
+    override fun read(buf: ByteBuffer): NotesException {
+        
+
+        return when(buf.getInt()) {
+            1 -> NotesException.Message(
+                FfiConverterString.read(buf),
+                )
+            2 -> NotesException.SessionNotFound(
+                FfiConverterULong.read(buf),
+                )
+            3 -> NotesException.InvalidId(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NotesException): ULong {
+        return when(value) {
+            is NotesException.Message -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`message`)
+            )
+            is NotesException.SessionNotFound -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterULong.allocationSize(value.`sessionId`)
+            )
+            is NotesException.InvalidId -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`value`)
+            )
+        }
+    }
+
+    override fun write(value: NotesException, buf: ByteBuffer) {
+        when(value) {
+            is NotesException.Message -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`message`, buf)
+                Unit
+            }
+            is NotesException.SessionNotFound -> {
+                buf.putInt(2)
+                FfiConverterULong.write(value.`sessionId`, buf)
+                Unit
+            }
+            is NotesException.InvalidId -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`value`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+
+enum class ParagraphDuplicateDirectionDto {
+    
+    UP,
+    DOWN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeParagraphDuplicateDirectionDto: FfiConverterRustBuffer<ParagraphDuplicateDirectionDto> {
+    override fun read(buf: ByteBuffer) = try {
+        ParagraphDuplicateDirectionDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ParagraphDuplicateDirectionDto) = 4UL
+
+    override fun write(value: ParagraphDuplicateDirectionDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class ParagraphMoveDirectionDto {
+    
+    UP,
+    DOWN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeParagraphMoveDirectionDto: FfiConverterRustBuffer<ParagraphMoveDirectionDto> {
+    override fun read(buf: ByteBuffer) = try {
+        ParagraphMoveDirectionDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ParagraphMoveDirectionDto) = 4UL
+
+    override fun write(value: ParagraphMoveDirectionDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+sealed class SpaceIconDto {
+    
+    object None : SpaceIconDto()
+    
+    
+    data class Emoji(
+        val `emoji`: kotlin.String) : SpaceIconDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Image(
+        val `path`: kotlin.String) : SpaceIconDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSpaceIconDto : FfiConverterRustBuffer<SpaceIconDto>{
+    override fun read(buf: ByteBuffer): SpaceIconDto {
+        return when(buf.getInt()) {
+            1 -> SpaceIconDto.None
+            2 -> SpaceIconDto.Emoji(
+                FfiConverterString.read(buf),
+                )
+            3 -> SpaceIconDto.Image(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SpaceIconDto): ULong = when(value) {
+        is SpaceIconDto.None -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SpaceIconDto.Emoji -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`emoji`)
+            )
+        }
+        is SpaceIconDto.Image -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`path`)
+            )
+        }
+    }
+
+    override fun write(value: SpaceIconDto, buf: ByteBuffer) {
+        when(value) {
+            is SpaceIconDto.None -> {
+                buf.putInt(1)
+                Unit
+            }
+            is SpaceIconDto.Emoji -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`emoji`, buf)
+                Unit
+            }
+            is SpaceIconDto.Image -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`path`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class ThemeModeDto {
+    
+    SYSTEM,
+    LIGHT,
+    DARK;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeThemeModeDto: FfiConverterRustBuffer<ThemeModeDto> {
+    override fun read(buf: ByteBuffer) = try {
+        ThemeModeDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ThemeModeDto) = 4UL
+
+    override fun write(value: ThemeModeDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+sealed class Utf16ListTabResultDto {
+    
+    object NotInList : Utf16ListTabResultDto()
+    
+    
+    object ConsumedNoOp : Utf16ListTabResultDto()
+    
+    
+    data class Edit(
+        val `edit`: org.happynotes.ffi.Utf16TextEditDto) : Utf16ListTabResultDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUtf16ListTabResultDto : FfiConverterRustBuffer<Utf16ListTabResultDto>{
+    override fun read(buf: ByteBuffer): Utf16ListTabResultDto {
+        return when(buf.getInt()) {
+            1 -> Utf16ListTabResultDto.NotInList
+            2 -> Utf16ListTabResultDto.ConsumedNoOp
+            3 -> Utf16ListTabResultDto.Edit(
+                FfiConverterTypeUtf16TextEditDto.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: Utf16ListTabResultDto): ULong = when(value) {
+        is Utf16ListTabResultDto.NotInList -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is Utf16ListTabResultDto.ConsumedNoOp -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is Utf16ListTabResultDto.Edit -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeUtf16TextEditDto.allocationSize(value.`edit`)
+            )
+        }
+    }
+
+    override fun write(value: Utf16ListTabResultDto, buf: ByteBuffer) {
+        when(value) {
+            is Utf16ListTabResultDto.NotInList -> {
+                buf.putInt(1)
+                Unit
+            }
+            is Utf16ListTabResultDto.ConsumedNoOp -> {
+                buf.putInt(2)
+                Unit
+            }
+            is Utf16ListTabResultDto.Edit -> {
+                buf.putInt(3)
+                FfiConverterTypeUtf16TextEditDto.write(value.`edit`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+sealed class Utf16TableTabResultDto {
+    
+    data class MoveSelection(
+        val `start`: kotlin.Int, 
+        val `end`: kotlin.Int) : Utf16TableTabResultDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Edit(
+        val `edit`: org.happynotes.ffi.Utf16TextEditDto) : Utf16TableTabResultDto()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeUtf16TableTabResultDto : FfiConverterRustBuffer<Utf16TableTabResultDto>{
+    override fun read(buf: ByteBuffer): Utf16TableTabResultDto {
+        return when(buf.getInt()) {
+            1 -> Utf16TableTabResultDto.MoveSelection(
+                FfiConverterInt.read(buf),
+                FfiConverterInt.read(buf),
+                )
+            2 -> Utf16TableTabResultDto.Edit(
+                FfiConverterTypeUtf16TextEditDto.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: Utf16TableTabResultDto): ULong = when(value) {
+        is Utf16TableTabResultDto.MoveSelection -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.`start`)
+                + FfiConverterInt.allocationSize(value.`end`)
+            )
+        }
+        is Utf16TableTabResultDto.Edit -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeUtf16TextEditDto.allocationSize(value.`edit`)
+            )
+        }
+    }
+
+    override fun write(value: Utf16TableTabResultDto, buf: ByteBuffer) {
+        when(value) {
+            is Utf16TableTabResultDto.MoveSelection -> {
+                buf.putInt(1)
+                FfiConverterInt.write(value.`start`, buf)
+                FfiConverterInt.write(value.`end`, buf)
+                Unit
+            }
+            is Utf16TableTabResultDto.Edit -> {
+                buf.putInt(2)
+                FfiConverterTypeUtf16TextEditDto.write(value.`edit`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class WindowStyleDto {
+    
+    SOLID,
+    BLUR,
+    LIQUID_GLASS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWindowStyleDto: FfiConverterRustBuffer<WindowStyleDto> {
+    override fun read(buf: ByteBuffer) = try {
+        WindowStyleDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: WindowStyleDto) = 4UL
+
+    override fun write(value: WindowStyleDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+
+public interface PlatformHttpFetcher {
+    
+    fun `get`(`url`: kotlin.String, `maxBytes`: kotlin.ULong): HttpResponseDto
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfacePlatformHttpFetcher {
+    internal object `get`: UniffiCallbackInterfacePlatformHttpFetcherMethod0 {
+        override fun callback(`uniffiHandle`: Long,`url`: RustBuffer.ByValue,`maxBytes`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHttpFetcher.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`get`(
+                    FfiConverterString.lift(`url`),
+                    FfiConverterULong.lift(`maxBytes`),
+                )
+            }
+            val writeReturn = { value: HttpResponseDto -> uniffiOutReturn.setValue(FfiConverterTypeHttpResponseDto.lower(value)) }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: NotesException -> FfiConverterTypeNotesError.lower(e) }
+            )
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypePlatformHttpFetcher.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypePlatformHttpFetcher.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfacePlatformHttpFetcher.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `get`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_notes_ffi_fn_init_callback_vtable_platformhttpfetcher(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypePlatformHttpFetcher: FfiConverterCallbackInterface<PlatformHttpFetcher>()
+
+
+
+
+
+public interface PlatformTrashProvider {
+    
+    fun `trashPath`(`path`: kotlin.String)
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfacePlatformTrashProvider {
+    internal object `trashPath`: UniffiCallbackInterfacePlatformTrashProviderMethod0 {
+        override fun callback(`uniffiHandle`: Long,`path`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformTrashProvider.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`trashPath`(
+                    FfiConverterString.lift(`path`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: NotesException -> FfiConverterTypeNotesError.lower(e) }
+            )
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypePlatformTrashProvider.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypePlatformTrashProvider.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfacePlatformTrashProvider.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `trashPath`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_notes_ffi_fn_init_callback_vtable_platformtrashprovider(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypePlatformTrashProvider: FfiConverterCallbackInterface<PlatformTrashProvider>()
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
+    override fun read(buf: ByteBuffer): kotlin.Int? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Int?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Int?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
+    override fun read(buf: ByteBuffer): kotlin.Double? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterDouble.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Double?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterDouble.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Double?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeActiveFormatsDto: FfiConverterRustBuffer<ActiveFormatsDto?> {
+    override fun read(buf: ByteBuffer): ActiveFormatsDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeActiveFormatsDto.read(buf)
+    }
+
+    override fun allocationSize(value: ActiveFormatsDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeActiveFormatsDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ActiveFormatsDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeActiveFormatsDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeCanvasCopyPayloadDto: FfiConverterRustBuffer<CanvasCopyPayloadDto?> {
+    override fun read(buf: ByteBuffer): CanvasCopyPayloadDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCanvasCopyPayloadDto.read(buf)
+    }
+
+    override fun allocationSize(value: CanvasCopyPayloadDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCanvasCopyPayloadDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CanvasCopyPayloadDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCanvasCopyPayloadDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeCanvasPasteResultDto: FfiConverterRustBuffer<CanvasPasteResultDto?> {
+    override fun read(buf: ByteBuffer): CanvasPasteResultDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCanvasPasteResultDto.read(buf)
+    }
+
+    override fun allocationSize(value: CanvasPasteResultDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCanvasPasteResultDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CanvasPasteResultDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCanvasPasteResultDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeCanvasPositionDto: FfiConverterRustBuffer<CanvasPositionDto?> {
+    override fun read(buf: ByteBuffer): CanvasPositionDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCanvasPositionDto.read(buf)
+    }
+
+    override fun allocationSize(value: CanvasPositionDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCanvasPositionDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CanvasPositionDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCanvasPositionDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeCutParagraphResultDto: FfiConverterRustBuffer<CutParagraphResultDto?> {
+    override fun read(buf: ByteBuffer): CutParagraphResultDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCutParagraphResultDto.read(buf)
+    }
+
+    override fun allocationSize(value: CutParagraphResultDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCutParagraphResultDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CutParagraphResultDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCutParagraphResultDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeEditorSearchResponseDto: FfiConverterRustBuffer<EditorSearchResponseDto?> {
+    override fun read(buf: ByteBuffer): EditorSearchResponseDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeEditorSearchResponseDto.read(buf)
+    }
+
+    override fun allocationSize(value: EditorSearchResponseDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeEditorSearchResponseDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: EditorSearchResponseDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeEditorSearchResponseDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeExtensionLineDto: FfiConverterRustBuffer<ExtensionLineDto?> {
+    override fun read(buf: ByteBuffer): ExtensionLineDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeExtensionLineDto.read(buf)
+    }
+
+    override fun allocationSize(value: ExtensionLineDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeExtensionLineDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ExtensionLineDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeExtensionLineDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeLivePreviewTableSelectionDto: FfiConverterRustBuffer<LivePreviewTableSelectionDto?> {
+    override fun read(buf: ByteBuffer): LivePreviewTableSelectionDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeLivePreviewTableSelectionDto.read(buf)
+    }
+
+    override fun allocationSize(value: LivePreviewTableSelectionDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeLivePreviewTableSelectionDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: LivePreviewTableSelectionDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeLivePreviewTableSelectionDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeResolvedMediaLinkDto: FfiConverterRustBuffer<ResolvedMediaLinkDto?> {
+    override fun read(buf: ByteBuffer): ResolvedMediaLinkDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeResolvedMediaLinkDto.read(buf)
+    }
+
+    override fun allocationSize(value: ResolvedMediaLinkDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeResolvedMediaLinkDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ResolvedMediaLinkDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeResolvedMediaLinkDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTableAppendResultDto: FfiConverterRustBuffer<TableAppendResultDto?> {
+    override fun read(buf: ByteBuffer): TableAppendResultDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTableAppendResultDto.read(buf)
+    }
+
+    override fun allocationSize(value: TableAppendResultDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTableAppendResultDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TableAppendResultDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTableAppendResultDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTableArrowEntryDto: FfiConverterRustBuffer<TableArrowEntryDto?> {
+    override fun read(buf: ByteBuffer): TableArrowEntryDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTableArrowEntryDto.read(buf)
+    }
+
+    override fun allocationSize(value: TableArrowEntryDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTableArrowEntryDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TableArrowEntryDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTableArrowEntryDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTableCellPositionDto: FfiConverterRustBuffer<TableCellPositionDto?> {
+    override fun read(buf: ByteBuffer): TableCellPositionDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTableCellPositionDto.read(buf)
+    }
+
+    override fun allocationSize(value: TableCellPositionDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTableCellPositionDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TableCellPositionDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTableCellPositionDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeToggleHeadingResultDto: FfiConverterRustBuffer<ToggleHeadingResultDto?> {
+    override fun read(buf: ByteBuffer): ToggleHeadingResultDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeToggleHeadingResultDto.read(buf)
+    }
+
+    override fun allocationSize(value: ToggleHeadingResultDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeToggleHeadingResultDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ToggleHeadingResultDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeToggleHeadingResultDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUtf16SelectionDto: FfiConverterRustBuffer<Utf16SelectionDto?> {
+    override fun read(buf: ByteBuffer): Utf16SelectionDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUtf16SelectionDto.read(buf)
+    }
+
+    override fun allocationSize(value: Utf16SelectionDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUtf16SelectionDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Utf16SelectionDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUtf16SelectionDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUtf16TextEditDto: FfiConverterRustBuffer<Utf16TextEditDto?> {
+    override fun read(buf: ByteBuffer): Utf16TextEditDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUtf16TextEditDto.read(buf)
+    }
+
+    override fun allocationSize(value: Utf16TextEditDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUtf16TextEditDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Utf16TextEditDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUtf16TextEditDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeUtf16TableTabResultDto: FfiConverterRustBuffer<Utf16TableTabResultDto?> {
+    override fun read(buf: ByteBuffer): Utf16TableTabResultDto? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeUtf16TableTabResultDto.read(buf)
+    }
+
+    override fun allocationSize(value: Utf16TableTabResultDto?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeUtf16TableTabResultDto.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Utf16TableTabResultDto?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeUtf16TableTabResultDto.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePlatformHttpFetcher: FfiConverterRustBuffer<PlatformHttpFetcher?> {
+    override fun read(buf: ByteBuffer): PlatformHttpFetcher? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePlatformHttpFetcher.read(buf)
+    }
+
+    override fun allocationSize(value: PlatformHttpFetcher?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePlatformHttpFetcher.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PlatformHttpFetcher?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePlatformHttpFetcher.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePlatformTrashProvider: FfiConverterRustBuffer<PlatformTrashProvider?> {
+    override fun read(buf: ByteBuffer): PlatformTrashProvider? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePlatformTrashProvider.read(buf)
+    }
+
+    override fun allocationSize(value: PlatformTrashProvider?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePlatformTrashProvider.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PlatformTrashProvider?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePlatformTrashProvider.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Int> {
+        val len = buf.getInt()
+        return List<kotlin.Int>(len) {
+            FfiConverterInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Int>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Int>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterInt.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceDouble: FfiConverterRustBuffer<List<kotlin.Double>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Double> {
+        val len = buf.getInt()
+        return List<kotlin.Double>(len) {
+            FfiConverterDouble.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Double>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterDouble.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Double>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterDouble.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAlignmentGuideDto: FfiConverterRustBuffer<List<AlignmentGuideDto>> {
+    override fun read(buf: ByteBuffer): List<AlignmentGuideDto> {
+        val len = buf.getInt()
+        return List<AlignmentGuideDto>(len) {
+            FfiConverterTypeAlignmentGuideDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AlignmentGuideDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAlignmentGuideDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AlignmentGuideDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAlignmentGuideDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAttachmentOccurrenceDto: FfiConverterRustBuffer<List<AttachmentOccurrenceDto>> {
+    override fun read(buf: ByteBuffer): List<AttachmentOccurrenceDto> {
+        val len = buf.getInt()
+        return List<AttachmentOccurrenceDto>(len) {
+            FfiConverterTypeAttachmentOccurrenceDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AttachmentOccurrenceDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAttachmentOccurrenceDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AttachmentOccurrenceDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAttachmentOccurrenceDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBookmarkDto: FfiConverterRustBuffer<List<BookmarkDto>> {
+    override fun read(buf: ByteBuffer): List<BookmarkDto> {
+        val len = buf.getInt()
+        return List<BookmarkDto>(len) {
+            FfiConverterTypeBookmarkDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BookmarkDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBookmarkDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BookmarkDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBookmarkDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCanvasCardDto: FfiConverterRustBuffer<List<CanvasCardDto>> {
+    override fun read(buf: ByteBuffer): List<CanvasCardDto> {
+        val len = buf.getInt()
+        return List<CanvasCardDto>(len) {
+            FfiConverterTypeCanvasCardDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CanvasCardDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCanvasCardDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CanvasCardDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCanvasCardDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCodeBlockFormatDto: FfiConverterRustBuffer<List<CodeBlockFormatDto>> {
+    override fun read(buf: ByteBuffer): List<CodeBlockFormatDto> {
+        val len = buf.getInt()
+        return List<CodeBlockFormatDto>(len) {
+            FfiConverterTypeCodeBlockFormatDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CodeBlockFormatDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCodeBlockFormatDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CodeBlockFormatDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCodeBlockFormatDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCodeLanguageInfoDto: FfiConverterRustBuffer<List<CodeLanguageInfoDto>> {
+    override fun read(buf: ByteBuffer): List<CodeLanguageInfoDto> {
+        val len = buf.getInt()
+        return List<CodeLanguageInfoDto>(len) {
+            FfiConverterTypeCodeLanguageInfoDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CodeLanguageInfoDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCodeLanguageInfoDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CodeLanguageInfoDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCodeLanguageInfoDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFileEntryDto: FfiConverterRustBuffer<List<FileEntryDto>> {
+    override fun read(buf: ByteBuffer): List<FileEntryDto> {
+        val len = buf.getInt()
+        return List<FileEntryDto>(len) {
+            FfiConverterTypeFileEntryDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FileEntryDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFileEntryDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FileEntryDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFileEntryDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFileSearchGroupDto: FfiConverterRustBuffer<List<FileSearchGroupDto>> {
+    override fun read(buf: ByteBuffer): List<FileSearchGroupDto> {
+        val len = buf.getInt()
+        return List<FileSearchGroupDto>(len) {
+            FfiConverterTypeFileSearchGroupDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FileSearchGroupDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFileSearchGroupDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FileSearchGroupDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFileSearchGroupDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGlobalSearchLineMatchDto: FfiConverterRustBuffer<List<GlobalSearchLineMatchDto>> {
+    override fun read(buf: ByteBuffer): List<GlobalSearchLineMatchDto> {
+        val len = buf.getInt()
+        return List<GlobalSearchLineMatchDto>(len) {
+            FfiConverterTypeGlobalSearchLineMatchDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GlobalSearchLineMatchDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGlobalSearchLineMatchDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GlobalSearchLineMatchDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGlobalSearchLineMatchDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupedAttachmentDto: FfiConverterRustBuffer<List<GroupedAttachmentDto>> {
+    override fun read(buf: ByteBuffer): List<GroupedAttachmentDto> {
+        val len = buf.getInt()
+        return List<GroupedAttachmentDto>(len) {
+            FfiConverterTypeGroupedAttachmentDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupedAttachmentDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupedAttachmentDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupedAttachmentDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupedAttachmentDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGuideRectDto: FfiConverterRustBuffer<List<GuideRectDto>> {
+    override fun read(buf: ByteBuffer): List<GuideRectDto> {
+        val len = buf.getInt()
+        return List<GuideRectDto>(len) {
+            FfiConverterTypeGuideRectDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GuideRectDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGuideRectDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GuideRectDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGuideRectDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeHeadingFormatDto: FfiConverterRustBuffer<List<HeadingFormatDto>> {
+    override fun read(buf: ByteBuffer): List<HeadingFormatDto> {
+        val len = buf.getInt()
+        return List<HeadingFormatDto>(len) {
+            FfiConverterTypeHeadingFormatDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<HeadingFormatDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeHeadingFormatDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<HeadingFormatDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeHeadingFormatDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeInlineMathFormatDto: FfiConverterRustBuffer<List<InlineMathFormatDto>> {
+    override fun read(buf: ByteBuffer): List<InlineMathFormatDto> {
+        val len = buf.getInt()
+        return List<InlineMathFormatDto>(len) {
+            FfiConverterTypeInlineMathFormatDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<InlineMathFormatDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeInlineMathFormatDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<InlineMathFormatDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeInlineMathFormatDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeListBlockFormatDto: FfiConverterRustBuffer<List<ListBlockFormatDto>> {
+    override fun read(buf: ByteBuffer): List<ListBlockFormatDto> {
+        val len = buf.getInt()
+        return List<ListBlockFormatDto>(len) {
+            FfiConverterTypeListBlockFormatDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ListBlockFormatDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeListBlockFormatDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ListBlockFormatDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeListBlockFormatDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMediaBlockFormatDto: FfiConverterRustBuffer<List<MediaBlockFormatDto>> {
+    override fun read(buf: ByteBuffer): List<MediaBlockFormatDto> {
+        val len = buf.getInt()
+        return List<MediaBlockFormatDto>(len) {
+            FfiConverterTypeMediaBlockFormatDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MediaBlockFormatDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMediaBlockFormatDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MediaBlockFormatDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMediaBlockFormatDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMovedItemDto: FfiConverterRustBuffer<List<MovedItemDto>> {
+    override fun read(buf: ByteBuffer): List<MovedItemDto> {
+        val len = buf.getInt()
+        return List<MovedItemDto>(len) {
+            FfiConverterTypeMovedItemDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MovedItemDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMovedItemDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MovedItemDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMovedItemDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeOpenTabSearchInputDto: FfiConverterRustBuffer<List<OpenTabSearchInputDto>> {
+    override fun read(buf: ByteBuffer): List<OpenTabSearchInputDto> {
+        val len = buf.getInt()
+        return List<OpenTabSearchInputDto>(len) {
+            FfiConverterTypeOpenTabSearchInputDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<OpenTabSearchInputDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeOpenTabSearchInputDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<OpenTabSearchInputDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeOpenTabSearchInputDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeOutlineEntryDto: FfiConverterRustBuffer<List<OutlineEntryDto>> {
+    override fun read(buf: ByteBuffer): List<OutlineEntryDto> {
+        val len = buf.getInt()
+        return List<OutlineEntryDto>(len) {
+            FfiConverterTypeOutlineEntryDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<OutlineEntryDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeOutlineEntryDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<OutlineEntryDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeOutlineEntryDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeQuickOpenHitDto: FfiConverterRustBuffer<List<QuickOpenHitDto>> {
+    override fun read(buf: ByteBuffer): List<QuickOpenHitDto> {
+        val len = buf.getInt()
+        return List<QuickOpenHitDto>(len) {
+            FfiConverterTypeQuickOpenHitDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<QuickOpenHitDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeQuickOpenHitDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<QuickOpenHitDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeQuickOpenHitDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeQuickOpenRecentInputDto: FfiConverterRustBuffer<List<QuickOpenRecentInputDto>> {
+    override fun read(buf: ByteBuffer): List<QuickOpenRecentInputDto> {
+        val len = buf.getInt()
+        return List<QuickOpenRecentInputDto>(len) {
+            FfiConverterTypeQuickOpenRecentInputDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<QuickOpenRecentInputDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeQuickOpenRecentInputDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<QuickOpenRecentInputDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeQuickOpenRecentInputDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeQuickOpenTabInputDto: FfiConverterRustBuffer<List<QuickOpenTabInputDto>> {
+    override fun read(buf: ByteBuffer): List<QuickOpenTabInputDto> {
+        val len = buf.getInt()
+        return List<QuickOpenTabInputDto>(len) {
+            FfiConverterTypeQuickOpenTabInputDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<QuickOpenTabInputDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeQuickOpenTabInputDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<QuickOpenTabInputDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeQuickOpenTabInputDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeReadingDecorationDto: FfiConverterRustBuffer<List<ReadingDecorationDto>> {
+    override fun read(buf: ByteBuffer): List<ReadingDecorationDto> {
+        val len = buf.getInt()
+        return List<ReadingDecorationDto>(len) {
+            FfiConverterTypeReadingDecorationDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ReadingDecorationDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeReadingDecorationDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ReadingDecorationDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeReadingDecorationDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeReferenceRelocationDto: FfiConverterRustBuffer<List<ReferenceRelocationDto>> {
+    override fun read(buf: ByteBuffer): List<ReferenceRelocationDto> {
+        val len = buf.getInt()
+        return List<ReferenceRelocationDto>(len) {
+            FfiConverterTypeReferenceRelocationDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ReferenceRelocationDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeReferenceRelocationDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ReferenceRelocationDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeReferenceRelocationDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedCellDto: FfiConverterRustBuffer<List<RenderedCellDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedCellDto> {
+        val len = buf.getInt()
+        return List<RenderedCellDto>(len) {
+            FfiConverterTypeRenderedCellDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedCellDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedCellDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedCellDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedCellDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedCodeBlockDto: FfiConverterRustBuffer<List<RenderedCodeBlockDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedCodeBlockDto> {
+        val len = buf.getInt()
+        return List<RenderedCodeBlockDto>(len) {
+            FfiConverterTypeRenderedCodeBlockDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedCodeBlockDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedCodeBlockDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedCodeBlockDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedCodeBlockDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedHeadingDto: FfiConverterRustBuffer<List<RenderedHeadingDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedHeadingDto> {
+        val len = buf.getInt()
+        return List<RenderedHeadingDto>(len) {
+            FfiConverterTypeRenderedHeadingDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedHeadingDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedHeadingDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedHeadingDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedHeadingDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedListMarkerDto: FfiConverterRustBuffer<List<RenderedListMarkerDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedListMarkerDto> {
+        val len = buf.getInt()
+        return List<RenderedListMarkerDto>(len) {
+            FfiConverterTypeRenderedListMarkerDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedListMarkerDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedListMarkerDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedListMarkerDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedListMarkerDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedMathOverlayDto: FfiConverterRustBuffer<List<RenderedMathOverlayDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedMathOverlayDto> {
+        val len = buf.getInt()
+        return List<RenderedMathOverlayDto>(len) {
+            FfiConverterTypeRenderedMathOverlayDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedMathOverlayDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedMathOverlayDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedMathOverlayDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedMathOverlayDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedMediaDto: FfiConverterRustBuffer<List<RenderedMediaDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedMediaDto> {
+        val len = buf.getInt()
+        return List<RenderedMediaDto>(len) {
+            FfiConverterTypeRenderedMediaDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedMediaDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedMediaDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedMediaDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedMediaDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderedTableDto: FfiConverterRustBuffer<List<RenderedTableDto>> {
+    override fun read(buf: ByteBuffer): List<RenderedTableDto> {
+        val len = buf.getInt()
+        return List<RenderedTableDto>(len) {
+            FfiConverterTypeRenderedTableDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderedTableDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderedTableDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderedTableDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderedTableDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeResolvedMediaLinkDto: FfiConverterRustBuffer<List<ResolvedMediaLinkDto>> {
+    override fun read(buf: ByteBuffer): List<ResolvedMediaLinkDto> {
+        val len = buf.getInt()
+        return List<ResolvedMediaLinkDto>(len) {
+            FfiConverterTypeResolvedMediaLinkDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ResolvedMediaLinkDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeResolvedMediaLinkDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ResolvedMediaLinkDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeResolvedMediaLinkDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSpaceDto: FfiConverterRustBuffer<List<SpaceDto>> {
+    override fun read(buf: ByteBuffer): List<SpaceDto> {
+        val len = buf.getInt()
+        return List<SpaceDto>(len) {
+            FfiConverterTypeSpaceDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SpaceDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSpaceDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SpaceDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSpaceDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSpacingGuideDto: FfiConverterRustBuffer<List<SpacingGuideDto>> {
+    override fun read(buf: ByteBuffer): List<SpacingGuideDto> {
+        val len = buf.getInt()
+        return List<SpacingGuideDto>(len) {
+            FfiConverterTypeSpacingGuideDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SpacingGuideDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSpacingGuideDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SpacingGuideDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSpacingGuideDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSyntaxHighlightSpanDto: FfiConverterRustBuffer<List<SyntaxHighlightSpanDto>> {
+    override fun read(buf: ByteBuffer): List<SyntaxHighlightSpanDto> {
+        val len = buf.getInt()
+        return List<SyntaxHighlightSpanDto>(len) {
+            FfiConverterTypeSyntaxHighlightSpanDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SyntaxHighlightSpanDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSyntaxHighlightSpanDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SyntaxHighlightSpanDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSyntaxHighlightSpanDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTableBlockFormatDto: FfiConverterRustBuffer<List<TableBlockFormatDto>> {
+    override fun read(buf: ByteBuffer): List<TableBlockFormatDto> {
+        val len = buf.getInt()
+        return List<TableBlockFormatDto>(len) {
+            FfiConverterTypeTableBlockFormatDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TableBlockFormatDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTableBlockFormatDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TableBlockFormatDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTableBlockFormatDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTextRangeDto: FfiConverterRustBuffer<List<TextRangeDto>> {
+    override fun read(buf: ByteBuffer): List<TextRangeDto> {
+        val len = buf.getInt()
+        return List<TextRangeDto>(len) {
+            FfiConverterTypeTextRangeDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TextRangeDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTextRangeDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TextRangeDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTextRangeDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String, kotlin.Int>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.Int> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.Int>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterInt.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, kotlin.Int>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterInt.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, kotlin.Int>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterInt.write(v, buf)
+        }
     }
 }
 

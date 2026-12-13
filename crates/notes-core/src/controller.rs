@@ -17,6 +17,7 @@ use crate::{
         ClosedCanvasRewriteReport, CopyPayload, PasteOutcome, ReferenceRelocation, RelinkOutcome,
         RenameCardOutcome,
     },
+    editor_session::{byte_offset, EditorSession, Utf16TextEdit},
     link_preview::{fetch_and_cache_preview, CachedLinkPreview},
     note_file::NoteFile,
     platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
@@ -30,9 +31,9 @@ use crate::{
     tabs::WindowTabs,
     web_media::{MediaDestination, MediaFolderMode},
     workspace::{
-        count_folder_contents, create_canvas_file_in, create_folder_in, create_markdown_file_in,
-        directory_entries, duplicate_local_item, move_local_items, rename_local_item,
-        DirectoryEntry, FolderStats, MoveItemsOutcome,
+        ancestor_folder_paths, count_folder_contents, create_canvas_file_in, create_folder_in,
+        create_markdown_file_in, directory_entries, duplicate_local_item, move_local_items,
+        rename_local_item, DirectoryEntry, FolderStats, MoveItemsOutcome,
     },
     SearchOptions,
 };
@@ -57,17 +58,34 @@ pub struct NoteSession {
     pub file: NoteFile,
     pub source: String,
     pub document_revision: u64,
+    pub editor: EditorSession,
 }
 
 impl NoteSession {
     pub fn open(id: u64, path: PathBuf) -> Result<Self, String> {
+        Self::open_in(id, path, None, None)
+    }
+
+    pub fn open_in(
+        id: u64,
+        path: PathBuf,
+        storage: Option<&StoragePaths>,
+        workspace_dir: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let mut file = NoteFile::new();
-        let source = file.open(path)?;
+        let source = file.open(path.clone())?;
+        let mut editor = match storage {
+            Some(paths) => EditorSession::with_storage(paths),
+            None => EditorSession::new(),
+        };
+        editor.set_note_path(Some(path));
+        editor.set_workspace_dir(workspace_dir);
         Ok(Self {
             id,
             file,
             source,
             document_revision: 1,
+            editor,
         })
     }
 
@@ -76,6 +94,22 @@ impl NoteSession {
             self.source = next;
             self.document_revision = self.document_revision.wrapping_add(1);
         }
+    }
+
+    /// Applies a UTF-16 edit to `self.source`, bumping `document_revision` on success.
+    pub fn apply_utf16_edit(&mut self, edit: &Utf16TextEdit) -> bool {
+        let (Some(start), Some(end)) = (
+            byte_offset(&self.source, edit.start),
+            byte_offset(&self.source, edit.end),
+        ) else {
+            return false;
+        };
+        if start > end || end > self.source.len() {
+            return false;
+        }
+        self.source.replace_range(start..end, &edit.replacement);
+        self.document_revision = self.document_revision.wrapping_add(1);
+        true
     }
 
     pub fn is_modified(&self) -> bool {
@@ -93,7 +127,9 @@ impl NoteSession {
     }
 
     pub fn save_as(&mut self, path: PathBuf) -> Result<(), String> {
-        self.file.save_to(path, &self.source)?;
+        let old_path = self.file.path().map(Path::to_path_buf);
+        self.file.save_to(path.clone(), &self.source)?;
+        self.editor.relocate_note_path(old_path, Some(path));
         self.document_revision = self.document_revision.wrapping_add(1);
         Ok(())
     }
@@ -274,6 +310,13 @@ impl NotesController {
         count_folder_contents(folder).map_err(|err| err.to_string())
     }
 
+    pub fn ancestor_folders(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(root) = self.active_workspace.as_deref() else {
+            return Vec::new();
+        };
+        ancestor_folder_paths(root, path)
+    }
+
     pub fn create_markdown_file(&mut self, folder: &Path) -> Result<DirectoryEntry, String> {
         let entry = create_markdown_file_in(folder)?;
         self.workspace_revision = self.workspace_revision.wrapping_add(1);
@@ -358,7 +401,9 @@ impl NotesController {
                     .path()
                     .and_then(|p| relocate_session_path(p, relocation))
                 {
-                    session.file.rebind_file_path(rebound);
+                    let old_path = session.file.path().map(Path::to_path_buf);
+                    session.file.rebind_file_path(rebound.clone());
+                    session.editor.relocate_note_path(old_path, Some(rebound));
                 }
             }
             for (&session_id, session) in self.canvas_sessions.iter_mut() {
@@ -514,7 +559,12 @@ impl NotesController {
 
     pub fn open_note_session(&mut self, path: PathBuf) -> Result<u64, String> {
         let id = self.alloc_session_id();
-        let session = NoteSession::open(id, path)?;
+        let session = NoteSession::open_in(
+            id,
+            path,
+            Some(&self.storage),
+            self.active_workspace.clone(),
+        )?;
         self.note_sessions.insert(id, session);
         Ok(id)
     }
@@ -548,6 +598,21 @@ impl NotesController {
 
     pub fn close_canvas_session(&mut self, id: u64) -> bool {
         self.canvas_sessions.remove(&id).is_some()
+    }
+
+    pub fn save_canvas_session_as(
+        &mut self,
+        session_id: u64,
+        raw_path: PathBuf,
+    ) -> Result<(), String> {
+        let workspace = self.active_workspace.clone();
+        let session = self
+            .canvas_sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| "Canvas session not found.".to_string())?;
+        session.store.save_as(raw_path, workspace.as_deref())?;
+        session.bump_revision();
+        Ok(())
     }
 
     /// Relinks a file-backed card in `session_id`, importing external images/videos into the

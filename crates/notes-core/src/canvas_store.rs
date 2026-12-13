@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::{
     canvas::{CanvasDocument, Card, NewCard, Position},
     canvas_guides::{
-        measure_distances, snap_free_resize, snap_move, snap_uniform_resize, GuideRect,
+        measure_distances, snap_free_resize, snap_move, snap_uniform_resize,
+        DistanceMeasurementResult, GuideRect, MoveSnapResult, ResizeSnapResult,
     },
     reading_selected_text,
     storage::{
@@ -770,8 +771,65 @@ impl CanvasStore {
         self.guide_viewport = None;
     }
 
+    pub fn snap_move(&self, rect: GuideRect, threshold: f64) -> MoveSnapResult {
+        snap_move(rect, &self.guide_references, threshold, self.guide_viewport)
+    }
+
+    pub fn snap_free_resize(
+        &self,
+        rect: GuideRect,
+        edge_x: i32,
+        edge_y: i32,
+        min_width: f64,
+        min_height: f64,
+        threshold: f64,
+    ) -> ResizeSnapResult {
+        snap_free_resize(
+            rect,
+            edge_x,
+            edge_y,
+            min_width,
+            min_height,
+            &self.guide_references,
+            threshold,
+            self.guide_viewport,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn snap_uniform_resize(
+        &self,
+        rect: GuideRect,
+        raw_scale: f64,
+        min_scale: f64,
+        edge_x: i32,
+        edge_y: i32,
+        from_center: bool,
+        threshold: f64,
+    ) -> ResizeSnapResult {
+        snap_uniform_resize(
+            rect,
+            raw_scale,
+            min_scale,
+            edge_x,
+            edge_y,
+            from_center,
+            &self.guide_references,
+            threshold,
+            self.guide_viewport,
+        )
+    }
+
+    pub fn measure_distances(
+        &self,
+        source: GuideRect,
+        target: GuideRect,
+    ) -> DistanceMeasurementResult {
+        measure_distances(source, target)
+    }
+
     pub fn snap_move_json(&self, rect: GuideRect, threshold: f64) -> String {
-        let result = snap_move(rect, &self.guide_references, threshold, self.guide_viewport);
+        let result = self.snap_move(rect, threshold);
         serde_json::to_string(&result).unwrap_or_default()
     }
 
@@ -792,36 +850,25 @@ impl CanvasStore {
                 .get("fromCenter")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            snap_uniform_resize(
+            self.snap_uniform_resize(
                 rect,
                 raw_scale,
                 min_scale,
                 edge_x,
                 edge_y,
                 from_center,
-                &self.guide_references,
                 threshold,
-                self.guide_viewport,
             )
         } else {
             let min_width = req.get("minWidth").and_then(Value::as_f64).unwrap_or(1.0);
             let min_height = req.get("minHeight").and_then(Value::as_f64).unwrap_or(1.0);
-            snap_free_resize(
-                rect,
-                edge_x,
-                edge_y,
-                min_width,
-                min_height,
-                &self.guide_references,
-                threshold,
-                self.guide_viewport,
-            )
+            self.snap_free_resize(rect, edge_x, edge_y, min_width, min_height, threshold)
         };
         serde_json::to_string(&result).ok()
     }
 
     pub fn measure_distances_json(&self, source: GuideRect, target: GuideRect) -> String {
-        let result = measure_distances(source, target);
+        let result = self.measure_distances(source, target);
         serde_json::to_string(&result).unwrap_or_default()
     }
 }

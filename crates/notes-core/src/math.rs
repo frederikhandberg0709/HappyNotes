@@ -231,7 +231,7 @@ pub struct RenderedMathOverlay {
 }
 
 /// Caches typeset formulas across presentation refreshes while font size & ink color stay stable.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct MathRenderCache {
     style: Option<(f64, [u8; 4])>,
     formulas: HashMap<(String, bool), Option<RenderedFormula>>,

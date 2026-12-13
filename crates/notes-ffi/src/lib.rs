@@ -1,36 +1,398 @@
-//! UniFFI facade over `notes-core` generating strongly-typed Swift (iOS/macOS)
-//! and Kotlin (Android) bindings from a single Rust crate.
+//! UniFFI 0.33 facade over `notes-core` generating strongly-typed Swift (iOS/macOS)
+//! and Kotlin (Android) bindings from a single pure-Rust backend.
+//!
+//! Zero business logic lives in this crate: every method validates/converts FFI DTOs
+//! and delegates directly to [`notes_core::controller::NotesController`],
+//! [`notes_core::editor_session`], and [`notes_core::canvas_store`].
 
-use std::sync::Arc;
+pub mod canvas_dto;
+pub mod canvas_session;
+pub mod dto;
+pub mod editor_dto;
+pub mod error;
+pub mod note_session;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use notes_core::{
+    controller::NotesController as CoreNotesController,
+    platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
+    storage::StoragePaths,
+    SUPPORTED_LANGUAGES,
+};
+
+pub use canvas_dto::{
+    AlignmentGuideDto, CanvasCardDto, CanvasCopyPayloadDto, CanvasGuideResultDto,
+    CanvasPasteResultDto, CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto,
+    CanvasSizeDto, CanvasStateDto, ExtensionLineDto, GuideOrientationDto, GuideRectDto,
+    NewCanvasCardDto, SpacingGuideDto,
+};
+pub use canvas_session::CanvasSession;
+pub use dto::{
+    AppearanceSettingsDto, AttachmentOccurrenceDto, BackgroundShadesDto, BookmarkDto,
+    CachedLinkPreviewDto, ClosedCanvasRewriteReportDto, ControllerRevisionsDto, EntryKindDto,
+    FileEntryDto, FileSearchGroupDto, FolderStatsDto, GeneralSettingsDto,
+    GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto, MarkdownEditorSettingsDto,
+    MediaAlignmentDto, MediaFolderModeDto, MoveItemsOutcomeDto, MovedItemDto,
+    OpenTabSearchInputDto, PlatformHttpFetcher, PlatformTrashProvider, QuickOpenHitDto,
+    QuickOpenRecentInputDto, QuickOpenResponseDto, QuickOpenTabInputDto, ReferenceRelocationDto,
+    SearchOptionsDto, SearchResponseDto, SettingsDto, SpaceDto, SpaceIconDto, TextRangeDto,
+    ThemeModeDto, WindowStyleDto,
+};
+pub use editor_dto::{
+    ActiveFormatsDto, BlockTypeDto, CodeBlockFormatDto, CodeLanguageInfoDto, ColumnSideDto,
+    CutParagraphResultDto, DocumentMediaSequenceDto, EditorPresentationDto,
+    EditorSearchResponseDto, HeadingFormatDto, InlineFormatDto, InlineMathFormatDto,
+    LineInsertPositionDto, ListBlockFormatDto, ListToggleKindDto, LivePreviewTableSelectionDto,
+    MarkdownFormattingDto, MediaBlockFormatDto, OutlineEntryDto, ParagraphDuplicateDirectionDto,
+    ParagraphMoveDirectionDto, PresentationRequestDto, ReadingDecorationDto, RenderedCellDto,
+    RenderedCodeBlockDto, RenderedHeadingDto, RenderedListMarkerDto, RenderedMathOverlayDto,
+    RenderedMediaDto, RenderedTableDto, ResolvedMediaLinkDto, SyntaxHighlightSpanDto,
+    TableAppendResultDto, TableArrowEntryDto, TableBlockFormatDto, TableCellPositionDto,
+    ToggleHeadingResultDto, Utf16ListTabResultDto, Utf16SelectionDto, Utf16TableTabResultDto,
+    Utf16TextEditDto,
+};
+pub use error::NotesError;
+pub use note_session::NoteSession;
+
+use dto::{HttpFetcherBridge, TrashProviderBridge};
 
 uniffi::setup_scaffolding!();
 
-/// Top-level facade exposed to Swift and Kotlin frontends.
-#[derive(Debug, Default, uniffi::Object)]
-pub struct NotesController;
+/// Top-level UniFFI facade coordinating storage, spaces, workspace CRUD, bookmarks,
+/// settings, search, quick-open, link previews, and open note/canvas sessions.
+#[derive(uniffi::Object)]
+pub struct NotesController {
+    inner: Arc<Mutex<CoreNotesController>>,
+}
 
 #[uniffi::export]
 impl NotesController {
-    /// Creates a new `NotesController` instance.
+    /// Creates a new `NotesController` storing app data inside `data_dir`.
     #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self)
+    pub fn new(data_dir: String) -> Arc<Self> {
+        let storage = StoragePaths::in_dir(Path::new(&data_dir));
+        Arc::new(Self {
+            inner: Arc::new(Mutex::new(CoreNotesController::new(storage))),
+        })
+    }
+
+    /// Creates a new `NotesController` with platform-supplied HTTP fetcher and OS Trash hooks.
+    #[uniffi::constructor]
+    pub fn with_platform_hooks(
+        data_dir: String,
+        http_fetcher: Option<Box<dyn PlatformHttpFetcher>>,
+        trash_provider: Option<Box<dyn PlatformTrashProvider>>,
+    ) -> Arc<Self> {
+        let storage = StoragePaths::in_dir(Path::new(&data_dir));
+        let fetcher: Box<dyn HttpFetcher> = match http_fetcher {
+            Some(f) => Box::new(HttpFetcherBridge(f)),
+            None => Box::new(NoopHttpFetcher),
+        };
+        let trash: Box<dyn TrashProvider> = match trash_provider {
+            Some(t) => Box::new(TrashProviderBridge(t)),
+            None => Box::new(UnsupportedTrashProvider),
+        };
+        Arc::new(Self {
+            inner: Arc::new(Mutex::new(CoreNotesController::with_platform_hooks(
+                storage, fetcher, trash,
+            ))),
+        })
     }
 
     /// Returns the semantic version of the underlying `notes-core` crate.
     pub fn version(&self) -> String {
         notes_core::core_version().to_string()
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    /// Monotonic revision counters for each state slice (for frontend cache invalidation).
+    pub fn revisions(&self) -> ControllerRevisionsDto {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.revisions().into()
+    }
 
-    #[test]
-    fn controller_reports_core_version() {
-        let controller = NotesController::new();
-        assert_eq!(controller.version(), notes_core::core_version());
-        assert!(!controller.version().is_empty());
+    /// Supported syntax-highlighting languages for fenced code blocks.
+    pub fn supported_code_languages(&self) -> Vec<CodeLanguageInfoDto> {
+        SUPPORTED_LANGUAGES
+            .iter()
+            .map(|info| CodeLanguageInfoDto {
+                id: info.id.to_string(),
+                display_name: info.display_name.to_string(),
+                aliases: info.aliases.iter().map(|s| (*s).to_string()).collect(),
+            })
+            .collect()
+    }
+
+    // -------------------------------------------------------------------------
+    // Spaces & active workspace
+    // -------------------------------------------------------------------------
+
+    pub fn spaces(&self) -> Vec<SpaceDto> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .spaces()
+            .into_iter()
+            .map(SpaceDto::from_entry)
+            .collect()
+    }
+
+    pub fn create_space(&self, parent_dir: String, name: String) -> Result<String, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let path = guard.create_space(Path::new(&parent_dir), &name)?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    pub fn open_workspace(&self, folder: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.open_workspace(PathBuf::from(folder))?;
+        Ok(())
+    }
+
+    pub fn active_workspace(&self) -> Option<String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .active_workspace()
+            .map(|p| p.to_string_lossy().into_owned())
+    }
+
+    pub fn set_space_pinned(&self, path: String, pinned: bool) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.spaces_mut().set_pinned(Path::new(&path), pinned);
+    }
+
+    pub fn remove_space(&self, path: String) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.spaces_mut().remove(Path::new(&path));
+    }
+
+    pub fn set_space_emoji(&self, folder: String, emoji: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .spaces_mut()
+            .set_space_emoji(Path::new(&folder), &emoji)?;
+        Ok(())
+    }
+
+    pub fn set_space_image(&self, folder: String, image_path: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .spaces_mut()
+            .set_space_image(Path::new(&folder), Path::new(&image_path))?;
+        Ok(())
+    }
+
+    pub fn clear_space_icon(&self, folder: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.spaces_mut().clear_space_icon(Path::new(&folder))?;
+        Ok(())
+    }
+
+    pub fn reload_spaces(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.spaces_mut().reload();
+    }
+
+    // -------------------------------------------------------------------------
+    // Workspace filesystem operations
+    // -------------------------------------------------------------------------
+
+    pub fn list_directory(&self, folder: String) -> Result<Vec<FileEntryDto>, NotesError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = guard.list_directory(Path::new(&folder))?;
+        Ok(entries.into_iter().map(Into::into).collect())
+    }
+
+    pub fn folder_stats(&self, folder: String) -> Result<FolderStatsDto, NotesError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.folder_stats(Path::new(&folder))?.into())
+    }
+
+    pub fn ancestor_folders(&self, path: String) -> Vec<String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .ancestor_folders(Path::new(&path))
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    pub fn create_markdown_file(&self, folder: String) -> Result<FileEntryDto, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.create_markdown_file(Path::new(&folder))?.into())
+    }
+
+    pub fn create_canvas_file(&self, folder: String) -> Result<FileEntryDto, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.create_canvas_file(Path::new(&folder))?.into())
+    }
+
+    pub fn create_folder(&self, parent: String) -> Result<FileEntryDto, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.create_folder(Path::new(&parent))?.into())
+    }
+
+    pub fn rename_item(&self, current_path: String, new_name: String) -> Result<String, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let new_path = guard.rename_item(Path::new(&current_path), &new_name)?;
+        Ok(new_path.to_string_lossy().into_owned())
+    }
+
+    pub fn move_items(
+        &self,
+        source_paths: Vec<String>,
+        destination_dir: String,
+    ) -> MoveItemsOutcomeDto {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let sources: Vec<PathBuf> = source_paths.into_iter().map(PathBuf::from).collect();
+        guard
+            .move_items(&sources, Path::new(&destination_dir))
+            .into()
+    }
+
+    pub fn duplicate_item(&self, source_path: String) -> Result<FileEntryDto, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.duplicate_item(Path::new(&source_path))?.into())
+    }
+
+    pub fn trash_item(&self, path: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.trash_item(Path::new(&path))?;
+        Ok(())
+    }
+
+    pub fn rewrite_closed_canvases(
+        &self,
+        relocations: Vec<ReferenceRelocationDto>,
+    ) -> ClosedCanvasRewriteReportDto {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let core_relocations: Vec<_> = relocations.into_iter().map(Into::into).collect();
+        guard.rewrite_closed_canvases(&core_relocations).into()
+    }
+
+    // -------------------------------------------------------------------------
+    // Bookmarks
+    // -------------------------------------------------------------------------
+
+    pub fn bookmarks(&self) -> Vec<BookmarkDto> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.bookmarks().into_iter().map(Into::into).collect()
+    }
+
+    pub fn is_bookmarked(&self, path: String) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.is_bookmarked(Path::new(&path))
+    }
+
+    pub fn add_bookmark(&self, path: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.add_bookmark(Path::new(&path))?;
+        Ok(())
+    }
+
+    pub fn remove_bookmark(&self, path: String) -> Result<(), NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove_bookmark(Path::new(&path))?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Settings
+    // -------------------------------------------------------------------------
+
+    pub fn settings(&self) -> SettingsDto {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.settings().clone().into()
+    }
+
+    pub fn update_settings(&self, settings: SettingsDto) -> Result<SettingsDto, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.update_settings(settings.into())?;
+        Ok(guard.settings().clone().into())
+    }
+
+    // -------------------------------------------------------------------------
+    // Search & Quick Open
+    // -------------------------------------------------------------------------
+
+    pub fn search_workspace(
+        &self,
+        open_tabs: Vec<OpenTabSearchInputDto>,
+        active_file: Option<String>,
+        query: String,
+        options: SearchOptionsDto,
+    ) -> SearchResponseDto {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let core_tabs: Vec<_> = open_tabs.into_iter().map(Into::into).collect();
+        let active_path = active_file.map(PathBuf::from);
+        guard
+            .search_workspace(&core_tabs, active_path.as_deref(), &query, options.into())
+            .into()
+    }
+
+    pub fn refresh_quick_open(
+        &self,
+        open_tabs: Vec<QuickOpenTabInputDto>,
+        recent_files: Vec<QuickOpenRecentInputDto>,
+        active_tab_id: i32,
+        active_file: Option<String>,
+    ) -> u64 {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let tabs: Vec<_> = open_tabs.into_iter().map(Into::into).collect();
+        let recents: Vec<_> = recent_files.into_iter().map(Into::into).collect();
+        let active_path = active_file.map(PathBuf::from);
+        guard.refresh_quick_open(&tabs, &recents, active_tab_id, active_path.as_deref()) as u64
+    }
+
+    pub fn search_quick_open(&self, query: String, limit: u32) -> QuickOpenResponseDto {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.search_quick_open(&query, limit as usize).into()
+    }
+
+    // -------------------------------------------------------------------------
+    // Link previews
+    // -------------------------------------------------------------------------
+
+    pub fn fetch_link_preview(&self, page_url: String) -> Result<CachedLinkPreviewDto, NotesError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.fetch_link_preview(&page_url)?.into())
+    }
+
+    // -------------------------------------------------------------------------
+    // Active Note & Canvas Sessions
+    // -------------------------------------------------------------------------
+
+    pub fn open_note_session(&self, path: String) -> Result<Arc<NoteSession>, NotesError> {
+        let id = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.open_note_session(PathBuf::from(path))?
+        };
+        Ok(Arc::new(NoteSession {
+            id,
+            controller: Arc::clone(&self.inner),
+        }))
+    }
+
+    pub fn close_note_session(&self, session_id: u64) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.close_note_session(session_id)
+    }
+
+    pub fn open_canvas_session(&self, path: String) -> Result<Arc<CanvasSession>, NotesError> {
+        let id = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.open_canvas_session(PathBuf::from(path))?
+        };
+        Ok(Arc::new(CanvasSession {
+            id,
+            controller: Arc::clone(&self.inner),
+        }))
+    }
+
+    pub fn close_canvas_session(&self, session_id: u64) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.close_canvas_session(session_id)
     }
 }

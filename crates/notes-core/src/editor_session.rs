@@ -2883,7 +2883,7 @@ type SourceFormattingCacheKey = (String, Option<PathBuf>, Option<PathBuf>);
 /// Stateful, toolkit-independent Markdown editor session owning occurrence
 /// tracking, heading collapse persistence, in-document search, math render
 /// caching, and UTF-16 presentation computation.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct EditorSession {
     source_formatting: Option<(SourceFormattingCacheKey, MarkdownFormatting)>,
     reading_spans: Option<(String, ParsedReadingSpans)>,

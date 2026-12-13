@@ -745,7 +745,9 @@ name = "notes-ffi"
 version = "0.1.0"
 dependencies = [
  "notes-core",
+ "serde_json",
  "uniffi",
+ "uuid",
 ]
 
 [[package]]
