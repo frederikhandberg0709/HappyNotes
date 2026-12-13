@@ -11,7 +11,8 @@ import Foundation
 ///
 /// All methods here block synchronously while `NSFileCoordinator` acquires locks
 /// or materializes iCloud placeholders, so they MUST ONLY be called from
-/// `NotesStore`'s background FFI queue.
+/// `NotesStore`'s background FFI queue (or `MediaFileLoader`'s queue, which
+/// reads media files outside the FFI).
 enum FileCoordinatorHelper {
     private static let coordinationQueue: OperationQueue = {
         let queue = OperationQueue()

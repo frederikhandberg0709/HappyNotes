@@ -4,6 +4,7 @@ import UIKit
 /// - `.primary`: Spaces sidebar (`SpacesSidebarViewController`)
 /// - `.supplementary`: Folder contents browser (`FileBrowserViewController`)
 /// - `.secondary`: Active document (`NoteEditorViewController` for Markdown notes,
+///   `MediaViewerViewController` for images and videos,
 ///   `DocumentDetailViewController` for other items / empty selection)
 ///
 /// Automatically collapses into a native navigation stack on iPhone (compact)
@@ -16,6 +17,7 @@ final class MainSplitViewController: UISplitViewController {
 
     private var activeSpace: SpaceDto?
     private var activeNoteEditor: NoteEditorViewController?
+    private var activeMediaViewer: MediaViewerViewController?
     private var hasSelectedSpace = false
     private var lastWideLayout: Bool?
 
@@ -103,6 +105,7 @@ final class MainSplitViewController: UISplitViewController {
         }
 
         activeNoteEditor?.triggerAutosaveImmediately()
+        activeMediaViewer = nil
 
         let editor = NoteEditorViewController(
             store: store,
@@ -118,9 +121,27 @@ final class MainSplitViewController: UISplitViewController {
         }
     }
 
+    private func openMediaFile(_ entry: FileEntryDto) {
+        if let existing = activeMediaViewer,
+           BookmarkManager.normalizePath(existing.filePath) == BookmarkManager.normalizePath(entry.path)
+        {
+            show(.secondary)
+            return
+        }
+
+        activeNoteEditor?.triggerAutosaveImmediately()
+        activeNoteEditor = nil
+
+        let viewer = MediaViewerViewController(store: store, entry: entry)
+        activeMediaViewer = viewer
+        setViewController(viewer, for: .secondary)
+        show(.secondary)
+    }
+
     private func showPlaceholderDetail() {
         activeNoteEditor?.triggerAutosaveImmediately()
         activeNoteEditor = nil
+        activeMediaViewer = nil
         documentDetail.clearSelection()
         setViewController(documentDetail, for: .secondary)
     }
@@ -131,7 +152,7 @@ extension MainSplitViewController: UISplitViewControllerDelegate {
         _ svc: UISplitViewController,
         topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column
     ) -> UISplitViewController.Column {
-        if activeNoteEditor != nil {
+        if activeNoteEditor != nil || activeMediaViewer != nil {
             return .secondary
         }
         return hasSelectedSpace ? .supplementary : .primary
@@ -173,11 +194,15 @@ extension MainSplitViewController: FileBrowserDelegate {
         inSpace space: SpaceDto
     ) {
         activeSpace = space
-        if entry.kind == .markdown {
+        switch entry.kind {
+        case .markdown:
             openMarkdownNote(at: entry.path, inSpace: space)
-        } else {
+        case .image, .video:
+            openMediaFile(entry)
+        default:
             activeNoteEditor?.triggerAutosaveImmediately()
             activeNoteEditor = nil
+            activeMediaViewer = nil
             documentDetail.showFile(entry, inSpace: space)
             setViewController(documentDetail, for: .secondary)
             show(.secondary)
