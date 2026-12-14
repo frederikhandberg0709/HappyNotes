@@ -36,8 +36,19 @@ final class TabThumbnailStore {
 
     /// Snapshots the screen an empty tab shows (the Files list, Search…) for
     /// tab `id`. Kept in memory only: empty tabs aren't restored at launch.
-    func capture(_ view: UIView, forTab id: Int32) {
-        guard let image = render(view) else { return }
+    func capture(
+        _ view: UIView,
+        forTab id: Int32,
+        topInset: CGFloat? = nil,
+        bottomInset: CGFloat? = nil,
+        backgroundColor: UIColor? = nil
+    ) {
+        guard let image = render(
+            view,
+            topInset: topInset,
+            bottomInset: bottomInset,
+            backgroundColor: backgroundColor
+        ) else { return }
         let key = Self.tabKey(id, style: view.traitCollection.userInterfaceStyle)
         memory.setObject(image, forKey: key as NSString)
     }
@@ -51,18 +62,23 @@ final class TabThumbnailStore {
         "tab|\(id)" + (style == .dark ? "-dark" : "-light")
     }
 
-    private func render(_ view: UIView) -> UIImage? {
+    private func render(
+        _ view: UIView,
+        topInset: CGFloat? = nil,
+        bottomInset: CGFloat? = nil,
+        backgroundColor: UIColor? = nil
+    ) -> UIImage? {
         guard view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
         // Only the content between the bars: not the navigation bar (and tab
         // strip) above, nor the home indicator / bottom bar band below.
-        let top = view.safeAreaInsets.top
-        let bottom = view.safeAreaInsets.bottom
+        let top = topInset ?? view.safeAreaInsets.top
+        let bottom = bottomInset ?? view.safeAreaInsets.bottom
         let size = CGSize(width: view.bounds.width, height: max(1, view.bounds.height - top - bottom))
         let format = UIGraphicsImageRendererFormat(for: view.traitCollection)
         format.scale = min(2, max(1, view.traitCollection.displayScale / 1.5))
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            (view.backgroundColor ?? .systemBackground).setFill()
+            (backgroundColor ?? view.backgroundColor ?? .systemBackground).setFill()
             context.fill(CGRect(origin: .zero, size: size))
             context.cgContext.translateBy(x: 0, y: -top)
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)

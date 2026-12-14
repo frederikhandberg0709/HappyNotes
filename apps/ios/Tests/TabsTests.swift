@@ -537,6 +537,18 @@ final class TabsTests: XCTestCase {
         files.tabActions(selectTab: emptyTabID)
         try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
         XCTAssertEqual(root.currentSection, .bookmarks)
+
+        // New Tab from the tab overview creates an empty tab and closes the
+        // overview without popping Open Quickly on top.
+        bookmarksTabsButton.primaryAction?.performWithSender(nil, target: nil)
+        XCTAssertNotNil(files.tabOverview)
+        files.tabActionsNewTab()
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(root.presentedViewController)
+        XCTAssertEqual(root.currentSection, .files)
+        XCTAssertEqual(store.tabsState().tabs.count, 3)
+        XCTAssertEqual(store.tabsState().tabs.last?.kind, .empty)
     }
 
     /// Writes screenshots of the tab overview, the iPad strip and Open Quickly

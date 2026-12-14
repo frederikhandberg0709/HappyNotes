@@ -605,10 +605,16 @@ final class MainSplitViewController: UISplitViewController {
         if tabOverview == nil, let section = currentAppSection?() {
             emptyTabSections[tab.id] = section
         }
-        guard let view = visibleScreen()?.viewIfLoaded, view.window != nil else {
+        guard let target = emptyTabPreviewTarget() else {
             return
         }
-        thumbnails.capture(view, forTab: tab.id)
+        thumbnails.capture(
+            target.view,
+            forTab: tab.id,
+            topInset: target.topInset,
+            bottomInset: target.bottomInset,
+            backgroundColor: target.backgroundColor
+        )
     }
 
     private func pruneEmptyTabSections() {
@@ -616,9 +622,14 @@ final class MainSplitViewController: UISplitViewController {
         emptyTabSections = emptyTabSections.filter { emptyIDs.contains($0.key) }
     }
 
-    /// The screen on top in the app: the selected app tab's top screen (on
-    /// iPhone in Files, the Files list; on iPad, the document column).
-    private func visibleScreen() -> UIViewController? {
+    /// What to snapshot for an empty tab.
+    ///
+    /// For a navigation stack (Files, Bookmarks, Search), captures the
+    /// navigation controller's view cropped just below the compact top bar row
+    /// so large titles ("Bookmarks", "Search") and search fields stay visible at
+    /// the top of the card, matching Files' space title header. For a document
+    /// container (iPad's empty tab), captures its content view below the tab strip.
+    private func emptyTabPreviewTarget() -> (view: UIView, topInset: CGFloat?, bottomInset: CGFloat?, backgroundColor: UIColor?)? {
         var screen: UIViewController?
         if #available(iOS 18.0, *), let tabBarController {
             screen = tabBarController.selectedTab?.viewController ?? tabBarController.selectedViewController ?? self
@@ -632,14 +643,36 @@ final class MainSplitViewController: UISplitViewController {
             case let split as UISplitViewController:
                 screen = split.viewController(for: split.isCollapsed ? .primary : .secondary)
             case let navigation as UINavigationController:
-                screen = navigation.topViewController
+                if let container = navigation.topViewController as? DocumentTabContainerViewController {
+                    guard let view = container.content.viewIfLoaded, view.window != nil else { return nil }
+                    return (view, nil, nil, nil)
+                }
+                guard let view = navigation.viewIfLoaded, view.window != nil else { return nil }
+                let topInset = Self.previewTopInset(for: navigation)
+                let bottomInset = navigation.topViewController?.viewIfLoaded?.safeAreaInsets.bottom ?? view.safeAreaInsets.bottom
+                let background = navigation.topViewController?.viewIfLoaded?.backgroundColor ?? view.backgroundColor
+                return (view, topInset, bottomInset, background)
             case let container as DocumentTabContainerViewController:
-                return container.content
+                guard let view = container.content.viewIfLoaded, view.window != nil else { return nil }
+                return (view, nil, nil, nil)
             default:
-                return current
+                guard let view = current.viewIfLoaded, view.window != nil else { return nil }
+                return (view, nil, nil, nil)
             }
         }
         return nil
+    }
+
+    /// Top crop for an empty-tab navigation controller snapshot: removes the
+    /// status bar and the compact top button row while keeping any large title
+    /// and search bar underneath.
+    private static func previewTopInset(for navigation: UINavigationController) -> CGFloat {
+        let bar = navigation.navigationBar
+        guard !navigation.isNavigationBarHidden, !bar.isHidden else {
+            return navigation.view.safeAreaInsets.top
+        }
+        let compactBarHeight = UINavigationBar().sizeThatFits(CGSize(width: bar.bounds.width, height: 0)).height
+        return bar.frame.minY + min(bar.frame.height, compactBarHeight)
     }
 
     /// Runs a tab change that this controller shows itself, so the change
@@ -1017,18 +1050,15 @@ extension MainSplitViewController: DocumentTabActionsDelegate {
         changeTabs { _ = store.moveTab(from: from, to: to) }
     }
 
-    /// New Tab: an empty tab, then Open Quickly to fill it.
+    /// New Tab: opens an empty tab (Files list on iPhone, New Tab screen on iPad).
     func tabActionsNewTab() {
         captureTabPreview()
         changeTabs { _ = store.openEmptyTab() }
         onSelectAppSection?(.files)
         if tabOverview != nil {
-            dismissTabOverview(showSelected: false) { [weak self] in
-                self?.presentOpenQuickly()
-            }
+            dismissTabOverview(showSelected: true)
         } else {
-            showSelectedTab(reveal: !isCollapsed)
-            presentOpenQuickly()
+            showSelectedTab(reveal: true)
         }
     }
 
