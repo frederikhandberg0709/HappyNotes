@@ -70,6 +70,10 @@ final class EditorFormattingAccessoryView: UIView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// Full height of the accessory, including the transparent margins around the glass.
+    /// The editor lets its text run underneath this much of the keyboard frame.
+    static var floatingHeight: CGFloat { Metrics.totalHeight }
+
     override var intrinsicContentSize: CGSize {
         CGSize(width: UIView.noIntrinsicMetric, height: Metrics.totalHeight)
     }

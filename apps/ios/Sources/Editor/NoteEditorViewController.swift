@@ -37,6 +37,9 @@ final class NoteEditorViewController: UIViewController {
 
     private let presentationApplier = MarkdownPresentationApplier()
     private let accessoryView = EditorFormattingAccessoryView()
+    /// Lets the text view run down behind the floating formatting toolbar (which is
+    /// part of the keyboard frame) instead of stopping at its top edge.
+    private var textViewBelowToolbarConstraint: NSLayoutConstraint?
     private let markerOverlayContainer = PassthroughOverlayView()
     private var markerViews: [UIView] = []
     private var currentListMarkers: [RenderedListMarkerDto] = []
@@ -169,6 +172,7 @@ final class NoteEditorViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateReadableTextInsets()
+        updateKeyboardOverlapInset()
         if abs(textView.bounds.width - lastLayoutWidth) > 1.0 {
             lastLayoutWidth = textView.bounds.width
             refreshPresentation()
@@ -460,8 +464,38 @@ final class NoteEditorViewController: UIViewController {
             textView.topAnchor.constraint(equalTo: view.topAnchor),
             textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            textView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
+
+        // The bottom edge is min(keyboard top + toolbar height, safe-area bottom):
+        // with the keyboard up, text scrolls behind the transparent glass toolbar
+        // down to the keyboard itself; with it down, the editor ends at the safe
+        // area as before. Both inputs come from layout guides, so the edge animates
+        // together with the keyboard, including interactive dismissal.
+        let belowToolbar = textView.bottomAnchor.constraint(
+            lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor,
+            constant: EditorFormattingAccessoryView.floatingHeight
+        )
+        let fillToBottom = textView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        fillToBottom.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            belowToolbar,
+            textView.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor),
+            fillToBottom,
+        ])
+        textViewBelowToolbarConstraint = belowToolbar
+    }
+
+    /// Keeps the last line and the scroll indicator clear of whatever part of the
+    /// keyboard frame (the floating toolbar) the text view extends behind.
+    private func updateKeyboardOverlapInset() {
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let overlap = max(0, textView.frame.maxY - keyboardTop)
+        if textView.contentInset.bottom != overlap {
+            textView.contentInset.bottom = overlap
+        }
+        if textView.verticalScrollIndicatorInsets.bottom != overlap {
+            textView.verticalScrollIndicatorInsets.bottom = overlap
+        }
     }
 
     private func configureAccessoryView() {
@@ -1644,6 +1678,7 @@ extension NoteEditorViewController {
             textView.resignFirstResponder()
         }
         textView.inputAccessoryView = reading ? nil : accessoryView
+        textViewBelowToolbarConstraint?.constant = reading ? 0 : EditorFormattingAccessoryView.floatingHeight
         presentationApplier.resetCache()
         layoutManager.invalidateGlyphs(
             forCharacterRange: NSRange(location: 0, length: textStorage.length),
