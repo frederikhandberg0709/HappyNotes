@@ -1,10 +1,14 @@
 import UIKit
 
-/// Native translucent keyboard accessory bar providing quick formatting, undo/redo,
+/// Floating glass keyboard accessory providing quick formatting, undo/redo,
 /// and keyboard dismissal backed by `NoteSession`'s `activeFormats`,
 /// `toggleInlineFormat`, `toggleList`, and `applyFormatAction`.
+///
+/// The view itself is transparent; the controls live in a fully rounded glass
+/// capsule (Liquid Glass on iOS 26+, a thin material before that) that floats
+/// above the keyboard, with keyboard dismissal in a separate glass circle.
 @MainActor
-final class EditorFormattingAccessoryView: UIInputView {
+final class EditorFormattingAccessoryView: UIView {
     enum Action {
         case bold
         case italic
@@ -21,9 +25,21 @@ final class EditorFormattingAccessoryView: UIInputView {
 
     var onAction: ((Action) -> Void)?
 
+    private enum Metrics {
+        static let barHeight: CGFloat = 46
+        static let buttonSize: CGFloat = 36
+        static let topMargin: CGFloat = 4
+        static let bottomMargin: CGFloat = 8
+        static let sideMargin: CGFloat = 10
+        static let groupSpacing: CGFloat = 8
+        static let symbolPointSize: CGFloat = 16
+        static var totalHeight: CGFloat { topMargin + barHeight + bottomMargin }
+    }
+
+    private let toolbarBackground = EditorFormattingAccessoryView.makeGlassView()
+    private let dismissBackground = EditorFormattingAccessoryView.makeGlassView()
     private let scrollView = UIScrollView()
     private let stackView = UIStackView()
-    private let dividerView = UIView()
 
     private let boldButton = UIButton(type: .system)
     private let italicButton = UIButton(type: .system)
@@ -38,10 +54,15 @@ final class EditorFormattingAccessoryView: UIInputView {
     private let dismissButton = UIButton(type: .system)
 
     init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 44), inputViewStyle: .keyboard)
+        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: Metrics.totalHeight))
         autoresizingMask = [.flexibleWidth]
-        allowsSelfSizing = true
+        backgroundColor = .clear
         configureViews()
+        if #unavailable(iOS 26) {
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Self, _) in
+                view.setNeedsLayout()
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -50,7 +71,25 @@ final class EditorFormattingAccessoryView: UIInputView {
     }
 
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: 44)
+        CGSize(width: UIView.noIntrinsicMetric, height: Metrics.totalHeight)
+    }
+
+    /// Lets taps in the transparent margins around the glass fall through to the
+    /// editor instead of being swallowed by the accessory's full-width frame.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let hitSlop: CGFloat = 4
+        return toolbarBackground.frame.insetBy(dx: -hitSlop, dy: -hitSlop).contains(point)
+            || dismissBackground.frame.insetBy(dx: -hitSlop, dy: -hitSlop).contains(point)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if #unavailable(iOS 26) {
+            for glass in [toolbarBackground, dismissBackground] {
+                glass.layer.cornerRadius = glass.bounds.height / 2
+                glass.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+            }
+        }
     }
 
     func update(activeFormats: ActiveFormatsDto?, canUndo: Bool, canRedo: Bool) {
@@ -74,21 +113,23 @@ final class EditorFormattingAccessoryView: UIInputView {
     }
 
     private func configureViews() {
+        toolbarBackground.translatesAutoresizingMaskIntoConstraints = false
+        dismissBackground.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(toolbarBackground)
+        addSubview(dismissBackground)
+
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = true
-        addSubview(scrollView)
+        scrollView.clipsToBounds = true
+        toolbarBackground.contentView.addSubview(scrollView)
 
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
         stackView.alignment = .center
-        stackView.spacing = 4
+        stackView.spacing = 2
         scrollView.addSubview(stackView)
-
-        dividerView.translatesAutoresizingMaskIntoConstraints = false
-        dividerView.backgroundColor = .separator
-        addSubview(dividerView)
 
         configureIconButton(boldButton, symbol: "bold", label: "Bold", action: .bold)
         configureIconButton(italicButton, symbol: "italic", label: "Italic", action: .italic)
@@ -106,8 +147,7 @@ final class EditorFormattingAccessoryView: UIInputView {
             label: "Dismiss Keyboard",
             action: .dismissKeyboard
         )
-        dismissButton.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(dismissButton)
+        dismissBackground.contentView.addSubview(dismissButton)
 
         let leadingGroup: [UIView] = [
             boldButton,
@@ -126,28 +166,86 @@ final class EditorFormattingAccessoryView: UIInputView {
         for view in leadingGroup {
             stackView.addArrangedSubview(view)
         }
+        // Give the hairline dividers a little more breathing room than the buttons.
+        for (index, view) in leadingGroup.enumerated() where !(view is UIButton) {
+            stackView.setCustomSpacing(8, after: view)
+            if index > 0 {
+                stackView.setCustomSpacing(8, after: leadingGroup[index - 1])
+            }
+        }
 
+        let inset = (Metrics.barHeight - Metrics.buttonSize) / 2
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: dividerView.leadingAnchor),
+            toolbarBackground.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.topMargin),
+            toolbarBackground.heightAnchor.constraint(equalToConstant: Metrics.barHeight),
+            toolbarBackground.leadingAnchor.constraint(
+                equalTo: safeAreaLayoutGuide.leadingAnchor,
+                constant: Metrics.sideMargin
+            ),
+            toolbarBackground.trailingAnchor.constraint(
+                equalTo: dismissBackground.leadingAnchor,
+                constant: -Metrics.groupSpacing
+            ),
+
+            dismissBackground.centerYAnchor.constraint(equalTo: toolbarBackground.centerYAnchor),
+            dismissBackground.widthAnchor.constraint(equalToConstant: Metrics.barHeight),
+            dismissBackground.heightAnchor.constraint(equalToConstant: Metrics.barHeight),
+            dismissBackground.trailingAnchor.constraint(
+                equalTo: safeAreaLayoutGuide.trailingAnchor,
+                constant: -Metrics.sideMargin
+            ),
+
+            scrollView.topAnchor.constraint(equalTo: toolbarBackground.contentView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: toolbarBackground.contentView.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: toolbarBackground.contentView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: toolbarBackground.contentView.trailingAnchor),
 
             stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 8),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -8),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: inset),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -inset),
             stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
 
-            dividerView.widthAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
-            dividerView.heightAnchor.constraint(equalToConstant: 22),
-            dividerView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dividerView.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -4),
+            dismissButton.centerXAnchor.constraint(equalTo: dismissBackground.contentView.centerXAnchor),
+            dismissButton.centerYAnchor.constraint(equalTo: dismissBackground.contentView.centerYAnchor),
+        ])
+    }
 
-            dismissButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dismissButton.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            dismissButton.widthAnchor.constraint(equalToConstant: 36),
-            dismissButton.heightAnchor.constraint(equalToConstant: 34),
+    /// A fully rounded glass surface: Liquid Glass on iOS 26+, otherwise a thin
+    /// system material with a hairline border and soft shadow.
+    private static func makeGlassView() -> UIVisualEffectView {
+        if #available(iOS 26, *) {
+            let effect = UIGlassEffect()
+            effect.isInteractive = true
+            let view = UIVisualEffectView(effect: effect)
+            view.cornerConfiguration = .capsule()
+            view.clipsToBounds = true
+            return view
+        }
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+        view.clipsToBounds = true
+        view.layer.cornerCurve = .continuous
+        view.layer.borderWidth = 1.0 / UIScreen.main.scale
+        return view
+    }
+
+    private static func makeButtonConfiguration(symbol: String) -> UIButton.Configuration {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: Metrics.symbolPointSize, weight: .medium)
+        )
+        config.baseForegroundColor = .label
+        config.cornerStyle = .capsule
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 9, bottom: 6, trailing: 9)
+        return config
+    }
+
+    private func constrainButtonSize(_ button: UIButton) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.buttonSize),
+            button.heightAnchor.constraint(equalToConstant: Metrics.buttonSize),
         ])
     }
 
@@ -157,43 +255,19 @@ final class EditorFormattingAccessoryView: UIInputView {
         label: String,
         action: Action
     ) {
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        )
-        config.baseForegroundColor = .label
-        config.cornerStyle = .medium
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
-        button.configuration = config
+        button.configuration = Self.makeButtonConfiguration(symbol: symbol)
         button.accessibilityLabel = label
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
-            button.heightAnchor.constraint(equalToConstant: 34),
-        ])
+        constrainButtonSize(button)
         button.addAction(UIAction { [weak self] _ in
             self?.onAction?(action)
         }, for: .touchUpInside)
     }
 
     private func configureHeadingMenuButton() {
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(
-            systemName: "textformat.size",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        )
-        config.baseForegroundColor = .label
-        config.cornerStyle = .medium
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
-        headingButton.configuration = config
+        headingButton.configuration = Self.makeButtonConfiguration(symbol: "textformat.size")
         headingButton.accessibilityLabel = "Heading"
         headingButton.showsMenuAsPrimaryAction = true
-        headingButton.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            headingButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
-            headingButton.heightAnchor.constraint(equalToConstant: 34),
-        ])
+        constrainButtonSize(headingButton)
 
         headingButton.menu = UIMenu(children: [
             UIAction(title: "Heading 1") { [weak self] _ in
@@ -213,22 +287,10 @@ final class EditorFormattingAccessoryView: UIInputView {
 
     /// Desktop's formatting toolbar "Insert" menu: every slash command.
     private func configureInsertMenuButton() {
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(
-            systemName: "plus.circle",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        )
-        config.baseForegroundColor = .label
-        config.cornerStyle = .medium
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
-        insertButton.configuration = config
+        insertButton.configuration = Self.makeButtonConfiguration(symbol: "plus.circle")
         insertButton.accessibilityLabel = "Insert"
         insertButton.showsMenuAsPrimaryAction = true
-        insertButton.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            insertButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
-            insertButton.heightAnchor.constraint(equalToConstant: 34),
-        ])
+        constrainButtonSize(insertButton)
         insertButton.menu = UIMenu(title: "Insert", children: SlashCommand.all.map { command in
             UIAction(title: command.name, image: UIImage(systemName: command.symbol)) { [weak self] _ in
                 self?.onAction?(.insert(command.id))
@@ -242,15 +304,16 @@ final class EditorFormattingAccessoryView: UIInputView {
         line.backgroundColor = .separator
         NSLayoutConstraint.activate([
             line.widthAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
-            line.heightAnchor.constraint(equalToConstant: 18),
+            line.heightAnchor.constraint(equalToConstant: 20),
         ])
         return line
     }
 
     private func setActive(_ button: UIButton, active: Bool) {
         var config = button.configuration ?? .plain()
-        config.baseForegroundColor = active ? .tintColor : .label
-        config.background.backgroundColor = active ? UIColor.tintColor.withAlphaComponent(0.15) : .clear
+        config.baseForegroundColor = active ? .white : .label
+        config.background.backgroundColor = active ? .tintColor : .clear
         button.configuration = config
+        button.accessibilityTraits = active ? [.button, .selected] : .button
     }
 }
