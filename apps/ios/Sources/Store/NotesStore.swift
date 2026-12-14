@@ -173,6 +173,10 @@ final class NotesStore {
 
     // MARK: - External Change Monitoring Lifecycle
 
+    var activeFilePresenter: NSFilePresenter? {
+        workspaceMonitor.activeFilePresenter
+    }
+
     func monitorWorkspace(spaceRoot: String?, directoryPath: String?) {
         workspaceMonitor.monitor(spaceRoot: spaceRoot, directoryPath: directoryPath)
     }
@@ -377,7 +381,7 @@ final class NotesStore {
     /// `bookmarksDidChangeNotification`; another Space's bookmarks load when it opens.
     func setBookmarked(_ bookmarked: Bool, path: String) async throws {
         guard let spaceRoot = bookmarkSpaceRoot(forPath: path) else {
-            throw NotesError.Message(message: "Only files inside a Space can be bookmarked.")
+            throw NotesError.Message(detail: "Only files inside a Space can be bookmarked.")
         }
         let bookmarkManager = self.bookmarkManager
         let normalized = BookmarkManager.normalizePath(path)

@@ -40,7 +40,7 @@ enum FileCoordinatorHelper {
             throw coordinationError
         }
         guard let bodyResult else {
-            throw NotesError.Message(message: "File coordination did not execute for \(url.lastPathComponent).")
+            throw NotesError.Message(detail: "File coordination did not execute for \(url.lastPathComponent).")
         }
         return try bodyResult.get()
     }
@@ -63,7 +63,7 @@ enum FileCoordinatorHelper {
             throw coordinationError
         }
         guard let bodyResult else {
-            throw NotesError.Message(message: "File coordination did not execute for \(url.lastPathComponent).")
+            throw NotesError.Message(detail: "File coordination did not execute for \(url.lastPathComponent).")
         }
         return try bodyResult.get()
     }
@@ -92,7 +92,7 @@ enum FileCoordinatorHelper {
             throw coordinationError
         }
         guard let bodyResult else {
-            throw NotesError.Message(message: "Rename coordination did not execute.")
+            throw NotesError.Message(detail: "Rename coordination did not execute.")
         }
         return try bodyResult.get()
     }
@@ -123,7 +123,7 @@ enum FileCoordinatorHelper {
 
         semaphore.wait()
         guard let outcome = box.get() else {
-            throw NotesError.Message(message: "Move coordination did not complete.")
+            throw NotesError.Message(detail: "Move coordination did not complete.")
         }
         return try outcome.get()
     }

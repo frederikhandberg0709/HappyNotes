@@ -22,7 +22,7 @@ final class FileManagerTrashProvider: PlatformTrashProvider, @unchecked Sendable
     func trashPath(path: String) throws {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw NotesError.Message(message: "Cannot move an empty path to Trash.")
+            throw NotesError.Message(detail: "Cannot move an empty path to Trash.")
         }
 
         let url = URL(fileURLWithPath: trimmed)
@@ -36,24 +36,24 @@ final class FileManagerTrashProvider: PlatformTrashProvider, @unchecked Sendable
             switch cocoaError.code {
             case .featureUnsupported:
                 throw NotesError.Message(
-                    message: "Moving \"\(displayName)\" to Trash is not supported in this location."
+                    detail: "Moving \"\(displayName)\" to Trash is not supported in this location."
                 )
             case .fileNoSuchFile, .fileReadNoSuchFile:
                 throw NotesError.Message(
-                    message: "\"\(displayName)\" could not be found."
+                    detail: "\"\(displayName)\" could not be found."
                 )
             case .fileWriteNoPermission, .fileReadNoPermission:
                 throw NotesError.Message(
-                    message: "Permission denied while moving \"\(displayName)\" to Trash."
+                    detail: "Permission denied while moving \"\(displayName)\" to Trash."
                 )
             default:
                 throw NotesError.Message(
-                    message: "Could not move \"\(displayName)\" to Trash: \(cocoaError.localizedDescription)"
+                    detail: "Could not move \"\(displayName)\" to Trash: \(cocoaError.localizedDescription)"
                 )
             }
         } catch {
             throw NotesError.Message(
-                message: "Could not move \"\(displayName)\" to Trash: \(error.localizedDescription)"
+                detail: "Could not move \"\(displayName)\" to Trash: \(error.localizedDescription)"
             )
         }
     }

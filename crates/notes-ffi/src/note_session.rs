@@ -135,7 +135,7 @@ impl NoteSession {
         })?
     }
 
-    pub fn close(&self) -> bool {
+    pub fn close_session(&self) -> bool {
         let mut guard = self.controller.lock().unwrap_or_else(|e| e.into_inner());
         guard.close_note_session(self.id)
     }

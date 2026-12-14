@@ -20,6 +20,7 @@ use notes_core::{
     },
     spaces::{display_path, folder_name, load_space_icon, SpaceEntry, SpaceIcon},
     tabs::{CloseTabResult, FileLocation, OpenFileTabResult, TabKind, TabRecord, WindowTabs},
+    web_media::SavedMediaResult,
     workspace::{
         parse_file_display_name, path_to_file_url, AttachmentOccurrenceEntry, DirectoryEntry,
         EntryKind, FolderStats, GroupedAttachment, MoveItemsOutcome, MovedItem,
@@ -1368,6 +1369,27 @@ impl From<GroupedAttachment> for GroupedAttachmentDto {
             host: value.host,
             alt: value.alt,
             occurrences: value.occurrences.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportedMediaDto {
+    pub path: String,
+    pub file_name: String,
+    pub markdown_embed: String,
+    pub is_video: bool,
+    pub copied: bool,
+}
+
+impl From<SavedMediaResult> for ImportedMediaDto {
+    fn from(value: SavedMediaResult) -> Self {
+        Self {
+            path: value.path.to_string_lossy().into_owned(),
+            file_name: value.file_name,
+            markdown_embed: value.markdown_embed,
+            is_video: value.is_video,
+            copied: value.copied,
         }
     }
 }

@@ -1,0 +1,1715 @@
+import PhotosUI
+import UIKit
+import UniformTypeIdentifiers
+
+@MainActor
+protocol CanvasViewControllerDelegate: AnyObject {
+    func canvasViewController(_ controller: CanvasViewController, didRequestOpenFileAt path: String, kind: EntryKindDto)
+    func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String)
+}
+
+/// Subtle adaptive dot-grid backdrop for the infinite canvas viewport.
+final class CanvasGridBackgroundView: UIView {
+    var panOffset: CGPoint = .zero {
+        didSet { setNeedsDisplay() }
+    }
+
+    var zoomScale: CGFloat = 1.0 {
+        didSet { setNeedsDisplay() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .systemBackground
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.setNeedsDisplay()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        UIColor.systemBackground.setFill()
+        ctx.fill(rect)
+
+        var step = 28.0 * zoomScale
+        while step < 16 { step *= 2 }
+        while step > 64 { step /= 2 }
+
+        let dotRadius: CGFloat = max(0.75, min(1.5, 1.1 * sqrt(zoomScale)))
+        let dotColor = UIColor.label.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.14 : 0.12)
+        ctx.setFillColor(dotColor.cgColor)
+
+        let offsetX = panOffset.x.truncatingRemainder(dividingBy: step)
+        let offsetY = panOffset.y.truncatingRemainder(dividingBy: step)
+        var x = offsetX < 0 ? offsetX + step : offsetX
+        while x <= rect.maxX {
+            var y = offsetY < 0 ? offsetY + step : offsetY
+            while y <= rect.maxY {
+                ctx.fillEllipse(in: CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2))
+                y += step
+            }
+            x += step
+        }
+    }
+}
+
+/// Touch-first infinite canvas backed by `CanvasSession` in `notes-core`.
+///
+/// Renders cards in CoreAnimation world space with viewport culling, supports pan/pinch,
+/// card drag + resize with Rust-powered snapping guides and haptics, marquee selection,
+/// inline text editing, click-to-load `WKWebView` cards with PNG preview snapshots,
+/// folder grouping, clipboard, media import, missing-asset relink, attachments panel,
+/// undo/redo, and conflict-checked autosave.
+@MainActor
+final class CanvasViewController: UIViewController {
+    private static let pasteboardType = "world.happydiamond.happynotes.canvas-cards"
+    private static let minZoom: CGFloat = 0.12
+    private static let maxZoom: CGFloat = 4.0
+    private static let autosaveDelay: TimeInterval = 1.0
+
+    let canvasPath: String
+    let spaceRootPath: String?
+    weak var delegate: CanvasViewControllerDelegate?
+
+    private let store: NotesStore
+    private var session: CanvasSession?
+    private(set) var canvasState: CanvasStateDto?
+
+    private let gridView = CanvasGridBackgroundView()
+    private let viewportContainer = UIView()
+    private let worldView = UIView()
+    private let guideOverlay = CanvasGuideOverlayView()
+
+    // Floating glass bottom toolbar
+    private let toolbarBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private let undoButton = UIButton(type: .system)
+    private let redoButton = UIButton(type: .system)
+    private let zoomButton = UIButton(type: .system)
+    private let addButton = UIButton(type: .system)
+
+    // Viewport state
+    private(set) var panOffset: CGPoint = CGPoint(x: 40, y: 80)
+    private(set) var zoomScale: CGFloat = 1.0
+    private var hasCenteredInitialViewport = false
+
+    // Mounted card views (viewport-culled)
+    private var cardViews: [String: CanvasCardView] = [:]
+    private(set) var selectedCardIDs: Set<String> = []
+    private var excerptCache: [String: String] = [:]
+    private var linkPreviewCache: [String: CachedLinkPreviewDto] = [:]
+    private var webPreviewPathCache: [String: String] = [:]
+
+    // Drag / resize / marquee gesture state
+    private enum DragMode {
+        case none
+        case panning(startOffset: CGPoint)
+        case movingCards(startFrames: [String: CGRect], anchorID: String, initialRect: CGRect)
+        case resizingCard(cardID: String, corner: CanvasResizeCorner, initialRect: CGRect)
+        case marquee(startPoint: CGPoint)
+    }
+
+    private var dragMode: DragMode = .none
+    private var pinchStartScale: CGFloat = 1.0
+    private var pinchAnchorWorld: CGPoint = .zero
+    private var lastSnappedX = false
+    private var lastSnappedY = false
+    private let snapHaptic = UIImpactFeedbackGenerator(style: .light)
+
+    // Pending pickers
+    private var relinkingCardID: String?
+    private var pendingInsertWorldPoint: CGPoint?
+
+    // Autosave & observers
+    private var autosaveTimer: Timer?
+    private var isSaving = false
+    private var backgroundObserver: NSObjectProtocol?
+    private var bookmarksObserver: NSObjectProtocol?
+    private var moreBarButtonItem: UIBarButtonItem?
+
+    init(store: NotesStore, canvasPath: String, spaceRootPath: String? = nil) {
+        self.store = store
+        self.canvasPath = canvasPath
+        self.spaceRootPath = spaceRootPath ?? store.bookmarkSpaceRoot(forPath: canvasPath)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        autosaveTimer?.invalidate()
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+        }
+        if let bookmarksObserver {
+            store.notificationCenter.removeObserver(bookmarksObserver)
+        }
+        if let session {
+            let store = self.store
+            Task { @MainActor in
+                store.closeCanvasSession(session)
+            }
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        navigationItem.largeTitleDisplayMode = .never
+        let url = URL(fileURLWithPath: canvasPath)
+        let baseName = url.lastPathComponent.hasSuffix(".canvas.json")
+            ? String(url.lastPathComponent.dropLast(".canvas.json".count))
+            : url.deletingPathExtension().lastPathComponent
+        navigationItem.title = baseName
+
+        configureNavigationItems()
+        configureCanvasHierarchy()
+        configureFloatingToolbar()
+        configureGestures()
+        observeLifecycle()
+
+        Task { @MainActor [weak self] in
+            await self?.loadCanvasSession()
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateRootTabBarVisibility(documentVisible: true, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        endAnyActiveTextEditing()
+        triggerAutosaveImmediately()
+        updateRootTabBarVisibility(documentVisible: false, animated: animated)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if !hasCenteredInitialViewport, canvasState != nil, viewportContainer.bounds.width > 0 {
+            hasCenteredInitialViewport = true
+            zoomToFit(animated: false)
+        } else {
+            updateVisibleCardViews()
+        }
+    }
+
+    // MARK: - Setup
+
+    private func configureNavigationItems() {
+        let more = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis.circle"),
+            menu: makeNavigationMenu()
+        )
+        more.accessibilityLabel = "Canvas options"
+        moreBarButtonItem = more
+        navigationItem.rightBarButtonItem = more
+    }
+
+    private func refreshNavigationMenu() {
+        moreBarButtonItem?.menu = makeNavigationMenu()
+    }
+
+    private func makeNavigationMenu() -> UIMenu {
+        let bookmarked = store.isBookmarked(path: canvasPath)
+        let bookmarkAction = UIAction(
+            title: bookmarked ? "Remove Bookmark" : "Bookmark",
+            image: UIImage(systemName: bookmarked ? "bookmark.slash" : "bookmark")
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                try? await self.store.setBookmarked(!bookmarked, path: self.canvasPath)
+                self.refreshNavigationMenu()
+            }
+        }
+
+        let attachmentsAction = UIAction(
+            title: "Attachments",
+            image: UIImage(systemName: "paperclip")
+        ) { [weak self] _ in
+            self?.presentAttachmentsPanel()
+        }
+
+        let pasteAction = UIAction(
+            title: "Paste",
+            image: UIImage(systemName: "doc.on.clipboard")
+        ) { [weak self] _ in
+            self?.pasteFromClipboard(at: nil)
+        }
+
+        let zoomFitAction = UIAction(
+            title: "Zoom to Fit",
+            image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")
+        ) { [weak self] _ in
+            self?.zoomToFit(animated: true)
+        }
+
+        let saveAction = UIAction(
+            title: "Save",
+            image: UIImage(systemName: "square.and.arrow.down")
+        ) { [weak self] _ in
+            self?.triggerAutosaveImmediately()
+        }
+
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: [pasteAction, attachmentsAction, zoomFitAction]),
+            UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
+        ])
+    }
+
+    private func configureCanvasHierarchy() {
+        gridView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(gridView)
+
+        viewportContainer.translatesAutoresizingMaskIntoConstraints = false
+        viewportContainer.clipsToBounds = true
+        viewportContainer.backgroundColor = .clear
+        view.addSubview(viewportContainer)
+
+        worldView.layer.anchorPoint = .zero
+        worldView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        worldView.clipsToBounds = false
+        viewportContainer.addSubview(worldView)
+
+        guideOverlay.translatesAutoresizingMaskIntoConstraints = false
+        viewportContainer.addSubview(guideOverlay)
+
+        NSLayoutConstraint.activate([
+            gridView.topAnchor.constraint(equalTo: view.topAnchor),
+            gridView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            gridView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            gridView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            viewportContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            viewportContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            viewportContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            viewportContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            guideOverlay.topAnchor.constraint(equalTo: viewportContainer.topAnchor),
+            guideOverlay.leadingAnchor.constraint(equalTo: viewportContainer.leadingAnchor),
+            guideOverlay.trailingAnchor.constraint(equalTo: viewportContainer.trailingAnchor),
+            guideOverlay.bottomAnchor.constraint(equalTo: viewportContainer.bottomAnchor),
+        ])
+
+        let bgContextMenu = UIContextMenuInteraction(delegate: self)
+        viewportContainer.addInteraction(bgContextMenu)
+    }
+
+    private func configureFloatingToolbar() {
+        toolbarBlur.translatesAutoresizingMaskIntoConstraints = false
+        toolbarBlur.layer.cornerRadius = 24
+        toolbarBlur.layer.cornerCurve = .continuous
+        toolbarBlur.clipsToBounds = true
+        toolbarBlur.layer.borderWidth = 1.0 / UIScreen.main.scale
+        toolbarBlur.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+
+        var addConfig = UIButton.Configuration.filled()
+        addConfig.image = UIImage(systemName: "plus")
+        addConfig.cornerStyle = .capsule
+        addConfig.buttonSize = .small
+        addButton.configuration = addConfig
+        addButton.accessibilityLabel = "Add Card"
+        addButton.showsMenuAsPrimaryAction = true
+        addButton.menu = makeAddCardMenu(at: nil)
+
+        undoButton.setImage(UIImage(systemName: "arrow.uturn.backward"), for: .normal)
+        undoButton.accessibilityLabel = "Undo"
+        undoButton.addAction(UIAction { [weak self] _ in self?.performUndo() }, for: .touchUpInside)
+        undoButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        undoButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        redoButton.setImage(UIImage(systemName: "arrow.uturn.forward"), for: .normal)
+        redoButton.accessibilityLabel = "Redo"
+        redoButton.addAction(UIAction { [weak self] _ in self?.performRedo() }, for: .touchUpInside)
+        redoButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        redoButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        var zoomConfig = UIButton.Configuration.plain()
+        zoomConfig.title = "100%"
+        zoomConfig.buttonSize = .small
+        zoomButton.configuration = zoomConfig
+        zoomButton.accessibilityLabel = "Reset Zoom"
+        zoomButton.addAction(UIAction { [weak self] _ in self?.toggleZoomFitOrReset() }, for: .touchUpInside)
+
+        stack.addArrangedSubview(addButton)
+        stack.addArrangedSubview(undoButton)
+        stack.addArrangedSubview(redoButton)
+        stack.addArrangedSubview(zoomButton)
+        toolbarBlur.contentView.addSubview(stack)
+        view.addSubview(toolbarBlur)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: toolbarBlur.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: toolbarBlur.contentView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: toolbarBlur.contentView.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: toolbarBlur.contentView.bottomAnchor),
+
+            toolbarBlur.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            toolbarBlur.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            toolbarBlur.heightAnchor.constraint(equalToConstant: 48),
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.toolbarBlur.layer.borderColor = UIColor.separator.resolvedColor(with: self.traitCollection).cgColor
+        }
+    }
+
+    private func configureGestures() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCanvasPan(_:)))
+        pan.minimumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 2
+        pan.allowedScrollTypesMask = .continuous
+        pan.delegate = self
+        viewportContainer.addGestureRecognizer(pan)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinch.delegate = self
+        viewportContainer.addGestureRecognizer(pinch)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.delegate = self
+        viewportContainer.addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = self
+        viewportContainer.addGestureRecognizer(doubleTap)
+        tap.require(toFail: doubleTap)
+
+        let marquee = UILongPressGestureRecognizer(target: self, action: #selector(handleMarqueeLongPress(_:)))
+        marquee.minimumPressDuration = 0.35
+        marquee.delegate = self
+        viewportContainer.addGestureRecognizer(marquee)
+    }
+
+    private func observeLifecycle() {
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.triggerAutosaveImmediately()
+            }
+        }
+        bookmarksObserver = store.notificationCenter.addObserver(
+            forName: NotesStore.bookmarksDidChangeNotification,
+            object: store,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNavigationMenu()
+            }
+        }
+    }
+
+    // MARK: - Session Loading & Synchronization
+
+    func loadCanvasSession() async {
+        do {
+            let opened = try await store.openCanvasSession(path: canvasPath)
+            if let previous = session {
+                store.closeCanvasSession(previous)
+            }
+            session = opened
+            refreshStateFromSession()
+            if !hasCenteredInitialViewport, viewportContainer.bounds.width > 0 {
+                hasCenteredInitialViewport = true
+                zoomToFit(animated: false)
+            }
+        } catch {
+            showErrorAlert(title: "Could Not Open Canvas", message: error.localizedDescription)
+        }
+    }
+
+    func refreshStateFromSession() {
+        guard let session else { return }
+        do {
+            let state = try session.state()
+            canvasState = state
+            undoButton.isEnabled = state.canUndo
+            redoButton.isEnabled = state.canRedo
+            let validIDs = Set(state.cards.map(\.id))
+            selectedCardIDs = selectedCardIDs.intersection(validIDs)
+            syncCardViews(for: state)
+            applyWorldTransform()
+        } catch {
+            showErrorAlert(title: "Canvas Error", message: error.localizedDescription)
+        }
+    }
+
+    private func syncCardViews(for state: CanvasStateDto) {
+        let validIDs = Set(state.cards.map(\.id))
+        for (id, view) in cardViews where !validIDs.contains(id) {
+            view.removeFromSuperview()
+            cardViews.removeValue(forKey: id)
+        }
+        updateVisibleCardViews()
+    }
+
+    private func updateVisibleCardViews() {
+        guard let state = canvasState else { return }
+        let visibleWorld = visibleWorldRect().insetBy(dx: -320 / max(zoomScale, 0.2), dy: -320 / max(zoomScale, 0.2))
+
+        // Count children per folder so folder cards display accurate counts.
+        var folderCounts: [String: Int] = [:]
+        for card in state.cards {
+            if let fid = card.folderId {
+                folderCounts[fid, default: 0] += 1
+            }
+        }
+
+        // Top-level cards (cards inside a folder stay collapsed inside the folder until opened/ungrouped).
+        let topLevel = state.cards
+            .filter { $0.folderId == nil }
+            .sorted { $0.zIndex < $1.zIndex }
+
+        var keepMounted: Set<String> = []
+        for card in topLevel {
+            let cardRect = CGRect(
+                x: card.position.x,
+                y: card.position.y,
+                width: card.size.width,
+                height: card.size.height
+            )
+            let isSelected = selectedCardIDs.contains(card.id)
+            let isActiveWeb = cardViews[card.id]?.isWebActive == true
+            let isEditing = cardViews[card.id]?.isEditingText == true
+            guard visibleWorld.intersects(cardRect) || isSelected || isActiveWeb || isEditing else {
+                continue
+            }
+            keepMounted.insert(card.id)
+
+            let excerpt = excerptForCard(card)
+            let webPreviewPath = webPreviewPathForCard(card)
+            let count = folderCounts[card.id] ?? 0
+
+            if let existing = cardViews[card.id] {
+                existing.update(
+                    card: card,
+                    excerpt: excerpt,
+                    linkPreview: linkPreviewCache[card.id],
+                    folderChildCount: count,
+                    webPreviewPath: webPreviewPath
+                )
+                existing.isSelectedCard = isSelected
+                worldView.bringSubviewToFront(existing)
+            } else {
+                let view = CanvasCardView(card: card)
+                view.delegate = self
+                view.update(
+                    card: card,
+                    excerpt: excerpt,
+                    linkPreview: linkPreviewCache[card.id],
+                    folderChildCount: count,
+                    webPreviewPath: webPreviewPath
+                )
+                view.isSelectedCard = isSelected
+                worldView.addSubview(view)
+                cardViews[card.id] = view
+            }
+        }
+
+        for (id, view) in cardViews where !keepMounted.contains(id) {
+            view.removeFromSuperview()
+            cardViews.removeValue(forKey: id)
+        }
+    }
+
+    private func excerptForCard(_ card: CanvasCardDto) -> String? {
+        guard (card.kind == "markdown" || card.kind == "note"),
+              let ref = card.relativePath,
+              let session
+        else {
+            return nil
+        }
+        if let cached = excerptCache[ref] {
+            return cached
+        }
+        let loaded: String? = (try? store.bookmarkManager.withAccess(toPath: canvasPath) {
+            try session.noteExcerpt(reference: ref)
+        }) ?? nil
+        if let loaded {
+            excerptCache[ref] = loaded
+            return loaded
+        }
+        return nil
+    }
+
+    private func webPreviewPathForCard(_ card: CanvasCardDto) -> String? {
+        guard card.kind == "web", let session else { return nil }
+        if let cached = webPreviewPathCache[card.id] {
+            return cached
+        }
+        let loaded: String? = (try? store.bookmarkManager.withAccess(toPath: canvasPath) {
+            try session.webPreviewPath(cardId: card.id)
+        }) ?? nil
+        if let loaded {
+            webPreviewPathCache[card.id] = loaded
+            return loaded
+        }
+        return nil
+    }
+
+    // MARK: - Coordinate Conversion & Viewport
+
+    func screenToWorld(_ point: CGPoint) -> CGPoint {
+        CGPoint(
+            x: (point.x - panOffset.x) / zoomScale,
+            y: (point.y - panOffset.y) / zoomScale
+        )
+    }
+
+    func worldToScreen(_ point: CGPoint) -> CGPoint {
+        CGPoint(
+            x: point.x * zoomScale + panOffset.x,
+            y: point.y * zoomScale + panOffset.y
+        )
+    }
+
+    func visibleWorldRect() -> CGRect {
+        let bounds = viewportContainer.bounds
+        let origin = screenToWorld(bounds.origin)
+        return CGRect(
+            x: origin.x,
+            y: origin.y,
+            width: bounds.width / max(zoomScale, 0.01),
+            height: bounds.height / max(zoomScale, 0.01)
+        )
+    }
+
+    private func applyWorldTransform() {
+        worldView.transform = CGAffineTransform(translationX: panOffset.x, y: panOffset.y)
+            .scaledBy(x: zoomScale, y: zoomScale)
+        gridView.panOffset = panOffset
+        gridView.zoomScale = zoomScale
+        guideOverlay.panOffset = panOffset
+        guideOverlay.zoomScale = zoomScale
+
+        var config = zoomButton.configuration ?? .plain()
+        config.title = "\(Int(round(zoomScale * 100)))%"
+        zoomButton.configuration = config
+
+        updateVisibleCardViews()
+    }
+
+    func zoomToFit(animated: Bool) {
+        guard let state = canvasState else { return }
+        let topLevel = state.cards.filter { $0.folderId == nil }
+        let bounds = viewportContainer.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+
+        let targetOffset: CGPoint
+        let targetScale: CGFloat
+
+        if topLevel.isEmpty {
+            targetScale = 1.0
+            targetOffset = CGPoint(x: bounds.midX, y: bounds.midY)
+        } else {
+            var union = CGRect.null
+            for card in topLevel {
+                let r = CGRect(x: card.position.x, y: card.position.y, width: card.size.width, height: card.size.height)
+                union = union.union(r)
+            }
+            let insetBounds = bounds.inset(by: UIEdgeInsets(
+                top: view.safeAreaInsets.top + 36,
+                left: 36,
+                bottom: view.safeAreaInsets.bottom + 84,
+                right: 36
+            ))
+            let sx = insetBounds.width / max(union.width, 1)
+            let sy = insetBounds.height / max(union.height, 1)
+            targetScale = max(Self.minZoom, min(1.0, min(sx, sy)))
+            targetOffset = CGPoint(
+                x: insetBounds.midX - union.midX * targetScale,
+                y: insetBounds.midY - union.midY * targetScale
+            )
+        }
+
+        let apply = {
+            self.zoomScale = targetScale
+            self.panOffset = targetOffset
+            self.applyWorldTransform()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut], animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    private func toggleZoomFitOrReset() {
+        if abs(zoomScale - 1.0) < 0.05 {
+            zoomToFit(animated: true)
+        } else {
+            let center = CGPoint(x: viewportContainer.bounds.midX, y: viewportContainer.bounds.midY)
+            let worldCenter = screenToWorld(center)
+            UIView.animate(withDuration: 0.22) {
+                self.zoomScale = 1.0
+                self.panOffset = CGPoint(x: center.x - worldCenter.x, y: center.y - worldCenter.y)
+                self.applyWorldTransform()
+            }
+        }
+    }
+
+    // MARK: - Gestures
+
+    private func hitCardView(at screenPoint: CGPoint) -> CanvasCardView? {
+        let worldPoint = screenToWorld(screenPoint)
+        guard let state = canvasState else { return nil }
+        let topLevel = state.cards
+            .filter { $0.folderId == nil }
+            .sorted { $0.zIndex > $1.zIndex }
+        for card in topLevel {
+            let r = CGRect(x: card.position.x, y: card.position.y, width: card.size.width, height: card.size.height)
+            if r.contains(worldPoint) {
+                return cardViews[card.id]
+            }
+        }
+        return nil
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        let loc = gesture.location(in: viewportContainer)
+        endAnyActiveTextEditing()
+        if let hit = hitCardView(at: loc) {
+            selectedCardIDs = [hit.card.id]
+        } else {
+            selectedCardIDs.removeAll()
+        }
+        updateVisibleCardViews()
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        let loc = gesture.location(in: viewportContainer)
+        guard let hit = hitCardView(at: loc) else {
+            // Double-tap empty space inserts a new text card at that spot.
+            let worldPt = screenToWorld(loc)
+            insertCard(.text(text: ""), at: worldPt, startEditing: true)
+            return
+        }
+        selectedCardIDs = [hit.card.id]
+        updateVisibleCardViews()
+
+        switch hit.card.kind {
+        case "text":
+            hit.beginInlineTextEditing()
+        case "markdown", "note":
+            openCardTarget(hit.card)
+        case "image", "video":
+            openCardTarget(hit.card)
+        case "link":
+            if let raw = hit.card.url, let url = URL(string: raw) {
+                UIApplication.shared.open(url)
+            }
+        case "web":
+            hit.activateWebView()
+        case "folder":
+            presentFolderSheet(for: hit.card)
+        default:
+            break
+        }
+    }
+
+    @objc private func handleCanvasPan(_ gesture: UIPanGestureRecognizer) {
+        let loc = gesture.location(in: viewportContainer)
+        let translation = gesture.translation(in: viewportContainer)
+
+        switch gesture.state {
+        case .began:
+            endAnyActiveTextEditing()
+            if gesture.numberOfTouches == 2 || gesture.modifierFlags.contains(.alternate) {
+                dragMode = .panning(startOffset: panOffset)
+            } else if let hit = hitCardView(at: loc), !hit.isWebActive {
+                if !selectedCardIDs.contains(hit.card.id) {
+                    selectedCardIDs = [hit.card.id]
+                    updateVisibleCardViews()
+                }
+                var frames: [String: CGRect] = [:]
+                for id in selectedCardIDs {
+                    if let view = cardViews[id] {
+                        frames[id] = view.frame
+                    }
+                }
+                if let initialRect = frames[hit.card.id] {
+                    beginGuides(excluding: selectedCardIDs)
+                    lastSnappedX = false
+                    lastSnappedY = false
+                    dragMode = .movingCards(startFrames: frames, anchorID: hit.card.id, initialRect: initialRect)
+                } else {
+                    dragMode = .panning(startOffset: panOffset)
+                }
+            } else {
+                dragMode = .panning(startOffset: panOffset)
+            }
+
+        case .changed:
+            switch dragMode {
+            case .panning(let startOffset):
+                panOffset = CGPoint(
+                    x: startOffset.x + translation.x,
+                    y: startOffset.y + translation.y
+                )
+                applyWorldTransform()
+
+            case .movingCards(let startFrames, _, let initialRect):
+                let rawDx = translation.x / zoomScale
+                let rawDy = translation.y / zoomScale
+                let candidate = GuideRectDto(
+                    x: Double(initialRect.minX + rawDx),
+                    y: Double(initialRect.minY + rawDy),
+                    width: Double(initialRect.width),
+                    height: Double(initialRect.height)
+                )
+                let threshold = 6.0 / Double(max(zoomScale, 0.25))
+                if let session, let snapped = try? session.snapMove(rect: candidate, threshold: threshold) {
+                    if (snapped.snappedX && !lastSnappedX) || (snapped.snappedY && !lastSnappedY) {
+                        snapHaptic.impactOccurred()
+                    }
+                    lastSnappedX = snapped.snappedX
+                    lastSnappedY = snapped.snappedY
+                    guideOverlay.alignmentGuides = snapped.alignmentGuides
+                    guideOverlay.spacingGuides = snapped.spacingGuides
+
+                    let dx = CGFloat(snapped.x) - initialRect.minX
+                    let dy = CGFloat(snapped.y) - initialRect.minY
+                    for (id, frame) in startFrames {
+                        cardViews[id]?.frame = frame.offsetBy(dx: dx, dy: dy)
+                    }
+                } else {
+                    for (id, frame) in startFrames {
+                        cardViews[id]?.frame = frame.offsetBy(dx: rawDx, dy: rawDy)
+                    }
+                }
+
+            default:
+                break
+            }
+
+        case .ended, .cancelled, .failed:
+            switch dragMode {
+            case .movingCards(let startFrames, let anchorID, let initialRect):
+                endGuides()
+                if let finalFrame = cardViews[anchorID]?.frame {
+                    let dx = Double(finalFrame.minX - initialRect.minX)
+                    let dy = Double(finalFrame.minY - initialRect.minY)
+                    if abs(dx) > 0.25 || abs(dy) > 0.25 {
+                        commitMove(cardIDs: Array(startFrames.keys), delta: CanvasPositionDto(x: dx, y: dy))
+                    } else {
+                        for (id, frame) in startFrames {
+                            cardViews[id]?.frame = frame
+                        }
+                    }
+                }
+            default:
+                break
+            }
+            dragMode = .none
+
+        default:
+            break
+        }
+    }
+
+    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+        let centroid = gesture.location(in: viewportContainer)
+        switch gesture.state {
+        case .began:
+            pinchStartScale = zoomScale
+            pinchAnchorWorld = screenToWorld(centroid)
+        case .changed:
+            let clamped = max(Self.minZoom, min(Self.maxZoom, pinchStartScale * gesture.scale))
+            zoomScale = clamped
+            panOffset = CGPoint(
+                x: centroid.x - pinchAnchorWorld.x * clamped,
+                y: centroid.y - pinchAnchorWorld.y * clamped
+            )
+            applyWorldTransform()
+        default:
+            break
+        }
+    }
+
+    @objc private func handleMarqueeLongPress(_ gesture: UILongPressGestureRecognizer) {
+        let loc = gesture.location(in: viewportContainer)
+        switch gesture.state {
+        case .began:
+            guard hitCardView(at: loc) == nil else { return }
+            dragMode = .marquee(startPoint: loc)
+            guideOverlay.marqueeRect = CGRect(origin: loc, size: .zero)
+        case .changed:
+            guard case .marquee(let start) = dragMode else { return }
+            let screenRect = CGRect(
+                x: min(start.x, loc.x),
+                y: min(start.y, loc.y),
+                width: abs(loc.x - start.x),
+                height: abs(loc.y - start.y)
+            )
+            guideOverlay.marqueeRect = screenRect
+            let worldOrigin = screenToWorld(screenRect.origin)
+            let worldRect = CGRect(
+                x: worldOrigin.x,
+                y: worldOrigin.y,
+                width: screenRect.width / zoomScale,
+                height: screenRect.height / zoomScale
+            )
+            if let state = canvasState {
+                selectedCardIDs = Set(
+                    state.cards
+                        .filter { $0.folderId == nil }
+                        .filter {
+                            CGRect(x: $0.position.x, y: $0.position.y, width: $0.size.width, height: $0.size.height)
+                                .intersects(worldRect)
+                        }
+                        .map(\.id)
+                )
+                updateVisibleCardViews()
+            }
+        case .ended, .cancelled, .failed:
+            guideOverlay.marqueeRect = nil
+            if case .marquee = dragMode {
+                dragMode = .none
+            }
+        default:
+            break
+        }
+    }
+
+    private func beginGuides(excluding excludedIDs: Set<String>) {
+        guard let session, let state = canvasState else { return }
+        let refs: [GuideRectDto] = state.cards
+            .filter { $0.folderId == nil && !excludedIDs.contains($0.id) }
+            .map {
+                GuideRectDto(
+                    x: $0.position.x,
+                    y: $0.position.y,
+                    width: $0.size.width,
+                    height: $0.size.height
+                )
+            }
+        try? session.beginGuideSession(references: refs)
+        let vis = visibleWorldRect()
+        try? session.setGuideViewport(rect: GuideRectDto(
+            x: Double(vis.minX),
+            y: Double(vis.minY),
+            width: Double(vis.width),
+            height: Double(vis.height)
+        ))
+    }
+
+    private func endGuides() {
+        try? session?.endGuideSession()
+        guideOverlay.clearGuides()
+    }
+
+    // MARK: - Session Mutations (Each Gesture = One Undo Entry)
+
+    func insertCard(_ newCard: NewCanvasCardDto, at worldPoint: CGPoint? = nil, startEditing: Bool = false) {
+        guard let session else { return }
+        let target = worldPoint ?? screenToWorld(CGPoint(x: viewportContainer.bounds.midX, y: viewportContainer.bounds.midY))
+        do {
+            let newID = try session.insertCard(
+                card: newCard,
+                position: CanvasPositionDto(x: Double(target.x), y: Double(target.y)),
+                scale: 1.0
+            )
+            selectedCardIDs = [newID]
+            refreshStateFromSession()
+            scheduleAutosave()
+            if startEditing {
+                cardViews[newID]?.beginInlineTextEditing()
+            }
+        } catch {
+            showErrorAlert(title: "Could Not Insert Card", message: error.localizedDescription)
+        }
+    }
+
+    private func commitMove(cardIDs: [String], delta: CanvasPositionDto) {
+        guard let session else { return }
+        if (try? session.moveCards(cardIds: cardIDs, delta: delta)) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func commitGeometry(cardID: String, rect: CGRect) {
+        guard let session else { return }
+        let pos = CanvasPositionDto(x: Double(rect.minX), y: Double(rect.minY))
+        let size = CanvasSizeDto(width: Double(rect.width), height: Double(rect.height))
+        if (try? session.setGeometry(cardId: cardID, position: pos, size: size)) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    func performUndo() {
+        guard let session, (try? session.undo()) == true else { return }
+        refreshStateFromSession()
+        scheduleAutosave()
+    }
+
+    func performRedo() {
+        guard let session, (try? session.redo()) == true else { return }
+        refreshStateFromSession()
+        scheduleAutosave()
+    }
+
+    private func removeSelectedCards(_ ids: [String]) {
+        guard let session, !ids.isEmpty else { return }
+        if (try? session.removeCards(cardIds: ids)) == true {
+            selectedCardIDs.subtract(ids)
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func duplicateCard(_ id: String) {
+        guard let session else { return }
+        if let newID = try? session.duplicateCard(cardId: id) {
+            selectedCardIDs = [newID]
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func groupSelectedCards() {
+        guard let session, selectedCardIDs.count >= 2 else { return }
+        if let folderID = try? session.groupCards(cardIds: Array(selectedCardIDs), minimumWidth: 260) {
+            selectedCardIDs = [folderID]
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func ungroupCards(_ ids: [String]) {
+        guard let session else { return }
+        if let released = try? session.ungroupCards(cardIds: ids), !released.isEmpty {
+            selectedCardIDs = Set(released)
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func reorderCard(_ id: String, toFront: Bool) {
+        guard let session else { return }
+        if (try? session.reorderCard(cardId: id, toFront: toFront)) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func copyCardsToClipboard(_ ids: [String]) {
+        guard let session, !ids.isEmpty,
+              let payload = try? session.buildCopyPayload(cardIds: ids)
+        else {
+            return
+        }
+        var item: [String: Any] = [
+            Self.pasteboardType: Data(payload.serializedCards.utf8),
+        ]
+        if !payload.plainText.isEmpty {
+            item[UTType.utf8PlainText.identifier] = payload.plainText
+        }
+        UIPasteboard.general.setItems([item])
+    }
+
+    func pasteFromClipboard(at worldPoint: CGPoint?) {
+        guard let session else { return }
+        let target = worldPoint ?? screenToWorld(CGPoint(x: viewportContainer.bounds.midX, y: viewportContainer.bounds.midY))
+        if let data = UIPasteboard.general.data(forPasteboardType: Self.pasteboardType),
+           let serialized = String(data: data, encoding: .utf8)
+        {
+            do {
+                let result = try store.bookmarkManager.withAccess(toPath: canvasPath) {
+                    try session.pasteCards(
+                        serialized: serialized,
+                        position: CanvasPositionDto(x: Double(target.x), y: Double(target.y))
+                    )
+                }
+                if let result, !result.ids.isEmpty {
+                    selectedCardIDs = Set(result.ids)
+                    refreshStateFromSession()
+                    scheduleAutosave()
+                    return
+                }
+            } catch {
+                showErrorAlert(title: "Could Not Paste", message: error.localizedDescription)
+                return
+            }
+        }
+
+        if let str = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
+            if let url = URL(string: str), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                insertCard(.link(url: str), at: target)
+            } else {
+                insertCard(.text(text: str), at: target)
+            }
+        }
+    }
+
+    // MARK: - Add Card Menus & Pickers
+
+    private func makeAddCardMenu(at worldPoint: CGPoint?) -> UIMenu {
+        let text = UIAction(title: "Text Card", image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
+            self?.insertCard(.text(text: ""), at: worldPoint, startEditing: true)
+        }
+        let link = UIAction(title: "Link Card…", image: UIImage(systemName: "link")) { [weak self] _ in
+            self?.promptForURLCard(isWeb: false, at: worldPoint)
+        }
+        let web = UIAction(title: "Web Card…", image: UIImage(systemName: "globe")) { [weak self] _ in
+            self?.promptForURLCard(isWeb: true, at: worldPoint)
+        }
+        let folder = UIAction(title: "Folder", image: UIImage(systemName: "folder")) { [weak self] _ in
+            self?.insertCard(.folder, at: worldPoint)
+        }
+        let photo = UIAction(title: "Import Photo or Video…", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
+            self?.pendingInsertWorldPoint = worldPoint
+            self?.presentPhotoPicker()
+        }
+        let file = UIAction(title: "Insert File…", image: UIImage(systemName: "doc.badge.plus")) { [weak self] _ in
+            self?.pendingInsertWorldPoint = worldPoint
+            self?.relinkingCardID = nil
+            self?.presentDocumentPicker(forRelink: false)
+        }
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: [text, link, web, folder]),
+            UIMenu(options: .displayInline, children: [photo, file]),
+        ])
+    }
+
+    private func promptForURLCard(isWeb: Bool, at worldPoint: CGPoint?) {
+        let alert = UIAlertController(
+            title: isWeb ? "New Web Card" : "New Link Card",
+            message: "Enter a website URL (http or https).",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = "https://example.com"
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Add", style: .default) { [weak self, weak alert] _ in
+            guard let raw = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty
+            else {
+                return
+            }
+            let normalized = raw.contains("://") ? raw : "https://" + raw
+            self?.insertCard(isWeb ? .web(url: normalized) : .link(url: normalized), at: worldPoint)
+        })
+        present(alert, animated: true)
+    }
+
+    private func promptRenameCard(_ card: CanvasCardDto) {
+        let alert = UIAlertController(
+            title: card.kind == "folder" ? "Rename Folder" : "Rename Card",
+            message: nil,
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.text = card.title ?? ""
+            field.placeholder = "Title"
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Rename", style: .default) { [weak self, weak alert] _ in
+            guard let self, let session = self.session,
+                  let name = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty
+            else {
+                return
+            }
+            do {
+                if card.kind == "folder" {
+                    _ = try session.renameFolder(folderId: card.id, title: name)
+                } else {
+                    _ = try self.store.bookmarkManager.withAccess(toPath: self.canvasPath) {
+                        try session.renameCard(cardId: card.id, newName: name)
+                    }
+                }
+                self.refreshStateFromSession()
+                self.scheduleAutosave()
+            } catch {
+                self.showErrorAlert(title: "Rename Failed", message: error.localizedDescription)
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func presentPhotoPicker() {
+        var config = PHPickerConfiguration()
+        config.selectionLimit = 1
+        config.filter = .any(of: [.images, .videos])
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func presentDocumentPicker(forRelink: Bool) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func presentAttachmentsPanel() {
+        guard let session else { return }
+        let attachments = (try? store.bookmarkManager.withAccess(toPath: canvasPath) {
+            try session.collectAttachments()
+        }) ?? []
+        let sheet = NoteAttachmentsViewController(attachments: attachments)
+        sheet.delegate = self
+        let nav = UINavigationController(rootViewController: sheet)
+        present(nav, animated: true)
+    }
+
+    private func presentFolderSheet(for folderCard: CanvasCardDto) {
+        guard let state = canvasState else { return }
+        let children = state.cards.filter { $0.folderId == folderCard.id }
+        let sheet = UIAlertController(
+            title: folderCard.title?.isEmpty == false ? folderCard.title : "Folder",
+            message: children.isEmpty ? "This folder is empty." : "\(children.count) cards inside this folder.",
+            preferredStyle: .actionSheet
+        )
+        for child in children.prefix(8) {
+            let label = child.title ?? child.relativePath ?? child.markdownSource?.prefix(30).description ?? child.kind
+            sheet.addAction(UIAlertAction(title: "Take Out: \(label)", style: .default) { [weak self] _ in
+                guard let self, let session = self.session else { return }
+                let releasePos = CanvasPositionDto(
+                    x: folderCard.position.x + folderCard.size.width + 24,
+                    y: folderCard.position.y
+                )
+                if (try? session.takeOutOfFolder(cardId: child.id, position: releasePos)) == true {
+                    self.selectedCardIDs = [child.id]
+                    self.refreshStateFromSession()
+                    self.scheduleAutosave()
+                }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Ungroup All", style: .default) { [weak self] _ in
+            self?.ungroupCards([folderCard.id])
+        })
+        sheet.addAction(UIAlertAction(title: "Rename Folder…", style: .default) { [weak self] _ in
+            self?.promptRenameCard(folderCard)
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let pop = sheet.popoverPresentationController, let source = cardViews[folderCard.id] {
+            pop.sourceView = source
+            pop.sourceRect = source.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func openCardTarget(_ card: CanvasCardDto) {
+        guard let resolved = card.resolvedPath else {
+            relinkingCardID = card.id
+            presentDocumentPicker(forRelink: true)
+            return
+        }
+        let kind: EntryKindDto
+        switch card.kind {
+        case "markdown", "note": kind = .markdown
+        case "image": kind = .image
+        case "video": kind = .video
+        default: kind = .file
+        }
+        delegate?.canvasViewController(self, didRequestOpenFileAt: resolved, kind: kind)
+    }
+
+    private func endAnyActiveTextEditing() {
+        for view in cardViews.values where view.isEditingText {
+            view.endInlineTextEditing()
+        }
+    }
+
+    // MARK: - Autosave & Conflict Resolution
+
+    private func scheduleAutosave() {
+        autosaveTimer?.invalidate()
+        autosaveTimer = Timer.scheduledTimer(withTimeInterval: Self.autosaveDelay, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.saveIfNeeded()
+            }
+        }
+    }
+
+    func triggerAutosaveImmediately() {
+        autosaveTimer?.invalidate()
+        autosaveTimer = nil
+        Task { @MainActor [weak self] in
+            await self?.saveIfNeeded()
+        }
+    }
+
+    private func saveIfNeeded() async {
+        guard let session, !isSaving else { return }
+        guard (try? session.isModified()) == true else { return }
+        isSaving = true
+        defer { isSaving = false }
+
+        if (try? store.canvasSessionDiskChanged(session, path: canvasPath)) == true {
+            presentConflictAlert()
+            return
+        }
+
+        do {
+            _ = try await store.saveCanvasSession(session, path: canvasPath)
+            refreshStateFromSession()
+        } catch {
+            showErrorAlert(title: "Could Not Save Canvas", message: error.localizedDescription)
+        }
+    }
+
+    private func presentConflictAlert() {
+        let alert = UIAlertController(
+            title: "Canvas Changed on Disk",
+            message: "This canvas was modified outside HappyNotes. Reload the disk version or save your changes as a copy?",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Reload from Disk", style: .destructive) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.loadCanvasSession()
+            }
+        })
+        alert.addAction(UIAlertAction(title: "Save Copy", style: .default) { [weak self] _ in
+            guard let self, let session = self.session else { return }
+            let url = URL(fileURLWithPath: self.canvasPath)
+            let dir = url.deletingLastPathComponent()
+            let stamp = Int(Date().timeIntervalSince1970)
+            let copyPath = dir.appendingPathComponent("Canvas Conflict \(stamp).canvas.json").path
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    _ = try await self.store.saveCanvasSessionAs(session, to: copyPath)
+                    self.delegate?.canvasViewController(self, didSaveAsNewPath: copyPath)
+                } catch {
+                    self.showErrorAlert(title: "Save Copy Failed", message: error.localizedDescription)
+                }
+            }
+        })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func showErrorAlert(title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    // MARK: - Keyboard Shortcuts
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands = super.keyCommands ?? []
+        let undo = UIKeyCommand(title: "Undo", action: #selector(keyUndo), input: "z", modifierFlags: .command)
+        let redo = UIKeyCommand(title: "Redo", action: #selector(keyRedo), input: "z", modifierFlags: [.command, .shift])
+        let save = UIKeyCommand(title: "Save Canvas", action: #selector(keySave), input: "s", modifierFlags: .command)
+        let copy = UIKeyCommand(title: "Copy Cards", action: #selector(keyCopy), input: "c", modifierFlags: .command)
+        let paste = UIKeyCommand(title: "Paste Cards", action: #selector(keyPaste), input: "v", modifierFlags: .command)
+        let delete = UIKeyCommand(title: "Delete Cards", action: #selector(keyDelete), input: "\u{8}", modifierFlags: [])
+        commands.append(contentsOf: [undo, redo, save, copy, paste, delete])
+        return commands
+    }
+
+    @objc private func keyUndo() { performUndo() }
+    @objc private func keyRedo() { performRedo() }
+    @objc private func keySave() { triggerAutosaveImmediately() }
+    @objc private func keyCopy() { copyCardsToClipboard(Array(selectedCardIDs)) }
+    @objc private func keyPaste() { pasteFromClipboard(at: nil) }
+    @objc private func keyDelete() { removeSelectedCards(Array(selectedCardIDs)) }
+}
+
+// MARK: - UIGestureRecognizerDelegate
+
+extension CanvasViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        (gestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer is UIPinchGestureRecognizer)
+            || (gestureRecognizer is UIPinchGestureRecognizer && otherGestureRecognizer is UIPanGestureRecognizer)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if let touched = touch.view, touched.isDescendant(of: toolbarBlur) {
+            return false
+        }
+        return true
+    }
+}
+
+// MARK: - CanvasCardViewDelegate
+
+extension CanvasViewController: CanvasCardViewDelegate {
+    func canvasCardViewDidCommitText(_ cardView: CanvasCardView, text: String) {
+        guard let session else { return }
+        if (try? session.updateTextCard(
+            cardId: cardView.card.id,
+            markdown: text,
+            fontSizePoints: nil,
+            backgroundColor: nil,
+            borderColor: nil
+        )) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    func canvasCardViewDidRequestOpen(_ cardView: CanvasCardView) {
+        openCardTarget(cardView.card)
+    }
+
+    func canvasCardViewDidRequestRelink(_ cardView: CanvasCardView) {
+        relinkingCardID = cardView.card.id
+        presentDocumentPicker(forRelink: true)
+    }
+
+    func canvasCardViewDidRequestFetchLinkPreview(_ cardView: CanvasCardView) {
+        guard let url = cardView.card.url else { return }
+        let cardID = cardView.card.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let preview = try await self.store.fetchLinkPreview(pageUrl: url)
+                self.linkPreviewCache[cardID] = preview
+                self.updateVisibleCardViews()
+            } catch {
+                self.showErrorAlert(title: "Preview Unavailable", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func canvasCardViewDidRequestWebActivation(_ cardView: CanvasCardView, active: Bool) {
+        if active {
+            selectedCardIDs = [cardView.card.id]
+            updateVisibleCardViews()
+        }
+    }
+
+    func canvasCardView(_ cardView: CanvasCardView, didUpdateWebURL url: String) {
+        guard let session else { return }
+        if (try? session.updateWebCard(
+            cardId: cardView.card.id,
+            url: url,
+            scrollOffset: nil,
+            magnification: nil
+        )) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    func canvasCardView(_ cardView: CanvasCardView, didCaptureWebSnapshot pngData: Data) {
+        guard let session else { return }
+        let cardID = cardView.card.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let savedPath = try? await self.store.saveCanvasWebPreview(
+                session,
+                cardID: cardID,
+                pngBytes: pngData,
+                canvasPath: self.canvasPath
+            ) {
+                self.webPreviewPathCache[cardID] = savedPath
+                self.updateVisibleCardViews()
+            }
+        }
+    }
+
+    func canvasCardView(_ cardView: CanvasCardView, didDragResizeHandle corner: CanvasResizeCorner, gesture: UIPanGestureRecognizer) {
+        let translation = gesture.translation(in: viewportContainer)
+        let cardID = cardView.card.id
+
+        switch gesture.state {
+        case .began:
+            beginGuides(excluding: [cardID])
+            lastSnappedX = false
+            lastSnappedY = false
+            dragMode = .resizingCard(cardID: cardID, corner: corner, initialRect: cardView.frame)
+
+        case .changed:
+            guard case .resizingCard(_, _, let initial) = dragMode else { return }
+            let dx = translation.x / zoomScale
+            let dy = translation.y / zoomScale
+            let minW: CGFloat = 120
+            let minH: CGFloat = 80
+
+            var x = initial.minX
+            var y = initial.minY
+            var w = initial.width
+            var h = initial.height
+
+            if corner.edgeX < 0 {
+                let newW = max(minW, initial.width - dx)
+                x = initial.maxX - newW
+                w = newW
+            } else {
+                w = max(minW, initial.width + dx)
+            }
+            if corner.edgeY < 0 {
+                let newH = max(minH, initial.height - dy)
+                y = initial.maxY - newH
+                h = newH
+            } else {
+                h = max(minH, initial.height + dy)
+            }
+
+            let candidate = GuideRectDto(x: Double(x), y: Double(y), width: Double(w), height: Double(h))
+            let threshold = 6.0 / Double(max(zoomScale, 0.25))
+            if let session, let snapped = try? session.snapFreeResize(
+                rect: candidate,
+                edgeX: corner.edgeX,
+                edgeY: corner.edgeY,
+                minWidth: Double(minW),
+                minHeight: Double(minH),
+                threshold: threshold
+            ) {
+                if (snapped.snappedX && !lastSnappedX) || (snapped.snappedY && !lastSnappedY) {
+                    snapHaptic.impactOccurred()
+                }
+                lastSnappedX = snapped.snappedX
+                lastSnappedY = snapped.snappedY
+                guideOverlay.alignmentGuides = snapped.alignmentGuides
+                guideOverlay.spacingGuides = snapped.spacingGuides
+                cardView.frame = CGRect(x: snapped.x, y: snapped.y, width: snapped.width, height: snapped.height)
+            } else {
+                cardView.frame = CGRect(x: x, y: y, width: w, height: h)
+            }
+
+        case .ended, .cancelled, .failed:
+            endGuides()
+            commitGeometry(cardID: cardID, rect: cardView.frame)
+            dragMode = .none
+
+        default:
+            break
+        }
+    }
+
+    func canvasCardViewContextMenu(_ cardView: CanvasCardView) -> UIMenu? {
+        let card = cardView.card
+        if !selectedCardIDs.contains(card.id) {
+            selectedCardIDs = [card.id]
+            updateVisibleCardViews()
+        }
+        let ids = Array(selectedCardIDs)
+        var primary: [UIMenuElement] = []
+
+        switch card.kind {
+        case "text":
+            primary.append(UIAction(title: "Edit Text", image: UIImage(systemName: "pencil")) { [weak cardView] _ in
+                cardView?.beginInlineTextEditing()
+            })
+        case "markdown", "note", "image", "video":
+            if card.resolvedPath != nil {
+                primary.append(UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
+                    self?.openCardTarget(card)
+                })
+            } else {
+                primary.append(UIAction(title: "Relink File…", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
+                    self?.relinkingCardID = card.id
+                    self?.presentDocumentPicker(forRelink: true)
+                })
+            }
+        case "web":
+            primary.append(UIAction(
+                title: cardView.isWebActive ? "Pause Web View" : "Load Web Page",
+                image: UIImage(systemName: "globe")
+            ) { [weak cardView] _ in
+                if cardView?.isWebActive == true {
+                    cardView?.deactivateWebView()
+                } else {
+                    cardView?.activateWebView()
+                }
+            })
+        case "link":
+            primary.append(UIAction(title: "Fetch Preview", image: UIImage(systemName: "sparkles")) { [weak self] _ in
+                self?.canvasCardViewDidRequestFetchLinkPreview(cardView)
+            })
+        case "folder":
+            primary.append(UIAction(title: "Inspect Folder", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
+                self?.presentFolderSheet(for: card)
+            })
+        default:
+            break
+        }
+
+        primary.append(UIAction(title: "Rename…", image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in
+            self?.promptRenameCard(card)
+        })
+
+        var arrange: [UIMenuElement] = [
+            UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                self?.duplicateCard(card.id)
+            },
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.copyCardsToClipboard(ids)
+            },
+            UIAction(title: "Bring to Front", image: UIImage(systemName: "square.3.layers.3d.top.filled")) { [weak self] _ in
+                self?.reorderCard(card.id, toFront: true)
+            },
+            UIAction(title: "Send to Back", image: UIImage(systemName: "square.3.layers.3d.bottom.filled")) { [weak self] _ in
+                self?.reorderCard(card.id, toFront: false)
+            },
+        ]
+
+        if selectedCardIDs.count >= 2 {
+            arrange.append(UIAction(title: "Group into Folder", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                self?.groupSelectedCards()
+            })
+        }
+        if card.kind == "folder" {
+            arrange.append(UIAction(title: "Ungroup Folder", image: UIImage(systemName: "rectangle.stack.badge.minus")) { [weak self] _ in
+                self?.ungroupCards([card.id])
+            })
+        }
+
+        let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.removeSelectedCards(ids)
+        }
+
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: primary),
+            UIMenu(options: .displayInline, children: arrange),
+            UIMenu(options: .displayInline, children: [delete]),
+        ])
+    }
+}
+
+// MARK: - Background Context Menu
+
+extension CanvasViewController: UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard hitCardView(at: location) == nil else { return nil }
+        let worldPt = screenToWorld(location)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let paste = UIAction(title: "Paste Here", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+                self?.pasteFromClipboard(at: worldPt)
+            }
+            let addMenu = self.makeAddCardMenu(at: worldPt)
+            return UIMenu(children: [
+                UIMenu(title: "Add Card", image: UIImage(systemName: "plus"), children: addMenu.children),
+                paste,
+            ])
+        }
+    }
+}
+
+// MARK: - PHPickerViewControllerDelegate & UIDocumentPickerDelegate
+
+extension CanvasViewController: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+        let targetPoint = pendingInsertWorldPoint
+        pendingInsertWorldPoint = nil
+
+        let typeID: String
+        if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+            typeID = UTType.movie.identifier
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            typeID = UTType.image.identifier
+        } else {
+            return
+        }
+
+        provider.loadFileRepresentation(forTypeIdentifier: typeID) { [weak self] tempURL, _ in
+            guard let self, let tempURL else { return }
+            let ext = tempURL.pathExtension.isEmpty ? "png" : tempURL.pathExtension
+            let staged = FileManager.default.temporaryDirectory
+                .appendingPathComponent("canvas_import_\(UUID().uuidString).\(ext)")
+            try? FileManager.default.copyItem(at: tempURL, to: staged)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { try? FileManager.default.removeItem(at: staged) }
+                do {
+                    let imported = try await self.store.importLocalMedia(
+                        sourcePath: staged.path,
+                        targetDocumentPath: self.canvasPath
+                    )
+                    self.insertCard(.file(path: imported.path), at: targetPoint)
+                } catch {
+                    self.showErrorAlert(title: "Media Import Failed", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+}
+
+extension CanvasViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+
+        if let cardID = relinkingCardID {
+            relinkingCardID = nil
+            guard let session else { return }
+            do {
+                _ = try store.bookmarkManager.withAccess(toPath: canvasPath) {
+                    try session.relinkCard(cardId: cardID, filePath: url.path)
+                }
+                refreshStateFromSession()
+                scheduleAutosave()
+            } catch {
+                showErrorAlert(title: "Relink Failed", message: error.localizedDescription)
+            }
+        } else {
+            let targetPoint = pendingInsertWorldPoint
+            pendingInsertWorldPoint = nil
+            insertCard(.file(path: url.path), at: targetPoint)
+        }
+    }
+}
+
+// MARK: - NoteAttachmentsDelegate (Jump to Attachment Card)
+
+extension CanvasViewController: NoteAttachmentsDelegate {
+    func noteAttachments(_ controller: NoteAttachmentsViewController, jumpTo occurrence: AttachmentOccurrenceDto) {
+        controller.dismiss(animated: true)
+        guard let state = canvasState else { return }
+        if let card = state.cards.first(where: { $0.id == occurrence.cardId || $0.relativePath == occurrence.reference }) {
+            selectedCardIDs = [card.id]
+            let center = CGPoint(x: viewportContainer.bounds.midX, y: viewportContainer.bounds.midY)
+            let cardCenter = CGPoint(x: card.position.x + card.size.width / 2, y: card.position.y + card.size.height / 2)
+            UIView.animate(withDuration: 0.25) {
+                self.panOffset = CGPoint(
+                    x: center.x - cardCenter.x * self.zoomScale,
+                    y: center.y - cardCenter.y * self.zoomScale
+                )
+                self.applyWorldTransform()
+            }
+        }
+    }
+
+    func noteAttachments(_ controller: NoteAttachmentsViewController, preview attachment: GroupedAttachmentDto) {
+        controller.dismiss(animated: true)
+        guard !attachment.localPath.isEmpty else { return }
+        let kind: EntryKindDto = attachment.isVideo ? .video : (attachment.isImage ? .image : .file)
+        delegate?.canvasViewController(self, didRequestOpenFileAt: attachment.localPath, kind: kind)
+    }
+}

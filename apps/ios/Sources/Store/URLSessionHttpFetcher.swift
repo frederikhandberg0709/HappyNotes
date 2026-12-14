@@ -43,14 +43,14 @@ final class URLSessionHttpFetcher: PlatformHttpFetcher, @unchecked Sendable {
     func get(url: String, maxBytes: UInt64) throws -> HttpResponseDto {
         if Thread.isMainThread {
             throw NotesError.Message(
-                message: "PlatformHttpFetcher.get must never be called on the main thread."
+                detail: "PlatformHttpFetcher.get must never be called on the main thread."
             )
         }
 
         guard let parsedURL = URL(string: url),
               let scheme = Self.validatedHttpScheme(for: parsedURL)
         else {
-            throw NotesError.Message(message: "URL is not a supported HTTP(S) URL.")
+            throw NotesError.Message(detail: "URL is not a supported HTTP(S) URL.")
         }
 
         var request = URLRequest(url: parsedURL)
@@ -72,7 +72,7 @@ final class URLSessionHttpFetcher: PlatformHttpFetcher, @unchecked Sendable {
         case .failure(let error):
             throw error
         case nil:
-            throw NotesError.Message(message: "HTTP request finished without a result.")
+            throw NotesError.Message(detail: "HTTP request finished without a result.")
         }
     }
 
@@ -136,7 +136,7 @@ private final class StreamingDelegate: NSObject, URLSessionDataDelegate {
         guard let nextURL = request.url,
               let nextScheme = URLSessionHttpFetcher.validatedHttpScheme(for: nextURL)
         else {
-            state.explicitError = .Message(message: "Blocked redirect to unsupported URL.")
+            state.explicitError = .Message(detail: "Blocked redirect to unsupported URL.")
             lock.unlock()
             completionHandler(nil)
             task.cancel()
@@ -144,7 +144,7 @@ private final class StreamingDelegate: NSObject, URLSessionDataDelegate {
         }
 
         if state.currentScheme == "https" && nextScheme != "https" {
-            state.explicitError = .Message(message: "Blocked HTTPS-to-HTTP redirect.")
+            state.explicitError = .Message(detail: "Blocked HTTPS-to-HTTP redirect.")
             lock.unlock()
             completionHandler(nil)
             task.cancel()
@@ -170,7 +170,7 @@ private final class StreamingDelegate: NSObject, URLSessionDataDelegate {
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            state.explicitError = .Message(message: "Received non-HTTP response.")
+            state.explicitError = .Message(detail: "Received non-HTTP response.")
             lock.unlock()
             completionHandler(.cancel)
             return
@@ -234,7 +234,7 @@ private final class StreamingDelegate: NSObject, URLSessionDataDelegate {
                 )
             )
         } else if let error {
-            state.result = .failure(.Message(message: error.localizedDescription))
+            state.result = .failure(.Message(detail: error.localizedDescription))
         } else if let statusCode = state.statusCode {
             state.result = .success(
                 HttpResponseDto(
@@ -245,7 +245,7 @@ private final class StreamingDelegate: NSObject, URLSessionDataDelegate {
                 )
             )
         } else {
-            state.result = .failure(.Message(message: "Empty HTTP response."))
+            state.result = .failure(.Message(detail: "Empty HTTP response."))
         }
         lock.unlock()
 

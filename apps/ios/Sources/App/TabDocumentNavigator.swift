@@ -37,6 +37,9 @@ final class TabDocumentNavigator: NSObject {
             if let viewer = controller as? MediaViewerViewController {
                 return viewer.filePath
             }
+            if let canvas = controller as? CanvasViewController {
+                return canvas.canvasPath
+            }
         }
         return nil
     }
@@ -62,6 +65,10 @@ final class TabDocumentNavigator: NSObject {
             controller = editor
         case .image, .video:
             controller = MediaViewerViewController(store: store, entry: entry)
+        case .canvas:
+            let canvas = CanvasViewController(store: store, canvasPath: entry.path, spaceRootPath: spacePath)
+            canvas.delegate = self
+            controller = canvas
         default:
             guard let space = spacePath.flatMap(resolveSpace(forPath:)) else { return }
             let detail = DocumentDetailViewController(store: store)
@@ -147,6 +154,30 @@ extension TabDocumentNavigator: NoteEditorDelegate {
     }
 
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String) {
+        postDirectoryChange(forFileAt: path)
+    }
+}
+
+extension TabDocumentNavigator: CanvasViewControllerDelegate {
+    func canvasViewController(
+        _ controller: CanvasViewController,
+        didRequestOpenFileAt path: String,
+        kind: EntryKindDto
+    ) {
+        let url = URL(fileURLWithPath: path)
+        let entry = FileEntryDto(
+            name: url.lastPathComponent,
+            baseName: url.deletingPathExtension().lastPathComponent,
+            visibleExtension: url.pathExtension.isEmpty ? "" : "." + url.pathExtension,
+            path: path,
+            fileUrl: url.absoluteString,
+            isDir: false,
+            kind: kind
+        )
+        open(entry, inSpacePath: controller.spaceRootPath)
+    }
+
+    func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
         postDirectoryChange(forFileAt: path)
     }
 }

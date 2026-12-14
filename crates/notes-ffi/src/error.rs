@@ -3,7 +3,7 @@ use std::fmt;
 /// Typed error returned across the UniFFI boundary to Swift and Kotlin callers.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum NotesError {
-    Message { message: String },
+    Message { detail: String },
     SessionNotFound { session_id: u64 },
     InvalidId { value: String },
 }
@@ -11,7 +11,7 @@ pub enum NotesError {
 impl fmt::Display for NotesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Message { message } => write!(f, "{message}"),
+            Self::Message { detail } => write!(f, "{detail}"),
             Self::SessionNotFound { session_id } => {
                 write!(f, "Session {session_id} was not found or has been closed.")
             }
@@ -23,15 +23,15 @@ impl fmt::Display for NotesError {
 impl std::error::Error for NotesError {}
 
 impl From<String> for NotesError {
-    fn from(message: String) -> Self {
-        Self::Message { message }
+    fn from(detail: String) -> Self {
+        Self::Message { detail }
     }
 }
 
 impl From<&str> for NotesError {
-    fn from(message: &str) -> Self {
+    fn from(detail: &str) -> Self {
         Self::Message {
-            message: message.to_string(),
+            detail: detail.to_string(),
         }
     }
 }

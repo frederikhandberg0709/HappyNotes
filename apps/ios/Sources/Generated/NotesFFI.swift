@@ -708,7 +708,7 @@ public protocol CanvasSessionProtocol: AnyObject, Sendable {
     
     func canUndo() throws  -> Bool
     
-    func close()  -> Bool
+    func closeSession()  -> Bool
     
     func collectAttachments() throws  -> [GroupedAttachmentDto]
     
@@ -756,6 +756,12 @@ public protocol CanvasSessionProtocol: AnyObject, Sendable {
     
     func saveAs(path: String) throws  -> UInt64
     
+    /**
+     * Saves a pre-encoded PNG snapshot for a web card inside
+     * `<reference_root>/.happynotes/web-previews/<card_id>.png`.
+     */
+    func saveWebPreviewBytes(cardId: String, pngBytes: Data) throws  -> String?
+    
     func setGeometry(cardId: String, position: CanvasPositionDto, size: CanvasSizeDto) throws  -> Bool
     
     func setGuideViewport(rect: GuideRectDto) throws 
@@ -779,6 +785,11 @@ public protocol CanvasSessionProtocol: AnyObject, Sendable {
     func updateTextCard(cardId: String, markdown: String?, fontSizePoints: Double?, backgroundColor: String?, borderColor: String?) throws  -> Bool
     
     func updateWebCard(cardId: String, url: String?, scrollOffset: CanvasPositionDto?, magnification: Double?) throws  -> Bool
+    
+    /**
+     * Resolves the cached PNG snapshot path for a web card if one exists.
+     */
+    func webPreviewPath(cardId: String) throws  -> String?
     
 }
 /**
@@ -885,10 +896,10 @@ open func canUndo()throws  -> Bool  {
 })
 }
     
-open func close() -> Bool  {
+open func closeSession() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
-    uniffi_notes_ffi_fn_method_canvassession_close(
+    uniffi_notes_ffi_fn_method_canvassession_close_session(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -1126,6 +1137,21 @@ open func saveAs(path: String)throws  -> UInt64  {
 })
 }
     
+    /**
+     * Saves a pre-encoded PNG snapshot for a web card inside
+     * `<reference_root>/.happynotes/web-previews/<card_id>.png`.
+     */
+open func saveWebPreviewBytes(cardId: String, pngBytes: Data)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_canvassession_save_web_preview_bytes(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(cardId),
+        FfiConverterData.lower(pngBytes),uniffiCallStatus
+    )
+})
+}
+    
 open func setGeometry(cardId: String, position: CanvasPositionDto, size: CanvasSizeDto)throws  -> Bool  {
     return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
         uniffiCallStatus in
@@ -1266,6 +1292,19 @@ open func updateWebCard(cardId: String, url: String?, scrollOffset: CanvasPositi
 })
 }
     
+    /**
+     * Resolves the cached PNG snapshot path for a web card if one exists.
+     */
+open func webPreviewPath(cardId: String)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_canvassession_web_preview_path(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(cardId),uniffiCallStatus
+    )
+})
+}
+    
 
     
 }
@@ -1333,7 +1372,7 @@ public protocol NoteSessionProtocol: AnyObject, Sendable {
     
     func clearSearch() throws  -> Bool
     
-    func close()  -> Bool
+    func closeSession()  -> Bool
     
     func codeBlockContentAt(blockStart: Int32) throws  -> String?
     
@@ -1598,10 +1637,10 @@ open func clearSearch()throws  -> Bool  {
 })
 }
     
-open func close() -> Bool  {
+open func closeSession() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
-    uniffi_notes_ffi_fn_method_notesession_close(
+    uniffi_notes_ffi_fn_method_notesession_close_session(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -2488,6 +2527,12 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     
     func folderStats(folder: String) throws  -> FolderStatsDto
     
+    /**
+     * Imports a local image or video into the active Space's configured media
+     * folder (or references it directly if it already lives inside the Space).
+     */
+    func importLocalMedia(sourcePath: String, targetDocumentPath: String?, alt: String) throws  -> ImportedMediaDto
+    
     func isBookmarked(path: String)  -> Bool
     
     /**
@@ -2874,6 +2919,22 @@ open func folderStats(folder: String)throws  -> FolderStatsDto  {
     uniffi_notes_ffi_fn_method_notescontroller_folder_stats(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(folder),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Imports a local image or video into the active Space's configured media
+     * folder (or references it directly if it already lives inside the Space).
+     */
+open func importLocalMedia(sourcePath: String, targetDocumentPath: String?, alt: String)throws  -> ImportedMediaDto  {
+    return try  FfiConverterTypeImportedMediaDto_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_import_local_media(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(sourcePath),
+        FfiConverterOptionString.lower(targetDocumentPath),
+        FfiConverterString.lower(alt),uniffiCallStatus
     )
 })
 }
@@ -5917,6 +5978,72 @@ public func FfiConverterTypeHttpResponseDto_lift(_ buf: RustBuffer) throws -> Ht
 #endif
 @Sendable public func FfiConverterTypeHttpResponseDto_lower(_ value: HttpResponseDto) -> RustBuffer {
     return FfiConverterTypeHttpResponseDto.lower(value)
+}
+
+
+public struct ImportedMediaDto: Equatable, Hashable {
+    public var path: String
+    public var fileName: String
+    public var markdownEmbed: String
+    public var isVideo: Bool
+    public var copied: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(path: String, fileName: String, markdownEmbed: String, isVideo: Bool, copied: Bool) {
+        self.path = path
+        self.fileName = fileName
+        self.markdownEmbed = markdownEmbed
+        self.isVideo = isVideo
+        self.copied = copied
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ImportedMediaDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeImportedMediaDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImportedMediaDto {
+        return
+            try ImportedMediaDto(
+                path: FfiConverterString.read(from: &buf), 
+                fileName: FfiConverterString.read(from: &buf), 
+                markdownEmbed: FfiConverterString.read(from: &buf), 
+                isVideo: FfiConverterBool.read(from: &buf), 
+                copied: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ImportedMediaDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterString.write(value.fileName, into: &buf)
+        FfiConverterString.write(value.markdownEmbed, into: &buf)
+        FfiConverterBool.write(value.isVideo, into: &buf)
+        FfiConverterBool.write(value.copied, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportedMediaDto_lift(_ buf: RustBuffer) throws -> ImportedMediaDto {
+    return try FfiConverterTypeImportedMediaDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeImportedMediaDto_lower(_ value: ImportedMediaDto) -> RustBuffer {
+    return FfiConverterTypeImportedMediaDto.lower(value)
 }
 
 
@@ -10455,7 +10582,7 @@ enum NotesError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
     
-    case Message(message: String
+    case Message(detail: String
     )
     case SessionNotFound(sessionId: UInt64
     )
@@ -10491,7 +10618,7 @@ public struct FfiConverterTypeNotesError: FfiConverterRustBuffer {
 
         
         case 1: return .Message(
-            message: try FfiConverterString.read(from: &buf)
+            detail: try FfiConverterString.read(from: &buf)
             )
         case 2: return .SessionNotFound(
             sessionId: try FfiConverterUInt64.read(from: &buf)
@@ -10511,9 +10638,9 @@ public struct FfiConverterTypeNotesError: FfiConverterRustBuffer {
 
         
         
-        case let .Message(message):
+        case let .Message(detail):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(detail, into: &buf)
             
         
         case let .SessionNotFound(sessionId):
@@ -13298,6 +13425,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_folder_stats() != 2947) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_import_local_media() != 20173) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked() != 11219) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -13427,7 +13557,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_canvassession_can_undo() != 31001) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_notes_ffi_checksum_method_canvassession_close() != 9534) {
+    if (uniffi_notes_ffi_checksum_method_canvassession_close_session() != 54881) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_canvassession_collect_attachments() != 37688) {
@@ -13499,6 +13629,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_canvassession_save_as() != 59127) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_canvassession_save_web_preview_bytes() != 17827) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_canvassession_set_geometry() != 48268) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -13535,6 +13668,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_canvassession_update_web_card() != 17310) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_canvassession_web_preview_path() != 60376) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notesession_active_formats() != 27694) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -13553,7 +13689,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notesession_clear_search() != 43168) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_notes_ffi_checksum_method_notesession_close() != 45833) {
+    if (uniffi_notes_ffi_checksum_method_notesession_close_session() != 28080) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notesession_code_block_content_at() != 29585) {

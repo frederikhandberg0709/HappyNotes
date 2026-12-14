@@ -215,7 +215,7 @@ fn end_to_end_space_note_editor_search_canvas_relink_and_closed_canvas_rewrite()
         .expect("insert markdown card");
     assert!(!closed_card_id.is_empty());
     closed_canvas.save().expect("save closed canvas");
-    assert!(closed_canvas.close());
+    assert!(closed_canvas.close_session());
     // Calling a method on a closed session handle returns SessionNotFound.
     assert!(matches!(
         closed_canvas.state(),
@@ -916,4 +916,60 @@ fn tabs_open_select_close_move_and_feed_quick_open_through_ffi() {
     assert!(closed.is_home_selected);
     assert_eq!(closed.selected_tab_id, 0);
     assert!(controller.tabs_state().tabs.is_empty());
+}
+
+#[test]
+fn media_import_and_canvas_web_preview_round_trip_through_ffi() {
+    let tmp = TempWorkspace::new("canvas_media_ffi");
+    let data_dir = tmp.path().join("app_data");
+    let spaces_parent = tmp.path().join("spaces");
+    let external_dir = tmp.path().join("external");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&spaces_parent).unwrap();
+    fs::create_dir_all(&external_dir).unwrap();
+
+    let controller = NotesController::new(data_dir.to_string_lossy().into_owned());
+    let space = controller
+        .create_space(spaces_parent.to_string_lossy().into_owned(), "Board".into())
+        .unwrap();
+
+    let external_png = external_dir.join("photo.png");
+    fs::write(&external_png, TINY_PNG).unwrap();
+
+    let canvas_entry = controller.create_canvas_file(space.clone()).unwrap();
+    let imported = controller
+        .import_local_media(
+            external_png.to_string_lossy().into_owned(),
+            Some(canvas_entry.path.clone()),
+            "Photo".into(),
+        )
+        .expect("import external png");
+    assert!(imported.copied);
+    assert!(!imported.is_video);
+    assert!(Path::new(&imported.path).is_file());
+    assert!(imported.markdown_embed.contains("Photo"));
+
+    let canvas = controller
+        .open_canvas_session(canvas_entry.path.clone())
+        .unwrap();
+    let web_id = canvas
+        .insert_card(
+            NewCanvasCardDto::Web {
+                url: "https://example.com".into(),
+            },
+            CanvasPositionDto { x: 40.0, y: 60.0 },
+            1.0,
+        )
+        .unwrap();
+    assert_eq!(canvas.web_preview_path(web_id.clone()).unwrap(), None);
+
+    let saved_preview = canvas
+        .save_web_preview_bytes(web_id.clone(), TINY_PNG.to_vec())
+        .unwrap()
+        .expect("saved preview path");
+    assert!(Path::new(&saved_preview).is_file());
+    assert_eq!(
+        canvas.web_preview_path(web_id).unwrap().as_deref(),
+        Some(saved_preview.as_str())
+    );
 }

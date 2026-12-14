@@ -563,11 +563,9 @@ final class MainSplitViewController: UISplitViewController {
         case .image, .video:
             return MediaViewerViewController(store: store, entry: entry)
         case .canvas:
-            let detail = DocumentDetailViewController(store: store)
-            if let space = spaceRoot.flatMap(resolveSpace(forPath:)) ?? activeSpace {
-                detail.showFile(entry, inSpace: space)
-            }
-            return detail
+            let canvas = CanvasViewController(store: store, canvasPath: entry.path, spaceRootPath: spaceRoot)
+            canvas.delegate = self
+            return canvas
         }
     }
 
@@ -1291,6 +1289,28 @@ extension MainSplitViewController: NoteEditorDelegate {
 
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String) {
         // Trigger a workspace refresh so the newly saved copy appears in the browser.
+        store.notificationCenter.post(
+            name: NotesStore.externalDirectoryChangeNotification,
+            object: store,
+            userInfo: [
+                NotesStore.changedDirectoryPathKey: URL(fileURLWithPath: path).deletingLastPathComponent().path,
+            ]
+        )
+    }
+}
+
+extension MainSplitViewController: CanvasViewControllerDelegate {
+    func canvasViewController(
+        _ controller: CanvasViewController,
+        didRequestOpenFileAt path: String,
+        kind: EntryKindDto
+    ) {
+        var entry = Self.fileEntry(forPath: path)
+        entry.kind = kind
+        openFile(entry, inSpace: activeSpace, placement: .selectedTab)
+    }
+
+    func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
         store.notificationCenter.post(
             name: NotesStore.externalDirectoryChangeNotification,
             object: store,

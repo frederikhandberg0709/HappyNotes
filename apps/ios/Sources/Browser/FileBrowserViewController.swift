@@ -1361,7 +1361,7 @@ final class FileBrowserViewController: UIViewController {
                     self.pruneExpandedPaths(under: entry.path)
                 }
                 if let errorMessage = outcome.error, !errorMessage.isEmpty {
-                    self.presentError(NotesError.Message(message: errorMessage))
+                    self.presentError(NotesError.Message(detail: errorMessage))
                 }
                 self.loadCurrentDirectory(animated: true)
             } catch {
@@ -1653,7 +1653,7 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
                     self.pruneExpandedPaths(under: movedEntry.path)
                 }
                 if let errorMessage = outcome.error, !errorMessage.isEmpty {
-                    self.presentError(NotesError.Message(message: errorMessage))
+                    self.presentError(NotesError.Message(detail: errorMessage))
                 }
                 self.loadCurrentDirectory(animated: true)
             } catch {

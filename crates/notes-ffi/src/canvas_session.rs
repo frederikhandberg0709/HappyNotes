@@ -6,6 +6,7 @@ use std::{
 
 use notes_core::{
     canvas_guides::GuideRect,
+    canvas_store::web_preview_reference,
     controller::{CanvasSession as CoreCanvasSession, NotesController as CoreNotesController},
 };
 use serde_json::{json, Map, Value};
@@ -137,7 +138,7 @@ impl CanvasSession {
         Ok(rev)
     }
 
-    pub fn close(&self) -> bool {
+    pub fn close_session(&self) -> bool {
         let mut guard = self.controller.lock().unwrap_or_else(|e| e.into_inner());
         guard.close_canvas_session(self.id)
     }
@@ -481,6 +482,33 @@ impl CanvasSession {
         self.with_session(|s, _| {
             s.store
                 .resolve_reference(&reference)
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+    }
+
+    /// Saves a pre-encoded PNG snapshot for a web card inside
+    /// `<reference_root>/.happynotes/web-previews/<card_id>.png`.
+    pub fn save_web_preview_bytes(
+        &self,
+        card_id: String,
+        png_bytes: Vec<u8>,
+    ) -> Result<Option<String>, NotesError> {
+        let uuid = parse_uuid(&card_id)?;
+        self.with_session(|s, _| {
+            s.store
+                .save_web_preview_bytes(uuid, &png_bytes)
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+    }
+
+    /// Resolves the cached PNG snapshot path for a web card if one exists.
+    pub fn web_preview_path(&self, card_id: String) -> Result<Option<String>, NotesError> {
+        let uuid = parse_uuid(&card_id)?;
+        let reference = web_preview_reference(uuid);
+        self.with_session(|s, _| {
+            s.store
+                .resolve_reference(&reference)
+                .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().into_owned())
         })
     }

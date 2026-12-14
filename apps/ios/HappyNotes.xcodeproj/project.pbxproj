@@ -63,6 +63,20 @@
 		A0000009000000000000002D /* NoteFindSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000032 /* NoteFindSession.swift */; };
 		A0000009000000000000002E /* DocumentMediaPagerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000033 /* DocumentMediaPagerViewController.swift */; };
 		A0000009000000000000002F /* RichBlocksEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000034 /* RichBlocksEditorTests.swift */; };
+		A00000090000000000000040 /* NotesStore+Tabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000040 /* NotesStore+Tabs.swift */; };
+		A00000090000000000000041 /* TabThumbnailStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000041 /* TabThumbnailStore.swift */; };
+		A00000090000000000000042 /* TabsBarButtonItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000042 /* TabsBarButtonItem.swift */; };
+		A00000090000000000000043 /* DocumentTabStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000043 /* DocumentTabStripView.swift */; };
+		A00000090000000000000044 /* TabMenus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000044 /* TabMenus.swift */; };
+		A00000090000000000000045 /* DocumentTabContainerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000045 /* DocumentTabContainerViewController.swift */; };
+		A00000090000000000000046 /* TabOverviewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000046 /* TabOverviewViewController.swift */; };
+		A00000090000000000000047 /* QuickOpenViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000047 /* QuickOpenViewController.swift */; };
+		A00000090000000000000050 /* TabsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000050 /* TabsTests.swift */; };
+		A00000090000000000000051 /* NotesStore+Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000051 /* NotesStore+Canvas.swift */; };
+		A00000090000000000000052 /* CanvasGuideOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000052 /* CanvasGuideOverlayView.swift */; };
+		A00000090000000000000053 /* CanvasCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000053 /* CanvasCardView.swift */; };
+		A00000090000000000000054 /* CanvasViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000054 /* CanvasViewController.swift */; };
+		A00000090000000000000055 /* CanvasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000055 /* CanvasTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -137,6 +151,20 @@
 		A00000080000000000000032 /* NoteFindSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteFindSession.swift; sourceTree = "<group>"; };
 		A00000080000000000000033 /* DocumentMediaPagerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentMediaPagerViewController.swift; sourceTree = "<group>"; };
 		A00000080000000000000034 /* RichBlocksEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichBlocksEditorTests.swift; sourceTree = "<group>"; };
+		A00000080000000000000040 /* NotesStore+Tabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotesStore+Tabs.swift"; sourceTree = "<group>"; };
+		A00000080000000000000041 /* TabThumbnailStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TabThumbnailStore.swift"; sourceTree = "<group>"; };
+		A00000080000000000000042 /* TabsBarButtonItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TabsBarButtonItem.swift"; sourceTree = "<group>"; };
+		A00000080000000000000043 /* DocumentTabStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DocumentTabStripView.swift"; sourceTree = "<group>"; };
+		A00000080000000000000044 /* TabMenus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TabMenus.swift"; sourceTree = "<group>"; };
+		A00000080000000000000045 /* DocumentTabContainerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DocumentTabContainerViewController.swift"; sourceTree = "<group>"; };
+		A00000080000000000000046 /* TabOverviewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TabOverviewViewController.swift"; sourceTree = "<group>"; };
+		A00000080000000000000047 /* QuickOpenViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QuickOpenViewController.swift"; sourceTree = "<group>"; };
+		A00000080000000000000050 /* TabsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabsTests.swift; sourceTree = "<group>"; };
+		A00000080000000000000051 /* NotesStore+Canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotesStore+Canvas.swift"; sourceTree = "<group>"; };
+		A00000080000000000000052 /* CanvasGuideOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasGuideOverlayView.swift; sourceTree = "<group>"; };
+		A00000080000000000000053 /* CanvasCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasCardView.swift; sourceTree = "<group>"; };
+		A00000080000000000000054 /* CanvasViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000055 /* CanvasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -201,10 +229,12 @@
 				A00000070000000000000006 /* App */,
 				A0000007000000000000000F /* Bookmarks */,
 				A0000007000000000000000B /* Browser */,
+				A00000070000000000000012 /* Canvas */,
 				A0000007000000000000000C /* Editor */,
 				A0000007000000000000000E /* Media */,
 				A0000007000000000000000D /* Search */,
 				A00000070000000000000010 /* Settings */,
+				A00000070000000000000011 /* Tabs */,
 				A0000007000000000000000A /* Storage */,
 				A00000070000000000000007 /* Store */,
 				A00000070000000000000008 /* Generated */,
@@ -228,6 +258,8 @@
 			isa = PBXGroup;
 			children = (
 				A0000008000000000000000A /* NotesStore.swift */,
+				A00000080000000000000040 /* NotesStore+Tabs.swift */,
+				A00000080000000000000051 /* NotesStore+Canvas.swift */,
 				A0000008000000000000000B /* URLSessionHttpFetcher.swift */,
 				A0000008000000000000000C /* FileManagerTrashProvider.swift */,
 			);
@@ -255,6 +287,8 @@
 				A00000080000000000000034 /* RichBlocksEditorTests.swift */,
 				A00000080000000000000036 /* BookmarksTests.swift */,
 				A0000008000000000000003E /* SettingsTests.swift */,
+				A00000080000000000000050 /* TabsTests.swift */,
+				A00000080000000000000055 /* CanvasTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -281,6 +315,16 @@
 			path = Browser;
 			sourceTree = "<group>";
 		};
+		A00000070000000000000012 /* Canvas */ = {
+			isa = PBXGroup;
+			children = (
+				A00000080000000000000052 /* CanvasGuideOverlayView.swift */,
+				A00000080000000000000053 /* CanvasCardView.swift */,
+				A00000080000000000000054 /* CanvasViewController.swift */,
+			);
+			path = Canvas;
+			sourceTree = "<group>";
+		};
 		A0000007000000000000000C /* Editor */ = {
 			isa = PBXGroup;
 			children = (
@@ -301,6 +345,20 @@
 				A00000080000000000000032 /* NoteFindSession.swift */,
 			);
 			path = Editor;
+			sourceTree = "<group>";
+		};
+		A00000070000000000000011 /* Tabs */ = {
+			isa = PBXGroup;
+			children = (
+				A00000080000000000000041 /* TabThumbnailStore.swift */,
+				A00000080000000000000042 /* TabsBarButtonItem.swift */,
+				A00000080000000000000043 /* DocumentTabStripView.swift */,
+				A00000080000000000000044 /* TabMenus.swift */,
+				A00000080000000000000045 /* DocumentTabContainerViewController.swift */,
+				A00000080000000000000046 /* TabOverviewViewController.swift */,
+				A00000080000000000000047 /* QuickOpenViewController.swift */,
+			);
+			path = Tabs;
 			sourceTree = "<group>";
 		};
 		A0000007000000000000000F /* Bookmarks */ = {
@@ -490,6 +548,18 @@
 				A00000090000000000000037 /* MediaFolderEditorViewController.swift in Sources */,
 				A00000090000000000000038 /* AboutViewController.swift in Sources */,
 				A00000090000000000000005 /* NotesStore.swift in Sources */,
+				A00000090000000000000040 /* NotesStore+Tabs.swift in Sources */,
+				A00000090000000000000051 /* NotesStore+Canvas.swift in Sources */,
+				A00000090000000000000052 /* CanvasGuideOverlayView.swift in Sources */,
+				A00000090000000000000053 /* CanvasCardView.swift in Sources */,
+				A00000090000000000000054 /* CanvasViewController.swift in Sources */,
+				A00000090000000000000041 /* TabThumbnailStore.swift in Sources */,
+				A00000090000000000000042 /* TabsBarButtonItem.swift in Sources */,
+				A00000090000000000000043 /* DocumentTabStripView.swift in Sources */,
+				A00000090000000000000044 /* TabMenus.swift in Sources */,
+				A00000090000000000000045 /* DocumentTabContainerViewController.swift in Sources */,
+				A00000090000000000000046 /* TabOverviewViewController.swift in Sources */,
+				A00000090000000000000047 /* QuickOpenViewController.swift in Sources */,
 				A00000090000000000000006 /* URLSessionHttpFetcher.swift in Sources */,
 				A00000090000000000000007 /* FileManagerTrashProvider.swift in Sources */,
 				A0000009000000000000000C /* BookmarkManager.swift in Sources */,
@@ -536,6 +606,8 @@
 				A0000009000000000000002F /* RichBlocksEditorTests.swift in Sources */,
 				A00000090000000000000031 /* BookmarksTests.swift in Sources */,
 				A00000090000000000000039 /* SettingsTests.swift in Sources */,
+				A00000090000000000000050 /* TabsTests.swift in Sources */,
+				A00000090000000000000055 /* CanvasTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

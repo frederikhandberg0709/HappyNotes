@@ -29,7 +29,7 @@ use notes_core::{
         MAX_TEXT_SCALE, MIN_TEXT_SCALE, PRIMARY_COLOR_PRESETS, TEXT_SCALE_STEP,
     },
     storage::StoragePaths,
-    web_media::DEFAULT_MEDIA_FOLDER_NAME,
+    web_media::{self, DEFAULT_MEDIA_FOLDER_NAME},
     workspace::EntryKind,
     SUPPORTED_LANGUAGES,
 };
@@ -46,7 +46,8 @@ pub use dto::{
     CachedLinkPreviewDto, ChosenMediaFolderDto, ClosedCanvasRewriteReportDto,
     ControllerRevisionsDto, EntryKindDto, FileEntryDto, FileSearchGroupDto, FolderStatsDto,
     GeneralSettingsDto, GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto,
-    MarkdownEditorSettingsDto, MediaAlignmentDto, MediaFolderModeDto, MoveItemsOutcomeDto,
+    ImportedMediaDto, MarkdownEditorSettingsDto, MediaAlignmentDto, MediaFolderModeDto,
+    MoveItemsOutcomeDto,
     MovedItemDto, MultiSpaceSearchResponseDto, OpenTabSearchInputDto, PathSearchMatchDto,
     PlatformHttpFetcher, PlatformTrashProvider, PrimaryColorPresetDto, QuickOpenHitDto,
     QuickOpenRecentInputDto, QuickOpenResponseDto, QuickOpenTabInputDto, ReferenceRelocationDto,
@@ -621,6 +622,45 @@ impl NotesController {
     pub fn fetch_link_preview(&self, page_url: String) -> Result<CachedLinkPreviewDto, NotesError> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Ok(guard.fetch_link_preview(&page_url)?.into())
+    }
+
+    /// Imports a local image or video into the active Space's configured media
+    /// folder (or references it directly if it already lives inside the Space).
+    pub fn import_local_media(
+        &self,
+        source_path: String,
+        target_document_path: Option<String>,
+        alt: String,
+    ) -> Result<ImportedMediaDto, NotesError> {
+        let (workspace_dir, destination) = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard
+                    .active_workspace()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                guard.media_destination(),
+            )
+        };
+        let note_dir = target_document_path
+            .as_deref()
+            .and_then(|p| Path::new(p).parent())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let target_root = workspace_dir
+            .clone()
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| note_dir.clone());
+        let workspace_str = workspace_dir.unwrap_or_default();
+        let saved = web_media::import_local_file(
+            &source_path,
+            &target_root,
+            &alt,
+            &note_dir,
+            &workspace_str,
+            &destination,
+        )
+        .map_err(NotesError::from)?;
+        Ok(saved.into())
     }
 
     // -------------------------------------------------------------------------

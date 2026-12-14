@@ -821,6 +821,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_folder_stats(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_import_local_media(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked_in_space(
@@ -907,7 +909,7 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_can_undo(
     ): Int
-    external fun uniffi_notes_ffi_checksum_method_canvassession_close(
+    external fun uniffi_notes_ffi_checksum_method_canvassession_close_session(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_collect_attachments(
     ): Int
@@ -955,6 +957,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_save_as(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_save_web_preview_bytes(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_set_geometry(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_set_guide_viewport(
@@ -979,6 +983,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_update_web_card(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_web_preview_path(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notesession_active_formats(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notesession_apply_format_action(
@@ -991,7 +997,7 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notesession_clear_search(
     ): Int
-    external fun uniffi_notes_ffi_checksum_method_notesession_close(
+    external fun uniffi_notes_ffi_checksum_method_notesession_close_session(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notesession_code_block_content_at(
     ): Int
@@ -1208,6 +1214,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_folder_stats(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_import_local_media(`ptr`: Long,`sourcePath`: RustBuffer.ByValue,`targetDocumentPath`: RustBuffer.ByValue,`alt`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked_in_space(`ptr`: Long,`spaceRoot`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1298,7 +1306,7 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_notes_ffi_fn_method_canvassession_can_undo(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_notes_ffi_fn_method_canvassession_close(`ptr`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_notes_ffi_fn_method_canvassession_close_session(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_notes_ffi_fn_method_canvassession_collect_attachments(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1346,6 +1354,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_notes_ffi_fn_method_canvassession_save_as(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_notes_ffi_fn_method_canvassession_save_web_preview_bytes(`ptr`: Long,`cardId`: RustBuffer.ByValue,`pngBytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_canvassession_set_geometry(`ptr`: Long,`cardId`: RustBuffer.ByValue,`position`: RustBuffer.ByValue,`size`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_notes_ffi_fn_method_canvassession_set_guide_viewport(`ptr`: Long,`rect`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1370,6 +1380,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_notes_ffi_fn_method_canvassession_update_web_card(`ptr`: Long,`cardId`: RustBuffer.ByValue,`url`: RustBuffer.ByValue,`scrollOffset`: RustBuffer.ByValue,`magnification`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_notes_ffi_fn_method_canvassession_web_preview_path(`ptr`: Long,`cardId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_clone_notesession(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_notes_ffi_fn_free_notesession(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1386,7 +1398,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notesession_clear_search(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_notes_ffi_fn_method_notesession_close(`ptr`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_notes_ffi_fn_method_notesession_close_session(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_notes_ffi_fn_method_notesession_code_block_content_at(`ptr`: Long,`blockStart`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1729,6 +1741,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_folder_stats() and 0xFFFF) != 2947) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_import_local_media() and 0xFFFF) != 20173) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked() and 0xFFFF) != 11219) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1858,7 +1873,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_can_undo() and 0xFFFF) != 31001) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_close() and 0xFFFF) != 9534) {
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_close_session() and 0xFFFF) != 54881) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_collect_attachments() and 0xFFFF) != 37688) {
@@ -1930,6 +1945,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_save_as() and 0xFFFF) != 59127) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_save_web_preview_bytes() and 0xFFFF) != 17827) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_set_geometry() and 0xFFFF) != 48268) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1966,6 +1984,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_update_web_card() and 0xFFFF) != 17310) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_web_preview_path() and 0xFFFF) != 60376) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notesession_active_formats() and 0xFFFF) != 27694) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1984,7 +2005,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notesession_clear_search() and 0xFFFF) != 43168) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_notes_ffi_checksum_method_notesession_close() and 0xFFFF) != 45833) {
+    if ((lib.uniffi_notes_ffi_checksum_method_notesession_close_session() and 0xFFFF) != 28080) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notesession_code_block_content_at() and 0xFFFF) != 29585) {
@@ -2779,7 +2800,7 @@ public interface CanvasSessionInterface {
     
     fun `canUndo`(): kotlin.Boolean
     
-    fun `close`(): kotlin.Boolean
+    fun `closeSession`(): kotlin.Boolean
     
     fun `collectAttachments`(): List<GroupedAttachmentDto>
     
@@ -2827,6 +2848,12 @@ public interface CanvasSessionInterface {
     
     fun `saveAs`(`path`: kotlin.String): kotlin.ULong
     
+    /**
+     * Saves a pre-encoded PNG snapshot for a web card inside
+     * `<reference_root>/.happynotes/web-previews/<card_id>.png`.
+     */
+    fun `saveWebPreviewBytes`(`cardId`: kotlin.String, `pngBytes`: kotlin.ByteArray): kotlin.String?
+    
     fun `setGeometry`(`cardId`: kotlin.String, `position`: CanvasPositionDto, `size`: CanvasSizeDto): kotlin.Boolean
     
     fun `setGuideViewport`(`rect`: GuideRectDto)
@@ -2850,6 +2877,11 @@ public interface CanvasSessionInterface {
     fun `updateTextCard`(`cardId`: kotlin.String, `markdown`: kotlin.String?, `fontSizePoints`: kotlin.Double?, `backgroundColor`: kotlin.String?, `borderColor`: kotlin.String?): kotlin.Boolean
     
     fun `updateWebCard`(`cardId`: kotlin.String, `url`: kotlin.String?, `scrollOffset`: CanvasPositionDto?, `magnification`: kotlin.Double?): kotlin.Boolean
+    
+    /**
+     * Resolves the cached PNG snapshot path for a web card if one exists.
+     */
+    fun `webPreviewPath`(`cardId`: kotlin.String): kotlin.String?
     
     companion object
 }
@@ -3036,11 +3068,11 @@ open class CanvasSession: Disposable, AutoCloseable, CanvasSessionInterface
     }
     
 
-    override fun `close`(): kotlin.Boolean {
+    override fun `closeSession`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
-    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_close(
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_close_session(
         it,
         _status)
 }
@@ -3396,6 +3428,26 @@ open class CanvasSession: Disposable, AutoCloseable, CanvasSessionInterface
     
 
     
+    /**
+     * Saves a pre-encoded PNG snapshot for a web card inside
+     * `<reference_root>/.happynotes/web-previews/<card_id>.png`.
+     */
+    @Throws(NotesException::class)override fun `saveWebPreviewBytes`(`cardId`: kotlin.String, `pngBytes`: kotlin.ByteArray): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_save_web_preview_bytes(
+        it,
+        
+        FfiConverterString.lower(`cardId`),
+        FfiConverterByteArray.lower(`pngBytes`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(NotesException::class)override fun `setGeometry`(`cardId`: kotlin.String, `position`: CanvasPositionDto, `size`: CanvasSizeDto): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -3596,6 +3648,24 @@ open class CanvasSession: Disposable, AutoCloseable, CanvasSessionInterface
     
 
     
+    /**
+     * Resolves the cached PNG snapshot path for a web card if one exists.
+     */
+    @Throws(NotesException::class)override fun `webPreviewPath`(`cardId`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_web_preview_path(
+        it,
+        
+        FfiConverterString.lower(`cardId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
 
     
 
@@ -3746,7 +3816,7 @@ public interface NoteSessionInterface {
     
     fun `clearSearch`(): kotlin.Boolean
     
-    fun `close`(): kotlin.Boolean
+    fun `closeSession`(): kotlin.Boolean
     
     fun `codeBlockContentAt`(`blockStart`: kotlin.Int): kotlin.String?
     
@@ -4096,11 +4166,11 @@ open class NoteSession: Disposable, AutoCloseable, NoteSessionInterface
     }
     
 
-    override fun `close`(): kotlin.Boolean {
+    override fun `closeSession`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
-    UniffiLib.uniffi_notes_ffi_fn_method_notesession_close(
+    UniffiLib.uniffi_notes_ffi_fn_method_notesession_close_session(
         it,
         _status)
 }
@@ -5428,6 +5498,12 @@ public interface NotesControllerInterface {
     
     fun `folderStats`(`folder`: kotlin.String): FolderStatsDto
     
+    /**
+     * Imports a local image or video into the active Space's configured media
+     * folder (or references it directly if it already lives inside the Space).
+     */
+    fun `importLocalMedia`(`sourcePath`: kotlin.String, `targetDocumentPath`: kotlin.String?, `alt`: kotlin.String): ImportedMediaDto
+    
     fun `isBookmarked`(`path`: kotlin.String): kotlin.Boolean
     
     /**
@@ -5930,6 +6006,27 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         it,
         
         FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Imports a local image or video into the active Space's configured media
+     * folder (or references it directly if it already lives inside the Space).
+     */
+    @Throws(NotesException::class)override fun `importLocalMedia`(`sourcePath`: kotlin.String, `targetDocumentPath`: kotlin.String?, `alt`: kotlin.String): ImportedMediaDto {
+            return FfiConverterTypeImportedMediaDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_import_local_media(
+        it,
+        
+        FfiConverterString.lower(`sourcePath`),
+        FfiConverterOptionalString.lower(`targetDocumentPath`),
+        FfiConverterString.lower(`alt`),_status)
 }
     }
     )
@@ -8750,6 +8847,59 @@ public object FfiConverterTypeHttpResponseDto: FfiConverterRustBuffer<HttpRespon
             FfiConverterOptionalString.write(value.`contentType`, buf)
             FfiConverterOptionalString.write(value.`finalUrl`, buf)
             FfiConverterByteArray.write(value.`body`, buf)
+    }
+}
+
+
+
+data class ImportedMediaDto (
+    var `path`: kotlin.String
+    , 
+    var `fileName`: kotlin.String
+    , 
+    var `markdownEmbed`: kotlin.String
+    , 
+    var `isVideo`: kotlin.Boolean
+    , 
+    var `copied`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImportedMediaDto: FfiConverterRustBuffer<ImportedMediaDto> {
+    override fun read(buf: ByteBuffer): ImportedMediaDto {
+        return ImportedMediaDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ImportedMediaDto) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`fileName`) +
+            FfiConverterString.allocationSize(value.`markdownEmbed`) +
+            FfiConverterBoolean.allocationSize(value.`isVideo`) +
+            FfiConverterBoolean.allocationSize(value.`copied`)
+    )
+
+    override fun write(value: ImportedMediaDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`fileName`, buf)
+            FfiConverterString.write(value.`markdownEmbed`, buf)
+            FfiConverterBoolean.write(value.`isVideo`, buf)
+            FfiConverterBoolean.write(value.`copied`, buf)
     }
 }
 
@@ -12512,10 +12662,10 @@ sealed class NotesException: kotlin.Exception() {
     
     class Message(
         
-        val `message`: kotlin.String
+        val `detail`: kotlin.String
         ) : NotesException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "detail=${ `detail` }"
     }
     
     class SessionNotFound(
@@ -12571,7 +12721,7 @@ public object FfiConverterTypeNotesError : FfiConverterRustBuffer<NotesException
             is NotesException.Message -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`detail`)
             )
             is NotesException.SessionNotFound -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -12590,7 +12740,7 @@ public object FfiConverterTypeNotesError : FfiConverterRustBuffer<NotesException
         when(value) {
             is NotesException.Message -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
             is NotesException.SessionNotFound -> {

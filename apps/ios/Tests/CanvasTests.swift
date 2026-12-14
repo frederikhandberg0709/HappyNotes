@@ -1,0 +1,113 @@
+import XCTest
+@testable import HappyNotes
+
+@MainActor
+final class CanvasTests: XCTestCase {
+    private var tempDir: URL!
+    private var store: NotesStore!
+    private var spacePath: String!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HappyNotesCanvasTests-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = tempDir.appendingPathComponent("data", isDirectory: true)
+        let spacesParent = tempDir.appendingPathComponent("spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+
+        store = NotesStore(
+            dataDirectory: dataDir,
+            httpFetcher: nil,
+            trashProvider: FileManagerTrashProvider(),
+            notificationCenter: NotificationCenter()
+        )
+        let created = try await store.createSpace(inParent: spacesParent, name: "CanvasSpace")
+        spacePath = created.path
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: tempDir)
+        try await super.tearDown()
+    }
+
+    func testCanvasCardCrudGuidesUndoSaveAndWebSnapshot() async throws {
+        let entry = try await store.createCanvasFile(in: spacePath)
+        let session = try await store.openCanvasSession(path: entry.path)
+        defer { store.closeCanvasSession(session) }
+
+        let textID = try session.insertCard(
+            card: .text(text: "Hello Canvas"),
+            position: CanvasPositionDto(x: 100, y: 120),
+            scale: 1.0
+        )
+        let webID = try session.insertCard(
+            card: .web(url: "https://example.com"),
+            position: CanvasPositionDto(x: 420, y: 120),
+            scale: 1.0
+        )
+        var state = try session.state()
+        XCTAssertEqual(state.cards.count, 2)
+        XCTAssertTrue(state.canUndo)
+
+        // Move and snap against the sibling card
+        let refs = state.cards.filter { $0.id != textID }.map {
+            GuideRectDto(x: $0.position.x, y: $0.position.y, width: $0.size.width, height: $0.size.height)
+        }
+        try session.beginGuideSession(references: refs)
+        let snap = try session.snapMove(
+            rect: GuideRectDto(x: 100, y: 122, width: 220, height: 140),
+            threshold: 6.0
+        )
+        XCTAssertTrue(snap.snappedY)
+        XCTAssertEqual(snap.y, 120, accuracy: 0.01)
+        try session.endGuideSession()
+
+        // Group both cards into a folder, then undo
+        let folderID = try session.groupCards(cardIds: [textID, webID], minimumWidth: 260)
+        XCTAssertNotNil(folderID)
+        XCTAssertTrue(try session.undo())
+        state = try session.state()
+        XCTAssertEqual(state.cards.count, 2)
+
+        // Save PNG snapshot for the web card and verify lookup
+        let tinyPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+                            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE])
+        let previewPath = try await store.saveCanvasWebPreview(
+            session,
+            cardID: webID,
+            pngBytes: tinyPNG,
+            canvasPath: entry.path
+        )
+        XCTAssertNotNil(previewPath)
+        XCTAssertEqual(try session.webPreviewPath(cardId: webID), previewPath)
+
+        // Persist and reopen
+        _ = try await store.saveCanvasSession(session, path: entry.path)
+        XCTAssertFalse(try session.isModified())
+    }
+
+    func testCanvasViewControllerLoadsAndInsertsCards() async throws {
+        let entry = try await store.createCanvasFile(in: spacePath)
+        let vc = CanvasViewController(store: store, canvasPath: entry.path, spaceRootPath: spacePath)
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        vc.view.layoutIfNeeded()
+
+        await vc.loadCanvasSession()
+        XCTAssertNotNil(vc.canvasState)
+        XCTAssertEqual(vc.canvasState?.cards.count, 0)
+
+        vc.insertCard(.text(text: "Card 1"), at: CGPoint(x: 50, y: 50))
+        XCTAssertEqual(vc.canvasState?.cards.count, 1)
+
+        // Round-trip screen/world coordinate conversion
+        let worldPt = CGPoint(x: 125, y: -40)
+        let screenPt = vc.worldToScreen(worldPt)
+        let back = vc.screenToWorld(screenPt)
+        XCTAssertEqual(back.x, worldPt.x, accuracy: 0.001)
+        XCTAssertEqual(back.y, worldPt.y, accuracy: 0.001)
+    }
+}

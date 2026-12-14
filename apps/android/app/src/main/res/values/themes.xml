@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.HappyNotes" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
