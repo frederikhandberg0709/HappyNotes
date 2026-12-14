@@ -433,7 +433,8 @@ final class NoteEditorViewController: UIViewController {
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.backgroundColor = .systemBackground
         textView.alwaysBounceVertical = true
-        textView.keyboardDismissMode = .interactive
+        // Scrolling never dismisses the keyboard; the toolbar's dismiss button does.
+        textView.keyboardDismissMode = .none
         textView.autocorrectionType = .default
         textView.autocapitalizationType = .sentences
         textView.smartQuotesType = .no
