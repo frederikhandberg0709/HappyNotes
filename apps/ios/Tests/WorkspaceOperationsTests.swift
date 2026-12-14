@@ -401,7 +401,18 @@ final class WorkspaceOperationsTests: XCTestCase {
         )
         XCTAssertEqual(afterReexpand.map(\.depth), [0, 1, 2, 1, 0])
 
-        // Verify slide animation layout tucks appearing/disappearing children behind the anchor folder row.
+        // Verify the section card backdrop aligns horizontally with the inset-grouped cells,
+        // stays inset from the top/bottom rounded corners, and sits at zIndex 0 behind all cells.
+        let backdrop = try XCTUnwrap(split.fileBrowser.sectionBackdropAttributesForTesting())
+        XCTAssertFalse(backdrop.isHidden)
+        XCTAssertEqual(backdrop.zIndex, 0)
+        XCTAssertEqual(backdrop.frame.minX, backdrop.firstCellFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(backdrop.frame.width, backdrop.firstCellFrame.width, accuracy: 0.5)
+        XCTAssertGreaterThan(backdrop.frame.minY, backdrop.firstCellFrame.minY)
+        XCTAssertLessThan(backdrop.frame.maxY, backdrop.lastCellFrame.maxY)
+
+        // Verify slide animation layout tucks appearing/disappearing children behind the anchor folder row
+        // while keeping cell surfaces fully opaque (alpha == 1) and positive zIndex below normal rows.
         let anchorFrame = CGRect(x: 16, y: 120, width: 340, height: 44)
         let sampleAttrs = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 1, section: 0))
         sampleAttrs.frame = CGRect(x: 16, y: 164, width: 340, height: 44)
@@ -409,25 +420,44 @@ final class WorkspaceOperationsTests: XCTestCase {
             split.fileBrowser.slideTransitionFramesForTesting(
                 direction: true,
                 anchorFrame: anchorFrame,
+                anchorIsFirstRow: false,
+                hasSiblingBelow: true,
                 affectedIndexPaths: [IndexPath(item: 1, section: 0), IndexPath(item: 2, section: 0)],
                 sampleAttributes: sampleAttrs
             )
         )
         XCTAssertEqual(expandStart.y, anchorFrame.minY, accuracy: 0.01)
-        XCTAssertEqual(expandStart.alpha, 0, accuracy: 0.01)
-        XCTAssertLessThan(expandStart.zIndex, 0)
+        XCTAssertEqual(expandStart.alpha, 1, accuracy: 0.01)
+        XCTAssertGreaterThan(expandStart.zIndex, 0)
+        XCTAssertLessThanOrEqual(expandStart.zIndex, 500)
+
+        let firstRowExpandStart = try XCTUnwrap(
+            split.fileBrowser.slideTransitionFramesForTesting(
+                direction: true,
+                anchorFrame: anchorFrame,
+                anchorIsFirstRow: true,
+                hasSiblingBelow: true,
+                affectedIndexPaths: [IndexPath(item: 1, section: 0)],
+                sampleAttributes: sampleAttrs
+            )
+        )
+        XCTAssertGreaterThan(firstRowExpandStart.y, anchorFrame.minY)
+        XCTAssertEqual(firstRowExpandStart.alpha, 1, accuracy: 0.01)
 
         let collapseEnd = try XCTUnwrap(
             split.fileBrowser.slideTransitionFramesForTesting(
                 direction: false,
                 anchorFrame: anchorFrame,
+                anchorIsFirstRow: false,
+                hasSiblingBelow: true,
                 affectedIndexPaths: [IndexPath(item: 1, section: 0)],
                 sampleAttributes: sampleAttrs
             )
         )
         XCTAssertEqual(collapseEnd.y, anchorFrame.minY, accuracy: 0.01)
-        XCTAssertEqual(collapseEnd.alpha, 0, accuracy: 0.01)
-        XCTAssertLessThan(collapseEnd.zIndex, 0)
+        XCTAssertEqual(collapseEnd.alpha, 1, accuracy: 0.01)
+        XCTAssertGreaterThan(collapseEnd.zIndex, 0)
+        XCTAssertLessThanOrEqual(collapseEnd.zIndex, 500)
     }
 
     func testDragDropForbidsDroppingFolderIntoOwnDescendantOrCurrentParent() {

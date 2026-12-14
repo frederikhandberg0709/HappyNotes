@@ -64,9 +64,16 @@ final class FileBrowserViewController: UIViewController {
     private var childrenByFolder: [String: [FileEntryDto]] = [:]
     private var visibleRows: [VisibleRow] = []
     private var rowsByID: [String: VisibleRow] = [:]
+    private struct PendingSlideCell {
+        let cell: FileBrowserCell
+        let token: UInt64
+    }
+
     private var selectedFilePath: String?
     private var loadTask: Task<Void, Never>?
     private var folderToggleTasks: [String: Task<Void, Never>] = [:]
+    private var activeExpandIndexPaths: Set<IndexPath>?
+    private var capturedAppearingSlides: [PendingSlideCell] = []
     private var isShowingInlineTitle = false
 
     private var currentSpaceTitleText: String {
@@ -307,9 +314,18 @@ final class FileBrowserViewController: UIViewController {
                 if self?.isSpaceRoot == true {
                     section.contentInsets.top = 8
                 }
+                let backdrop = NSCollectionLayoutDecorationItem.background(
+                    elementKind: FolderTreeCollectionViewLayout.sectionBackdropElementKind
+                )
+                backdrop.zIndex = 0
+                section.decorationItems = [backdrop]
                 return section
             },
             configuration: layoutConfig
+        )
+        layout.register(
+            SectionCardBackdropView.self,
+            forDecorationViewOfKind: FolderTreeCollectionViewLayout.sectionBackdropElementKind
         )
         collectionViewLayout = layout
 
@@ -700,9 +716,12 @@ final class FileBrowserViewController: UIViewController {
            !removedIndexPaths.isEmpty,
            let anchorFrame = collectionView.layoutAttributesForItem(at: folderIndexPath)?.frame
         {
+            let hasSiblingBelow = (folderIndexPath.item + 1) < nextRows.count
             collectionViewLayout.pendingTransition = FolderTreeCollectionViewLayout.SlideTransition(
                 direction: .collapse,
                 anchorFrame: anchorFrame,
+                anchorIsFirstRow: folderIndexPath.item == 0,
+                hasSiblingBelow: hasSiblingBelow,
                 affectedIndexPaths: removedIndexPaths
             )
         }
@@ -767,9 +786,12 @@ final class FileBrowserViewController: UIViewController {
                 if !insertedIndexPaths.isEmpty,
                    let anchorFrame = self.collectionView.layoutAttributesForItem(at: folderIndexPath)?.frame
                 {
+                    let hasSiblingBelow = (nextFolderIndex + 1 + insertedIndexPaths.count) < nextRows.count
                     self.collectionViewLayout.pendingTransition = FolderTreeCollectionViewLayout.SlideTransition(
                         direction: .expand,
                         anchorFrame: anchorFrame,
+                        anchorIsFirstRow: folderIndexPath.item == 0,
+                        hasSiblingBelow: hasSiblingBelow,
                         affectedIndexPaths: insertedIndexPaths
                     )
                 }
@@ -917,18 +939,57 @@ final class FileBrowserViewController: UIViewController {
             let cell = toggle.indexPath.flatMap { collectionView.cellForItem(at: $0) as? FileBrowserCell }
             let row = toggledID.flatMap { rowsByID[$0] }
             let duration = UIAccessibility.isReduceMotionEnabled ? 0.18 : Self.folderAnimationDuration
+
+            var disappearingSlides: [PendingSlideCell] = []
+            if let transition = collectionViewLayout.pendingTransition {
+                switch transition.direction {
+                case .collapse:
+                    for indexPath in transition.orderByIndexPath.keys {
+                        guard let browserCell = collectionView.cellForItem(at: indexPath) as? FileBrowserCell else {
+                            continue
+                        }
+                        let token = browserCell.prepareSlideDisappear()
+                        disappearingSlides.append(PendingSlideCell(cell: browserCell, token: token))
+                    }
+                case .expand:
+                    activeExpandIndexPaths = Set(transition.orderByIndexPath.keys)
+                    capturedAppearingSlides.removeAll(keepingCapacity: true)
+                }
+            }
+
+            var appearingSlides: [PendingSlideCell] = []
             UIView.animate(
                 withDuration: duration,
                 delay: 0,
                 usingSpringWithDamping: Self.folderAnimationDamping,
                 initialSpringVelocity: 0,
-                options: [.allowUserInteraction, .beginFromCurrentState]
-            ) {
-                if let cell, let row {
-                    cell.setExpanded(toggle.isExpanded, folderName: row.entry.name, animated: false)
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: {
+                    if let cell, let row {
+                        cell.setExpanded(toggle.isExpanded, folderName: row.entry.name, animated: false)
+                    }
+                    for item in disappearingSlides {
+                        item.cell.animateSlideDisappear()
+                    }
+                    self.dataSource.apply(snapshot, animatingDifferences: true)
+                    appearingSlides = self.capturedAppearingSlides
+                    self.capturedAppearingSlides.removeAll(keepingCapacity: true)
+                    self.activeExpandIndexPaths = nil
+                    for item in appearingSlides {
+                        item.cell.animateSlideAppear()
+                    }
+                },
+                completion: { _ in
+                    for item in appearingSlides {
+                        item.cell.clearSlideTransition(matching: item.token)
+                    }
+                    for item in disappearingSlides {
+                        item.cell.clearSlideTransition(matching: item.token)
+                    }
                 }
-                self.dataSource.apply(snapshot, animatingDifferences: true)
-            }
+            )
+            activeExpandIndexPaths = nil
+            capturedAppearingSlides.removeAll(keepingCapacity: true)
         } else {
             collectionViewLayout.pendingTransition = nil
             dataSource.apply(snapshot, animatingDifferences: animated)
@@ -1014,6 +1075,8 @@ final class FileBrowserViewController: UIViewController {
     func slideTransitionFramesForTesting(
         direction: Bool,
         anchorFrame: CGRect,
+        anchorIsFirstRow: Bool = false,
+        hasSiblingBelow: Bool = true,
         affectedIndexPaths: [IndexPath],
         sampleAttributes: UICollectionViewLayoutAttributes
     ) -> (y: CGFloat, alpha: CGFloat, zIndex: Int)? {
@@ -1021,12 +1084,30 @@ final class FileBrowserViewController: UIViewController {
         let transition = FolderTreeCollectionViewLayout.SlideTransition(
             direction: direction ? .expand : .collapse,
             anchorFrame: anchorFrame,
+            anchorIsFirstRow: anchorIsFirstRow,
+            hasSiblingBelow: hasSiblingBelow,
             affectedIndexPaths: affectedIndexPaths
         )
         guard let transformed = transition.apply(to: sampleAttributes, for: firstIndexPath) else {
             return nil
         }
         return (transformed.frame.origin.y, transformed.alpha, transformed.zIndex)
+    }
+
+    func sectionBackdropAttributesForTesting() -> (frame: CGRect, zIndex: Int, isHidden: Bool, firstCellFrame: CGRect, lastCellFrame: CGRect)? {
+        collectionView.layoutIfNeeded()
+        let count = collectionView.numberOfItems(inSection: 0)
+        guard count > 0,
+              let first = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)),
+              let last = collectionView.layoutAttributesForItem(at: IndexPath(item: count - 1, section: 0)),
+              let backdrop = collectionViewLayout.layoutAttributesForDecorationView(
+                  ofKind: FolderTreeCollectionViewLayout.sectionBackdropElementKind,
+                  at: IndexPath(item: 0, section: 0)
+              )
+        else {
+            return nil
+        }
+        return (backdrop.frame, backdrop.zIndex, backdrop.isHidden, first.frame, last.frame)
     }
 
     private func currentFolderTitle(space: SpaceDto, directoryPath: String) -> String {
@@ -1484,6 +1565,21 @@ extension FileBrowserViewController: UICollectionViewDelegate {
 
     func collectionView(
         _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        guard let activeExpandIndexPaths,
+              activeExpandIndexPaths.contains(indexPath),
+              let browserCell = cell as? FileBrowserCell
+        else {
+            return
+        }
+        let token = browserCell.prepareSlideAppear()
+        capturedAppearingSlides.append(PendingSlideCell(cell: browserCell, token: token))
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
         contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
@@ -1572,6 +1668,7 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
 private final class FileBrowserCell: UICollectionViewListCell {
     private let disclosureButton = FolderDisclosureButton()
     private var isShowingDisclosure = false
+    private var slideToken: UInt64 = 0
 
     private lazy var disclosureAccessory = UICellAccessory.customView(
         configuration: UICellAccessory.CustomViewConfiguration(
@@ -1602,7 +1699,41 @@ private final class FileBrowserCell: UICollectionViewListCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         onToggleExpand = nil
+        slideToken &+= 1
+        contentView.alpha = 1
+        disclosureButton.alpha = 1
         disclosureButton.resetAnimations()
+    }
+
+    func prepareSlideAppear() -> UInt64 {
+        slideToken &+= 1
+        let token = slideToken
+        UIView.performWithoutAnimation {
+            contentView.alpha = 0
+            disclosureButton.alpha = 0
+        }
+        return token
+    }
+
+    func animateSlideAppear() {
+        contentView.alpha = 1
+        disclosureButton.alpha = 1
+    }
+
+    func prepareSlideDisappear() -> UInt64 {
+        slideToken &+= 1
+        return slideToken
+    }
+
+    func animateSlideDisappear() {
+        contentView.alpha = 0
+        disclosureButton.alpha = 0
+    }
+
+    func clearSlideTransition(matching token: UInt64) {
+        guard slideToken == token else { return }
+        contentView.alpha = 1
+        disclosureButton.alpha = 1
     }
 
     func configure(entry: FileEntryDto, depth: Int, isExpanded: Bool) {
@@ -1748,10 +1879,31 @@ private final class FolderDisclosureButton: UIControl, UIPointerInteractionDeleg
 
 // MARK: - Folder Slide Animation Layout
 
+/// Solid grouped-card backdrop rendered behind the inset-grouped section's
+/// interior rows so expanding or collapsing folders never exposes the darker
+/// `systemGroupedBackground` behind the card.
+private final class SectionCardBackdropView: UICollectionReusableView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .secondarySystemGroupedBackground
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+}
+
 /// Compositional list layout subclass that slides inserted folder contents down
 /// from beneath their parent folder row on expand, and slides removed contents
-/// back up beneath the parent row on collapse.
+/// back up beneath the parent row on collapse while keeping each row's grouped
+/// card surface opaque.
 private final class FolderTreeCollectionViewLayout: UICollectionViewCompositionalLayout {
+    static let sectionBackdropElementKind = "FolderTreeSectionBackdrop"
+    static let baseCellZIndex = 1000
+    static let slidingCellBaseZIndex = 500
+
     struct SlideTransition {
         enum Direction {
             case expand
@@ -1760,11 +1912,21 @@ private final class FolderTreeCollectionViewLayout: UICollectionViewCompositiona
 
         let direction: Direction
         let anchorFrame: CGRect
+        let anchorIsFirstRow: Bool
+        let hasSiblingBelow: Bool
         let orderByIndexPath: [IndexPath: Int]
 
-        init(direction: Direction, anchorFrame: CGRect, affectedIndexPaths: [IndexPath]) {
+        init(
+            direction: Direction,
+            anchorFrame: CGRect,
+            anchorIsFirstRow: Bool,
+            hasSiblingBelow: Bool,
+            affectedIndexPaths: [IndexPath]
+        ) {
             self.direction = direction
             self.anchorFrame = anchorFrame
+            self.anchorIsFirstRow = anchorIsFirstRow
+            self.hasSiblingBelow = hasSiblingBelow
             var lookup: [IndexPath: Int] = [:]
             lookup.reserveCapacity(affectedIndexPaths.count)
             for (offset, indexPath) in affectedIndexPaths.enumerated() {
@@ -1783,20 +1945,110 @@ private final class FolderTreeCollectionViewLayout: UICollectionViewCompositiona
                 return nil
             }
             if !UIAccessibility.isReduceMotionEnabled {
-                let tuckedY = max(
-                    anchorFrame.minY,
-                    anchorFrame.maxY - copy.frame.height
-                )
+                let tuckedY: CGFloat
+                if anchorIsFirstRow && hasSiblingBelow {
+                    tuckedY = anchorFrame.minY + min(26, anchorFrame.height * 0.5)
+                } else {
+                    tuckedY = max(
+                        anchorFrame.minY,
+                        anchorFrame.maxY - copy.frame.height
+                    )
+                }
                 copy.frame.origin.y = tuckedY
             }
-            copy.alpha = 0
-            copy.zIndex = -(order + 1)
+            // Keep the cell surface opaque so the grouped background behind the
+            // inset-grouped card never bleeds through while sliding; row content
+            // fades independently via `FileBrowserCell`.
+            copy.alpha = 1
+            copy.zIndex = max(1, FolderTreeCollectionViewLayout.slidingCellBaseZIndex - order)
             return copy
         }
     }
 
     var pendingTransition: SlideTransition?
     private var activeTransition: SlideTransition?
+
+    private func cellZIndex(for indexPath: IndexPath) -> Int {
+        if let transition = activeTransition,
+           let order = transition.orderByIndexPath[indexPath]
+        {
+            return max(1, Self.slidingCellBaseZIndex - order)
+        }
+        return Self.baseCellZIndex
+    }
+
+    private func adjustedBackdropAttributes(
+        _ attributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+        let copy = (attributes.copy() as? UICollectionViewLayoutAttributes) ?? attributes
+        copy.zIndex = 0
+        guard let collectionView,
+              collectionView.numberOfSections > 0
+        else {
+            copy.isHidden = true
+            return copy
+        }
+        let itemCount = collectionView.numberOfItems(inSection: 0)
+        guard itemCount >= 1,
+              let firstItem = super.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)),
+              let lastItem = super.layoutAttributesForItem(at: IndexPath(item: itemCount - 1, section: 0))
+        else {
+            copy.isHidden = true
+            return copy
+        }
+        let topInset = min(26, firstItem.frame.height * 0.5)
+        let bottomInset = min(26, lastItem.frame.height * 0.5)
+        let minY = firstItem.frame.minY + topInset
+        let maxY = lastItem.frame.maxY - bottomInset
+        copy.frame = CGRect(
+            x: firstItem.frame.minX,
+            y: minY,
+            width: firstItem.frame.width,
+            height: max(0, maxY - minY)
+        )
+        copy.isHidden = false
+        return copy
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let attributesList = super.layoutAttributesForElements(in: rect) else {
+            return nil
+        }
+        return attributesList.map { attributes in
+            switch attributes.representedElementCategory {
+            case .cell:
+                let copy = (attributes.copy() as? UICollectionViewLayoutAttributes) ?? attributes
+                copy.zIndex = cellZIndex(for: attributes.indexPath)
+                return copy
+            case .decorationView where attributes.representedElementKind == Self.sectionBackdropElementKind:
+                return adjustedBackdropAttributes(attributes)
+            default:
+                return attributes
+            }
+        }
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let attributes = super.layoutAttributesForItem(at: indexPath) else {
+            return nil
+        }
+        let copy = (attributes.copy() as? UICollectionViewLayoutAttributes) ?? attributes
+        copy.zIndex = cellZIndex(for: indexPath)
+        return copy
+    }
+
+    override func layoutAttributesForDecorationView(
+        ofKind elementKind: String,
+        at indexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        guard let attributes = super.layoutAttributesForDecorationView(ofKind: elementKind, at: indexPath) else {
+            return nil
+        }
+        if elementKind == Self.sectionBackdropElementKind {
+            return adjustedBackdropAttributes(attributes)
+        }
+        return attributes
+    }
 
     override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
         super.prepare(forCollectionViewUpdates: updateItems)
