@@ -445,6 +445,100 @@ final class TabsTests: XCTestCase {
         )
     }
 
+    func testBookmarksAndSearchShowTabsButtonAndSelectingTabSwitchesToFiles() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let ideas = try entry(for: writeNote("Ideas.md", in: space), store: store)
+
+        let root = RootTabBarController(store: store)
+        host(root)
+        let files = root.filesController
+        let bookmarks = root.bookmarksViewController
+        let search = root.searchViewController
+        bookmarks.loadViewIfNeeded()
+        search.loadViewIfNeeded()
+
+        // Search always has [options, tabs] (matching Files' [add, tabs]).
+        let searchItems = try XCTUnwrap(search.navigationItem.rightBarButtonItems)
+        XCTAssertEqual(searchItems.count, 2)
+        let searchTabsButton = try XCTUnwrap(searchItems.last as? TabsBarButtonItem)
+
+        // Bookmarks shows only [tabs] when empty, then [filter, tabs] once bookmarked.
+        XCTAssertEqual(bookmarks.navigationItem.rightBarButtonItems?.count, 1)
+        let bookmarksTabsButton = try XCTUnwrap(bookmarks.navigationItem.rightBarButtonItems?.first as? TabsBarButtonItem)
+        XCTAssertEqual(bookmarksTabsButton.tabCount, 0)
+        XCTAssertEqual(searchTabsButton.tabCount, 0)
+
+        try await store.setBookmarked(true, path: ideas.path)
+        try await waitUntil { bookmarks.visibleBookmarkPathsForTesting == ["Ideas.md"] }
+        let bookmarkItems = try XCTUnwrap(bookmarks.navigationItem.rightBarButtonItems)
+        XCTAssertEqual(bookmarkItems.count, 2)
+        XCTAssertTrue(bookmarkItems[0] === bookmarks.fileTypesBarButtonForTesting)
+        XCTAssertTrue(bookmarkItems[1] === bookmarksTabsButton)
+
+        // Opening a tab updates both buttons' counts.
+        files.openFile(ideas, inSpace: space, placement: .newTab)
+        try await settle(files)
+        try await waitUntil { bookmarksTabsButton.tabCount == 1 && searchTabsButton.tabCount == 1 }
+        let tabID = store.tabsState().selectedTabId
+
+        // Switch to Bookmarks and open the tab overview via its button.
+        root.selectSection(.bookmarks)
+        bookmarksTabsButton.primaryAction?.performWithSender(nil, target: nil)
+        let overview = try XCTUnwrap(files.tabOverview)
+
+        // Dismissing with Done stays on Bookmarks.
+        overview.onDone?()
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        XCTAssertEqual(root.currentSection, .bookmarks)
+
+        // Selecting a document tab from Bookmarks switches to Files and reveals it.
+        bookmarksTabsButton.primaryAction?.performWithSender(nil, target: nil)
+        XCTAssertNotNil(files.tabOverview)
+        files.tabActions(selectTab: tabID)
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        try await settle(files)
+        XCTAssertEqual(root.currentSection, .files)
+        XCTAssertEqual(normalized(files.activeDocumentPath), normalized(ideas.path))
+        if files.isCollapsed {
+            XCTAssertTrue(files.filesNavigation.topViewController === files.documentNavigation)
+        }
+
+        // An empty tab opened from Bookmarks or Search returns to that screen
+        // when tapped in the tab overview, instead of jumping back to Files.
+        _ = store.openEmptyTab()
+        let emptyTabID = store.tabsState().selectedTabId
+        root.selectSection(.search)
+        search.view.layoutIfNeeded()
+        searchTabsButton.primaryAction?.performWithSender(nil, target: nil)
+        XCTAssertNotNil(files.tabOverview)
+        files.tabActions(selectTab: emptyTabID)
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        XCTAssertEqual(root.currentSection, .search)
+
+        // Switching to a document tab goes to Files, and tapping the empty tab
+        // again returns to Search (the screen its preview shows).
+        searchTabsButton.primaryAction?.performWithSender(nil, target: nil)
+        files.tabActions(selectTab: tabID)
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        try await settle(files)
+        XCTAssertEqual(root.currentSection, .files)
+        XCTAssertEqual(normalized(files.activeDocumentPath), normalized(ideas.path))
+
+        files.showTabOverview()
+        files.tabActions(selectTab: emptyTabID)
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        XCTAssertEqual(root.currentSection, .search)
+
+        // Same for Bookmarks: tapping the empty tab left on Bookmarks stays there.
+        root.selectSection(.bookmarks)
+        bookmarks.view.layoutIfNeeded()
+        bookmarksTabsButton.primaryAction?.performWithSender(nil, target: nil)
+        XCTAssertNotNil(files.tabOverview)
+        files.tabActions(selectTab: emptyTabID)
+        try await waitUntil { files.tabOverview == nil && root.presentedViewController == nil }
+        XCTAssertEqual(root.currentSection, .bookmarks)
+    }
+
     /// Writes screenshots of the tab overview, the iPad strip and Open Quickly
     /// when `TABS_SNAPSHOT_DIR` is set.
     func testSnapshot() async throws {

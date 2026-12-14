@@ -61,10 +61,17 @@ final class MainSplitViewController: UISplitViewController {
     /// On iPhone, the tab whose first document the user is leaving with Back
     /// (or the back swipe), until the Files list has finished coming on screen.
     private var tabLeavingForFiles: Int32?
+    /// Which app section each empty tab was left on (Files, Search, Bookmarks),
+    /// so tapping that empty tab returns to the screen its preview shows.
+    private var emptyTabSections: [Int32: AppSection] = [:]
 
     /// Called with a note's path just before this view opens an editor for it, so
     /// another tab can close its own editor for the same file.
     var onWillOpenNote: ((String) -> Void)?
+    /// Reports which app section is currently selected in `RootTabBarController`.
+    var currentAppSection: (() -> AppSection)?
+    /// Switches `RootTabBarController` to the requested app section.
+    var onSelectAppSection: ((AppSection) -> Void)?
 
     init(store: NotesStore, thumbnails: TabThumbnailStore? = nil) {
         self.store = store
@@ -287,6 +294,7 @@ final class MainSplitViewController: UISplitViewController {
             showFileDetails(entry, inSpace: space)
             return
         }
+        pruneEmptyTabSections()
         showSelectedTab(highlightRange: highlightRange, reveal: true)
     }
 
@@ -305,7 +313,7 @@ final class MainSplitViewController: UISplitViewController {
             } else if documentContainer?.tabID != nil || documentContainer?.documentPath != nil {
                 showHome()
             }
-            if isCollapsed, reveal || isDocumentOnScreen {
+            if isCollapsed, reveal || isDocumentOnScreen || filesNavigation.topViewController === documentNavigation {
                 showFilesList()
             }
             return
@@ -451,6 +459,7 @@ final class MainSplitViewController: UISplitViewController {
     /// Brings the document column in line with the tabs after Rust changed them
     /// on its own (a Space switch restoring its tabs, a rename, a move, trash).
     private func syncDocumentWithTabs() {
+        pruneEmptyTabSections()
         guard tabOverview == nil, store.revisions.tabs != appliedTabsRevision else { return }
         let state = store.tabsState()
         let selected = state.tabs.first { $0.id == state.selectedTabId }
@@ -589,19 +598,33 @@ final class MainSplitViewController: UISplitViewController {
         captureDocumentThumbnail()
         let state = store.tabsState()
         guard let tab = state.tabs.first(where: { $0.id == state.selectedTabId }),
-              tab.kind == .empty,
-              let view = visibleScreen()?.viewIfLoaded,
-              view.window != nil
+              tab.kind == .empty
         else {
+            return
+        }
+        if tabOverview == nil, let section = currentAppSection?() {
+            emptyTabSections[tab.id] = section
+        }
+        guard let view = visibleScreen()?.viewIfLoaded, view.window != nil else {
             return
         }
         thumbnails.capture(view, forTab: tab.id)
     }
 
+    private func pruneEmptyTabSections() {
+        let emptyIDs = Set(store.tabsState().tabs.filter { $0.kind == .empty }.map(\.id))
+        emptyTabSections = emptyTabSections.filter { emptyIDs.contains($0.key) }
+    }
+
     /// The screen on top in the app: the selected app tab's top screen (on
     /// iPhone in Files, the Files list; on iPad, the document column).
     private func visibleScreen() -> UIViewController? {
-        var screen: UIViewController? = tabBarController?.selectedViewController ?? self
+        var screen: UIViewController?
+        if #available(iOS 18.0, *), let tabBarController {
+            screen = tabBarController.selectedTab?.viewController ?? tabBarController.selectedViewController ?? self
+        } else {
+            screen = tabBarController?.selectedViewController ?? self
+        }
         while let current = screen {
             switch current {
             case let tabs as UITabBarController:
@@ -724,6 +747,7 @@ final class MainSplitViewController: UISplitViewController {
         }
         // Close Open Quickly and, if it was opened from there, the tab overview.
         tabOverview = nil
+        onSelectAppSection?(.files)
         (tabBarController ?? self).dismiss(animated: true)
         open()
     }
@@ -952,16 +976,29 @@ extension MainSplitViewController: DocumentTabActionsDelegate {
     func tabActions(selectTab id: Int32) {
         captureTabPreview()
         changeTabs { _ = store.selectTab(id: id) }
-        if tabOverview != nil {
-            dismissTabOverview(showSelected: true)
+        let selected = store.tabsState().tabs.first { $0.id == id }
+        let targetSection: AppSection
+        if let selected, selected.kind == .empty {
+            targetSection = emptyTabSections[id] ?? .files
         } else {
-            showSelectedTab(reveal: true)
+            emptyTabSections.removeValue(forKey: id)
+            targetSection = .files
+        }
+        onSelectAppSection?(targetSection)
+        let revealFiles = targetSection == .files
+        if tabOverview != nil {
+            dismissTabOverview(showSelected: revealFiles)
+        } else {
+            showSelectedTab(reveal: revealFiles)
         }
     }
 
     func tabActions(closeTabs ids: [Int32]) {
         guard !ids.isEmpty else { return }
         changeTabs { _ = store.closeTabs(ids: ids) }
+        for id in ids {
+            emptyTabSections.removeValue(forKey: id)
+        }
         // With the overview open, the document column catches up when it closes.
         if tabOverview == nil {
             showSelectedTab(reveal: false)
@@ -984,6 +1021,7 @@ extension MainSplitViewController: DocumentTabActionsDelegate {
     func tabActionsNewTab() {
         captureTabPreview()
         changeTabs { _ = store.openEmptyTab() }
+        onSelectAppSection?(.files)
         if tabOverview != nil {
             dismissTabOverview(showSelected: false) { [weak self] in
                 self?.presentOpenQuickly()
@@ -1006,9 +1044,11 @@ extension MainSplitViewController: DocumentTabActionsDelegate {
             return
         }
         let reveal: () -> Void = { [weak self] in
+            self?.onSelectAppSection?(.files)
             self?.revealFileInBrowser(at: path, inSpacePath: spaceRoot)
         }
         if tabOverview != nil {
+            onSelectAppSection?(.files)
             dismissTabOverview(showSelected: false, completion: reveal)
         } else {
             reveal()
@@ -1103,6 +1143,7 @@ extension MainSplitViewController: UINavigationControllerDelegate {
         }
         let returned = changeTabs { store.tabReturnToStart(id: tabID) }
         if returned {
+            emptyTabSections[tabID] = .files
             showSelectedTab(reveal: false)
         }
     }

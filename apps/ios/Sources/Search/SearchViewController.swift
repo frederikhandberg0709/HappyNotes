@@ -70,6 +70,15 @@ final class SearchViewController: UIViewController {
 
     weak var delegate: SearchViewControllerDelegate?
 
+    /// Makes the tabs button for the navigation bar.
+    var makeTabsButton: (() -> UIBarButtonItem?)? {
+        didSet {
+            tabsButton = makeTabsButton?()
+            updateRightBarButtonItems()
+        }
+    }
+    private var tabsButton: UIBarButtonItem?
+
     private let store: NotesStore
 
     private var searchQuery: String = ""
@@ -151,7 +160,7 @@ final class SearchViewController: UIViewController {
         // search controller from viewDidLoad makes UIKit lay the stretching
         // large title out beneath the search field on pull-down.
         configureSearchField()
-        configureOptionsBarButton()
+        updateRightBarButtonItems()
     }
 
     @available(*, unavailable)
@@ -285,8 +294,15 @@ final class SearchViewController: UIViewController {
         definesPresentationContext = true
     }
 
-    private func configureOptionsBarButton() {
-        navigationItem.rightBarButtonItem = optionsButton.barButtonItem
+    /// Keeps the options button at the trailing edge with the tabs button
+    /// beside it, matching Files.
+    private func updateRightBarButtonItems() {
+        let items = [optionsButton.barButtonItem] + (tabsButton.map { [$0] } ?? [])
+        let current = navigationItem.rightBarButtonItems ?? []
+        let changed = current.count != items.count || zip(current, items).contains { $0 !== $1 }
+        if changed {
+            navigationItem.rightBarButtonItems = items
+        }
         updateOptionsBarButton()
     }
 

@@ -26,6 +26,15 @@ protocol BookmarksViewControllerDelegate: AnyObject {
 final class BookmarksViewController: UIViewController {
     weak var delegate: BookmarksViewControllerDelegate?
 
+    /// Makes the tabs button for the navigation bar.
+    var makeTabsButton: (() -> UIBarButtonItem?)? {
+        didSet {
+            tabsButton = makeTabsButton?()
+            updateRightBarButtonItems()
+        }
+    }
+    private var tabsButton: UIBarButtonItem?
+
     private let store: NotesStore
     /// Opens bookmarks in this tab's stack, so Back returns to Bookmarks.
     private(set) lazy var documentNavigator = TabDocumentNavigator(store: store, host: self)
@@ -143,7 +152,7 @@ final class BookmarksViewController: UIViewController {
             configureHeader(header)
         }
         updateSearchAvailability()
-        updateFileTypesBarButton()
+        updateRightBarButtonItems()
         updateEmptyState(hasVisibleRows: !ids.isEmpty)
     }
 
@@ -164,16 +173,25 @@ final class BookmarksViewController: UIViewController {
         )
     }
 
-    /// Shown once there is something to filter (or a filter to undo), filled
-    /// while a file type is selected.
-    private func updateFileTypesBarButton() {
+    /// Updates the trailing bar buttons: the file-type filter (once there is
+    /// something to filter, or a filter to undo), filled while a file type is
+    /// selected, with the tabs button beside it, matching Files. Leaves the bar
+    /// items untouched when unchanged so an open filter menu is not torn down.
+    private func updateRightBarButtonItems() {
         let active = !fileTypes.isEmpty
         fileTypesButton.setActive(active)
-        let shouldShow = !allBookmarks.isEmpty || active
-        if shouldShow, navigationItem.rightBarButtonItem !== fileTypesButton.barButtonItem {
-            navigationItem.rightBarButtonItem = fileTypesButton.barButtonItem
-        } else if !shouldShow, navigationItem.rightBarButtonItem != nil {
-            navigationItem.rightBarButtonItem = nil
+        let shouldShowFilter = !allBookmarks.isEmpty || active
+        var items: [UIBarButtonItem] = []
+        if shouldShowFilter {
+            items.append(fileTypesButton.barButtonItem)
+        }
+        if let tabsButton {
+            items.append(tabsButton)
+        }
+        let current = navigationItem.rightBarButtonItems ?? []
+        let changed = current.count != items.count || zip(current, items).contains { $0 !== $1 }
+        if changed {
+            navigationItem.rightBarButtonItems = items.isEmpty ? nil : items
         }
     }
 

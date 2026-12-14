@@ -18,6 +18,14 @@ import UIKit
 ///
 /// Section names must match the desktop panels (Files, Global Search,
 /// Bookmarks, Settings).
+/// Top-level sections hosted by `RootTabBarController`.
+enum AppSection: Equatable {
+    case files
+    case search
+    case bookmarks
+    case settings
+}
+
 final class RootTabBarController: UITabBarController {
     private enum TabID: String {
         case files
@@ -47,6 +55,17 @@ final class RootTabBarController: UITabBarController {
         super.init(nibName: nil, bundle: nil)
         self.searchViewController.delegate = self
         self.bookmarksViewController.delegate = self
+        self.filesController.currentAppSection = { [weak self] in
+            self?.currentSection ?? .files
+        }
+        self.filesController.onSelectAppSection = { [weak self] section in
+            self?.selectSection(section)
+        }
+        let makeTabsButton: () -> UIBarButtonItem? = { [weak files = self.filesController] in
+            files?.makeTabsButton()
+        }
+        self.searchViewController.makeTabsButton = makeTabsButton
+        self.bookmarksViewController.makeTabsButton = makeTabsButton
         connectDocumentStacks()
     }
 
@@ -144,14 +163,70 @@ final class RootTabBarController: UITabBarController {
         return navigation
     }
 
-    private func switchToFilesTab() {
+    var currentSection: AppSection {
         if #available(iOS 18.0, *) {
-            if let filesTab = tabs.first(where: { $0.identifier == TabID.files.rawValue }) {
-                selectedTab = filesTab
+            if selectedTab is UISearchTab {
+                return .search
+            }
+            switch selectedTab?.identifier {
+            case TabID.bookmarks.rawValue: return .bookmarks
+            case TabID.settings.rawValue: return .settings
+            default: return .files
             }
         } else {
-            selectedIndex = 0
+            switch selectedIndex {
+            case 1: return .search
+            case 2: return .bookmarks
+            case 3: return .settings
+            default: return .files
+            }
         }
+    }
+
+    func selectSection(_ section: AppSection) {
+        if currentSection != section {
+            if #available(iOS 18.0, *) {
+                let target: UITab?
+                switch section {
+                case .files:
+                    target = tabs.first { $0.identifier == TabID.files.rawValue }
+                case .search:
+                    target = tabs.first { $0 is UISearchTab }
+                case .bookmarks:
+                    target = tabs.first { $0.identifier == TabID.bookmarks.rawValue }
+                case .settings:
+                    target = tabs.first { $0.identifier == TabID.settings.rawValue }
+                }
+                if let target {
+                    selectedTab = target
+                }
+            } else {
+                switch section {
+                case .files: selectedIndex = 0
+                case .search: selectedIndex = 1
+                case .bookmarks: selectedIndex = 2
+                case .settings: selectedIndex = 3
+                }
+            }
+        }
+        // Keep the root tab bar visible when switching to a section showing its
+        // root screen (e.g. from a document tab on iPhone to Search/Bookmarks).
+        let documentVisible: Bool
+        switch section {
+        case .search:
+            documentVisible = searchController.topViewController !== searchViewController
+        case .bookmarks:
+            documentVisible = bookmarksController.topViewController !== bookmarksViewController
+        case .files, .settings:
+            documentVisible = false
+        }
+        if !documentVisible {
+            updateRootTabBarVisibility(documentVisible: false, animated: false)
+        }
+    }
+
+    private func switchToFilesTab() {
+        selectSection(.files)
     }
 }
 
