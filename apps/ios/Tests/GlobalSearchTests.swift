@@ -352,8 +352,13 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertTrue(navigation.topViewController === searchVC)
         XCTAssertNotNil(root.filesController.activeDocumentPath)
 
-        // And opening it from Search again closes it in Files.
+        // And opening it from Search again closes it in Files (once the Files
+        // document column has finished animating in).
         root.searchViewController(searchVC, didSelectFile: entry, inSpacePath: space.path, highlightRange: nil)
+        let deadline = Date().addingTimeInterval(2)
+        while root.filesController.activeDocumentPath != nil, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertNil(root.filesController.activeDocumentPath)
         XCTAssertEqual(navigation.viewControllers.count, 2)
 

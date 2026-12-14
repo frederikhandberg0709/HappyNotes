@@ -6,12 +6,14 @@ import UIKit
 /// always places the search tab at the trailing end. The bar minimizes while content
 /// scrolls down so file lists stay in focus, and documents opened on iPhone hide it.
 ///
-/// - Files: the adaptive Space folder contents → document split view.
+/// - Files: the adaptive Space folder contents → document split view, with
+///   document tabs (`MainSplitViewController`, tab overview, Open Quickly).
 /// - Search: Global Search across Spaces (`SearchViewController`). Document
 ///   Search is the editor's own Find (`NoteFindSession`).
 /// - Bookmarks: the active Space's bookmarked files (`BookmarksViewController`).
 ///   Bookmarked documents open inside this tab, so Back returns to Bookmarks.
-///   Search results do the same (`TabDocumentNavigator`).
+///   Search results do the same (`TabDocumentNavigator`). "Open in New Tab" in
+///   either opens the file in a Files tab instead.
 /// - Settings: app preferences backed by `SettingsDto` (`SettingsViewController`).
 ///
 /// Section names must match the desktop panels (Files, Global Search,
@@ -179,6 +181,16 @@ extension RootTabBarController: SearchViewControllerDelegate {
 
     func searchViewController(
         _ controller: SearchViewController,
+        didRequestOpenInNewTab entry: FileEntryDto,
+        inSpacePath spacePath: String,
+        highlightRange: NSRange?
+    ) {
+        switchToFilesTab()
+        filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: highlightRange, placement: .newTab)
+    }
+
+    func searchViewController(
+        _ controller: SearchViewController,
         didRequestRevealFileAt path: String,
         inSpacePath spacePath: String
     ) {
@@ -188,6 +200,15 @@ extension RootTabBarController: SearchViewControllerDelegate {
 }
 
 extension RootTabBarController: BookmarksViewControllerDelegate {
+    func bookmarksViewController(
+        _ controller: BookmarksViewController,
+        didRequestOpenInNewTab entry: FileEntryDto,
+        inSpacePath spacePath: String
+    ) {
+        switchToFilesTab()
+        filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: nil, placement: .newTab)
+    }
+
     func bookmarksViewController(
         _ controller: BookmarksViewController,
         didRequestRevealFileAt path: String,
@@ -233,18 +254,20 @@ extension RootTabBarController: UITabBarControllerDelegate {
 
 extension UIViewController {
     /// Documents get the whole screen on iPhone. Hides the root tab bar while a
-    /// document is on screen in a collapsed split view (or pushed in a compact tab)
-    /// and brings it back when the document leaves. Expanded (iPad) layouts always
-    /// keep the tab bar visible.
+    /// document is on screen in a compact-width app and brings it back when the
+    /// document leaves. Regular-width (iPad) layouts always keep the tab bar
+    /// visible.
     ///
     /// `hidesBottomBarWhenPushed` can't do this because the collapsed split view
     /// pushes the document's column, not the document itself.
     func updateRootTabBarVisibility(documentVisible: Bool, animated: Bool) {
         guard let tabBarController else { return }
-        // Documents pushed outside the Files split view (from Bookmarks) count as
-        // collapsed on compact widths.
-        let collapsed = splitViewController?.isCollapsed
-            ?? (tabBarController.traitCollection.horizontalSizeClass == .compact)
+        // Compact means the app's own width (iPhone, narrow iPad windows), read
+        // from the tab bar controller. Not from the split view: on iPad, a
+        // visible tab bar can make the split view compact and a hidden one
+        // regular, so deciding from it would hide and show the tab bar in a loop
+        // (and collapse and expand the Files split view with it).
+        let collapsed = tabBarController.traitCollection.horizontalSizeClass == .compact
         let hide = documentVisible && collapsed
         if #available(iOS 18.0, *) {
             guard tabBarController.isTabBarHidden != hide else { return }

@@ -54,7 +54,7 @@ final class BookmarksTests: XCTestCase {
         screen.setFilterForTesting("")
 
         let menu = try XCTUnwrap(screen.contextMenuForTesting(path: "Ideas.md"))
-        XCTAssertEqual(flattenMenuActions(menu).map(\.title), ["Open", "Show in Files", "Copy Path", "Remove Bookmark"])
+        XCTAssertEqual(flattenMenuActions(menu).map(\.title), ["Open", "Open in New Tab", "Show in Files", "Copy Path", "Remove Bookmark"])
 
         let ideasBookmark = try XCTUnwrap(store.bookmarks().first { $0.path == "Ideas.md" })
         screen.remove(ideasBookmark)
@@ -238,16 +238,17 @@ final class BookmarksTests: XCTestCase {
             kind: bookmark.kind
         )
 
-        // Open in Files, then from Bookmarks: Files closes its editor.
+        // Open in Files, then from Bookmarks: Files closes its editor. (The Files
+        // document column animates in, so its changes land once it settles.)
         root.filesController.openSearchResultFile(entry, inSpacePath: space.path, highlightRange: nil)
         XCTAssertNotNil(root.filesController.activeDocumentPath)
         screen.open(bookmark)
-        XCTAssertNil(root.filesController.activeDocumentPath)
+        try await waitUntil { root.filesController.activeDocumentPath == nil }
         XCTAssertEqual(navigation.viewControllers.count, 2)
 
         // Opening it in Files again closes the Bookmarks editor.
         root.filesController.openSearchResultFile(entry, inSpacePath: space.path, highlightRange: nil)
-        XCTAssertNotNil(root.filesController.activeDocumentPath)
+        try await waitUntil { root.filesController.activeDocumentPath != nil }
         XCTAssertEqual(navigation.viewControllers.count, 1)
     }
 

@@ -11,7 +11,7 @@ use notes_ffi::{
     CanvasRenameCardResultDto, CanvasSizeDto, EntryKindDto, GuideRectDto, HttpResponseDto,
     InlineFormatDto, MediaAlignmentDto, MediaFolderModeDto, NewCanvasCardDto, NotesController,
     NotesError, PlatformHttpFetcher, PlatformTrashProvider, PresentationRequestDto,
-    SearchOptionsDto, SpaceIconDto, ThemeModeDto, Utf16TextEditDto,
+    SearchOptionsDto, SpaceIconDto, TabKindDto, TabPlacementDto, ThemeModeDto, Utf16TextEditDto,
 };
 
 const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
@@ -823,4 +823,97 @@ fn settings_helpers_and_persistence_round_trip_through_ffi() {
     // Reloading from the same data directory preserves all settings.
     let reloaded = NotesController::new(data_dir.to_string_lossy().into_owned());
     assert_eq!(reloaded.settings(), saved);
+}
+
+#[test]
+fn tabs_open_select_close_move_and_feed_quick_open_through_ffi() {
+    let tmp = TempWorkspace::new("tabs");
+    let data_dir = tmp.path().join("app_data");
+    let spaces_parent = tmp.path().join("spaces");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&spaces_parent).unwrap();
+    let controller = NotesController::new(data_dir.to_string_lossy().into_owned());
+    let space = controller
+        .create_space(spaces_parent.to_string_lossy().into_owned(), "Tabs".into())
+        .unwrap();
+    let note = Path::new(&space).join("Ideas.md");
+    let photo = Path::new(&space).join("Photo.png");
+    let paper = Path::new(&space).join("Paper.pdf");
+    fs::write(&note, "# Ideas").unwrap();
+    fs::write(&photo, TINY_PNG).unwrap();
+    fs::write(&paper, "pdf").unwrap();
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+
+    let state = controller.tabs_state();
+    assert!(state.tabs.is_empty() && state.is_home_selected);
+    assert!(controller.can_open_in_tab(path(&note)));
+    assert!(!controller.can_open_in_tab(path(&paper)));
+    assert!(controller
+        .open_file_tab(path(&paper), TabPlacementDto::NewTab)
+        .is_err());
+
+    let revision = controller.revisions().tabs;
+    let ideas = controller
+        .open_file_tab(path(&note), TabPlacementDto::SelectedTab)
+        .unwrap();
+    assert!(ideas.created_new);
+    assert!(controller.revisions().tabs != revision);
+    let empty = controller.open_empty_tab();
+    let filled = controller
+        .open_file_tab(path(&photo), TabPlacementDto::Reuse)
+        .unwrap();
+    assert_eq!(filled.tab_id, empty);
+    assert_eq!(filled.kind, TabKindDto::Image);
+
+    let state = controller.tabs_state();
+    assert_eq!(state.tabs.len(), 2);
+    assert_eq!(state.selected_tab_id, empty);
+    assert_eq!(state.tabs[0].base_name, "Ideas");
+    assert_eq!(state.tabs[0].visible_extension, ".md");
+    assert_eq!(state.tabs[1].kind, TabKindDto::Image);
+    assert!(state.tabs[0].path.as_deref().unwrap().ends_with("Ideas.md"));
+
+    assert!(controller.move_tab(1, 0));
+    assert_eq!(controller.tabs_state().tabs[0].id, empty);
+    assert!(controller.select_tab(ideas.tab_id));
+    controller.select_adjacent_tab(false);
+    assert_eq!(controller.tabs_state().selected_tab_id, empty);
+    controller.select_adjacent_tab(true);
+    assert_eq!(controller.tabs_state().selected_tab_id, ideas.tab_id);
+
+    controller.refresh_quick_open_from_tabs(None);
+    let hits = controller.search_quick_open(String::new(), 20).items;
+    let active = hits.iter().find(|hit| hit.is_active_tab).unwrap();
+    assert_eq!(active.name, "Ideas.md");
+
+    // Each tab has its own history: opening the photo in the Ideas tab pushes Ideas.
+    let notes2 = Path::new(&space).join("Plan.md");
+    fs::write(&notes2, "# Plan").unwrap();
+    controller
+        .open_file_tab(path(&notes2), TabPlacementDto::SelectedTab)
+        .unwrap();
+    let tab = controller
+        .tabs_state()
+        .tabs
+        .into_iter()
+        .find(|tab| tab.id == ideas.tab_id)
+        .unwrap();
+    assert_eq!(tab.title, "Plan.md");
+    assert_eq!(tab.back.len(), 1);
+    assert_eq!(tab.back[0].title, "Ideas.md");
+    assert_eq!(tab.back[0].base_name, "Ideas");
+    assert!(controller.tab_go_back(ideas.tab_id, 1));
+    assert!(!controller.tab_go_back(ideas.tab_id, 1));
+    let tab = controller.tabs_state().tabs.into_iter().find(|tab| tab.id == ideas.tab_id).unwrap();
+    assert_eq!(tab.title, "Ideas.md");
+    assert_eq!(tab.forward[0].title, "Plan.md");
+    assert!(controller.tab_go_forward(ideas.tab_id, 1));
+
+    let closed = controller.close_tabs(vec![ideas.tab_id]);
+    assert!(closed.closed);
+    assert_eq!(closed.selected_tab_id, empty);
+    let closed = controller.close_tabs(vec![empty]);
+    assert!(closed.is_home_selected);
+    assert_eq!(closed.selected_tab_id, 0);
+    assert!(controller.tabs_state().tabs.is_empty());
 }

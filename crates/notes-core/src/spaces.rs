@@ -198,6 +198,28 @@ impl SpaceRegistry {
         self.apply(entries, true);
     }
 
+    /// Like [`Self::remember_tabs`], but leaves the Spaces revision alone: a
+    /// Space's tabs are not shown in any Spaces list, so tab changes should not
+    /// make frontends reload it.
+    pub fn store_tabs(&mut self, path: &Path, tabs: SavedWindowTabs) {
+        let key = canonical(path);
+        let tabs = remembered_tabs(tabs);
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| canonical(&entry.path) == key)
+        else {
+            return;
+        };
+        if entry.tabs.as_ref() == Some(&tabs) {
+            return;
+        }
+        entry.tabs = Some(tabs);
+        if let Some(store_path) = self.store_path.as_deref() {
+            let _ = save_entries(store_path, &self.entries);
+        }
+    }
+
     pub fn saved_tabs(&self, path: &Path) -> SavedWindowTabs {
         let key = canonical(path);
         self.entries

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 @MainActor
 protocol FileBrowserDelegate: AnyObject {
     func fileBrowser(_ controller: FileBrowserViewController, didSelectFile entry: FileEntryDto, inSpace space: SpaceDto)
+    func fileBrowser(_ controller: FileBrowserViewController, didRequestOpenInNewTab entry: FileEntryDto, inSpace space: SpaceDto)
     func fileBrowser(_ controller: FileBrowserViewController, didSelectSpace space: SpaceDto)
     func fileBrowserDidRequestOpenSpace(_ controller: FileBrowserViewController)
     func fileBrowserDidRequestNewSpaceInFolder(_ controller: FileBrowserViewController)
@@ -26,6 +27,15 @@ final class FileBrowserViewController: UIViewController {
     private static let inlineTitleRevealOffset: CGFloat = 44
 
     weak var delegate: FileBrowserDelegate?
+
+    /// Makes the tabs button. It shows in compact width (iPhone), where the
+    /// Files list is the screen you return to between documents; on iPad the
+    /// document column beside the list has it.
+    var makeTabsButton: (() -> UIBarButtonItem?)? {
+        didSet { updateTabsButton() }
+    }
+    private var tabsButton: UIBarButtonItem?
+    private var addButton: UIBarButtonItem?
 
     private let store: NotesStore
     private let isSpaceRoot: Bool
@@ -99,6 +109,7 @@ final class FileBrowserViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        updateTabsButton()
         navigationController?.navigationBar.prefersLargeTitles = true
 
         if splitViewController?.isCollapsed == true,
@@ -225,7 +236,9 @@ final class FileBrowserViewController: UIViewController {
             menu: newMenu
         )
         addButton.accessibilityLabel = "Create Note, Canvas, or Folder"
+        self.addButton = addButton
         navigationItem.rightBarButtonItem = addButton
+        updateTabsButton()
 
         if isSpaceRoot {
             refreshSpaceHeader()
@@ -514,7 +527,24 @@ final class FileBrowserViewController: UIViewController {
             directoryPath: folderPath
         )
         child.delegate = delegate
+        child.makeTabsButton = makeTabsButton
         navigationController?.pushViewController(child, animated: true)
+    }
+
+    /// Shows the tabs button when the Files list is a screen of its own (the
+    /// split view is collapsed, as on iPhone). `MainSplitViewController` calls
+    /// this when the split view collapses or expands.
+    func updateTabsButton() {
+        guard isViewLoaded, let addButton else { return }
+        let showTabs = (splitViewController?.isCollapsed ?? true) && makeTabsButton != nil
+        if showTabs, tabsButton == nil {
+            tabsButton = makeTabsButton?()
+        } else if !showTabs {
+            tabsButton = nil
+        }
+        // The add button stays first: `updateNewItemButtonState` enables it via
+        // `rightBarButtonItem`.
+        navigationItem.rightBarButtonItems = [addButton] + (tabsButton.map { [$0] } ?? [])
     }
 
     private func handleWorkspaceUpdated() {
@@ -945,7 +975,19 @@ final class FileBrowserViewController: UIViewController {
             self?.trash(entry: entry)
         }
 
-        var sections: [UIMenuElement] = [fileActions]
+        var sections: [UIMenuElement] = []
+        if !entry.isDir, store.canOpenInTab(path: entry.path) {
+            sections.append(UIMenu(options: .displayInline, children: [
+                UIAction(
+                    title: "Open in New Tab",
+                    image: UIImage(systemName: "plus.square.on.square")
+                ) { [weak self] _ in
+                    guard let self, let space = self.currentSpace else { return }
+                    self.delegate?.fileBrowser(self, didRequestOpenInNewTab: entry, inSpace: space)
+                },
+            ]))
+        }
+        sections.append(fileActions)
         if let bookmarkAction = BookmarkMenuAction.make(store: store, path: entry.path, isDirectory: entry.isDir, presenter: self) {
             sections.append(UIMenu(options: .displayInline, children: [bookmarkAction]))
         }

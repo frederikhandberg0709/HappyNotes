@@ -52,6 +52,8 @@ pub use dto::{
     QuickOpenRecentInputDto, QuickOpenResponseDto, QuickOpenTabInputDto, ReferenceRelocationDto,
     SearchOptionsDto, SearchResponseDto, SettingsConstantsDto, SettingsDto, SpaceDto, SpaceIconDto,
     SpaceSearchResultDto, TextRangeDto, ThemeModeDto, ValidatedMediaFolderDto, WindowStyleDto,
+    CloseTabResultDto, OpenFileTabResultDto, TabDto, TabHistoryEntryDto, TabKindDto, TabPlacementDto,
+    TabsStateDto,
 };
 pub use editor_dto::{
     ActiveFormatsDto, BlockTypeDto, CodeBlockFormatDto, CodeLanguageInfoDto, ColumnSideDto,
@@ -524,6 +526,84 @@ impl NotesController {
     pub fn search_quick_open(&self, query: String, limit: u32) -> QuickOpenResponseDto {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.search_quick_open(&query, limit as usize).into()
+    }
+
+    /// Re-indexes the active Space for quick open, adding the open tabs and
+    /// recent files kept by the controller (`tabs_state`), so an empty query
+    /// lists recent and open files first.
+    pub fn refresh_quick_open_from_tabs(&self, active_file: Option<String>) -> u64 {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let active_path = active_file.map(PathBuf::from);
+        guard.refresh_quick_open_from_tabs(active_path.as_deref()) as u64
+    }
+
+    // -------------------------------------------------------------------------
+    // Tabs (the active Space's open documents, saved per Space)
+    // -------------------------------------------------------------------------
+
+    pub fn tabs_state(&self) -> TabsStateDto {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.tabs().into()
+    }
+
+    /// Whether `path` can be opened in a tab (notes, canvases, images, videos).
+    pub fn can_open_in_tab(&self, path: String) -> bool {
+        CoreNotesController::tab_kind_for_path(Path::new(&path)).is_some()
+    }
+
+    /// Opens `path` in a tab picked by `placement`. Fails for folders and files
+    /// that open outside tabs.
+    pub fn open_file_tab(
+        &self,
+        path: String,
+        placement: TabPlacementDto,
+    ) -> Result<OpenFileTabResultDto, NotesError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard
+            .open_file_tab(Path::new(&path), placement.into())?
+            .into())
+    }
+
+    pub fn open_empty_tab(&self) -> i32 {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.open_empty_tab()
+    }
+
+    pub fn select_tab(&self, tab_id: i32) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.select_tab(tab_id)
+    }
+
+    /// Closes `tab_ids` in order. When the selected tab closes, the tab before it
+    /// (or after it, or Home) is selected, as on desktop.
+    pub fn close_tabs(&self, tab_ids: Vec<i32>) -> CloseTabResultDto {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.close_tabs(&tab_ids).into()
+    }
+
+    /// Goes `steps` files back in tab `tab_id`'s own history. False when the tab
+    /// has fewer files to go back to.
+    pub fn tab_go_back(&self, tab_id: i32, steps: u32) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.step_tab_history(tab_id, steps as usize, false)
+    }
+
+    /// Goes `steps` files forward in tab `tab_id`'s own history.
+    pub fn tab_go_forward(&self, tab_id: i32, steps: u32) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.step_tab_history(tab_id, steps as usize, true)
+    }
+
+    /// Selects the next or previous tab (⌥⌘→ / ⌥⌘← on desktop); past either end
+    /// is Home.
+    pub fn select_adjacent_tab(&self, forward: bool) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.select_adjacent_tab(forward);
+    }
+
+    pub fn move_tab(&self, from_index: u32, to_index: u32) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.move_tab(from_index as usize, to_index as usize)
     }
 
     // -------------------------------------------------------------------------

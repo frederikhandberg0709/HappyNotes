@@ -4,40 +4,76 @@ import UIKit
 /// - `.primary`: Active Space's folder contents browser (`FileBrowserViewController`
 ///   inside a large-title navigation stack, with a Space switcher menu on the Space
 ///   title and native push navigation for subfolders)
-/// - `.secondary`: Active document (`NoteEditorViewController` for Markdown notes,
-///   `MediaViewerViewController` for images and videos,
-///   `DocumentDetailViewController` for other items / empty selection)
+/// - `.secondary`: the selected document tab (`NoteEditorViewController` for
+///   Markdown notes, `MediaViewerViewController` for images and videos,
+///   `DocumentDetailViewController` for canvases and other files, or a placeholder),
+///   wrapped in a `DocumentTabContainerViewController` that adds the tabs button
+///   and, on iPad, the tab strip.
+///
+/// ## Tabs
+///
+/// Rust (`WindowTabs`) owns the tabs: their order, the selection, one tab per
+/// file, renames, moves, trash, and saving each Space's tabs. Only the selected
+/// tab has a live document screen (and, for a note, a `NoteSession`); the others
+/// are records with a preview image (`TabThumbnailStore`). Tapping a file in Files
+/// opens it in the selected tab, like following a link in Safari; **Open in New
+/// Tab**, **New Tab** and **Open Quickly** add tabs. The tab overview
+/// (`TabOverviewViewController`) shows every tab as a card.
 ///
 /// Automatically collapses into a native navigation stack on iPhone (compact)
 /// and adapts across iPad Split View, Slide Over, and Stage Manager.
 final class MainSplitViewController: UISplitViewController {
     private let store: NotesStore
+    private let thumbnails: TabThumbnailStore
     private let spaceActionCoordinator: SpaceActionCoordinator
     let fileBrowser: FileBrowserViewController
     let filesNavigation: UINavigationController
-    private let documentDetail: DocumentDetailViewController
+    /// The document column. Its stack is the selected tab's own history: the
+    /// files it showed before, then the current file on top, so Back returns to
+    /// the previous file in that tab. Only the top screen is loaded; the others
+    /// load when you go back to them. Changing this stack (instead of setting a
+    /// new secondary view controller) keeps the collapsed iPhone stack from
+    /// piling up old documents.
+    let documentNavigation = UINavigationController()
 
     private var activeSpace: SpaceDto?
-    private var activeNoteEditor: NoteEditorViewController?
-    private var activeMediaViewer: MediaViewerViewController?
+    private var tabsObserver: NSObjectProtocol?
+    /// The tabs revision after this controller's own last change. The change
+    /// notification arrives a moment later; matching it means there is nothing
+    /// to sync (the document column already followed the change).
+    private var appliedTabsRevision: UInt64?
+    private(set) weak var tabOverview: TabOverviewViewController?
+    /// The latest document-column change requested while a transition was
+    /// running (see `updateDocumentColumn`).
+    private var pendingColumnUpdate: (() -> Void)?
+    /// The document column's stack when it last finished a transition, to tell
+    /// a Back (the stack shrank) from other changes.
+    private var shownDocumentStackKeys: [String] = []
+    private var overviewOpenedFromDocument = false
 
     /// Called with a note's path just before this view opens an editor for it, so
     /// another tab can close its own editor for the same file.
     var onWillOpenNote: ((String) -> Void)?
 
-    init(store: NotesStore) {
+    init(store: NotesStore, thumbnails: TabThumbnailStore? = nil) {
         self.store = store
+        self.thumbnails = thumbnails ?? .shared
         self.spaceActionCoordinator = SpaceActionCoordinator(store: store)
         self.fileBrowser = FileBrowserViewController(store: store)
         self.filesNavigation = UINavigationController(rootViewController: fileBrowser)
         self.filesNavigation.navigationBar.prefersLargeTitles = true
-        self.documentDetail = DocumentDetailViewController(store: store)
         super.init(style: .doubleColumn)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        if let tabsObserver {
+            store.notificationCenter.removeObserver(tabsObserver)
+        }
     }
 
     override func viewDidLoad() {
@@ -52,6 +88,7 @@ final class MainSplitViewController: UISplitViewController {
         preferredPrimaryColumnWidthFraction = 0.32
 
         fileBrowser.delegate = self
+        fileBrowser.makeTabsButton = { [weak self] in self?.makeTabsButton() }
 
         spaceActionCoordinator.onSelectSpace = { [weak self] space in
             self?.selectSpace(space)
@@ -61,7 +98,19 @@ final class MainSplitViewController: UISplitViewController {
         }
 
         setViewController(filesNavigation, for: .primary)
-        setViewController(documentDetail, for: .secondary)
+        documentNavigation.delegate = self
+        setViewController(documentNavigation, for: .secondary)
+        showHome()
+
+        tabsObserver = store.notificationCenter.addObserver(
+            forName: NotesStore.tabsDidChangeNotification,
+            object: store,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncDocumentWithTabs()
+            }
+        }
 
         restoreInitialSpace()
         #if DEBUG
@@ -69,7 +118,7 @@ final class MainSplitViewController: UISplitViewController {
            argIndex + 1 < ProcessInfo.processInfo.arguments.count
         {
             let path = ProcessInfo.processInfo.arguments[argIndex + 1]
-            openMarkdownNote(at: path, inSpace: activeSpace)
+            openFile(Self.fileEntry(forPath: path), inSpace: activeSpace, placement: .selectedTab)
         }
         #endif
     }
@@ -79,26 +128,53 @@ final class MainSplitViewController: UISplitViewController {
         activeSpace?.path
     }
 
-    /// Path of the currently open document in the detail column, if any.
+    /// Path of the document open in the document column, if any.
     var activeDocumentPath: String? {
         activeNoteEditor?.notePath ?? activeMediaViewer?.filePath
     }
 
-    /// Saves the currently open note if it has unsaved modifications (invoked
-    /// when backgrounding, resigning active, or disconnecting a scene).
+    /// What the document column shows on top, wrapped with the tab chrome.
+    var documentContainer: DocumentTabContainerViewController? {
+        documentNavigation.topViewController as? DocumentTabContainerViewController
+    }
+
+    /// The document column's screens, oldest first (for tests).
+    var documentStack: [DocumentTabContainerViewController] {
+        documentNavigation.viewControllers.compactMap { $0 as? DocumentTabContainerViewController }
+    }
+
+    private var activeNoteEditor: NoteEditorViewController? {
+        documentContainer?.content as? NoteEditorViewController
+    }
+
+    private var activeMediaViewer: MediaViewerViewController? {
+        documentContainer?.content as? MediaViewerViewController
+    }
+
+    /// Whether the document column is on screen (always on iPad; on iPhone when
+    /// a document is pushed over the Files list).
+    private var isDocumentOnScreen: Bool {
+        !isCollapsed || documentNavigation.viewIfLoaded?.window != nil
+    }
+
+    /// Saves the open note if it has unsaved changes and keeps a fresh preview of
+    /// it for the tab overview (when backgrounding, resigning active, or
+    /// disconnecting a scene).
     func saveOpenNoteIfNeeded() {
+        captureDocumentThumbnail()
         activeNoteEditor?.triggerAutosaveImmediately()
     }
 
     /// Closes the open note if it is `path` (another tab is about to open it), so
-    /// two sessions never edit one file. Pending edits are saved first.
+    /// two sessions never edit one file. Pending edits are saved first. The note's
+    /// tab stays; selecting it again reopens the note here.
     func releaseNote(atPath path: String) {
         guard let editor = activeNoteEditor,
               BookmarkManager.normalizePath(editor.notePath) == BookmarkManager.normalizePath(path)
         else {
             return
         }
-        showPlaceholderDetail()
+        showHome()
         if isCollapsed {
             show(.primary)
         }
@@ -113,7 +189,7 @@ final class MainSplitViewController: UISplitViewController {
     /// directly to `folderPath`, preserving every intermediate ancestor for Back navigation.
     func navigateToFolder(at folderPath: String, inSpacePath spacePath: String) {
         guard let space = resolveSpace(forPath: spacePath) else { return }
-        switchToSpaceIfNeeded(space, resetDetail: false)
+        switchToSpaceIfNeeded(space)
         setBrowserStack(toDirectory: folderPath, inSpace: space)
         if isCollapsed {
             show(.primary)
@@ -127,38 +203,466 @@ final class MainSplitViewController: UISplitViewController {
         navigateToFolder(at: parentDir, inSpacePath: spacePath)
     }
 
-    /// Opens a file result from Global Search in its owning Space, syncing the
-    /// Files browser stack to its parent folder and jumping to `highlightRange`
-    /// when opening a Markdown content match.
+    /// Opens a file from Search or Bookmarks in its owning Space, syncing the Files
+    /// browser stack to its parent folder and jumping to `highlightRange` when
+    /// opening a Markdown content match. `placement` picks the tab; the file opens
+    /// once its Space is open, since each Space has its own tabs.
     func openSearchResultFile(
         _ entry: FileEntryDto,
         inSpacePath spacePath: String,
-        highlightRange: NSRange?
+        highlightRange: NSRange?,
+        placement: TabPlacementDto = .selectedTab
     ) {
         guard let space = resolveSpace(forPath: spacePath) else { return }
         if entry.isDir {
             navigateToFolder(at: entry.path, inSpacePath: space.path)
             return
         }
-
-        switchToSpaceIfNeeded(space, resetDetail: false)
         let parentDir = URL(fileURLWithPath: entry.path).deletingLastPathComponent().path
-        setBrowserStack(toDirectory: parentDir, inSpace: space)
+        whenSpaceIsOpen(space) { [weak self] in
+            guard let self else { return }
+            self.setBrowserStack(toDirectory: parentDir, inSpace: space)
+            self.openFile(entry, inSpace: space, placement: placement, highlightRange: highlightRange)
+        }
+    }
 
-        switch entry.kind {
-        case .markdown:
-            openMarkdownNote(at: entry.path, inSpace: space, highlightRange: highlightRange)
-        case .image, .video:
-            openMediaFile(entry)
-        default:
-            activeNoteEditor?.triggerAutosaveImmediately()
-            activeNoteEditor = nil
-            activeMediaViewer = nil
-            documentDetail.showFile(entry, inSpace: space)
-            setViewController(documentDetail, for: .secondary)
+    // MARK: - Opening Files in Tabs
+
+    /// Opens `entry` in a tab picked by `placement` and shows it. Files that can't
+    /// be tabs (PDFs, archives…) open in the file details screen instead.
+    func openFile(
+        _ entry: FileEntryDto,
+        inSpace space: SpaceDto?,
+        placement: TabPlacementDto,
+        highlightRange: NSRange? = nil
+    ) {
+        guard !entry.isDir else { return }
+        guard store.canOpenInTab(path: entry.path) else {
+            showFileDetails(entry, inSpace: space)
+            return
+        }
+        captureDocumentThumbnail()
+        do {
+            try changeTabs { try store.openFileTab(path: entry.path, placement: placement) }
+        } catch {
+            showFileDetails(entry, inSpace: space)
+            return
+        }
+        showSelectedTab(highlightRange: highlightRange, reveal: true)
+    }
+
+    /// Shows the selected tab in the document column. `reveal` brings the
+    /// document on screen on iPhone; Home and empty tabs show the Files list there.
+    func showSelectedTab(highlightRange: NSRange? = nil, reveal: Bool) {
+        let state = store.tabsState()
+        let tab = state.tabs.first { $0.id == state.selectedTabId }
+
+        guard let tab, let entry = tab.fileEntry else {
+            if let tab, tab.kind == .empty {
+                if documentContainer?.tabID != tab.id {
+                    showDocument(makeEmptyTabContent(), tabID: tab.id, path: nil)
+                }
+            } else if documentContainer?.tabID != nil || documentContainer?.documentPath != nil {
+                showHome()
+            }
+            if isCollapsed, reveal || isDocumentOnScreen {
+                show(.primary)
+            }
+            return
+        }
+
+        updateDocumentColumn { [weak self] in
+            // Re-read the tabs: by now they may have changed again.
+            guard let self else { return }
+            let state = self.store.tabsState()
+            guard let tab = state.tabs.first(where: { $0.id == state.selectedTabId }),
+                  let entry = tab.fileEntry
+            else {
+                return
+            }
+            self.applyHistoryStack(of: tab, current: entry, highlightRange: highlightRange)
+        }
+        // Expanded (iPad), the document column is always on screen; asking the
+        // split view to show it there would disturb the Files column.
+        if reveal, isCollapsed {
             show(.secondary)
         }
     }
+
+    /// Whether a document-column change is waiting for a transition to end.
+    var hasPendingDocumentColumnUpdate: Bool {
+        pendingColumnUpdate != nil
+    }
+
+    /// Applies a change to the document column's stack now, or, while a
+    /// navigation transition is running (on iPhone the column itself may still
+    /// be sliding in), right after it ends. UIKit would otherwise defer the
+    /// change and replay it later on a stack that has moved on. Only the latest
+    /// waiting change runs.
+    private func updateDocumentColumn(_ update: @escaping () -> Void) {
+        guard let coordinator = documentNavigation.transitionCoordinator else {
+            pendingColumnUpdate = nil
+            update()
+            return
+        }
+        let alreadyWaiting = pendingColumnUpdate != nil
+        pendingColumnUpdate = update
+        guard !alreadyWaiting else { return }
+        let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            DispatchQueue.main.async { self?.flushDocumentColumnUpdate() }
+        }
+        if !queued {
+            DispatchQueue.main.async { [weak self] in self?.flushDocumentColumnUpdate() }
+        }
+    }
+
+    private func flushDocumentColumnUpdate() {
+        guard let update = pendingColumnUpdate else { return }
+        pendingColumnUpdate = nil
+        updateDocumentColumn(update)
+    }
+
+    /// Makes the document column's stack match `tab`'s history (earlier files,
+    /// then `current` on top) with the smallest change: nothing, a push (a file
+    /// opened in the tab, or Forward), a pop (Back), or a rebuild (another tab).
+    private func applyHistoryStack(of tab: TabDto, current: FileEntryDto, highlightRange: NSRange?) {
+        let sources = tab.back.compactMap { entry -> DocumentTabSource? in
+            guard let fileEntry = entry.fileEntry else { return nil }
+            return DocumentTabSource(tabID: tab.id, kind: entry.kind, entry: fileEntry)
+        } + [DocumentTabSource(tabID: tab.id, kind: tab.kind, entry: current)]
+        let desiredKeys = sources.map(Self.key(for:))
+        let stack = documentStack
+        let stackKeys = stack.map(Self.key(for:))
+        let animated = isDocumentOnScreen && documentNavigation.viewIfLoaded?.window != nil
+
+        if stackKeys == desiredKeys, let top = stack.last {
+            if let highlightRange, let editor = top.content as? NoteEditorViewController {
+                editor.revealSearchMatch(utf16Range: highlightRange)
+            }
+            return
+        }
+
+        captureDocumentThumbnail()
+        activeNoteEditor?.triggerAutosaveImmediately()
+
+        if !stack.isEmpty, stackKeys == Array(desiredKeys.dropLast()), let source = sources.last {
+            // A file opened in this tab (or Forward): push it.
+            documentNavigation.pushViewController(
+                makeContainer(for: source, highlightRange: highlightRange, opening: true),
+                animated: animated
+            )
+            if !animated {
+                releaseHiddenDocuments()
+            }
+            return
+        }
+
+        if desiredKeys.count < stackKeys.count, Array(stackKeys.prefix(desiredKeys.count)) == desiredKeys {
+            // Back: pop to the earlier file.
+            let target = stack[desiredKeys.count - 1]
+            if let highlightRange, let editor = target.content as? NoteEditorViewController {
+                editor.revealSearchMatch(utf16Range: highlightRange)
+            }
+            documentNavigation.popToViewController(target, animated: animated)
+            return
+        }
+
+        // Another tab, or the history changed (a rename, a move, trash): rebuild,
+        // keeping the top screen when it still shows the same file.
+        var screens: [UIViewController] = sources.dropLast().map { makeContainer(for: $0, highlightRange: nil) }
+        if let top = stack.last, Self.key(for: top) == desiredKeys.last {
+            screens.append(top)
+        } else if let source = sources.last {
+            screens.append(makeContainer(for: source, highlightRange: highlightRange, opening: true))
+        }
+        documentNavigation.setViewControllers(screens, animated: false)
+    }
+
+    private static func key(for source: DocumentTabSource) -> String {
+        "\(source.tabID)|" + BookmarkManager.normalizePath(source.entry.path)
+    }
+
+    private static func key(for container: DocumentTabContainerViewController) -> String {
+        container.source.map(key(for:)) ?? "-"
+    }
+
+    /// Replaces loaded screens below the top with unloaded copies, so only the
+    /// top document is open (one live note per tab, little memory for long
+    /// histories). Going back loads the earlier file again.
+    private func releaseHiddenDocuments() {
+        var screens = documentNavigation.viewControllers
+        guard screens.count > 1 else { return }
+        var changed = false
+        for index in 0..<(screens.count - 1) {
+            guard let container = screens[index] as? DocumentTabContainerViewController,
+                  container.isViewLoaded,
+                  let source = container.source
+            else {
+                continue
+            }
+            screens[index] = makeContainer(for: source, highlightRange: nil)
+            changed = true
+        }
+        if changed {
+            documentNavigation.setViewControllers(screens, animated: false)
+        }
+    }
+
+    /// Brings the document column in line with the tabs after Rust changed them
+    /// on its own (a Space switch restoring its tabs, a rename, a move, trash).
+    private func syncDocumentWithTabs() {
+        guard tabOverview == nil, store.revisions.tabs != appliedTabsRevision else { return }
+        let state = store.tabsState()
+        let selected = state.tabs.first { $0.id == state.selectedTabId }
+        if let container = documentContainer {
+            // A file opened outside tabs (file details) stays until it is left.
+            if container.tabID == nil, container.documentPath != nil {
+                return
+            }
+            if let selected, let current = selected.fileEntry,
+               documentStack.map(Self.key(for:)) == (selected.back.compactMap(\.fileEntry) + [current]).map({
+                   Self.key(for: DocumentTabSource(tabID: selected.id, kind: selected.kind, entry: $0))
+               })
+            {
+                return
+            }
+        }
+        if isDocumentOnScreen {
+            showSelectedTab(reveal: false)
+        } else if documentContainer?.tabID != nil {
+            // iPhone, Files list on screen: drop the stale document; selecting the
+            // tab later reopens it.
+            showHome()
+        }
+    }
+
+    private func showFileDetails(_ entry: FileEntryDto, inSpace space: SpaceDto?) {
+        guard let space = space ?? store.bookmarkSpaceRoot(forPath: entry.path).flatMap(resolveSpace(forPath:)) else { return }
+        let detail = DocumentDetailViewController(store: store)
+        detail.showFile(entry, inSpace: space)
+        showDocument(detail, tabID: nil, path: entry.path)
+        if isCollapsed {
+            show(.secondary)
+        }
+    }
+
+    private func showHome() {
+        showDocument(DocumentDetailViewController(store: store), tabID: nil, path: nil)
+    }
+
+    private func showDocument(_ content: UIViewController, tabID: Int32?, path: String?) {
+        let container = DocumentTabContainerViewController(
+            content: content,
+            tabID: tabID,
+            documentPath: path,
+            store: store,
+            actions: self,
+            tabsButton: makeTabsButton()
+        )
+        updateDocumentColumn { [weak self] in
+            guard let self else { return }
+            self.captureDocumentThumbnail()
+            self.activeNoteEditor?.triggerAutosaveImmediately()
+            self.documentNavigation.setViewControllers([container], animated: false)
+        }
+    }
+
+    /// A screen for one file of a tab's history. Nothing opens until it comes on
+    /// screen. A note is first closed in the other app tabs (Search, Bookmarks):
+    /// right away for the file being opened (`opening`), or when an earlier
+    /// file's screen loads after going back.
+    private func makeContainer(
+        for source: DocumentTabSource,
+        highlightRange: NSRange?,
+        opening: Bool = false
+    ) -> DocumentTabContainerViewController {
+        let content = makeContent(kind: source.kind, entry: source.entry, highlightRange: highlightRange)
+        // Earlier files show their name on the Back button before they load.
+        content.navigationItem.title = source.entry.baseName
+        let container = DocumentTabContainerViewController(
+            content: content,
+            tabID: source.tabID,
+            documentPath: source.entry.path,
+            store: store,
+            actions: self,
+            tabsButton: makeTabsButton()
+        )
+        container.source = source
+        if source.kind == .note {
+            let path = source.entry.path
+            if opening {
+                onWillOpenNote?(path)
+            } else {
+                container.onWillLoadContent = { [weak self] in
+                    self?.onWillOpenNote?(path)
+                }
+            }
+        }
+        return container
+    }
+
+    private func makeContent(kind: TabKindDto, entry: FileEntryDto, highlightRange: NSRange?) -> UIViewController {
+        let spaceRoot = store.bookmarkSpaceRoot(forPath: entry.path) ?? activeSpace?.path
+        switch kind {
+        case .note, .empty:
+            let editor = NoteEditorViewController(store: store, notePath: entry.path, spaceRootPath: spaceRoot)
+            editor.delegate = self
+            if let highlightRange {
+                editor.revealSearchMatch(utf16Range: highlightRange)
+            }
+            return editor
+        case .image, .video:
+            return MediaViewerViewController(store: store, entry: entry)
+        case .canvas:
+            let detail = DocumentDetailViewController(store: store)
+            if let space = spaceRoot.flatMap(resolveSpace(forPath:)) ?? activeSpace {
+                detail.showFile(entry, inSpace: space)
+            }
+            return detail
+        }
+    }
+
+    private func makeEmptyTabContent() -> UIViewController {
+        let empty = EmptyTabViewController()
+        empty.onOpenQuickly = { [weak self] in
+            self?.presentOpenQuickly()
+        }
+        return empty
+    }
+
+    /// Keeps a preview of the open document for the tab overview.
+    private func captureDocumentThumbnail() {
+        guard let container = documentContainer,
+              container.tabID != nil,
+              let path = container.documentPath,
+              let view = container.content.viewIfLoaded,
+              view.window != nil
+        else {
+            return
+        }
+        thumbnails.capture(view, forPath: path)
+    }
+
+    /// Runs a tab change that this controller shows itself, so the change
+    /// notification doesn't re-sync the document column.
+    @discardableResult
+    private func changeTabs<T>(_ body: () throws -> T) rethrows -> T {
+        defer { appliedTabsRevision = store.revisions.tabs }
+        return try body()
+    }
+
+    // MARK: - Tabs Button, Overview and Open Quickly
+
+    func makeTabsButton() -> TabsBarButtonItem {
+        TabsBarButtonItem(
+            store: store,
+            onShowTabs: { [weak self] in self?.showTabOverview() },
+            menuProvider: { [weak self] in self?.makeTabsButtonMenu() ?? [] }
+        )
+    }
+
+    private func makeTabsButtonMenu() -> [UIMenuElement] {
+        let state = store.tabsState()
+        let selected = state.selectedTabId == 0 ? nil : state.selectedTabId
+        var elements: [UIMenuElement] = [
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                    self?.tabActionsNewTab()
+                },
+                UIAction(title: "Open Quickly", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                    self?.presentOpenQuickly()
+                },
+            ]),
+        ]
+        if let selected {
+            elements.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "Close Tab", image: UIImage(systemName: "xmark")) { [weak self] _ in
+                    self?.tabActions(closeTabs: [selected])
+                },
+            ]))
+        }
+        elements.append(UIMenu(options: .displayInline, children: TabMenus.closeManyActions(
+            keepingTab: selected,
+            tabCount: state.tabs.count,
+            delegate: self
+        )))
+        return elements
+    }
+
+    /// Shows every tab as a card.
+    func showTabOverview() {
+        guard tabOverview == nil else { return }
+        captureDocumentThumbnail()
+        overviewOpenedFromDocument = isCollapsed ? isDocumentOnScreen : true
+        let overview = TabOverviewViewController(store: store, thumbnails: thumbnails)
+        overview.actions = self
+        overview.onDone = { [weak self] in
+            self?.dismissTabOverview(showSelected: self?.overviewOpenedFromDocument ?? false)
+        }
+        let navigation = UINavigationController(rootViewController: overview)
+        navigation.isToolbarHidden = false
+        navigation.modalPresentationStyle = .fullScreen
+        navigation.modalTransitionStyle = .crossDissolve
+        tabOverview = overview
+        topPresenter.present(navigation, animated: true)
+    }
+
+    private func dismissTabOverview(showSelected reveal: Bool, completion: (() -> Void)? = nil) {
+        guard let overview = tabOverview, let navigation = overview.navigationController else {
+            showSelectedTab(reveal: reveal)
+            completion?()
+            return
+        }
+        tabOverview = nil
+        // Swap the document while the overview still covers it.
+        showSelectedTab(reveal: reveal)
+        navigation.presentingViewController?.dismiss(animated: true, completion: completion)
+    }
+
+    /// Open Quickly: the chosen file opens in a new tab (or fills an empty one).
+    func presentOpenQuickly() {
+        let quickOpen = QuickOpenViewController.makePresentation(
+            store: store,
+            activeFile: activeDocumentPath,
+            spaceName: activeSpace?.name
+        ) { [weak self] hit in
+            self?.openQuickOpenHit(hit)
+        }
+        topPresenter.present(quickOpen, animated: true)
+    }
+
+    private func openQuickOpenHit(_ hit: QuickOpenHitDto) {
+        guard let path = hit.path else { return }
+        let entry = FileEntryDto(
+            name: hit.name,
+            baseName: hit.baseName,
+            visibleExtension: hit.visibleExtension,
+            path: path,
+            fileUrl: hit.url,
+            isDir: false,
+            kind: FileDisplayFormatting.entryKind(from: hit.kind)
+        )
+        let open = { [weak self] in
+            guard let self else { return }
+            self.openFile(entry, inSpace: self.activeSpace, placement: .reuse)
+        }
+        // Close Open Quickly and, if it was opened from there, the tab overview.
+        tabOverview = nil
+        (tabBarController ?? self).dismiss(animated: true)
+        open()
+    }
+
+    /// The controller that presents modal screens: the root tab bar controller
+    /// (so they cover the whole app) or its topmost presented screen.
+    private var topPresenter: UIViewController {
+        var presenter: UIViewController = tabBarController ?? self
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        return presenter
+    }
+
+    // MARK: - Spaces
 
     private func restoreInitialSpace() {
         let spaces = store.spaces()
@@ -182,7 +686,8 @@ final class MainSplitViewController: UISplitViewController {
         activeSpace = space
         filesNavigation.popToRootViewController(animated: false)
         fileBrowser.showSpace(space)
-        showPlaceholderDetail()
+        // Opening the Space restores its tabs; the change notification shows them.
+        showHome()
     }
 
     private func resolveSpace(forPath spacePath: String) -> SpaceDto? {
@@ -193,7 +698,7 @@ final class MainSplitViewController: UISplitViewController {
         return store.spaces().first(where: { BookmarkManager.normalizePath($0.path) == target })
     }
 
-    private func switchToSpaceIfNeeded(_ space: SpaceDto, resetDetail: Bool) {
+    private func switchToSpaceIfNeeded(_ space: SpaceDto) {
         let sameSpace = activeSpace.map {
             BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(space.path)
         } ?? false
@@ -202,8 +707,22 @@ final class MainSplitViewController: UISplitViewController {
         activeSpace = space
         filesNavigation.popToRootViewController(animated: false)
         fileBrowser.showSpace(space)
-        if resetDetail {
-            showPlaceholderDetail()
+    }
+
+    /// Runs `body` once `space` is the open workspace. Each Space has its own
+    /// tabs, so a file must not be opened in a tab before its Space's tabs load.
+    private func whenSpaceIsOpen(_ space: SpaceDto, _ body: @escaping () -> Void) {
+        let isOpen = store.activeWorkspace().map(BookmarkManager.normalizePath)
+            == BookmarkManager.normalizePath(space.path)
+        switchToSpaceIfNeeded(space)
+        guard !isOpen else {
+            body()
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await self.store.openExistingSpace(space)
+            body()
         }
     }
 
@@ -217,6 +736,7 @@ final class MainSplitViewController: UISplitViewController {
                 directoryPath: folderPath
             )
             child.delegate = self
+            child.makeTabsButton = fileBrowser.makeTabsButton
             stack.append(child)
         }
         filesNavigation.setViewControllers(stack, animated: false)
@@ -262,78 +782,229 @@ final class MainSplitViewController: UISplitViewController {
             activeSpace = nil
             filesNavigation.popToRootViewController(animated: false)
             fileBrowser.clearSpace()
-            showPlaceholderDetail()
+            showHome()
         }
     }
 
-    private func openMarkdownNote(
-        at path: String,
-        inSpace space: SpaceDto?,
-        highlightRange: NSRange? = nil
-    ) {
-        if let existing = activeNoteEditor,
-           BookmarkManager.normalizePath(existing.notePath) == BookmarkManager.normalizePath(path)
-        {
-            if let highlightRange {
-                existing.revealSearchMatch(utf16Range: highlightRange)
-            }
-            show(.secondary)
-            return
-        }
-
-        activeNoteEditor?.triggerAutosaveImmediately()
-        activeMediaViewer = nil
-        onWillOpenNote?(path)
-
-        let editor = NoteEditorViewController(
-            store: store,
-            notePath: path,
-            spaceRootPath: space?.path
+    static func fileEntry(forPath path: String) -> FileEntryDto {
+        let url = URL(fileURLWithPath: path)
+        let ext = url.pathExtension
+        return FileEntryDto(
+            name: url.lastPathComponent,
+            baseName: url.deletingPathExtension().lastPathComponent,
+            visibleExtension: ext.isEmpty ? "" : "." + ext,
+            path: path,
+            fileUrl: url.absoluteString,
+            isDir: false,
+            kind: .markdown
         )
-        editor.delegate = self
-        if let highlightRange {
-            editor.revealSearchMatch(utf16Range: highlightRange)
-        }
-        activeNoteEditor = editor
+    }
 
-        setViewController(editor, for: .secondary)
-        if isCollapsed {
-            show(.secondary)
+    // MARK: - Keyboard Shortcuts (desktop's)
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands = super.keyCommands ?? []
+        let newTab = UIKeyCommand(title: "New Tab", action: #selector(keyNewTab), input: "t", modifierFlags: .command)
+        let openQuickly = UIKeyCommand(title: "Open Quickly", action: #selector(keyOpenQuickly), input: "k", modifierFlags: .command)
+        let closeTab = UIKeyCommand(title: "Close Tab", action: #selector(keyCloseTab), input: "w", modifierFlags: .command)
+        let showTabs = UIKeyCommand(title: "Show All Tabs", action: #selector(keyShowTabs), input: "\\", modifierFlags: [.command, .shift])
+        let previous = UIKeyCommand(title: "Previous Tab", action: #selector(keyPreviousTab), input: UIKeyCommand.inputLeftArrow, modifierFlags: [.command, .alternate])
+        let next = UIKeyCommand(title: "Next Tab", action: #selector(keyNextTab), input: UIKeyCommand.inputRightArrow, modifierFlags: [.command, .alternate])
+        let back = UIKeyCommand(title: "Back", action: #selector(keyBack), input: "[", modifierFlags: .command)
+        let forward = UIKeyCommand(title: "Forward", action: #selector(keyForward), input: "]", modifierFlags: .command)
+        for command in [newTab, openQuickly, closeTab, showTabs, previous, next, back, forward] {
+            command.wantsPriorityOverSystemBehavior = true
+            commands.append(command)
+        }
+        return commands
+    }
+
+    @objc private func keyNewTab() {
+        tabActionsNewTab()
+    }
+
+    @objc private func keyOpenQuickly() {
+        presentOpenQuickly()
+    }
+
+    @objc private func keyCloseTab() {
+        let selected = store.tabsState().selectedTabId
+        guard selected != 0 else { return }
+        tabActions(closeTabs: [selected])
+    }
+
+    @objc private func keyShowTabs() {
+        showTabOverview()
+    }
+
+    @objc private func keyPreviousTab() {
+        captureDocumentThumbnail()
+        changeTabs { store.selectAdjacentTab(forward: false) }
+        showSelectedTab(reveal: isDocumentOnScreen)
+    }
+
+    /// Back / Forward in the selected tab's own history.
+    @objc private func keyBack() {
+        stepSelectedTabHistory(forward: false)
+    }
+
+    @objc private func keyForward() {
+        stepSelectedTabHistory(forward: true)
+    }
+
+    func stepSelectedTabHistory(forward: Bool) {
+        let selected = store.tabsState().selectedTabId
+        guard selected != 0 else { return }
+        let moved = changeTabs {
+            forward ? store.tabGoForward(id: selected, steps: 1) : store.tabGoBack(id: selected, steps: 1)
+        }
+        if moved {
+            showSelectedTab(reveal: isDocumentOnScreen)
         }
     }
 
-    private func openMediaFile(_ entry: FileEntryDto) {
-        if let existing = activeMediaViewer,
-           BookmarkManager.normalizePath(existing.filePath) == BookmarkManager.normalizePath(entry.path)
-        {
-            show(.secondary)
+    @objc private func keyNextTab() {
+        captureDocumentThumbnail()
+        changeTabs { store.selectAdjacentTab(forward: true) }
+        showSelectedTab(reveal: isDocumentOnScreen)
+    }
+}
+
+// MARK: - Tab Actions (strip, overview, tabs button)
+
+extension MainSplitViewController: DocumentTabActionsDelegate {
+    func tabActions(selectTab id: Int32) {
+        captureDocumentThumbnail()
+        changeTabs { _ = store.selectTab(id: id) }
+        if tabOverview != nil {
+            dismissTabOverview(showSelected: true)
+        } else {
+            showSelectedTab(reveal: true)
+        }
+    }
+
+    func tabActions(closeTabs ids: [Int32]) {
+        guard !ids.isEmpty else { return }
+        changeTabs { _ = store.closeTabs(ids: ids) }
+        // With the overview open, the document column catches up when it closes.
+        if tabOverview == nil {
+            showSelectedTab(reveal: false)
+        }
+    }
+
+    func tabActions(closeOtherTabsThan keepID: Int32) {
+        tabActions(closeTabs: store.tabsState().tabs.map(\.id).filter { $0 != keepID })
+    }
+
+    func tabActionsCloseAll() {
+        tabActions(closeTabs: store.tabsState().tabs.map(\.id))
+    }
+
+    func tabActions(moveTabFrom from: Int, to: Int) {
+        changeTabs { _ = store.moveTab(from: from, to: to) }
+    }
+
+    /// New Tab: an empty tab, then Open Quickly to fill it.
+    func tabActionsNewTab() {
+        captureDocumentThumbnail()
+        changeTabs { _ = store.openEmptyTab() }
+        if tabOverview != nil {
+            dismissTabOverview(showSelected: false) { [weak self] in
+                self?.presentOpenQuickly()
+            }
+        } else {
+            showSelectedTab(reveal: !isCollapsed)
+            presentOpenQuickly()
+        }
+    }
+
+    func tabActionsOpenQuickly() {
+        presentOpenQuickly()
+    }
+
+    func tabActions(showTabInFiles id: Int32) {
+        guard let tab = store.tabsState().tabs.first(where: { $0.id == id }),
+              let path = tab.path,
+              let spaceRoot = store.bookmarkSpaceRoot(forPath: path)
+        else {
             return
         }
-
-        activeNoteEditor?.triggerAutosaveImmediately()
-        activeNoteEditor = nil
-
-        let viewer = MediaViewerViewController(store: store, entry: entry)
-        activeMediaViewer = viewer
-        setViewController(viewer, for: .secondary)
-        show(.secondary)
+        let reveal: () -> Void = { [weak self] in
+            self?.revealFileInBrowser(at: path, inSpacePath: spaceRoot)
+        }
+        if tabOverview != nil {
+            dismissTabOverview(showSelected: false, completion: reveal)
+        } else {
+            reveal()
+        }
     }
+}
 
-    private func showPlaceholderDetail() {
-        activeNoteEditor?.triggerAutosaveImmediately()
-        activeNoteEditor = nil
-        activeMediaViewer = nil
-        documentDetail.clearSelection()
-        setViewController(documentDetail, for: .secondary)
+// MARK: - Tab History (document column Back)
+
+extension MainSplitViewController: UINavigationControllerDelegate {
+    /// Keeps Rust's tab history in step with the document column: after the
+    /// Back button (or the back swipe) pops screens, the tab goes back as many
+    /// files. Also unloads screens that went below the top.
+    func navigationController(
+        _ navigationController: UINavigationController,
+        didShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        guard navigationController === documentNavigation else { return }
+        let keys = documentStack.map(Self.key(for:))
+        let previous = shownDocumentStackKeys
+        shownDocumentStackKeys = keys
+        // Not from inside the navigation callback: changing the stack while
+        // UIKit finishes a transition confuses its navigation bars.
+        defer {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.documentNavigation.transitionCoordinator == nil else { return }
+                self.releaseHiddenDocuments()
+            }
+        }
+
+        // Back: the stack shrank to an earlier part of itself, and it wasn't this
+        // controller catching up with Rust (⌘[ moves Rust first; a waiting change
+        // will rebuild the stack anyway).
+        guard pendingColumnUpdate == nil,
+              keys.count < previous.count,
+              Array(previous.prefix(keys.count)) == keys,
+              let top = viewController as? DocumentTabContainerViewController,
+              let source = top.source,
+              let tab = store.tabsState().tabs.first(where: { $0.id == source.tabID })
+        else {
+            return
+        }
+        let tabDepth = tab.back.count + 1
+        guard keys.count < tabDepth else { return }
+        let steps = UInt32(tabDepth - keys.count)
+        changeTabs { _ = store.tabGoBack(id: tab.id, steps: steps) }
     }
 }
 
 extension MainSplitViewController: UISplitViewControllerDelegate {
+    func splitViewControllerDidCollapse(_ svc: UISplitViewController) {
+        updateFilesTabsButtons()
+    }
+
+    func splitViewControllerDidExpand(_ svc: UISplitViewController) {
+        updateFilesTabsButtons()
+    }
+
+    /// The Files list has its own tabs button only when it is a screen of its
+    /// own; beside the document column, the document's button is enough.
+    private func updateFilesTabsButtons() {
+        for case let browser as FileBrowserViewController in filesNavigation.viewControllers {
+            browser.updateTabsButton()
+        }
+    }
+
     func splitViewController(
         _ svc: UISplitViewController,
         topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column
     ) -> UISplitViewController.Column {
-        if activeNoteEditor != nil || activeMediaViewer != nil {
+        if documentContainer?.documentPath != nil {
             return .secondary
         }
         return .primary
@@ -358,19 +1029,16 @@ extension MainSplitViewController: FileBrowserDelegate {
         inSpace space: SpaceDto
     ) {
         activeSpace = space
-        switch entry.kind {
-        case .markdown:
-            openMarkdownNote(at: entry.path, inSpace: space)
-        case .image, .video:
-            openMediaFile(entry)
-        default:
-            activeNoteEditor?.triggerAutosaveImmediately()
-            activeNoteEditor = nil
-            activeMediaViewer = nil
-            documentDetail.showFile(entry, inSpace: space)
-            setViewController(documentDetail, for: .secondary)
-            show(.secondary)
-        }
+        openFile(entry, inSpace: space, placement: .selectedTab)
+    }
+
+    func fileBrowser(
+        _ controller: FileBrowserViewController,
+        didRequestOpenInNewTab entry: FileEntryDto,
+        inSpace space: SpaceDto
+    ) {
+        activeSpace = space
+        openFile(entry, inSpace: space, placement: .newTab)
     }
 
     func fileBrowser(_ controller: FileBrowserViewController, didSelectSpace space: SpaceDto) {
@@ -409,15 +1077,13 @@ extension MainSplitViewController: FileBrowserDelegate {
 
 extension MainSplitViewController: NoteEditorDelegate {
     func noteEditor(_ controller: NoteEditorViewController, didRequestOpenLinkedNoteAt path: String) {
-        openMarkdownNote(at: path, inSpace: activeSpace)
+        // Like a link in a browser tab: the linked note replaces this one.
+        openFile(Self.fileEntry(forPath: path), inSpace: activeSpace, placement: .selectedTab)
     }
 
     func noteEditor(_ controller: NoteEditorViewController, didRenameTo path: String) {
-        // Reopen the note at its new path and refresh the browser listing.
-        if activeNoteEditor === controller {
-            activeNoteEditor = nil
-        }
-        openMarkdownNote(at: path, inSpace: activeSpace)
+        // Rust moved the tab to the new path; reopen the note there.
+        showSelectedTab(reveal: false)
         store.notificationCenter.post(
             name: NotesStore.externalDirectoryChangeNotification,
             object: store,

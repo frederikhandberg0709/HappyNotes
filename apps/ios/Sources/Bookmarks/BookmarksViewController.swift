@@ -6,6 +6,12 @@ protocol BookmarksViewControllerDelegate: AnyObject {
         didRequestRevealFileAt path: String,
         inSpacePath spacePath: String
     )
+    /// Opens the file in a new tab in Files (switching to Files).
+    func bookmarksViewController(
+        _ controller: BookmarksViewController,
+        didRequestOpenInNewTab entry: FileEntryDto,
+        inSpacePath spacePath: String
+    )
 }
 
 /// The Bookmarks tab: the active Space's bookmarked files, most recently added
@@ -443,8 +449,22 @@ final class BookmarksViewController: UIViewController {
         ) { [weak self] _ in
             self?.remove(bookmark)
         }
+        var openActions: [UIMenuElement] = [open]
+        if bookmark.exists, store.canOpenInTab(path: bookmark.absolutePath) {
+            openActions.append(UIAction(
+                title: "Open in New Tab",
+                image: UIImage(systemName: "plus.square.on.square")
+            ) { [weak self] _ in
+                guard let self, let spacePath = self.spacePath else { return }
+                self.delegate?.bookmarksViewController(
+                    self,
+                    didRequestOpenInNewTab: Self.fileEntry(for: bookmark),
+                    inSpacePath: spacePath
+                )
+            })
+        }
         return UIMenu(children: [
-            UIMenu(options: .displayInline, children: [open]),
+            UIMenu(options: .displayInline, children: openActions),
             UIMenu(options: .displayInline, children: [reveal, copyPath]),
             UIMenu(options: .displayInline, children: [remove]),
         ])

@@ -31,12 +31,15 @@ use crate::{
     settings::{AppSettings, SettingsStore},
     spaces::{folder_name, SpaceEntry, SpaceRegistry},
     storage::{same_path, StoragePaths},
-    tabs::WindowTabs,
+    tabs::{
+        canonical_path_key, CloseTabResult, FileIdentity, OpenFileTabResult, TabKind, WindowTabs,
+    },
     web_media::{MediaDestination, MediaFolderMode},
     workspace::{
         ancestor_folder_paths, count_folder_contents, create_canvas_file_in, create_folder_in,
-        create_markdown_file_in, directory_entries, duplicate_local_item, move_local_items,
-        path_to_file_url, rename_local_item, DirectoryEntry, FolderStats, MoveItemsOutcome,
+        classify_file_kind, create_markdown_file_in, directory_entries, duplicate_local_item,
+        move_local_items, path_to_file_url, rename_local_item, DirectoryEntry, EntryKind,
+        FolderStats, MoveItemsOutcome,
     },
     SearchOptions,
 };
@@ -199,6 +202,14 @@ impl CanvasSession {
     }
 }
 
+/// Which tab [`NotesController::open_file_tab`] opens a file in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabPlacement {
+    SelectedTab,
+    NewTab,
+    Reuse,
+}
+
 /// Top-level pure-Rust backend controller shared by Desktop, iOS, and Android.
 pub struct NotesController {
     storage: StoragePaths,
@@ -208,6 +219,8 @@ pub struct NotesController {
     search_service: SearchService,
     quick_open_service: QuickOpenService,
     tabs: WindowTabs,
+    /// Space whose saved tabs `tabs` holds; tab changes are saved back to it.
+    tabs_workspace: Option<PathBuf>,
     active_workspace: Option<PathBuf>,
     workspace_revision: u64,
     tabs_revision: u64,
@@ -244,6 +257,7 @@ impl NotesController {
             search_service: SearchService::new(),
             quick_open_service: QuickOpenService::new(),
             tabs: WindowTabs::default(),
+            tabs_workspace: None,
             active_workspace: None,
             workspace_revision: 0,
             tabs_revision: 0,
@@ -298,6 +312,7 @@ impl NotesController {
         // full recursive filesystem crawl (especially expensive on iCloud Drive).
         // Callers populate Quick Open on demand via `refresh_quick_open`.
         self.quick_open_service.clear_index();
+        self.switch_tabs_to_workspace(&folder);
         self.active_workspace = Some(folder);
         self.workspace_revision = self.workspace_revision.wrapping_add(1);
         Ok(())
@@ -436,6 +451,37 @@ impl NotesController {
             }
         }
         let _ = self.rewrite_closed_canvases(relocations);
+        self.relocate_tabs(relocations);
+    }
+
+    /// Points tabs, recent files and history at renamed or moved files.
+    fn relocate_tabs(&mut self, relocations: &[ReferenceRelocation]) {
+        if relocations.is_empty() {
+            return;
+        }
+        self.mutate_tabs(|tabs| {
+            for relocation in relocations {
+                if relocation.is_dir {
+                    tabs.relocate_folder(
+                        &canonical_path_key(&relocation.old_path),
+                        &relocation.new_path,
+                        &canonical_path_key(&relocation.new_path),
+                        path_to_file_url,
+                    );
+                } else {
+                    let new_name = relocation
+                        .new_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    tabs.relocate_file(
+                        &FileIdentity::from_path(relocation.old_path.clone()),
+                        FileIdentity::from_path(relocation.new_path.clone()),
+                        &new_name,
+                    );
+                }
+            }
+        });
     }
 
     pub fn duplicate_item(&mut self, source: &Path) -> Result<DirectoryEntry, String> {
@@ -446,8 +492,13 @@ impl NotesController {
 
     pub fn trash_item(&mut self, path: &Path) -> Result<(), String> {
         let is_dir = path.is_dir();
+        let identity = FileIdentity::from_path(path.to_path_buf());
+        let folder_key = identity.canonical_key.clone();
         self.trash_provider.trash_path(path)?;
         self.bookmarks.remove_trashed(path, is_dir);
+        self.mutate_tabs(|tabs| {
+            tabs.handle_item_trashed(&identity, folder_key.as_deref(), is_dir);
+        });
         self.workspace_revision = self.workspace_revision.wrapping_add(1);
         Ok(())
     }
@@ -674,10 +725,165 @@ impl NotesController {
         &self.tabs
     }
 
+    /// Changes the tabs, then saves them as the tab Space's saved tabs.
     pub fn mutate_tabs<R>(&mut self, f: impl FnOnce(&mut WindowTabs) -> R) -> R {
         let out = f(&mut self.tabs);
         self.tabs_revision = self.tabs_revision.wrapping_add(1);
+        if let Some(workspace) = self.tabs_workspace.as_deref() {
+            self.spaces
+                .store_tabs(workspace, self.tabs.to_saved_window_tabs());
+        }
         out
+    }
+
+    /// Saves the current tabs to their Space and loads `folder`'s saved tabs.
+    /// Reopening the Space the tabs already belong to keeps them as they are.
+    fn switch_tabs_to_workspace(&mut self, folder: &Path) {
+        let key = canonical_path_key(folder);
+        if self
+            .tabs_workspace
+            .as_deref()
+            .is_some_and(|current| canonical_path_key(current) == key)
+        {
+            return;
+        }
+        if let Some(previous) = self.tabs_workspace.as_deref() {
+            self.spaces
+                .store_tabs(previous, self.tabs.to_saved_window_tabs());
+        }
+        let restored = WindowTabs::from_saved(&self.spaces.saved_tabs(folder));
+        // Going from no tabs to no tabs (a new Space) changes nothing visible.
+        let changed = !self.tabs.tabs.is_empty() || !restored.tabs.is_empty();
+        self.tabs = restored;
+        self.tabs_workspace = Some(folder.to_path_buf());
+        if changed {
+            self.tabs_revision = self.tabs_revision.wrapping_add(1);
+        }
+    }
+
+    /// The tab kind for a file, or `None` for folders and files that open
+    /// outside tabs (PDFs, archives and other plain files).
+    pub fn tab_kind_for_path(path: &Path) -> Option<TabKind> {
+        match classify_file_kind(path) {
+            EntryKind::Markdown => Some(TabKind::Note),
+            EntryKind::Canvas => Some(TabKind::Canvas),
+            EntryKind::Image => Some(TabKind::Image),
+            EntryKind::Video => Some(TabKind::Video),
+            EntryKind::Folder | EntryKind::File => None,
+        }
+    }
+
+    /// Opens `path` in a tab. `placement` picks the tab: the selected one
+    /// (like a link in a browser tab), a new one, or (`Reuse`) an empty tab
+    /// before adding one. A file already open in a tab always selects it.
+    pub fn open_file_tab(
+        &mut self,
+        path: &Path,
+        placement: TabPlacement,
+    ) -> Result<OpenFileTabResult, String> {
+        let kind = Self::tab_kind_for_path(path)
+            .ok_or_else(|| "This file can't be opened in a tab.".to_string())?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let identity = FileIdentity::from_path(path.to_path_buf());
+        Ok(self.mutate_tabs(|tabs| match placement {
+            TabPlacement::SelectedTab => tabs.open_file_in_selected_tab(identity, &name, kind),
+            TabPlacement::NewTab => tabs.append_file_tab(identity, &name, kind),
+            TabPlacement::Reuse => tabs.open_file_tab(identity, &name, kind),
+        }))
+    }
+
+    pub fn open_empty_tab(&mut self) -> i32 {
+        self.mutate_tabs(WindowTabs::open_empty_tab)
+    }
+
+    pub fn select_tab(&mut self, tab_id: i32) -> bool {
+        self.mutate_tabs(|tabs| tabs.select_tab(tab_id))
+    }
+
+    pub fn close_tabs(&mut self, tab_ids: &[i32]) -> CloseTabResult {
+        self.mutate_tabs(|tabs| {
+            let mut result = CloseTabResult {
+                closed: false,
+                selected_tab_id: tabs.selected_tab_id,
+                is_home_selected: tabs.is_home_selected,
+            };
+            for &tab_id in tab_ids {
+                let closed = tabs.close_tab(tab_id);
+                result = CloseTabResult {
+                    closed: result.closed || closed.closed,
+                    ..closed
+                };
+            }
+            result
+        })
+    }
+
+    /// Moves tab `tab_id` through its own history (iOS keeps one per tab;
+    /// desktop uses the window-wide history). `steps` back, or forward when
+    /// `forward` is true. Returns false when there aren't that many files.
+    pub fn step_tab_history(&mut self, tab_id: i32, steps: usize, forward: bool) -> bool {
+        self.mutate_tabs(|tabs| {
+            if forward {
+                tabs.go_forward_in_tab(tab_id, steps)
+            } else {
+                tabs.go_back_in_tab(tab_id, steps)
+            }
+        })
+    }
+
+    /// Selects the next or previous tab; past either end is Home, as on desktop.
+    pub fn select_adjacent_tab(&mut self, forward: bool) {
+        self.mutate_tabs(|tabs| {
+            if forward {
+                tabs.switch_to_next_tab();
+            } else {
+                tabs.switch_to_previous_tab();
+            }
+        });
+    }
+
+    pub fn move_tab(&mut self, from_index: usize, to_index: usize) -> bool {
+        self.mutate_tabs(|tabs| tabs.move_tab(from_index, to_index))
+    }
+
+    /// Rebuilds the quick open index from the active Space plus the open tabs
+    /// and recent files, so empty queries list recent and open files first.
+    pub fn refresh_quick_open_from_tabs(&mut self, active_file: Option<&Path>) -> usize {
+        let open_tabs: Vec<QuickOpenTabInput> = self
+            .tabs
+            .tabs
+            .iter()
+            .filter(|tab| tab.kind != TabKind::Empty)
+            .map(|tab| QuickOpenTabInput {
+                id: tab.id,
+                kind: tab.kind.as_str().to_string(),
+                title: tab.title.clone(),
+                file_url: tab
+                    .file
+                    .as_ref()
+                    .map(|file| file.url.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let recents: Vec<QuickOpenRecentInput> = self
+            .tabs
+            .recent_files
+            .iter()
+            .map(|recent| QuickOpenRecentInput {
+                url: recent.identity.url.clone(),
+                name: recent.name.clone(),
+                kind: recent.kind.as_str().to_string(),
+            })
+            .collect();
+        let active_tab_id = if self.tabs.is_home_selected {
+            -1
+        } else {
+            self.tabs.selected_tab_id
+        };
+        self.refresh_quick_open(&open_tabs, &recents, active_tab_id, active_file)
     }
 
     // -------------------------------------------------------------------------
@@ -855,6 +1061,103 @@ mod tests {
     use crate::canvas::{NewCard, Position};
     use crate::settings::ThemeMode;
     use std::fs;
+
+    #[test]
+    fn tabs_are_saved_per_space_and_follow_renames_and_trash() {
+        let root = std::env::temp_dir().join(format!(
+            "notes_core_space_tabs_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = root.join("app_data");
+        let spaces_parent = root.join("spaces");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&spaces_parent).unwrap();
+        let mut controller = NotesController::with_platform_hooks(
+            StoragePaths::in_dir(&data_dir),
+            Box::new(NoopHttpFetcher),
+            Box::new(DeletingTrash),
+        );
+
+        let first = controller.create_space(&spaces_parent, "First").unwrap();
+        let note = first.join("Plan.md");
+        let image = first.join("Photo.png");
+        let pdf = first.join("Paper.pdf");
+        fs::write(&note, "# Plan").unwrap();
+        fs::write(&image, "png").unwrap();
+        fs::write(&pdf, "pdf").unwrap();
+
+        assert!(controller.open_file_tab(&pdf, TabPlacement::NewTab).is_err());
+        controller
+            .open_file_tab(&note, TabPlacement::SelectedTab)
+            .unwrap();
+        let revision = controller.revisions().tabs;
+        let photo_tab = controller
+            .open_file_tab(&image, TabPlacement::NewTab)
+            .unwrap()
+            .tab_id;
+        assert!(controller.revisions().tabs != revision);
+        assert_eq!(controller.tabs().tabs.len(), 2);
+        assert_eq!(controller.tabs().selected_tab_id, photo_tab);
+
+        // Another Space starts with its own (empty) tabs.
+        let second = controller.create_space(&spaces_parent, "Second").unwrap();
+        assert!(controller.tabs().tabs.is_empty());
+        assert!(controller.tabs().is_home_selected);
+
+        // Coming back restores the first Space's tabs and selection, also after
+        // a relaunch.
+        controller.open_workspace(first.clone()).unwrap();
+        assert_eq!(controller.tabs().tabs.len(), 2);
+        assert_eq!(controller.tabs().selected_tab().unwrap().title, "Photo.png");
+        let mut relaunched = NotesController::new(StoragePaths::in_dir(&data_dir));
+        relaunched.open_workspace(first.clone()).unwrap();
+        assert_eq!(relaunched.tabs().tabs.len(), 2);
+        assert_eq!(relaunched.tabs().selected_tab().unwrap().title, "Photo.png");
+
+        // Renames update the tab in place. (Tab ids are new after the restore.)
+        let plan_tab = controller.tabs().tabs[0].id;
+        let renamed = controller.rename_item(&note, "Roadmap.md").unwrap();
+        let plan = controller.tabs().tab_by_id(plan_tab).unwrap();
+        assert_eq!(plan.title, "Roadmap.md");
+        assert_eq!(
+            plan.file.as_ref().unwrap().canonical_key,
+            Some(canonical_path_key(&renamed))
+        );
+
+        // Quick open lists the open tabs, the selected one marked active.
+        controller.refresh_quick_open_from_tabs(None);
+        let response = controller.search_quick_open("", 50);
+        let photo = response
+            .items
+            .iter()
+            .find(|hit| hit.entry.name == "Photo.png")
+            .unwrap();
+        assert!(photo.entry.is_open_tab && photo.entry.is_active_tab);
+
+        // Trashing a file closes its tab.
+        controller.trash_item(&image).unwrap();
+        assert_eq!(controller.tabs().tabs.len(), 1);
+        assert_eq!(controller.tabs().selected_tab_id, plan_tab);
+
+        let closed = controller.close_tabs(&[plan_tab]);
+        assert!(closed.closed && closed.is_home_selected);
+        controller.open_workspace(second).unwrap();
+        controller.open_workspace(first).unwrap();
+        assert!(controller.tabs().tabs.is_empty());
+    }
+
+    struct DeletingTrash;
+
+    impl TrashProvider for DeletingTrash {
+        fn trash_path(&self, path: &Path) -> Result<(), String> {
+            if path.is_dir() {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            }
+            .map_err(|err| err.to_string())
+        }
+    }
 
     #[test]
     fn bookmarks_files_in_spaces_other_than_the_active_one() {

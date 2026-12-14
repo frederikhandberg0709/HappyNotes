@@ -19,6 +19,13 @@ protocol SearchViewControllerDelegate: AnyObject {
         didRequestRevealFileAt path: String,
         inSpacePath spacePath: String
     )
+    /// Opens the file in a new tab in Files (switching to Files).
+    func searchViewController(
+        _ controller: SearchViewController,
+        didRequestOpenInNewTab entry: FileEntryDto,
+        inSpacePath spacePath: String,
+        highlightRange: NSRange?
+    )
 }
 
 /// Root of the Search tab, matching the desktop's Global Search panel: files,
@@ -1546,6 +1553,24 @@ extension SearchViewController: UICollectionViewDelegate {
         }
     }
 
+    /// "Open in New Tab" for files that open in tabs (notes, canvases, images, videos).
+    private func makeOpenInNewTabAction(entry: FileEntryDto, spacePath: String, highlightRange: NSRange?) -> UIAction? {
+        guard store.canOpenInTab(path: entry.path) else { return nil }
+        return UIAction(
+            title: "Open in New Tab",
+            image: UIImage(systemName: "plus.square.on.square")
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.dismissKeyboardPreservingQuery()
+            self.delegate?.searchViewController(
+                self,
+                didRequestOpenInNewTab: entry,
+                inSpacePath: spacePath,
+                highlightRange: highlightRange
+            )
+        }
+    }
+
     /// A result's menu, with Bookmark / Remove Bookmark in its own section like the
     /// Files menu. Files in any Space can be bookmarked; folders cannot.
     private func makeResultMenu(_ actions: [UIAction], bookmarkPath: String?) -> UIMenu {
@@ -1608,6 +1633,9 @@ extension SearchViewController: UICollectionViewDelegate {
                             highlightRange: nil
                         )
                     })
+                    if let newTab = self.makeOpenInNewTabAction(entry: entry, spacePath: spacePath, highlightRange: nil) {
+                        actions.append(newTab)
+                    }
                     actions.append(UIAction(
                         title: "Show in Files",
                         image: UIImage(systemName: "folder")
@@ -1657,6 +1685,9 @@ extension SearchViewController: UICollectionViewDelegate {
                             highlightRange: nil
                         )
                     })
+                    if let newTab = self.makeOpenInNewTabAction(entry: entry, spacePath: spacePath, highlightRange: nil) {
+                        actions.append(newTab)
+                    }
                     actions.append(UIAction(
                         title: "Show in Files",
                         image: UIImage(systemName: "folder")
@@ -1735,6 +1766,9 @@ extension SearchViewController: UICollectionViewDelegate {
                             highlightRange: range
                         )
                     })
+                    if let newTab = self.makeOpenInNewTabAction(entry: entry, spacePath: spacePath, highlightRange: range) {
+                        actions.append(newTab)
+                    }
                 }
                 actions.append(UIAction(
                     title: "Copy Snippet",

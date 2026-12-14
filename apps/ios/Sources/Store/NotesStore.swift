@@ -562,14 +562,19 @@ final class NotesStore {
         let spacePath = space.path
 
         try await performBackground { controller in
-            try bookmarkManager.withAccess(toPath: spacePath) {
-                let url = URL(fileURLWithPath: spacePath)
-                try FileCoordinatorHelper.coordinateReading(
-                    at: url,
-                    options: .withoutChanges,
-                    presenter: presenter
-                ) { coordinatedURL in
-                    try controller.openWorkspace(folder: coordinatedURL.path)
+            // Opening restores the Space's tabs, and Rust drops tabs whose files are
+            // gone. Tabs can hold files from other Spaces, so every Space's scope is
+            // needed to check them.
+            try bookmarkManager.withAccessToAllBookmarks {
+                try bookmarkManager.withAccess(toPath: spacePath) {
+                    let url = URL(fileURLWithPath: spacePath)
+                    try FileCoordinatorHelper.coordinateReading(
+                        at: url,
+                        options: .withoutChanges,
+                        presenter: presenter
+                    ) { coordinatedURL in
+                        try controller.openWorkspace(folder: coordinatedURL.path)
+                    }
                 }
             }
         }

@@ -2453,6 +2453,11 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func bookmarks()  -> [BookmarkDto]
     
     /**
+     * Whether `path` can be opened in a tab (notes, canvases, images, videos).
+     */
+    func canOpenInTab(path: String)  -> Bool
+    
+    /**
      * Cooperatively cancels any in-flight multi-Space search scan.
      */
     func cancelSearch() 
@@ -2462,6 +2467,12 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func closeCanvasSession(sessionId: UInt64)  -> Bool
     
     func closeNoteSession(sessionId: UInt64)  -> Bool
+    
+    /**
+     * Closes `tab_ids` in order. When the selected tab closes, the tab before it
+     * (or after it, or Home) is selected, as on desktop.
+     */
+    func closeTabs(tabIds: [Int32])  -> CloseTabResultDto
     
     func createCanvasFile(folder: String) throws  -> FileEntryDto
     
@@ -2489,7 +2500,17 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     
     func moveItems(sourcePaths: [String], destinationDir: String)  -> MoveItemsOutcomeDto
     
+    func moveTab(fromIndex: UInt32, toIndex: UInt32)  -> Bool
+    
     func openCanvasSession(path: String) throws  -> CanvasSession
+    
+    func openEmptyTab()  -> Int32
+    
+    /**
+     * Opens `path` in a tab picked by `placement`. Fails for folders and files
+     * that open outside tabs.
+     */
+    func openFileTab(path: String, placement: TabPlacementDto) throws  -> OpenFileTabResultDto
     
     func openNoteSession(path: String) throws  -> NoteSession
     
@@ -2503,6 +2524,13 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func refreshBookmarks()  -> Bool
     
     func refreshQuickOpen(openTabs: [QuickOpenTabInputDto], recentFiles: [QuickOpenRecentInputDto], activeTabId: Int32, activeFile: String?)  -> UInt64
+    
+    /**
+     * Re-indexes the active Space for quick open, adding the open tabs and
+     * recent files kept by the controller (`tabs_state`), so an empty query
+     * lists recent and open files first.
+     */
+    func refreshQuickOpenFromTabs(activeFile: String?)  -> UInt64
     
     func reloadSpaces() 
     
@@ -2533,6 +2561,14 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func searchWorkspace(openTabs: [OpenTabSearchInputDto], activeFile: String?, query: String, options: SearchOptionsDto)  -> SearchResponseDto
     
     /**
+     * Selects the next or previous tab (⌥⌘→ / ⌥⌘← on desktop); past either end
+     * is Home.
+     */
+    func selectAdjacentTab(forward: Bool) 
+    
+    func selectTab(tabId: Int32)  -> Bool
+    
+    /**
      * Adds or removes a bookmark in the Space at `space_root`. For the active
      * workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
      * `bookmarks.json` updated.
@@ -2553,6 +2589,19 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
      * Supported syntax-highlighting languages for fenced code blocks.
      */
     func supportedCodeLanguages()  -> [CodeLanguageInfoDto]
+    
+    /**
+     * Goes `steps` files back in tab `tab_id`'s own history. False when the tab
+     * has fewer files to go back to.
+     */
+    func tabGoBack(tabId: Int32, steps: UInt32)  -> Bool
+    
+    /**
+     * Goes `steps` files forward in tab `tab_id`'s own history.
+     */
+    func tabGoForward(tabId: Int32, steps: UInt32)  -> Bool
+    
+    func tabsState()  -> TabsStateDto
     
     func trashItem(path: String) throws 
     
@@ -2685,6 +2734,19 @@ open func bookmarks() -> [BookmarkDto]  {
 }
     
     /**
+     * Whether `path` can be opened in a tab (notes, canvases, images, videos).
+     */
+open func canOpenInTab(path: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_can_open_in_tab(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Cooperatively cancels any in-flight multi-Space search scan.
      */
 open func cancelSearch()  {try! rustCall() {
@@ -2720,6 +2782,20 @@ open func closeNoteSession(sessionId: UInt64) -> Bool  {
     uniffi_notes_ffi_fn_method_notescontroller_close_note_session(
             self.uniffiCloneHandle(),
         FfiConverterUInt64.lower(sessionId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Closes `tab_ids` in order. When the selected tab closes, the tab before it
+     * (or after it, or Home) is selected, as on desktop.
+     */
+open func closeTabs(tabIds: [Int32]) -> CloseTabResultDto  {
+    return try!  FfiConverterTypeCloseTabResultDto_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_close_tabs(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceInt32.lower(tabIds),uniffiCallStatus
     )
 })
 }
@@ -2841,12 +2917,47 @@ open func moveItems(sourcePaths: [String], destinationDir: String) -> MoveItemsO
 })
 }
     
+open func moveTab(fromIndex: UInt32, toIndex: UInt32) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_move_tab(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(fromIndex),
+        FfiConverterUInt32.lower(toIndex),uniffiCallStatus
+    )
+})
+}
+    
 open func openCanvasSession(path: String)throws  -> CanvasSession  {
     return try  FfiConverterTypeCanvasSession_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
         uniffiCallStatus in
     uniffi_notes_ffi_fn_method_notescontroller_open_canvas_session(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+    
+open func openEmptyTab() -> Int32  {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_open_empty_tab(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Opens `path` in a tab picked by `placement`. Fails for folders and files
+     * that open outside tabs.
+     */
+open func openFileTab(path: String, placement: TabPlacementDto)throws  -> OpenFileTabResultDto  {
+    return try  FfiConverterTypeOpenFileTabResultDto_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_open_file_tab(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterTypeTabPlacementDto_lower(placement),uniffiCallStatus
     )
 })
 }
@@ -2892,6 +3003,21 @@ open func refreshQuickOpen(openTabs: [QuickOpenTabInputDto], recentFiles: [Quick
         FfiConverterSequenceTypeQuickOpenTabInputDto.lower(openTabs),
         FfiConverterSequenceTypeQuickOpenRecentInputDto.lower(recentFiles),
         FfiConverterInt32.lower(activeTabId),
+        FfiConverterOptionString.lower(activeFile),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Re-indexes the active Space for quick open, adding the open tabs and
+     * recent files kept by the controller (`tabs_state`), so an empty query
+     * lists recent and open files first.
+     */
+open func refreshQuickOpenFromTabs(activeFile: String?) -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_refresh_quick_open_from_tabs(
+            self.uniffiCloneHandle(),
         FfiConverterOptionString.lower(activeFile),uniffiCallStatus
     )
 })
@@ -3003,6 +3129,29 @@ open func searchWorkspace(openTabs: [OpenTabSearchInputDto], activeFile: String?
 }
     
     /**
+     * Selects the next or previous tab (⌥⌘→ / ⌥⌘← on desktop); past either end
+     * is Home.
+     */
+open func selectAdjacentTab(forward: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_select_adjacent_tab(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(forward),uniffiCallStatus
+    )
+}
+}
+    
+open func selectTab(tabId: Int32) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_select_tab(
+            self.uniffiCloneHandle(),
+        FfiConverterInt32.lower(tabId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Adds or removes a bookmark in the Space at `space_root`. For the active
      * workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
      * `bookmarks.json` updated.
@@ -3073,6 +3222,44 @@ open func supportedCodeLanguages() -> [CodeLanguageInfoDto]  {
     return try!  FfiConverterSequenceTypeCodeLanguageInfoDto.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_notes_ffi_fn_method_notescontroller_supported_code_languages(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Goes `steps` files back in tab `tab_id`'s own history. False when the tab
+     * has fewer files to go back to.
+     */
+open func tabGoBack(tabId: Int32, steps: UInt32) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_tab_go_back(
+            self.uniffiCloneHandle(),
+        FfiConverterInt32.lower(tabId),
+        FfiConverterUInt32.lower(steps),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Goes `steps` files forward in tab `tab_id`'s own history.
+     */
+open func tabGoForward(tabId: Int32, steps: UInt32) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_tab_go_forward(
+            self.uniffiCloneHandle(),
+        FfiConverterInt32.lower(tabId),
+        FfiConverterUInt32.lower(steps),uniffiCallStatus
+    )
+})
+}
+    
+open func tabsState() -> TabsStateDto  {
+    return try!  FfiConverterTypeTabsStateDto_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_tabs_state(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -4318,6 +4505,64 @@ public func FfiConverterTypeChosenMediaFolderDto_lift(_ buf: RustBuffer) throws 
 #endif
 @Sendable public func FfiConverterTypeChosenMediaFolderDto_lower(_ value: ChosenMediaFolderDto) -> RustBuffer {
     return FfiConverterTypeChosenMediaFolderDto.lower(value)
+}
+
+
+public struct CloseTabResultDto: Equatable, Hashable {
+    public var closed: Bool
+    public var selectedTabId: Int32
+    public var isHomeSelected: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(closed: Bool, selectedTabId: Int32, isHomeSelected: Bool) {
+        self.closed = closed
+        self.selectedTabId = selectedTabId
+        self.isHomeSelected = isHomeSelected
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CloseTabResultDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloseTabResultDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloseTabResultDto {
+        return
+            try CloseTabResultDto(
+                closed: FfiConverterBool.read(from: &buf), 
+                selectedTabId: FfiConverterInt32.read(from: &buf), 
+                isHomeSelected: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CloseTabResultDto, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.closed, into: &buf)
+        FfiConverterInt32.write(value.selectedTabId, into: &buf)
+        FfiConverterBool.write(value.isHomeSelected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloseTabResultDto_lift(_ buf: RustBuffer) throws -> CloseTabResultDto {
+    return try FfiConverterTypeCloseTabResultDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCloseTabResultDto_lower(_ value: CloseTabResultDto) -> RustBuffer {
+    return FfiConverterTypeCloseTabResultDto.lower(value)
 }
 
 
@@ -6389,6 +6634,72 @@ public func FfiConverterTypeMultiSpaceSearchResponseDto_lift(_ buf: RustBuffer) 
 }
 
 
+public struct OpenFileTabResultDto: Equatable, Hashable {
+    public var tabId: Int32
+    public var reusedExisting: Bool
+    public var replacedEmpty: Bool
+    public var createdNew: Bool
+    public var kind: TabKindDto
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(tabId: Int32, reusedExisting: Bool, replacedEmpty: Bool, createdNew: Bool, kind: TabKindDto) {
+        self.tabId = tabId
+        self.reusedExisting = reusedExisting
+        self.replacedEmpty = replacedEmpty
+        self.createdNew = createdNew
+        self.kind = kind
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpenFileTabResultDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpenFileTabResultDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpenFileTabResultDto {
+        return
+            try OpenFileTabResultDto(
+                tabId: FfiConverterInt32.read(from: &buf), 
+                reusedExisting: FfiConverterBool.read(from: &buf), 
+                replacedEmpty: FfiConverterBool.read(from: &buf), 
+                createdNew: FfiConverterBool.read(from: &buf), 
+                kind: FfiConverterTypeTabKindDto.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpenFileTabResultDto, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.tabId, into: &buf)
+        FfiConverterBool.write(value.reusedExisting, into: &buf)
+        FfiConverterBool.write(value.replacedEmpty, into: &buf)
+        FfiConverterBool.write(value.createdNew, into: &buf)
+        FfiConverterTypeTabKindDto.write(value.kind, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenFileTabResultDto_lift(_ buf: RustBuffer) throws -> OpenFileTabResultDto {
+    return try FfiConverterTypeOpenFileTabResultDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOpenFileTabResultDto_lower(_ value: OpenFileTabResultDto) -> RustBuffer {
+    return FfiConverterTypeOpenFileTabResultDto.lower(value)
+}
+
+
 public struct OpenTabSearchInputDto: Equatable, Hashable {
     public var id: Int32
     public var kind: String
@@ -8455,6 +8766,183 @@ public func FfiConverterTypeSyntaxHighlightSpanDto_lift(_ buf: RustBuffer) throw
 }
 
 
+public struct TabDto: Equatable, Hashable {
+    public var id: Int32
+    public var kind: TabKindDto
+    /**
+     * File name (with extension) for file tabs, "New tab" for empty tabs.
+     */
+    public var title: String
+    public var baseName: String
+    public var visibleExtension: String
+    public var path: String?
+    public var fileUrl: String?
+    public var modified: Bool
+    /**
+     * Files this tab showed before the current one, oldest first.
+     */
+    public var back: [TabHistoryEntryDto]
+    /**
+     * Files left by going back, the next one first.
+     */
+    public var forward: [TabHistoryEntryDto]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: Int32, kind: TabKindDto, 
+        /**
+         * File name (with extension) for file tabs, "New tab" for empty tabs.
+         */title: String, baseName: String, visibleExtension: String, path: String?, fileUrl: String?, modified: Bool, 
+        /**
+         * Files this tab showed before the current one, oldest first.
+         */back: [TabHistoryEntryDto], 
+        /**
+         * Files left by going back, the next one first.
+         */forward: [TabHistoryEntryDto]) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.baseName = baseName
+        self.visibleExtension = visibleExtension
+        self.path = path
+        self.fileUrl = fileUrl
+        self.modified = modified
+        self.back = back
+        self.forward = forward
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TabDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTabDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabDto {
+        return
+            try TabDto(
+                id: FfiConverterInt32.read(from: &buf), 
+                kind: FfiConverterTypeTabKindDto.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                baseName: FfiConverterString.read(from: &buf), 
+                visibleExtension: FfiConverterString.read(from: &buf), 
+                path: FfiConverterOptionString.read(from: &buf), 
+                fileUrl: FfiConverterOptionString.read(from: &buf), 
+                modified: FfiConverterBool.read(from: &buf), 
+                back: FfiConverterSequenceTypeTabHistoryEntryDto.read(from: &buf), 
+                forward: FfiConverterSequenceTypeTabHistoryEntryDto.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TabDto, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.id, into: &buf)
+        FfiConverterTypeTabKindDto.write(value.kind, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.baseName, into: &buf)
+        FfiConverterString.write(value.visibleExtension, into: &buf)
+        FfiConverterOptionString.write(value.path, into: &buf)
+        FfiConverterOptionString.write(value.fileUrl, into: &buf)
+        FfiConverterBool.write(value.modified, into: &buf)
+        FfiConverterSequenceTypeTabHistoryEntryDto.write(value.back, into: &buf)
+        FfiConverterSequenceTypeTabHistoryEntryDto.write(value.forward, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTabDto_lift(_ buf: RustBuffer) throws -> TabDto {
+    return try FfiConverterTypeTabDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTabDto_lower(_ value: TabDto) -> RustBuffer {
+    return FfiConverterTypeTabDto.lower(value)
+}
+
+
+/**
+ * A file in a tab's own history.
+ */
+public struct TabHistoryEntryDto: Equatable, Hashable {
+    public var kind: TabKindDto
+    public var title: String
+    public var baseName: String
+    public var visibleExtension: String
+    public var path: String?
+    public var fileUrl: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: TabKindDto, title: String, baseName: String, visibleExtension: String, path: String?, fileUrl: String) {
+        self.kind = kind
+        self.title = title
+        self.baseName = baseName
+        self.visibleExtension = visibleExtension
+        self.path = path
+        self.fileUrl = fileUrl
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TabHistoryEntryDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTabHistoryEntryDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabHistoryEntryDto {
+        return
+            try TabHistoryEntryDto(
+                kind: FfiConverterTypeTabKindDto.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                baseName: FfiConverterString.read(from: &buf), 
+                visibleExtension: FfiConverterString.read(from: &buf), 
+                path: FfiConverterOptionString.read(from: &buf), 
+                fileUrl: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TabHistoryEntryDto, into buf: inout [UInt8]) {
+        FfiConverterTypeTabKindDto.write(value.kind, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.baseName, into: &buf)
+        FfiConverterString.write(value.visibleExtension, into: &buf)
+        FfiConverterOptionString.write(value.path, into: &buf)
+        FfiConverterString.write(value.fileUrl, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTabHistoryEntryDto_lift(_ buf: RustBuffer) throws -> TabHistoryEntryDto {
+    return try FfiConverterTypeTabHistoryEntryDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTabHistoryEntryDto_lower(_ value: TabHistoryEntryDto) -> RustBuffer {
+    return FfiConverterTypeTabHistoryEntryDto.lower(value)
+}
+
+
 public struct TableAppendResultDto: Equatable, Hashable {
     public var edit: Utf16TextEditDto
     public var index: Int32
@@ -8704,6 +9192,67 @@ public func FfiConverterTypeTableCellPositionDto_lift(_ buf: RustBuffer) throws 
 #endif
 @Sendable public func FfiConverterTypeTableCellPositionDto_lower(_ value: TableCellPositionDto) -> RustBuffer {
     return FfiConverterTypeTableCellPositionDto.lower(value)
+}
+
+
+/**
+ * The open tabs in order. `selected_tab_id` is 0 when Home (no tab) is selected.
+ */
+public struct TabsStateDto: Equatable, Hashable {
+    public var tabs: [TabDto]
+    public var selectedTabId: Int32
+    public var isHomeSelected: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(tabs: [TabDto], selectedTabId: Int32, isHomeSelected: Bool) {
+        self.tabs = tabs
+        self.selectedTabId = selectedTabId
+        self.isHomeSelected = isHomeSelected
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TabsStateDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTabsStateDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabsStateDto {
+        return
+            try TabsStateDto(
+                tabs: FfiConverterSequenceTypeTabDto.read(from: &buf), 
+                selectedTabId: FfiConverterInt32.read(from: &buf), 
+                isHomeSelected: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TabsStateDto, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeTabDto.write(value.tabs, into: &buf)
+        FfiConverterInt32.write(value.selectedTabId, into: &buf)
+        FfiConverterBool.write(value.isHomeSelected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTabsStateDto_lift(_ buf: RustBuffer) throws -> TabsStateDto {
+    return try FfiConverterTypeTabsStateDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTabsStateDto_lower(_ value: TabsStateDto) -> RustBuffer {
+    return FfiConverterTypeTabsStateDto.lower(value)
 }
 
 
@@ -10181,6 +10730,179 @@ public func FfiConverterTypeSpaceIconDto_lift(_ buf: RustBuffer) throws -> Space
 #endif
 @Sendable public func FfiConverterTypeSpaceIconDto_lower(_ value: SpaceIconDto) -> RustBuffer {
     return FfiConverterTypeSpaceIconDto.lower(value)
+}
+
+
+
+
+public enum TabKindDto: Equatable, Hashable {
+    
+    case empty
+    case note
+    case image
+    case video
+    case canvas
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TabKindDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTabKindDto: FfiConverterRustBuffer {
+    typealias SwiftType = TabKindDto
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabKindDto {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .empty
+        
+        case 2: return .note
+        
+        case 3: return .image
+        
+        case 4: return .video
+        
+        case 5: return .canvas
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TabKindDto, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .empty:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .note:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .image:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .video:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .canvas:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTabKindDto_lift(_ buf: RustBuffer) throws -> TabKindDto {
+    return try FfiConverterTypeTabKindDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTabKindDto_lower(_ value: TabKindDto) -> RustBuffer {
+    return FfiConverterTypeTabKindDto.lower(value)
+}
+
+
+
+/**
+ * Which tab `open_file_tab` opens a file in. A file already open in a tab
+ * always selects that tab.
+ */
+
+public enum TabPlacementDto: Equatable, Hashable {
+    
+    /**
+     * Replace the selected tab's file, like following a link in a browser tab.
+     */
+    case selectedTab
+    /**
+     * Add a tab after the others.
+     */
+    case newTab
+    /**
+     * Fill an empty tab if there is one, otherwise add a tab.
+     */
+    case reuse
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TabPlacementDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTabPlacementDto: FfiConverterRustBuffer {
+    typealias SwiftType = TabPlacementDto
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabPlacementDto {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .selectedTab
+        
+        case 2: return .newTab
+        
+        case 3: return .reuse
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TabPlacementDto, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .selectedTab:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .newTab:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .reuse:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTabPlacementDto_lift(_ buf: RustBuffer) throws -> TabPlacementDto {
+    return try FfiConverterTypeTabPlacementDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTabPlacementDto_lower(_ value: TabPlacementDto) -> RustBuffer {
+    return FfiConverterTypeTabPlacementDto.lower(value)
 }
 
 
@@ -12264,6 +12986,56 @@ fileprivate struct FfiConverterSequenceTypeSyntaxHighlightSpanDto: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeTabDto: FfiConverterRustBuffer {
+    typealias SwiftType = [TabDto]
+
+    public static func write(_ value: [TabDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeTabDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TabDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [TabDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeTabDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeTabHistoryEntryDto: FfiConverterRustBuffer {
+    typealias SwiftType = [TabHistoryEntryDto]
+
+    public static func write(_ value: [TabHistoryEntryDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeTabHistoryEntryDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TabHistoryEntryDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [TabHistoryEntryDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeTabHistoryEntryDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTableBlockFormatDto: FfiConverterRustBuffer {
     typealias SwiftType = [TableBlockFormatDto]
 
@@ -12465,6 +13237,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_bookmarks() != 33607) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_can_open_in_tab() != 56845) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_cancel_search() != 49345) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12475,6 +13250,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_close_note_session() != 63903) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_close_tabs() != 878) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_create_canvas_file() != 51793) {
@@ -12510,7 +13288,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_move_items() != 782) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_move_tab() != 31800) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_open_canvas_session() != 52618) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_open_empty_tab() != 39143) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_open_file_tab() != 35758) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_open_note_session() != 2789) {
@@ -12523,6 +13310,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open() != 30490) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open_from_tabs() != 8930) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_reload_spaces() != 18495) {
@@ -12552,6 +13342,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_search_workspace() != 11296) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_select_adjacent_tab() != 7176) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_select_tab() != 17463) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_set_bookmarked_in_space() != 15369) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12571,6 +13367,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_supported_code_languages() != 16982) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_tab_go_back() != 53059) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_tab_go_forward() != 38139) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_tabs_state() != 2893) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_trash_item() != 3311) {

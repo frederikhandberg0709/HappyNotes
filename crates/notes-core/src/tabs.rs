@@ -97,6 +97,25 @@ pub struct TabRecord {
     pub title: String,
     pub file: Option<FileIdentity>,
     pub modified: bool,
+    /// This tab's own back/forward list (see [`TabNavigation`]).
+    pub navigation: TabNavigation,
+}
+
+/// A tab's own history, like a browser tab's: the files it showed before the
+/// current one (`back`, oldest first) and the ones left by going back
+/// (`forward`, the next one last). Opening a file in the tab with
+/// [`WindowTabs::open_file_in_selected_tab`] adds to it; the window-wide
+/// [`NavigationHistory`] (desktop's back/forward across tabs) is separate.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TabNavigation {
+    pub back: Vec<FileLocation>,
+    pub forward: Vec<FileLocation>,
+}
+
+impl TabNavigation {
+    fn entries_mut(&mut self) -> impl Iterator<Item = &mut FileLocation> {
+        self.back.iter_mut().chain(self.forward.iter_mut())
+    }
 }
 
 impl TabRecord {
@@ -258,6 +277,7 @@ impl WindowTabs {
             title: "New tab".into(),
             file: None,
             modified: false,
+            navigation: TabNavigation::default(),
         });
         self.visit_tab(id);
         id
@@ -276,6 +296,7 @@ impl WindowTabs {
             },
             file: None,
             modified: false,
+            navigation: TabNavigation::default(),
         });
         self.visit_tab(id);
         id
@@ -382,6 +403,159 @@ impl WindowTabs {
         }
     }
 
+    /// Opens a file in the selected tab, the way following a link replaces the
+    /// page in a browser tab. A file that is already open in a tab selects that
+    /// tab instead, and with no tab selected (Home) the file gets a new tab.
+    /// The file the tab showed before goes on the tab's own back list (and the
+    /// window history), and its forward list is cleared.
+    pub fn open_file_in_selected_tab(
+        &mut self,
+        identity: FileIdentity,
+        file_name: &str,
+        kind: TabKind,
+    ) -> OpenFileTabResult {
+        let selected_index = self
+            .selected_tab()
+            .map(|tab| tab.id)
+            .and_then(|id| self.tabs.iter().position(|tab| tab.id == id));
+        let (Some(index), None) = (selected_index, self.find_tab_id_by_identity(&identity)) else {
+            return self.open_file_tab(identity, file_name, kind);
+        };
+
+        let kind = if kind == TabKind::Empty {
+            TabKind::Note
+        } else {
+            kind
+        };
+        let title = if file_name.trim().is_empty() {
+            "Untitled".to_string()
+        } else {
+            file_name.to_string()
+        };
+        self.record_recent_file(identity.clone(), title.clone(), kind);
+        self.history.visit(self.current_location());
+
+        let tab = &mut self.tabs[index];
+        let replaced_empty = tab.kind == TabKind::Empty;
+        if let Some(previous) = tab.file_location() {
+            tab.navigation.back.push(previous);
+        }
+        tab.navigation.forward.clear();
+        tab.kind = kind;
+        tab.title = title;
+        tab.file = Some(identity);
+        tab.modified = false;
+        let tab_id = tab.id;
+        self.history.normalize(&self.current_location());
+
+        OpenFileTabResult {
+            tab_id,
+            reused_existing: false,
+            replaced_empty,
+            created_new: false,
+            kind,
+        }
+    }
+
+    /// Moves tab `tab_id` `steps` files back in its own history. Returns false
+    /// (and changes nothing) when the tab has fewer files to go back to.
+    pub fn go_back_in_tab(&mut self, tab_id: i32, steps: usize) -> bool {
+        self.step_tab_navigation(tab_id, steps, false)
+    }
+
+    /// Moves tab `tab_id` `steps` files forward in its own history.
+    pub fn go_forward_in_tab(&mut self, tab_id: i32, steps: usize) -> bool {
+        self.step_tab_navigation(tab_id, steps, true)
+    }
+
+    fn step_tab_navigation(&mut self, tab_id: i32, steps: usize, forward: bool) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        let available = if forward {
+            tab.navigation.forward.len()
+        } else {
+            tab.navigation.back.len()
+        };
+        if steps == 0 || available < steps || tab.file.is_none() {
+            return false;
+        }
+        for _ in 0..steps {
+            let (Some(current), Some(target)) = (
+                tab.file_location(),
+                if forward {
+                    tab.navigation.forward.pop()
+                } else {
+                    tab.navigation.back.pop()
+                },
+            ) else {
+                break;
+            };
+            if forward {
+                tab.navigation.back.push(current);
+            } else {
+                tab.navigation.forward.push(current);
+            }
+            tab.kind = target.kind;
+            tab.title = target.name;
+            tab.file = Some(target.identity);
+            tab.modified = false;
+        }
+        if let Some(location) = tab.file_location() {
+            self.record_recent_file(location.identity, location.name, location.kind);
+        }
+        true
+    }
+
+    /// Rebuilds tabs from a Space's saved tabs (file-backed tabs only), selecting
+    /// the saved selection or Home. Recent files start with the restored tabs.
+    pub fn from_saved(saved: &SavedWindowTabs) -> Self {
+        let mut tabs = Self::default();
+        let mut selected = 0;
+        for (index, entry) in saved.tabs.iter().enumerate() {
+            let Some(path) = entry.path.as_deref().filter(|_| entry.kind.is_file_backed()) else {
+                continue;
+            };
+            let kind = match entry.kind {
+                SavedTabKind::Image => TabKind::Image,
+                SavedTabKind::Video => TabKind::Video,
+                SavedTabKind::Canvas => TabKind::Canvas,
+                _ => TabKind::Note,
+            };
+            let identity = FileIdentity::from_path(PathBuf::from(path));
+            if tabs.find_tab_id_by_identity(&identity).is_some() {
+                continue;
+            }
+            let name = if entry.title.trim().is_empty() {
+                Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Untitled".into())
+            } else {
+                entry.title.clone()
+            };
+            let id = tabs.add_file_tab(FileLocation {
+                identity,
+                name,
+                kind,
+            });
+            if saved.selected_tab_index == Some(index) || selected == 0 {
+                selected = id;
+            }
+        }
+        if saved.selected_tab_index.is_none() {
+            selected = 0;
+        }
+        tabs.select_location(selected);
+        tabs.recent_files = tabs
+            .tabs
+            .iter()
+            .rev()
+            .filter_map(TabRecord::file_location)
+            .collect();
+        tabs
+    }
+
     fn add_file_tab(&mut self, file: FileLocation) -> i32 {
         let id = self.allocate_id();
         self.tabs.push(TabRecord {
@@ -390,6 +564,7 @@ impl WindowTabs {
             title: file.name,
             file: Some(file.identity),
             modified: false,
+            navigation: TabNavigation::default(),
         });
         id
     }
@@ -806,11 +981,16 @@ impl WindowTabs {
             trimmed.to_string()
         };
 
-        for entry in self.recent_files.iter_mut().chain(
-            self.history
-                .entries_mut()
-                .filter_map(HistoryLocation::file_mut),
-        ) {
+        for entry in self
+            .recent_files
+            .iter_mut()
+            .chain(
+                self.history
+                    .entries_mut()
+                    .filter_map(HistoryLocation::file_mut),
+            )
+            .chain(self.tabs.iter_mut().flat_map(|tab| tab.navigation.entries_mut()))
+        {
             if entry.identity.matches(old_identity) {
                 entry.identity = new_identity.clone();
                 entry.name = resolved_title.clone();
@@ -838,11 +1018,16 @@ impl WindowTabs {
     {
         let mut updated = Vec::new();
 
-        for entry in self.recent_files.iter_mut().chain(
-            self.history
-                .entries_mut()
-                .filter_map(HistoryLocation::file_mut),
-        ) {
+        for entry in self
+            .recent_files
+            .iter_mut()
+            .chain(
+                self.history
+                    .entries_mut()
+                    .filter_map(HistoryLocation::file_mut),
+            )
+            .chain(self.tabs.iter_mut().flat_map(|tab| tab.navigation.entries_mut()))
+        {
             if let Some(new_id) = relocate_identity_in_folder(
                 &entry.identity,
                 old_folder_key,
@@ -904,6 +1089,14 @@ impl WindowTabs {
 
         self.recent_files
             .retain(|entry| !matches_target(&entry.identity));
+        for tab in &mut self.tabs {
+            tab.navigation
+                .back
+                .retain(|entry| !matches_target(&entry.identity));
+            tab.navigation
+                .forward
+                .retain(|entry| !matches_target(&entry.identity));
+        }
         self.history.retain(|entry| match entry {
             HistoryLocation::File(file) => !matches_target(&file.identity),
             _ => true,
@@ -1028,5 +1221,137 @@ mod tests {
         assert_eq!(affected, vec![t1]);
         assert!(tabs.tabs.is_empty());
         assert!(tabs.recent_files.is_empty());
+    }
+
+    #[test]
+    fn open_in_selected_tab_replaces_the_file_and_keeps_one_tab_per_file() {
+        let mut tabs = WindowTabs::default();
+
+        // Home: the file gets a new tab.
+        let first = tabs.open_file_in_selected_tab(file("/ws/a.md"), "a.md", TabKind::Note);
+        assert!(first.created_new);
+        assert_eq!(tabs.tabs.len(), 1);
+
+        // A tab is selected: the next file replaces it.
+        let second = tabs.open_file_in_selected_tab(file("/ws/b.md"), "b.md", TabKind::Note);
+        assert_eq!(second.tab_id, first.tab_id);
+        assert!(!second.created_new && !second.reused_existing);
+        assert_eq!(tabs.tabs.len(), 1);
+        assert_eq!(tabs.selected_tab().unwrap().title, "b.md");
+        assert_eq!(tabs.recent_files[0].name, "b.md");
+        assert_eq!(tabs.recent_files[1].name, "a.md");
+        // The replaced file is still in history.
+        assert!(matches!(
+            tabs.history.back.last(),
+            Some(HistoryLocation::File(location)) if location.name == "a.md"
+        ));
+
+        // A file that is open in another tab selects that tab.
+        let other = tabs.append_file_tab(file("/ws/c.md"), "c.md", TabKind::Note).tab_id;
+        let again = tabs.open_file_in_selected_tab(file("/ws/b.md"), "b.md", TabKind::Note);
+        assert!(again.reused_existing);
+        assert_eq!(again.tab_id, first.tab_id);
+        assert_eq!(tabs.tabs.len(), 2);
+        assert_ne!(tabs.selected_tab_id, other);
+
+        // An empty selected tab is filled.
+        let empty = tabs.open_empty_tab();
+        let filled = tabs.open_file_in_selected_tab(file("/ws/d.png"), "d.png", TabKind::Image);
+        assert_eq!(filled.tab_id, empty);
+        assert!(filled.replaced_empty);
+        assert_eq!(tabs.tab_by_id(empty).unwrap().kind, TabKind::Image);
+    }
+
+    #[test]
+    fn each_tab_has_its_own_back_and_forward_history() {
+        let mut tabs = WindowTabs::default();
+        let first = tabs
+            .open_file_in_selected_tab(file("/ws/a.md"), "a.md", TabKind::Note)
+            .tab_id;
+        tabs.open_file_in_selected_tab(file("/ws/b.md"), "b.md", TabKind::Note);
+        tabs.open_file_in_selected_tab(file("/ws/c.png"), "c.png", TabKind::Image);
+        let names = |tabs: &WindowTabs, id: i32| -> (Vec<String>, String, Vec<String>) {
+            let tab = tabs.tab_by_id(id).unwrap();
+            (
+                tab.navigation.back.iter().map(|l| l.name.clone()).collect(),
+                tab.title.clone(),
+                tab.navigation.forward.iter().map(|l| l.name.clone()).collect(),
+            )
+        };
+        assert_eq!(names(&tabs, first), (vec!["a.md".into(), "b.md".into()], "c.png".into(), vec![]));
+
+        // A second tab keeps its own, separate history.
+        let second = tabs.append_file_tab(file("/ws/x.md"), "x.md", TabKind::Note).tab_id;
+        tabs.open_file_in_selected_tab(file("/ws/y.md"), "y.md", TabKind::Note);
+        assert_eq!(names(&tabs, second), (vec!["x.md".into()], "y.md".into(), vec![]));
+        assert_eq!(names(&tabs, first).0.len(), 2);
+
+        // Back two steps in the first tab, then forward one.
+        assert!(tabs.go_back_in_tab(first, 2));
+        assert_eq!(names(&tabs, first), (vec![], "a.md".into(), vec!["c.png".into(), "b.md".into()]));
+        assert_eq!(tabs.tab_by_id(first).unwrap().kind, TabKind::Note);
+        assert!(!tabs.go_back_in_tab(first, 1));
+        assert!(tabs.go_forward_in_tab(first, 1));
+        assert_eq!(names(&tabs, first), (vec!["a.md".into()], "b.md".into(), vec!["c.png".into()]));
+        assert_eq!(tabs.recent_files[0].name, "b.md");
+
+        // Opening a file clears the forward list.
+        tabs.select_tab(first);
+        tabs.open_file_in_selected_tab(file("/ws/d.md"), "d.md", TabKind::Note);
+        assert_eq!(names(&tabs, first), (vec!["a.md".into(), "b.md".into()], "d.md".into(), vec![]));
+
+        // Renames and trash reach the history too.
+        tabs.relocate_file(&file("/ws/a.md"), file("/ws/z.md"), "z.md");
+        assert_eq!(names(&tabs, first).0, vec!["z.md".to_string(), "b.md".to_string()]);
+        tabs.handle_item_trashed(&file("/ws/b.md"), None, false);
+        assert_eq!(names(&tabs, first).0, vec!["z.md".to_string()]);
+    }
+
+    #[test]
+    fn from_saved_restores_file_tabs_and_selection() {
+        let saved = SavedWindowTabs {
+            tabs: vec![
+                SavedTab {
+                    kind: SavedTabKind::Note,
+                    path: Some("/ws/a.md".into()),
+                    title: "a.md".into(),
+                },
+                SavedTab {
+                    kind: SavedTabKind::Empty,
+                    path: None,
+                    title: "New tab".into(),
+                },
+                SavedTab {
+                    kind: SavedTabKind::Image,
+                    path: Some("/ws/b.png".into()),
+                    title: String::new(),
+                },
+                SavedTab {
+                    kind: SavedTabKind::Note,
+                    path: Some("/ws/a.md".into()),
+                    title: "a.md".into(),
+                },
+            ],
+            selected_tab_index: Some(2),
+        };
+        let tabs = WindowTabs::from_saved(&saved);
+        assert_eq!(tabs.tabs.len(), 2);
+        assert_eq!(tabs.tabs[1].kind, TabKind::Image);
+        assert_eq!(tabs.tabs[1].title, "b.png");
+        assert_eq!(tabs.selected_tab_id, tabs.tabs[1].id);
+        assert!(!tabs.is_home_selected);
+        assert_eq!(tabs.recent_files.len(), 2);
+        assert_eq!(tabs.recent_files[0].name, "b.png");
+
+        let home = WindowTabs::from_saved(&SavedWindowTabs {
+            tabs: saved.tabs.clone(),
+            selected_tab_index: None,
+        });
+        assert!(home.is_home_selected);
+
+        // Saving and restoring keeps the tabs and the selection.
+        let round_trip = WindowTabs::from_saved(&tabs.to_saved_window_tabs());
+        assert_eq!(round_trip.tabs.len(), 2);
+        assert_eq!(round_trip.selected_tab_id, round_trip.tabs[1].id);
     }
 }

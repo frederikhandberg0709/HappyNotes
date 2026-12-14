@@ -19,6 +19,7 @@ use notes_core::{
         ThemeMode, ValidatedMediaFolder, WindowStyle,
     },
     spaces::{display_path, folder_name, load_space_icon, SpaceEntry, SpaceIcon},
+    tabs::{CloseTabResult, FileLocation, OpenFileTabResult, TabKind, TabRecord, WindowTabs},
     workspace::{
         parse_file_display_name, path_to_file_url, AttachmentOccurrenceEntry, DirectoryEntry,
         EntryKind, FolderStats, GroupedAttachment, MoveItemsOutcome, MovedItem,
@@ -1090,6 +1091,182 @@ impl From<QuickOpenResponse> for QuickOpenResponseDto {
         Self {
             items: value.items.into_iter().map(Into::into).collect(),
             total_matches: value.total_matches as u64,
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Tabs
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TabKindDto {
+    Empty,
+    Note,
+    Image,
+    Video,
+    Canvas,
+}
+
+impl From<TabKind> for TabKindDto {
+    fn from(value: TabKind) -> Self {
+        match value {
+            TabKind::Empty => Self::Empty,
+            TabKind::Note => Self::Note,
+            TabKind::Image => Self::Image,
+            TabKind::Video => Self::Video,
+            TabKind::Canvas => Self::Canvas,
+        }
+    }
+}
+
+/// Which tab `open_file_tab` opens a file in. A file already open in a tab
+/// always selects that tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TabPlacementDto {
+    /// Replace the selected tab's file, like following a link in a browser tab.
+    SelectedTab,
+    /// Add a tab after the others.
+    NewTab,
+    /// Fill an empty tab if there is one, otherwise add a tab.
+    Reuse,
+}
+
+impl From<TabPlacementDto> for notes_core::controller::TabPlacement {
+    fn from(value: TabPlacementDto) -> Self {
+        match value {
+            TabPlacementDto::SelectedTab => Self::SelectedTab,
+            TabPlacementDto::NewTab => Self::NewTab,
+            TabPlacementDto::Reuse => Self::Reuse,
+        }
+    }
+}
+
+/// A file in a tab's own history.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TabHistoryEntryDto {
+    pub kind: TabKindDto,
+    pub title: String,
+    pub base_name: String,
+    pub visible_extension: String,
+    pub path: Option<String>,
+    pub file_url: String,
+}
+
+impl From<&FileLocation> for TabHistoryEntryDto {
+    fn from(location: &FileLocation) -> Self {
+        let display = parse_file_display_name(&location.name);
+        Self {
+            kind: location.kind.into(),
+            title: location.name.clone(),
+            base_name: display.base_name.to_string(),
+            visible_extension: display.visible_extension.to_string(),
+            path: location
+                .identity
+                .local_path
+                .as_ref()
+                .or(location.identity.canonical_key.as_ref())
+                .map(|path| path.to_string_lossy().into_owned()),
+            file_url: location.identity.url.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TabDto {
+    pub id: i32,
+    pub kind: TabKindDto,
+    /// File name (with extension) for file tabs, "New tab" for empty tabs.
+    pub title: String,
+    pub base_name: String,
+    pub visible_extension: String,
+    pub path: Option<String>,
+    pub file_url: Option<String>,
+    pub modified: bool,
+    /// Files this tab showed before the current one, oldest first.
+    pub back: Vec<TabHistoryEntryDto>,
+    /// Files left by going back, the next one first.
+    pub forward: Vec<TabHistoryEntryDto>,
+}
+
+impl From<&TabRecord> for TabDto {
+    fn from(tab: &TabRecord) -> Self {
+        let (base_name, visible_extension, _) = tab.display_parts();
+        let file = tab.file.as_ref();
+        Self {
+            id: tab.id,
+            kind: tab.kind.into(),
+            title: tab.title.clone(),
+            base_name: base_name.to_string(),
+            visible_extension: visible_extension.to_string(),
+            path: file
+                .and_then(|file| file.local_path.as_ref().or(file.canonical_key.as_ref()))
+                .map(|path| path.to_string_lossy().into_owned()),
+            file_url: file.map(|file| file.url.clone()),
+            modified: tab.modified,
+            back: tab.navigation.back.iter().map(Into::into).collect(),
+            forward: tab.navigation.forward.iter().rev().map(Into::into).collect(),
+        }
+    }
+}
+
+/// The open tabs in order. `selected_tab_id` is 0 when Home (no tab) is selected.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TabsStateDto {
+    pub tabs: Vec<TabDto>,
+    pub selected_tab_id: i32,
+    pub is_home_selected: bool,
+}
+
+impl From<&WindowTabs> for TabsStateDto {
+    fn from(tabs: &WindowTabs) -> Self {
+        let selected = tabs.selected_tab().map_or(0, |tab| tab.id);
+        Self {
+            tabs: tabs.tabs.iter().map(Into::into).collect(),
+            selected_tab_id: selected,
+            is_home_selected: selected == 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenFileTabResultDto {
+    pub tab_id: i32,
+    pub reused_existing: bool,
+    pub replaced_empty: bool,
+    pub created_new: bool,
+    pub kind: TabKindDto,
+}
+
+impl From<OpenFileTabResult> for OpenFileTabResultDto {
+    fn from(value: OpenFileTabResult) -> Self {
+        Self {
+            tab_id: value.tab_id,
+            reused_existing: value.reused_existing,
+            replaced_empty: value.replaced_empty,
+            created_new: value.created_new,
+            kind: value.kind.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CloseTabResultDto {
+    pub closed: bool,
+    pub selected_tab_id: i32,
+    pub is_home_selected: bool,
+}
+
+impl From<CloseTabResult> for CloseTabResultDto {
+    fn from(value: CloseTabResult) -> Self {
+        Self {
+            closed: value.closed,
+            selected_tab_id: if value.is_home_selected {
+                0
+            } else {
+                value.selected_tab_id
+            },
+            is_home_selected: value.is_home_selected,
         }
     }
 }
