@@ -183,14 +183,6 @@ final class TabOverviewViewController: UIViewController {
         configuration.image = UIImage(systemName: "square.on.square")
         configuration.text = "No Tabs"
         configuration.secondaryText = "Open a file in a new tab, or find one with Open Quickly."
-        var button = UIButton.Configuration.borderedProminent()
-        button.title = "Open Quickly"
-        button.image = UIImage(systemName: "magnifyingglass")
-        button.imagePadding = 6
-        configuration.button = button
-        configuration.buttonProperties.primaryAction = UIAction { [weak self] _ in
-            self?.actions?.tabActionsOpenQuickly()
-        }
         emptyView.configuration = configuration
         emptyView.frame = view.bounds
         emptyView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -206,11 +198,19 @@ final class TabOverviewViewController: UIViewController {
         )
         newTab.accessibilityLabel = "New Tab"
 
-        var quickConfiguration = UIButton.Configuration.gray()
+        // On iOS 26 the toolbar already draws a glass capsule around the item,
+        // so the button itself stays plain; earlier versions need its own fill.
+        var quickConfiguration: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            quickConfiguration = .plain()
+            quickConfiguration.baseForegroundColor = .label
+        } else {
+            quickConfiguration = .gray()
+            quickConfiguration.cornerStyle = .capsule
+        }
         quickConfiguration.title = "Open Quickly"
         quickConfiguration.image = UIImage(systemName: "magnifyingglass")
         quickConfiguration.imagePadding = 6
-        quickConfiguration.cornerStyle = .capsule
         let quickButton = UIButton(configuration: quickConfiguration, primaryAction: UIAction { [weak self] _ in
             self?.actions?.tabActionsOpenQuickly()
         })
@@ -328,6 +328,8 @@ final class TabOverviewCell: UICollectionViewCell {
     var onClose: (() -> Void)?
     private(set) var representedID: Int32 = 0
 
+    /// Holds the card and its title; moves with the finger when swiping to close.
+    private let swipeView = UIView()
     private let card = UIView()
     private let previewView = UIImageView()
     private let placeholderView = UIImageView()
@@ -339,6 +341,10 @@ final class TabOverviewCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
 
+        swipeView.frame = contentView.bounds
+        swipeView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(swipeView)
+
         card.translatesAutoresizingMaskIntoConstraints = false
         card.backgroundColor = .systemBackground
         card.layer.cornerRadius = 16
@@ -346,7 +352,7 @@ final class TabOverviewCell: UICollectionViewCell {
         card.layer.masksToBounds = true
         card.layer.borderColor = UIColor.separator.cgColor
         card.layer.borderWidth = 1
-        contentView.addSubview(card)
+        swipeView.addSubview(card)
 
         previewView.translatesAutoresizingMaskIntoConstraints = false
         previewView.contentMode = .scaleAspectFill
@@ -386,13 +392,13 @@ final class TabOverviewCell: UICollectionViewCell {
         titleRow.axis = .horizontal
         titleRow.spacing = 5
         titleRow.alignment = .center
-        contentView.addSubview(titleRow)
+        swipeView.addSubview(titleRow)
 
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.titleHeight),
+            card.topAnchor.constraint(equalTo: swipeView.topAnchor),
+            card.leadingAnchor.constraint(equalTo: swipeView.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: swipeView.trailingAnchor),
+            card.bottomAnchor.constraint(equalTo: swipeView.bottomAnchor, constant: -Self.titleHeight),
 
             previewView.topAnchor.constraint(equalTo: card.topAnchor),
             previewView.leadingAnchor.constraint(equalTo: card.leadingAnchor),
@@ -406,9 +412,9 @@ final class TabOverviewCell: UICollectionViewCell {
             closeButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
 
             titleRow.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 8),
-            titleRow.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            titleRow.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 4),
-            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -4),
+            titleRow.centerXAnchor.constraint(equalTo: swipeView.centerXAnchor),
+            titleRow.leadingAnchor.constraint(greaterThanOrEqualTo: swipeView.leadingAnchor, constant: 4),
+            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: swipeView.trailingAnchor, constant: -4),
         ])
 
         let swipe = UIPanGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
@@ -431,8 +437,8 @@ final class TabOverviewCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        contentView.transform = .identity
-        contentView.alpha = 1
+        swipeView.transform = .identity
+        swipeView.alpha = 1
         previewView.image = nil
     }
 
@@ -511,12 +517,17 @@ final class TabOverviewCell: UICollectionViewCell {
         card.layer.borderWidth = selected ? 3 : 1
     }
 
+    /// Moves the card sideways with the finger, fading it as it goes.
+    func setSwipeOffset(_ offset: CGFloat) {
+        swipeView.transform = CGAffineTransform(translationX: offset, y: 0)
+        swipeView.alpha = max(0.2, 1 - abs(offset) / max(1, bounds.width * 1.5))
+    }
+
     @objc private func handleSwipe(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)
         switch gesture.state {
         case .changed:
-            contentView.transform = CGAffineTransform(translationX: translation.x, y: 0)
-            contentView.alpha = max(0.2, 1 - abs(translation.x) / max(1, bounds.width))
+            setSwipeOffset(translation.x)
         case .ended, .cancelled:
             let velocity = gesture.velocity(in: self).x
             let shouldClose = gesture.state == .ended
@@ -524,15 +535,15 @@ final class TabOverviewCell: UICollectionViewCell {
             if shouldClose {
                 let direction: CGFloat = (translation.x + velocity * 0.1) < 0 ? -1 : 1
                 UIView.animate(withDuration: 0.18, animations: {
-                    self.contentView.transform = CGAffineTransform(translationX: direction * self.bounds.width * 1.5, y: 0)
-                    self.contentView.alpha = 0
+                    self.swipeView.transform = CGAffineTransform(translationX: direction * self.bounds.width * 1.5, y: 0)
+                    self.swipeView.alpha = 0
                 }, completion: { _ in
                     self.onClose?()
                 })
             } else {
                 UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0) {
-                    self.contentView.transform = .identity
-                    self.contentView.alpha = 1
+                    self.swipeView.transform = .identity
+                    self.swipeView.alpha = 1
                 }
             }
         default:

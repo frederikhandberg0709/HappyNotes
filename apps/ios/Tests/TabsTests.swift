@@ -398,9 +398,22 @@ final class TabsTests: XCTestCase {
         try await snapshot(window, outDir: outDir, name: "tabs-overview-dark")
         window.overrideUserInterfaceStyle = .light
 
+        if let overview = files.tabOverview,
+           let cell = overview.view.firstSubview(ofType: TabOverviewCell.self) {
+            cell.setSwipeOffset(-cell.bounds.width * 0.4)
+            try await snapshot(window, outDir: outDir, name: "tabs-overview-swipe")
+            cell.setSwipeOffset(0)
+        }
+
         files.tabActionsOpenQuickly()
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         try await snapshot(window, outDir: outDir, name: "tabs-open-quickly")
+
+        tabBar.presentedViewController?.presentedViewController?.dismiss(animated: false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        files.tabActionsCloseAll()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        try await snapshot(window, outDir: outDir, name: "tabs-overview-empty")
     }
 
     // MARK: - Helpers
@@ -492,5 +505,14 @@ final class TabsTests: XCTestCase {
             }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+}
+
+private extension UIView {
+    func firstSubview<T: UIView>(ofType type: T.Type) -> T? {
+        for subview in subviews {
+            if let match = subview as? T ?? subview.firstSubview(ofType: type) { return match }
+        }
+        return nil
     }
 }
