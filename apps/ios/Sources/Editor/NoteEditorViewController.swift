@@ -836,11 +836,13 @@ final class NoteEditorViewController: UIViewController {
             return
         }
 
+        // Markdown syntax around the selection is revealed only while the editor has
+        // focus (desktop's `activeFocus` rule): dismissing the keyboard hides it again.
         // While a table cell is edited in place, nothing in the main text is active.
         let selection = textView.selectedRange
-        let editingTable = activeTableCell != nil
-        let selectionStart = editingTable ? -1 : Int32(selection.location)
-        let selectionEnd = editingTable ? -1 : Int32(selection.location + selection.length)
+        let revealsSyntax = textView.isFirstResponder && activeTableCell == nil
+        let selectionStart = revealsSyntax ? Int32(selection.location) : -1
+        let selectionEnd = revealsSyntax ? Int32(selection.location + selection.length) : -1
         let textWidth = max(240, Double(textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right))
         let displayScale = Double(view.window?.screen.scale ?? UIScreen.main.scale)
         let bodySize = Double(bodyFont.pointSize)
@@ -1505,6 +1507,14 @@ extension NoteEditorViewController: UITextViewDelegate {
         refreshSearchHighlightsFromSession()
         refreshPresentation()
         updateSuggestionsAfterTyping()
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        refreshPresentation()
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        refreshPresentation()
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
