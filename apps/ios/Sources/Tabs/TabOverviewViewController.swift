@@ -148,11 +148,16 @@ final class TabOverviewViewController: UIViewController {
         cell.onClose = { [weak self] in
             self?.actions?.tabActions(closeTabs: [id])
         }
+        let style = traitCollection.userInterfaceStyle
         guard let path = tab.path else {
-            cell.setPreview(nil, placeholderSymbol: TabMenus.symbolName(for: tab))
+            // An empty tab shows the screen it was left on (Files, Search…).
+            if let snapshot = thumbnails.snapshot(forTab: id, style: style) {
+                cell.setPreview(snapshot, placeholderSymbol: nil, mode: .snapshot)
+            } else {
+                cell.setPreview(nil, placeholderSymbol: TabMenus.symbolName(for: tab))
+            }
             return
         }
-        let style = traitCollection.userInterfaceStyle
         if let snapshot = thumbnails.snapshot(forPath: path, style: style) {
             cell.setPreview(snapshot, placeholderSymbol: nil, mode: .snapshot)
             return
@@ -331,7 +336,7 @@ final class TabOverviewCell: UICollectionViewCell {
     /// Holds the card and its title; moves with the finger when swiping to close.
     private let swipeView = UIView()
     private let card = UIView()
-    private let previewView = UIImageView()
+    private let previewView = TabPreviewView()
     private let placeholderView = UIImageView()
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
@@ -355,8 +360,6 @@ final class TabOverviewCell: UICollectionViewCell {
         swipeView.addSubview(card)
 
         previewView.translatesAutoresizingMaskIntoConstraints = false
-        previewView.contentMode = .scaleAspectFill
-        previewView.clipsToBounds = true
         card.addSubview(previewView)
 
         placeholderView.translatesAutoresizingMaskIntoConstraints = false
@@ -439,7 +442,7 @@ final class TabOverviewCell: UICollectionViewCell {
         super.prepareForReuse()
         swipeView.transform = .identity
         swipeView.alpha = 1
-        previewView.image = nil
+        previewView.setImage(nil, mode: .snapshot)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -471,45 +474,12 @@ final class TabOverviewCell: UICollectionViewCell {
         case fit
     }
 
-    private var previewMode: PreviewMode = .snapshot
 
     func setPreview(_ image: UIImage?, placeholderSymbol: String?, mode: PreviewMode = .snapshot) {
-        previewView.image = image
-        previewMode = mode
-        switch mode {
-        case .snapshot: previewView.contentMode = .scaleToFill
-        case .fill: previewView.contentMode = .scaleAspectFill
-        case .fit: previewView.contentMode = .scaleAspectFit
-        }
+        previewView.setImage(image, mode: mode)
         previewView.backgroundColor = mode == .fit && image != nil ? .secondarySystemBackground : .clear
         placeholderView.image = placeholderSymbol.map { UIImage(systemName: $0) } ?? nil
         placeholderView.isHidden = image != nil
-        setNeedsLayout()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        updatePreviewCrop()
-    }
-
-    /// Shows the top of a snapshot (its first lines), cropped to the card.
-    private func updatePreviewCrop() {
-        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
-        guard previewMode == .snapshot,
-              let image = previewView.image,
-              image.size.width > 0, previewView.bounds.width > 0
-        else {
-            previewView.layer.contentsRect = full
-            return
-        }
-        let viewRatio = previewView.bounds.height / previewView.bounds.width
-        let imageRatio = image.size.height / image.size.width
-        if imageRatio > viewRatio {
-            previewView.layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: viewRatio / imageRatio)
-        } else {
-            let width = imageRatio / viewRatio
-            previewView.layer.contentsRect = CGRect(x: (1 - width) / 2, y: 0, width: width, height: 1)
-        }
     }
 
     private func updateBorder(selected: Bool) {
@@ -558,5 +528,58 @@ extension TabOverviewCell: UIGestureRecognizerDelegate {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: self)
         return abs(velocity.x) > abs(velocity.y) * 1.5
+    }
+}
+
+/// A tab card's preview. Lays its image out itself whenever its size changes,
+/// so the image is never stretched: a snapshot fills the card from the top
+/// (its first lines, cut off below), `.fill` fills it centered, `.fit` shows
+/// the whole image.
+final class TabPreviewView: UIView {
+    private let imageView = UIImageView()
+    private var mode: TabOverviewCell.PreviewMode = .snapshot
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        imageView.contentMode = .scaleToFill
+        addSubview(imageView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// Where the image sits, in this view's coordinates (for tests).
+    var imageFrame: CGRect {
+        imageView.frame
+    }
+
+    func setImage(_ image: UIImage?, mode: TabOverviewCell.PreviewMode) {
+        imageView.image = image
+        self.mode = mode
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0,
+              bounds.width > 0, bounds.height > 0
+        else {
+            imageView.frame = bounds
+            return
+        }
+        let scale = mode == .fit
+            ? min(bounds.width / size.width, bounds.height / size.height)
+            : max(bounds.width / size.width, bounds.height / size.height)
+        let fitted = CGSize(width: size.width * scale, height: size.height * scale)
+        let y = mode == .snapshot ? 0 : (bounds.height - fitted.height) / 2
+        imageView.frame = CGRect(
+            x: (bounds.width - fitted.width) / 2,
+            y: y,
+            width: fitted.width,
+            height: fitted.height
+        )
     }
 }

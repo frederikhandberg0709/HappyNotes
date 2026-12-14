@@ -50,6 +50,17 @@ final class MainSplitViewController: UISplitViewController {
     /// a Back (the stack shrank) from other changes.
     private var shownDocumentStackKeys: [String] = []
     private var overviewOpenedFromDocument = false
+    /// Files-list changes this controller is making itself (Show in Files, a
+    /// Space switch…), so the Files list coming back on iPhone isn't taken for
+    /// the user going Back out of the tab's first document.
+    private var programmaticFilesChanges = 0
+    /// Set when such a change takes the document off screen on iPhone; UIKit
+    /// may report the transition after the change returns, so this lasts until
+    /// the Files list has finished coming on screen.
+    private var revealingFilesProgrammatically = false
+    /// On iPhone, the tab whose first document the user is leaving with Back
+    /// (or the back swipe), until the Files list has finished coming on screen.
+    private var tabLeavingForFiles: Int32?
 
     /// Called with a note's path just before this view opens an editor for it, so
     /// another tab can close its own editor for the same file.
@@ -98,6 +109,7 @@ final class MainSplitViewController: UISplitViewController {
         }
 
         setViewController(filesNavigation, for: .primary)
+        filesNavigation.delegate = self
         documentNavigation.delegate = self
         setViewController(documentNavigation, for: .secondary)
         showHome()
@@ -161,7 +173,7 @@ final class MainSplitViewController: UISplitViewController {
     /// it for the tab overview (when backgrounding, resigning active, or
     /// disconnecting a scene).
     func saveOpenNoteIfNeeded() {
-        captureDocumentThumbnail()
+        captureTabPreview()
         activeNoteEditor?.triggerAutosaveImmediately()
     }
 
@@ -176,13 +188,40 @@ final class MainSplitViewController: UISplitViewController {
         }
         showHome()
         if isCollapsed {
-            show(.primary)
+            showFilesList()
         }
     }
 
     /// Pops any pushed subfolder back to the active Space root.
     func popFilesToRoot(animated: Bool) {
-        filesNavigation.popToRootViewController(animated: animated)
+        changeFilesList { filesNavigation.popToRootViewController(animated: animated) }
+    }
+
+    /// Runs a change to the Files list (or, on iPhone, a reveal of it) that this
+    /// controller makes itself. Only the user going Back from a document takes
+    /// its tab back to the Files list.
+    private func changeFilesList(_ body: () -> Void) {
+        if isCollapsed, documentNavigation.viewIfLoaded?.window != nil {
+            revealingFilesProgrammatically = true
+        }
+        programmaticFilesChanges += 1
+        defer { programmaticFilesChanges -= 1 }
+        body()
+        // Done once the document is off screen, even without a later transition.
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.filesNavigation.transitionCoordinator == nil,
+                  self.documentNavigation.viewIfLoaded?.window == nil
+            else {
+                return
+            }
+            self.revealingFilesProgrammatically = false
+        }
+    }
+
+    /// iPhone: brings the Files list on screen over the document column.
+    private func showFilesList() {
+        changeFilesList { show(.primary) }
     }
 
     /// Switches to `spacePath` if needed and navigates the Files browser stack
@@ -192,7 +231,7 @@ final class MainSplitViewController: UISplitViewController {
         switchToSpaceIfNeeded(space)
         setBrowserStack(toDirectory: folderPath, inSpace: space)
         if isCollapsed {
-            show(.primary)
+            showFilesList()
         }
     }
 
@@ -259,14 +298,15 @@ final class MainSplitViewController: UISplitViewController {
 
         guard let tab, let entry = tab.fileEntry else {
             if let tab, tab.kind == .empty {
-                if documentContainer?.tabID != tab.id {
+                // Also replaces the tab's last file once it went back to its start.
+                if documentContainer?.tabID != tab.id || documentContainer?.documentPath != nil {
                     showDocument(makeEmptyTabContent(), tabID: tab.id, path: nil)
                 }
             } else if documentContainer?.tabID != nil || documentContainer?.documentPath != nil {
                 showHome()
             }
             if isCollapsed, reveal || isDocumentOnScreen {
-                show(.primary)
+                showFilesList()
             }
             return
         }
@@ -543,6 +583,42 @@ final class MainSplitViewController: UISplitViewController {
         thumbnails.capture(view, forPath: path)
     }
 
+    /// Keeps a preview of the selected tab for the overview: its document, or
+    /// for an empty tab the screen showing instead (the Files list, Search…).
+    private func captureTabPreview() {
+        captureDocumentThumbnail()
+        let state = store.tabsState()
+        guard let tab = state.tabs.first(where: { $0.id == state.selectedTabId }),
+              tab.kind == .empty,
+              let view = visibleScreen()?.viewIfLoaded,
+              view.window != nil
+        else {
+            return
+        }
+        thumbnails.capture(view, forTab: tab.id)
+    }
+
+    /// The screen on top in the app: the selected app tab's top screen (on
+    /// iPhone in Files, the Files list; on iPad, the document column).
+    private func visibleScreen() -> UIViewController? {
+        var screen: UIViewController? = tabBarController?.selectedViewController ?? self
+        while let current = screen {
+            switch current {
+            case let tabs as UITabBarController:
+                screen = tabs.selectedViewController
+            case let split as UISplitViewController:
+                screen = split.viewController(for: split.isCollapsed ? .primary : .secondary)
+            case let navigation as UINavigationController:
+                screen = navigation.topViewController
+            case let container as DocumentTabContainerViewController:
+                return container.content
+            default:
+                return current
+            }
+        }
+        return nil
+    }
+
     /// Runs a tab change that this controller shows itself, so the change
     /// notification doesn't re-sync the document column.
     @discardableResult
@@ -592,7 +668,7 @@ final class MainSplitViewController: UISplitViewController {
     /// Shows every tab as a card.
     func showTabOverview() {
         guard tabOverview == nil else { return }
-        captureDocumentThumbnail()
+        captureTabPreview()
         overviewOpenedFromDocument = isCollapsed ? isDocumentOnScreen : true
         let overview = TabOverviewViewController(store: store, thumbnails: thumbnails)
         overview.actions = self
@@ -684,7 +760,7 @@ final class MainSplitViewController: UISplitViewController {
 
     private func selectSpace(_ space: SpaceDto) {
         activeSpace = space
-        filesNavigation.popToRootViewController(animated: false)
+        popFilesToRoot(animated: false)
         fileBrowser.showSpace(space)
         // Opening the Space restores its tabs; the change notification shows them.
         showHome()
@@ -705,7 +781,7 @@ final class MainSplitViewController: UISplitViewController {
         guard !sameSpace else { return }
 
         activeSpace = space
-        filesNavigation.popToRootViewController(animated: false)
+        popFilesToRoot(animated: false)
         fileBrowser.showSpace(space)
     }
 
@@ -739,7 +815,7 @@ final class MainSplitViewController: UISplitViewController {
             child.makeTabsButton = fileBrowser.makeTabsButton
             stack.append(child)
         }
-        filesNavigation.setViewControllers(stack, animated: false)
+        changeFilesList { filesNavigation.setViewControllers(stack, animated: false) }
     }
 
     static func subfolderChain(fromSpaceRoot spaceRoot: String, toDirectory directoryPath: String) -> [String] {
@@ -780,7 +856,7 @@ final class MainSplitViewController: UISplitViewController {
             selectSpace(next)
         } else {
             activeSpace = nil
-            filesNavigation.popToRootViewController(animated: false)
+            popFilesToRoot(animated: false)
             fileBrowser.clearSpace()
             showHome()
         }
@@ -838,7 +914,7 @@ final class MainSplitViewController: UISplitViewController {
     }
 
     @objc private func keyPreviousTab() {
-        captureDocumentThumbnail()
+        captureTabPreview()
         changeTabs { store.selectAdjacentTab(forward: false) }
         showSelectedTab(reveal: isDocumentOnScreen)
     }
@@ -864,7 +940,7 @@ final class MainSplitViewController: UISplitViewController {
     }
 
     @objc private func keyNextTab() {
-        captureDocumentThumbnail()
+        captureTabPreview()
         changeTabs { store.selectAdjacentTab(forward: true) }
         showSelectedTab(reveal: isDocumentOnScreen)
     }
@@ -874,7 +950,7 @@ final class MainSplitViewController: UISplitViewController {
 
 extension MainSplitViewController: DocumentTabActionsDelegate {
     func tabActions(selectTab id: Int32) {
-        captureDocumentThumbnail()
+        captureTabPreview()
         changeTabs { _ = store.selectTab(id: id) }
         if tabOverview != nil {
             dismissTabOverview(showSelected: true)
@@ -906,7 +982,7 @@ extension MainSplitViewController: DocumentTabActionsDelegate {
 
     /// New Tab: an empty tab, then Open Quickly to fill it.
     func tabActionsNewTab() {
-        captureDocumentThumbnail()
+        captureTabPreview()
         changeTabs { _ = store.openEmptyTab() }
         if tabOverview != nil {
             dismissTabOverview(showSelected: false) { [weak self] in
@@ -943,14 +1019,44 @@ extension MainSplitViewController: DocumentTabActionsDelegate {
 // MARK: - Tab History (document column Back)
 
 extension MainSplitViewController: UINavigationControllerDelegate {
+    /// iPhone: notes when the user goes Back from a tab's first document to the
+    /// Files list (the collapsed split view pops the document column off the
+    /// Files stack). Changes this controller makes itself don't count.
+    func navigationController(
+        _ navigationController: UINavigationController,
+        willShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        guard navigationController === filesNavigation else { return }
+        tabLeavingForFiles = nil
+        guard programmaticFilesChanges == 0,
+              !revealingFilesProgrammatically,
+              isCollapsed,
+              viewController !== documentNavigation,
+              documentNavigation.viewIfLoaded?.window != nil,
+              let tabID = documentContainer?.source?.tabID
+        else {
+            return
+        }
+        tabLeavingForFiles = tabID
+    }
+
     /// Keeps Rust's tab history in step with the document column: after the
     /// Back button (or the back swipe) pops screens, the tab goes back as many
-    /// files. Also unloads screens that went below the top.
+    /// files. Going Back past the first file on iPhone takes the tab back to
+    /// the Files list. Also unloads screens that went below the top.
     func navigationController(
         _ navigationController: UINavigationController,
         didShow viewController: UIViewController,
         animated: Bool
     ) {
+        if navigationController === filesNavigation {
+            if programmaticFilesChanges == 0 {
+                revealingFilesProgrammatically = false
+            }
+            finishLeavingTabForFiles(shown: viewController)
+            return
+        }
         guard navigationController === documentNavigation else { return }
         let keys = documentStack.map(Self.key(for:))
         let previous = shownDocumentStackKeys
@@ -980,6 +1086,25 @@ extension MainSplitViewController: UINavigationControllerDelegate {
         guard keys.count < tabDepth else { return }
         let steps = UInt32(tabDepth - keys.count)
         changeTabs { _ = store.tabGoBack(id: tab.id, steps: steps) }
+    }
+
+    /// The Files list is on screen after the user went Back from the document
+    /// (unless the back swipe was cancelled): the tab returns to its start, so
+    /// the overview and selecting the tab show the Files list, not the file
+    /// just left. Its files stay on the tab's forward list.
+    private func finishLeavingTabForFiles(shown viewController: UIViewController) {
+        guard let tabID = tabLeavingForFiles else { return }
+        tabLeavingForFiles = nil
+        guard viewController !== documentNavigation,
+              documentNavigation.viewIfLoaded?.window == nil,
+              store.tabsState().selectedTabId == tabID
+        else {
+            return
+        }
+        let returned = changeTabs { store.tabReturnToStart(id: tabID) }
+        if returned {
+            showSelectedTab(reveal: false)
+        }
     }
 }
 

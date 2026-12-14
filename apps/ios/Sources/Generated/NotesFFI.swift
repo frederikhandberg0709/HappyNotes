@@ -2601,6 +2601,13 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
      */
     func tabGoForward(tabId: Int32, steps: UInt32)  -> Bool
     
+    /**
+     * Takes tab `tab_id` back past its first file to where it started (an
+     * empty tab, shown as the Files list on iPhone). Its files stay on the
+     * forward list.
+     */
+    func tabReturnToStart(tabId: Int32)  -> Bool
+    
     func tabsState()  -> TabsStateDto
     
     func trashItem(path: String) throws 
@@ -3252,6 +3259,21 @@ open func tabGoForward(tabId: Int32, steps: UInt32) -> Bool  {
             self.uniffiCloneHandle(),
         FfiConverterInt32.lower(tabId),
         FfiConverterUInt32.lower(steps),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Takes tab `tab_id` back past its first file to where it started (an
+     * empty tab, shown as the Files list on iPhone). Its files stay on the
+     * forward list.
+     */
+open func tabReturnToStart(tabId: Int32) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_tab_return_to_start(
+            self.uniffiCloneHandle(),
+        FfiConverterInt32.lower(tabId),uniffiCallStatus
     )
 })
 }
@@ -13373,6 +13395,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_tab_go_forward() != 38139) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_tab_return_to_start() != 42052) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_tabs_state() != 2893) {

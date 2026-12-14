@@ -468,6 +468,27 @@ impl WindowTabs {
         self.step_tab_navigation(tab_id, steps, true)
     }
 
+    /// Takes tab `tab_id` back past its first file, to where it started: an
+    /// empty tab, which iOS shows as the Files list (like going back to a
+    /// browser tab's start page). Its files go on the forward list, so Forward
+    /// reopens them. Returns false when the tab has no file to leave.
+    pub fn return_tab_to_start(&mut self, tab_id: i32) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        let Some(current) = tab.file_location() else {
+            return false;
+        };
+        let navigation = &mut tab.navigation;
+        navigation.forward.push(current);
+        navigation.forward.extend(navigation.back.drain(..).rev());
+        tab.kind = TabKind::Empty;
+        tab.title = "New tab".into();
+        tab.file = None;
+        tab.modified = false;
+        true
+    }
+
     fn step_tab_navigation(&mut self, tab_id: i32, steps: usize, forward: bool) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
             return false;
@@ -477,24 +498,25 @@ impl WindowTabs {
         } else {
             tab.navigation.back.len()
         };
-        if steps == 0 || available < steps || tab.file.is_none() {
+        // An empty tab that went back to its start can only go forward.
+        let at_start = tab.file.is_none() && tab.kind == TabKind::Empty;
+        if steps == 0 || available < steps || (tab.file.is_none() && !(forward && at_start)) {
             return false;
         }
         for _ in 0..steps {
-            let (Some(current), Some(target)) = (
-                tab.file_location(),
-                if forward {
-                    tab.navigation.forward.pop()
-                } else {
-                    tab.navigation.back.pop()
-                },
-            ) else {
+            let Some(target) = (if forward {
+                tab.navigation.forward.pop()
+            } else {
+                tab.navigation.back.pop()
+            }) else {
                 break;
             };
-            if forward {
-                tab.navigation.back.push(current);
-            } else {
-                tab.navigation.forward.push(current);
+            if let Some(current) = tab.file_location() {
+                if forward {
+                    tab.navigation.back.push(current);
+                } else {
+                    tab.navigation.forward.push(current);
+                }
             }
             tab.kind = target.kind;
             tab.title = target.name;
@@ -1305,6 +1327,41 @@ mod tests {
         assert_eq!(names(&tabs, first).0, vec!["z.md".to_string(), "b.md".to_string()]);
         tabs.handle_item_trashed(&file("/ws/b.md"), None, false);
         assert_eq!(names(&tabs, first).0, vec!["z.md".to_string()]);
+    }
+
+    #[test]
+    fn going_back_past_the_first_file_returns_the_tab_to_its_start() {
+        let mut tabs = WindowTabs::default();
+        let id = tabs
+            .open_file_in_selected_tab(file("/ws/a.md"), "a.md", TabKind::Note)
+            .tab_id;
+        tabs.open_file_in_selected_tab(file("/ws/b.md"), "b.md", TabKind::Note);
+
+        assert!(tabs.return_tab_to_start(id));
+        let tab = tabs.tab_by_id(id).unwrap();
+        assert_eq!(tab.kind, TabKind::Empty);
+        assert!(tab.file.is_none());
+        assert!(tab.navigation.back.is_empty());
+        let forward: Vec<_> = tab.navigation.forward.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(forward, ["b.md", "a.md"]);
+        assert_eq!(tabs.selected_tab_id, id);
+        // Already at the start: nothing more to leave, and no Back.
+        assert!(!tabs.return_tab_to_start(id));
+        assert!(!tabs.go_back_in_tab(id, 1));
+
+        // Forward reopens the files in order.
+        assert!(tabs.go_forward_in_tab(id, 1));
+        let tab = tabs.tab_by_id(id).unwrap();
+        assert_eq!((tab.kind, tab.title.as_str()), (TabKind::Note, "a.md"));
+        assert!(tab.navigation.back.is_empty());
+        assert!(tabs.return_tab_to_start(id));
+
+        // Opening a file from the start fills the tab and drops the forward list.
+        let opened = tabs.open_file_in_selected_tab(file("/ws/a.md"), "a.md", TabKind::Note);
+        assert_eq!(opened.tab_id, id);
+        assert!(opened.replaced_empty);
+        let tab = tabs.tab_by_id(id).unwrap();
+        assert!(tab.navigation.back.is_empty() && tab.navigation.forward.is_empty());
     }
 
     #[test]

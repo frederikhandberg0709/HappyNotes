@@ -26,22 +26,47 @@ final class TabThumbnailStore {
         memory.countLimit = 60
     }
 
-    /// Snapshots the visible part of `view` below its top safe area (under the
-    /// navigation bar and tab strip) and stores it for `path`.
+    /// Snapshots the visible part of `view` inside its top and bottom safe area
+    /// (under the navigation bar and tab strip, above the home indicator) and
+    /// stores it for `path`.
     func capture(_ view: UIView, forPath path: String) {
-        guard view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else { return }
+        guard let image = render(view) else { return }
+        store(image, forPath: path, style: view.traitCollection.userInterfaceStyle)
+    }
+
+    /// Snapshots the screen an empty tab shows (the Files list, Search…) for
+    /// tab `id`. Kept in memory only: empty tabs aren't restored at launch.
+    func capture(_ view: UIView, forTab id: Int32) {
+        guard let image = render(view) else { return }
+        let key = Self.tabKey(id, style: view.traitCollection.userInterfaceStyle)
+        memory.setObject(image, forKey: key as NSString)
+    }
+
+    /// The snapshot of empty tab `id`'s screen in `style`, if one was taken.
+    func snapshot(forTab id: Int32, style: UIUserInterfaceStyle) -> UIImage? {
+        memory.object(forKey: Self.tabKey(id, style: style) as NSString)
+    }
+
+    private static func tabKey(_ id: Int32, style: UIUserInterfaceStyle) -> String {
+        "tab|\(id)" + (style == .dark ? "-dark" : "-light")
+    }
+
+    private func render(_ view: UIView) -> UIImage? {
+        guard view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
+        // Only the content between the bars: not the navigation bar (and tab
+        // strip) above, nor the home indicator / bottom bar band below.
         let top = view.safeAreaInsets.top
-        let size = CGSize(width: view.bounds.width, height: max(1, view.bounds.height - top))
+        let bottom = view.safeAreaInsets.bottom
+        let size = CGSize(width: view.bounds.width, height: max(1, view.bounds.height - top - bottom))
         let format = UIGraphicsImageRendererFormat(for: view.traitCollection)
         format.scale = min(2, max(1, view.traitCollection.displayScale / 1.5))
         format.opaque = true
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
             (view.backgroundColor ?? .systemBackground).setFill()
             context.fill(CGRect(origin: .zero, size: size))
             context.cgContext.translateBy(x: 0, y: -top)
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
         }
-        store(image, forPath: path, style: view.traitCollection.userInterfaceStyle)
     }
 
     func store(_ image: UIImage, forPath path: String, style: UIUserInterfaceStyle) {

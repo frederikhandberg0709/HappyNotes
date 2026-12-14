@@ -594,6 +594,14 @@ impl NotesController {
         guard.step_tab_history(tab_id, steps as usize, true)
     }
 
+    /// Takes tab `tab_id` back past its first file to where it started (an
+    /// empty tab, shown as the Files list on iPhone). Its files stay on the
+    /// forward list.
+    pub fn tab_return_to_start(&self, tab_id: i32) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.return_tab_to_start(tab_id)
+    }
+
     /// Selects the next or previous tab (⌥⌘→ / ⌥⌘← on desktop); past either end
     /// is Home.
     pub fn select_adjacent_tab(&self, forward: bool) {

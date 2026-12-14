@@ -834,6 +834,12 @@ impl NotesController {
         })
     }
 
+    /// Takes tab `tab_id` back past its first file to its start (an empty tab;
+    /// iOS shows the Files list). Returns false when the tab has no file.
+    pub fn return_tab_to_start(&mut self, tab_id: i32) -> bool {
+        self.mutate_tabs(|tabs| tabs.return_tab_to_start(tab_id))
+    }
+
     /// Selects the next or previous tab; past either end is Home, as on desktop.
     pub fn select_adjacent_tab(&mut self, forward: bool) {
         self.mutate_tabs(|tabs| {

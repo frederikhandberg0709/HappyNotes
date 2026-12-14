@@ -184,6 +184,64 @@ final class TabsTests: XCTestCase {
         XCTAssertEqual(other.title, "X.md")
     }
 
+    func testBackFromFirstDocumentReturnsTabToFilesOnIPhone() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let a = try entry(for: writeNote("A.md", in: space), store: store)
+        let b = try entry(for: writeNote("B.md", in: space), store: store)
+
+        let root = RootTabBarController(store: store)
+        host(root)
+        let files = root.filesController
+        try XCTSkipUnless(files.isCollapsed, "Back to the Files list only exists on iPhone")
+        let selectedTab = { try XCTUnwrap(store.tabsState().tabs.first { $0.id == store.tabsState().selectedTabId }) }
+
+        files.openFile(a, inSpace: space, placement: .selectedTab)
+        try await settle(files)
+        let tabID = try selectedTab().id
+        XCTAssertNotNil(files.documentNavigation.view.window)
+
+        // Show in Files reveals the list without leaving the tab's file.
+        files.tabActions(showTabInFiles: tabID)
+        try await settle(files)
+        XCTAssertNil(files.documentNavigation.view.window)
+        XCTAssertEqual(try selectedTab().title, "A.md")
+
+        // Back from the tab's only document returns the tab to the Files list.
+        files.tabActions(selectTab: tabID)
+        try await settle(files)
+        XCTAssertNotNil(files.documentNavigation.view.window)
+        files.filesNavigation.popViewController(animated: false)
+        try await settle(files)
+        try await waitUntil { (try? selectedTab().kind) == .empty }
+        let tab = try selectedTab()
+        XCTAssertEqual(tab.id, tabID)
+        XCTAssertNil(tab.path)
+        XCTAssertEqual(tab.forward.map(\.title), ["A.md"])
+        XCTAssertNil(files.activeDocumentPath)
+
+        // Its preview is the Files list it shows now, not the note it left.
+        let style = files.traitCollection.userInterfaceStyle
+        XCTAssertNil(TabThumbnailStore.shared.snapshot(forTab: tabID, style: style))
+        files.saveOpenNoteIfNeeded()
+        XCTAssertNotNil(TabThumbnailStore.shared.snapshot(forTab: tabID, style: style))
+
+        // Selecting the tab shows the Files list, not the file just left.
+        files.tabActions(selectTab: tabID)
+        try await settle(files)
+        XCTAssertNil(files.documentNavigation.view.window)
+        XCTAssertNil(files.activeDocumentPath)
+
+        // A file opened from there fills the tab with a fresh history.
+        files.openFile(b, inSpace: space, placement: .selectedTab)
+        try await settle(files)
+        let filled = try selectedTab()
+        XCTAssertEqual(filled.id, tabID)
+        XCTAssertEqual(filled.title, "B.md")
+        XCTAssertTrue(filled.back.isEmpty)
+        XCTAssertTrue(filled.forward.isEmpty)
+        XCTAssertEqual(files.documentStack.map { normalized($0.documentPath) }, [normalized(b.path)])
+    }
+
     func testNewTabOpensEmptyTabAndOpenQuicklyFillsIt() async throws {
         let (store, space) = try await makeStoreWithSpace()
         let ideas = try entry(for: writeNote("Ideas.md", in: space), store: store)
@@ -350,6 +408,32 @@ final class TabsTests: XCTestCase {
             ofItemAtPath: note.path
         )
         XCTAssertNil(thumbnails.snapshot(forPath: note.path, style: .light))
+    }
+
+    func testCardPreviewKeepsTheSnapshotsShapeAndFillsTheCard() {
+        let tall = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 800)).image { _ in }
+        let preview = TabPreviewView(frame: CGRect(x: 0, y: 0, width: 200, height: 260))
+
+        // A snapshot fills the card's width, top-aligned, cut off below.
+        preview.setImage(tall, mode: .snapshot)
+        preview.layoutIfNeeded()
+        XCTAssertEqual(preview.imageFrame, CGRect(x: 0, y: 0, width: 200, height: 400))
+
+        // The card resizing later lays the image out again, unstretched.
+        preview.frame = CGRect(x: 0, y: 0, width: 100, height: 130)
+        preview.layoutIfNeeded()
+        XCTAssertEqual(preview.imageFrame, CGRect(x: 0, y: 0, width: 100, height: 200))
+
+        // A wide snapshot fills the height, centered.
+        let wide = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 400)).image { _ in }
+        preview.setImage(wide, mode: .snapshot)
+        preview.layoutIfNeeded()
+        XCTAssertEqual(preview.imageFrame, CGRect(x: -80, y: 0, width: 260, height: 130))
+
+        // A thumbnail shown whole fits inside, centered.
+        preview.setImage(wide, mode: .fit)
+        preview.layoutIfNeeded()
+        XCTAssertEqual(preview.imageFrame, CGRect(x: 0, y: 40, width: 100, height: 50))
     }
 
     func testTabsButtonImageShowsCount() {

@@ -42,6 +42,13 @@ extension NotesStore {
         performInteractive { $0.tabGoBack(tabId: id, steps: steps) }
     }
 
+    /// Takes the tab back past its first file to its start: an empty tab, shown
+    /// as the Files list on iPhone. Its files stay on the forward list.
+    @discardableResult
+    func tabReturnToStart(id: Int32) -> Bool {
+        performInteractive { $0.tabReturnToStart(tabId: id) }
+    }
+
     /// Goes `steps` files forward in the tab's own history.
     @discardableResult
     func tabGoForward(id: Int32, steps: UInt32) -> Bool {
