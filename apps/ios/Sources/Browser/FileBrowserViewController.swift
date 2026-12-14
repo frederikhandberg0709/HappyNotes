@@ -19,12 +19,23 @@ protocol FileBrowserDelegate: AnyObject {
 /// rewriting.
 ///
 /// The root instance displays the active Space with its name as a large title
-/// button that opens a menu to switch or add Spaces. Tapping a subfolder pushes
-/// a child `FileBrowserViewController` onto the navigation stack for native back
-/// navigation.
+/// button that opens a menu to switch or add Spaces. Tapping a subfolder row
+/// pushes a child `FileBrowserViewController` onto the navigation stack for
+/// native back navigation, while tapping a folder row's trailing chevron
+/// expands or collapses its contents inline with a smooth slide animation.
 final class FileBrowserViewController: UIViewController {
     private static let spaceHeaderElementKind = "SpaceTitleHeader"
     private static let inlineTitleRevealOffset: CGFloat = 44
+    private static let maxExpansionDepth = 16
+    fileprivate static let folderAnimationDuration: TimeInterval = 0.28
+    fileprivate static let folderAnimationDamping: CGFloat = 1.0
+
+    struct VisibleRow: Equatable {
+        let id: String
+        let entry: FileEntryDto
+        let depth: Int
+        let isExpanded: Bool
+    }
 
     weak var delegate: FileBrowserDelegate?
 
@@ -39,8 +50,9 @@ final class FileBrowserViewController: UIViewController {
 
     private let store: NotesStore
     private let isSpaceRoot: Bool
+    private var collectionViewLayout: FolderTreeCollectionViewLayout!
     private var collectionView: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<Int, FileEntryDto>!
+    private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private let emptyStateView = UIContentUnavailableView(configuration: .empty())
     private weak var spaceHeaderView: SpaceTitleHeaderView?
     private var observers: [NSObjectProtocol] = []
@@ -48,8 +60,13 @@ final class FileBrowserViewController: UIViewController {
     private var currentSpace: SpaceDto?
     private var currentDirectoryPath: String?
     private var currentEntries: [FileEntryDto] = []
+    private var expandedFolders: Set<String> = []
+    private var childrenByFolder: [String: [FileEntryDto]] = [:]
+    private var visibleRows: [VisibleRow] = []
+    private var rowsByID: [String: VisibleRow] = [:]
     private var selectedFilePath: String?
     private var loadTask: Task<Void, Never>?
+    private var folderToggleTasks: [String: Task<Void, Never>] = [:]
     private var isShowingInlineTitle = false
 
     private var currentSpaceTitleText: String {
@@ -80,6 +97,9 @@ final class FileBrowserViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        for task in folderToggleTasks.values {
+            task.cancel()
+        }
         for observer in observers {
             store.notificationCenter.removeObserver(observer)
         }
@@ -131,6 +151,7 @@ final class FileBrowserViewController: UIViewController {
     // MARK: - Public API
 
     func showSpace(_ space: SpaceDto) {
+        resetExpansionState()
         currentSpace = space
         currentDirectoryPath = space.path
         selectedFilePath = nil
@@ -179,6 +200,7 @@ final class FileBrowserViewController: UIViewController {
 
     func clearSpace() {
         loadTask?.cancel()
+        resetExpansionState()
         currentSpace = nil
         currentDirectoryPath = nil
         currentEntries = []
@@ -187,6 +209,18 @@ final class FileBrowserViewController: UIViewController {
         if isViewLoaded {
             showNoSpaceState()
         }
+    }
+
+    private func resetExpansionState() {
+        for task in folderToggleTasks.values {
+            task.cancel()
+        }
+        folderToggleTasks.removeAll()
+        expandedFolders.removeAll()
+        childrenByFolder.removeAll()
+        visibleRows.removeAll()
+        rowsByID.removeAll()
+        collectionViewLayout?.pendingTransition = nil
     }
 
     func refreshSpaceHeader() {
@@ -267,16 +301,17 @@ final class FileBrowserViewController: UIViewController {
             layoutConfig.boundarySupplementaryItems = [headerItem]
         }
 
-        let layout = UICollectionViewCompositionalLayout(
-            sectionProvider: { _, environment in
+        let layout = FolderTreeCollectionViewLayout(
+            sectionProvider: { [weak self] _, environment in
                 let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
-                if self.isSpaceRoot {
+                if self?.isSpaceRoot == true {
                     section.contentInsets.top = 8
                 }
                 return section
             },
             configuration: layoutConfig
         )
+        collectionViewLayout = layout
 
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
@@ -295,22 +330,17 @@ final class FileBrowserViewController: UIViewController {
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, FileEntryDto> { cell, _, entry in
-            var content = cell.defaultContentConfiguration()
-            content.attributedText = FileDisplayFormatting.attributedDisplayName(for: entry)
-            content.textProperties.numberOfLines = 1
-
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
-            content.image = UIImage(
-                systemName: FileDisplayFormatting.symbolName(for: entry.kind),
-                withConfiguration: symbolConfig
-            )
-            content.imageProperties.tintColor = FileDisplayFormatting.symbolTintColor(for: entry.kind)
-            content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
-
-            cell.contentConfiguration = content
-            cell.accessibilityLabel = FileDisplayFormatting.plainDisplayName(for: entry)
-            cell.accessories = entry.isDir ? [.disclosureIndicator()] : []
+        let cellRegistration = UICollectionView.CellRegistration<FileBrowserCell, String> { [weak self] cell, _, rowID in
+            guard let self, let row = self.rowsByID[rowID] else { return }
+            cell.configure(entry: row.entry, depth: row.depth, isExpanded: row.isExpanded)
+            if row.entry.isDir {
+                let folderPath = row.entry.path
+                cell.onToggleExpand = { [weak self] in
+                    self?.toggleFolderExpansion(for: folderPath)
+                }
+            } else {
+                cell.onToggleExpand = nil
+            }
         }
 
         let headerRegistration = UICollectionView.SupplementaryRegistration<SpaceTitleHeaderView>(
@@ -324,10 +354,10 @@ final class FileBrowserViewController: UIViewController {
             )
         }
 
-        dataSource = UICollectionViewDiffableDataSource<Int, FileEntryDto>(
+        dataSource = UICollectionViewDiffableDataSource<Int, String>(
             collectionView: collectionView
-        ) { collectionView, indexPath, entry in
-            collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: entry)
+        ) { collectionView, indexPath, rowID in
+            collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: rowID)
         }
 
         if isSpaceRoot {
@@ -589,6 +619,7 @@ final class FileBrowserViewController: UIViewController {
         updateNewItemButtonState()
 
         loadTask?.cancel()
+        let expandedSnapshot = expandedFolders
 
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -596,8 +627,27 @@ final class FileBrowserViewController: UIViewController {
                 let entries = try await self.store.listDirectory(folder: directoryPath)
                 guard !Task.isCancelled else { return }
 
+                let subtree = await self.refreshExpandedDescendants(
+                    under: entries,
+                    expanded: expandedSnapshot
+                )
+                guard !Task.isCancelled else { return }
+
                 self.currentEntries = entries
-                self.applyEntries(entries, animated: animated)
+                for (folderKey, children) in subtree.children {
+                    self.childrenByFolder[folderKey] = children
+                }
+                for missingKey in subtree.missingExpandedKeys {
+                    self.expandedFolders.remove(missingKey)
+                    self.childrenByFolder.removeValue(forKey: missingKey)
+                }
+
+                let rows = self.buildVisibleRows(
+                    from: entries,
+                    expandedFolders: self.expandedFolders,
+                    childrenByFolder: self.childrenByFolder
+                )
+                self.applyVisibleRows(rows, animated: animated)
             } catch let accessError as SpaceAccessError {
                 guard !Task.isCancelled else { return }
                 self.showAccessErrorState(for: space, error: accessError)
@@ -608,21 +658,283 @@ final class FileBrowserViewController: UIViewController {
         }
     }
 
+    // MARK: - Inline Folder Expand / Collapse
+
+    func toggleFolderExpansion(for folderPath: String) {
+        let key = BookmarkManager.normalizePath(folderPath)
+        if let inFlight = folderToggleTasks.removeValue(forKey: key) {
+            inFlight.cancel()
+            return
+        }
+        if expandedFolders.contains(key) {
+            collapseFolder(normalizedKey: key)
+        } else {
+            expandFolder(folderPath: folderPath, normalizedKey: key)
+        }
+    }
+
+    private func collapseFolder(normalizedKey key: String) {
+        guard expandedFolders.contains(key) else { return }
+
+        let previousRows = visibleRows
+        let folderIndex = previousRows.firstIndex(where: { $0.id == key })
+        var removedIndexPaths: [IndexPath] = []
+        if let folderIndex {
+            let parentDepth = previousRows[folderIndex].depth
+            var idx = folderIndex + 1
+            while idx < previousRows.count && previousRows[idx].depth > parentDepth {
+                removedIndexPaths.append(IndexPath(item: idx, section: 0))
+                idx += 1
+            }
+        }
+
+        expandedFolders.remove(key)
+        let nextRows = buildVisibleRows(
+            from: currentEntries,
+            expandedFolders: expandedFolders,
+            childrenByFolder: childrenByFolder
+        )
+
+        let folderIndexPath = folderIndex.map { IndexPath(item: $0, section: 0) }
+        if let folderIndexPath,
+           !removedIndexPaths.isEmpty,
+           let anchorFrame = collectionView.layoutAttributesForItem(at: folderIndexPath)?.frame
+        {
+            collectionViewLayout.pendingTransition = FolderTreeCollectionViewLayout.SlideTransition(
+                direction: .collapse,
+                anchorFrame: anchorFrame,
+                affectedIndexPaths: removedIndexPaths
+            )
+        }
+
+        applyVisibleRows(
+            nextRows,
+            animated: true,
+            animatedFolderToggle: (indexPath: folderIndexPath, isExpanded: false)
+        )
+    }
+
+    private func expandFolder(folderPath: String, normalizedKey key: String) {
+        let expandedSnapshot = expandedFolders
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.folderToggleTasks.removeValue(forKey: key) }
+
+            do {
+                let entries = try await self.store.listDirectory(folder: folderPath)
+                guard !Task.isCancelled else { return }
+
+                let descendants = await self.refreshExpandedDescendants(
+                    under: entries,
+                    expanded: expandedSnapshot
+                )
+                guard !Task.isCancelled else { return }
+
+                guard let folderIndex = self.visibleRows.firstIndex(where: { $0.id == key }) else {
+                    return
+                }
+
+                self.childrenByFolder[key] = entries
+                for (childKey, childEntries) in descendants.children {
+                    self.childrenByFolder[childKey] = childEntries
+                }
+                for missingKey in descendants.missingExpandedKeys {
+                    self.expandedFolders.remove(missingKey)
+                    self.childrenByFolder.removeValue(forKey: missingKey)
+                }
+                self.expandedFolders.insert(key)
+
+                let nextRows = self.buildVisibleRows(
+                    from: self.currentEntries,
+                    expandedFolders: self.expandedFolders,
+                    childrenByFolder: self.childrenByFolder
+                )
+
+                guard let nextFolderIndex = nextRows.firstIndex(where: { $0.id == key }) else {
+                    self.applyVisibleRows(nextRows, animated: true)
+                    return
+                }
+
+                let parentDepth = nextRows[nextFolderIndex].depth
+                var insertedIndexPaths: [IndexPath] = []
+                var idx = nextFolderIndex + 1
+                while idx < nextRows.count && nextRows[idx].depth > parentDepth {
+                    insertedIndexPaths.append(IndexPath(item: idx, section: 0))
+                    idx += 1
+                }
+
+                let folderIndexPath = IndexPath(item: folderIndex, section: 0)
+                if !insertedIndexPaths.isEmpty,
+                   let anchorFrame = self.collectionView.layoutAttributesForItem(at: folderIndexPath)?.frame
+                {
+                    self.collectionViewLayout.pendingTransition = FolderTreeCollectionViewLayout.SlideTransition(
+                        direction: .expand,
+                        anchorFrame: anchorFrame,
+                        affectedIndexPaths: insertedIndexPaths
+                    )
+                }
+
+                self.applyVisibleRows(
+                    nextRows,
+                    animated: true,
+                    animatedFolderToggle: (indexPath: IndexPath(item: nextFolderIndex, section: 0), isExpanded: true)
+                )
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.presentError(error)
+            }
+        }
+        folderToggleTasks[key] = task
+    }
+
+    private struct SubtreeRefreshResult {
+        var children: [String: [FileEntryDto]] = [:]
+        var missingExpandedKeys: Set<String> = []
+    }
+
+    private func refreshExpandedDescendants(
+        under entries: [FileEntryDto],
+        expanded: Set<String>
+    ) async -> SubtreeRefreshResult {
+        var result = SubtreeRefreshResult()
+        var visited: Set<String> = []
+
+        func walk(_ levelEntries: [FileEntryDto], depth: Int) async {
+            guard depth < Self.maxExpansionDepth else { return }
+            for entry in levelEntries where entry.isDir {
+                guard !Task.isCancelled else { return }
+                let key = BookmarkManager.normalizePath(entry.path)
+                guard expanded.contains(key), visited.insert(key).inserted else { continue }
+                do {
+                    let children = try await store.listDirectory(folder: entry.path)
+                    result.children[key] = children
+                    await walk(children, depth: depth + 1)
+                } catch {
+                    result.missingExpandedKeys.insert(key)
+                }
+            }
+        }
+
+        await walk(entries, depth: 0)
+        return result
+    }
+
+    private func buildVisibleRows(
+        from rootEntries: [FileEntryDto],
+        expandedFolders: Set<String>,
+        childrenByFolder: [String: [FileEntryDto]]
+    ) -> [VisibleRow] {
+        var rows: [VisibleRow] = []
+        var visited: Set<String> = []
+
+        func appendLevel(_ entries: [FileEntryDto], depth: Int) {
+            for entry in entries {
+                let key = BookmarkManager.normalizePath(entry.path)
+                guard visited.insert(key).inserted else { continue }
+                let isExpanded = entry.isDir && depth < Self.maxExpansionDepth && expandedFolders.contains(key)
+                rows.append(VisibleRow(id: key, entry: entry, depth: depth, isExpanded: isExpanded))
+                if isExpanded, let children = childrenByFolder[key] {
+                    appendLevel(children, depth: depth + 1)
+                }
+            }
+        }
+
+        appendLevel(rootEntries, depth: 0)
+        return rows
+    }
+
+    private func remapExpandedPaths(fromOldPrefix oldPath: String, toNewPrefix newPath: String) {
+        let oldNorm = BookmarkManager.normalizePath(oldPath)
+        let newNorm = BookmarkManager.normalizePath(newPath)
+        guard oldNorm != newNorm else { return }
+
+        let oldPrefixSlash = oldNorm + "/"
+        func remap(_ key: String) -> String {
+            if key == oldNorm {
+                return newNorm
+            }
+            if key.hasPrefix(oldPrefixSlash) {
+                return newNorm + "/" + String(key.dropFirst(oldPrefixSlash.count))
+            }
+            return key
+        }
+
+        expandedFolders = Set(expandedFolders.map(remap))
+        var remappedChildren: [String: [FileEntryDto]] = [:]
+        remappedChildren.reserveCapacity(childrenByFolder.count)
+        for (key, value) in childrenByFolder {
+            remappedChildren[remap(key)] = value
+        }
+        childrenByFolder = remappedChildren
+    }
+
+    private func pruneExpandedPaths(under path: String) {
+        let norm = BookmarkManager.normalizePath(path)
+        let prefixSlash = norm + "/"
+        expandedFolders = expandedFolders.filter { $0 != norm && !$0.hasPrefix(prefixSlash) }
+        childrenByFolder = childrenByFolder.filter { key, _ in
+            key != norm && !key.hasPrefix(prefixSlash)
+        }
+    }
+
     private func applyEmptySnapshot() {
-        var snapshot = NSDiffableDataSourceSnapshot<Int, FileEntryDto>()
+        visibleRows = []
+        rowsByID = [:]
+        collectionViewLayout.pendingTransition = nil
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         if isSpaceRoot {
             snapshot.appendSections([0])
         }
         dataSource.apply(snapshot, animatingDifferences: false)
     }
 
-    private func applyEntries(_ entries: [FileEntryDto], animated: Bool) {
-        var snapshot = NSDiffableDataSourceSnapshot<Int, FileEntryDto>()
-        snapshot.appendSections([0])
-        snapshot.appendItems(entries, toSection: 0)
-        dataSource.apply(snapshot, animatingDifferences: animated)
+    private func applyVisibleRows(
+        _ nextRows: [VisibleRow],
+        animated: Bool,
+        animatedFolderToggle: (indexPath: IndexPath?, isExpanded: Bool)? = nil
+    ) {
+        let previousRowsByID = rowsByID
+        visibleRows = nextRows
+        rowsByID = Dictionary(uniqueKeysWithValues: nextRows.map { ($0.id, $0) })
 
-        if entries.isEmpty {
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(nextRows.map(\.id), toSection: 0)
+
+        let toggledID: String? = animatedFolderToggle?.indexPath.flatMap { indexPath in
+            indexPath.item < nextRows.count ? nextRows[indexPath.item].id : nil
+        }
+        let itemsToReconfigure: [String] = nextRows.compactMap { row in
+            guard let old = previousRowsByID[row.id] else { return nil }
+            guard row.id != toggledID else { return nil }
+            return old != row ? row.id : nil
+        }
+        if !itemsToReconfigure.isEmpty {
+            snapshot.reconfigureItems(itemsToReconfigure)
+        }
+
+        if let toggle = animatedFolderToggle, animated {
+            let cell = toggle.indexPath.flatMap { collectionView.cellForItem(at: $0) as? FileBrowserCell }
+            let row = toggledID.flatMap { rowsByID[$0] }
+            let duration = UIAccessibility.isReduceMotionEnabled ? 0.18 : Self.folderAnimationDuration
+            UIView.animate(
+                withDuration: duration,
+                delay: 0,
+                usingSpringWithDamping: Self.folderAnimationDamping,
+                initialSpringVelocity: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                if let cell, let row {
+                    cell.setExpanded(toggle.isExpanded, folderName: row.entry.name, animated: false)
+                }
+                self.dataSource.apply(snapshot, animatingDifferences: true)
+            }
+        } else {
+            collectionViewLayout.pendingTransition = nil
+            dataSource.apply(snapshot, animatingDifferences: animated)
+        }
+
+        if currentEntries.isEmpty {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.image = UIImage(systemName: "folder")
             empty.text = "Empty Folder"
@@ -646,13 +958,75 @@ final class FileBrowserViewController: UIViewController {
         } else {
             setEmptyState(nil)
             if splitViewController?.isCollapsed == false,
-               let selectedFilePath,
-               let match = entries.first(where: { $0.path == selectedFilePath }),
-               let indexPath = dataSource.indexPath(for: match)
+               let selectedFilePath
             {
-                collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+                let selectedKey = BookmarkManager.normalizePath(selectedFilePath)
+                if let indexPath = dataSource.indexPath(for: selectedKey) {
+                    collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+                }
             }
         }
+    }
+
+    private func entry(at indexPath: IndexPath) -> FileEntryDto? {
+        guard let rowID = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        return rowsByID[rowID]?.entry
+    }
+
+    static func canDrop(entries draggedEntries: [FileEntryDto], onto target: FileEntryDto) -> Bool {
+        guard target.isDir, !draggedEntries.isEmpty else { return false }
+        let targetNormalized = BookmarkManager.normalizePath(target.path)
+        for dragged in draggedEntries {
+            let draggedNormalized = BookmarkManager.normalizePath(dragged.path)
+            if draggedNormalized == targetNormalized {
+                return false
+            }
+            if dragged.isDir && targetNormalized.hasPrefix(draggedNormalized + "/") {
+                return false
+            }
+            let parentNormalized = BookmarkManager.normalizePath(
+                URL(fileURLWithPath: dragged.path).deletingLastPathComponent().path
+            )
+            if parentNormalized == targetNormalized {
+                return false
+            }
+        }
+        return true
+    }
+
+    // MARK: - Testing Hooks
+
+    func visibleRowsForTesting() -> [VisibleRow] {
+        visibleRows
+    }
+
+    @discardableResult
+    func tapDisclosureButtonForTesting(forPath path: String) -> Bool {
+        let key = BookmarkManager.normalizePath(path)
+        guard let indexPath = dataSource.indexPath(for: key) else { return false }
+        collectionView.layoutIfNeeded()
+        guard let cell = collectionView.cellForItem(at: indexPath) as? FileBrowserCell else {
+            return false
+        }
+        return cell.tapDisclosureForTesting()
+    }
+
+    func slideTransitionFramesForTesting(
+        direction: Bool,
+        anchorFrame: CGRect,
+        affectedIndexPaths: [IndexPath],
+        sampleAttributes: UICollectionViewLayoutAttributes
+    ) -> (y: CGFloat, alpha: CGFloat, zIndex: Int)? {
+        guard let firstIndexPath = affectedIndexPaths.first else { return nil }
+        let transition = FolderTreeCollectionViewLayout.SlideTransition(
+            direction: direction ? .expand : .collapse,
+            anchorFrame: anchorFrame,
+            affectedIndexPaths: affectedIndexPaths
+        )
+        guard let transformed = transition.apply(to: sampleAttributes, for: firstIndexPath) else {
+            return nil
+        }
+        return (transformed.frame.origin.y, transformed.alpha, transformed.zIndex)
     }
 
     private func currentFolderTitle(space: SpaceDto, directoryPath: String) -> String {
@@ -858,6 +1232,9 @@ final class FileBrowserViewController: UIViewController {
                 guard let self else { return }
                 do {
                     let result = try await self.store.renameItem(entry: entry, newName: nextFileName)
+                    if entry.isDir {
+                        self.remapExpandedPaths(fromOldPrefix: entry.path, toNewPrefix: result.newPath)
+                    }
                     if self.selectedFilePath == entry.path {
                         self.selectedFilePath = result.newPath
                     }
@@ -899,6 +1276,9 @@ final class FileBrowserViewController: UIViewController {
             guard let self else { return }
             do {
                 let (outcome, _) = try await self.store.moveItems(entries: [entry], to: destinationDir)
+                if entry.isDir {
+                    self.pruneExpandedPaths(under: entry.path)
+                }
                 if let errorMessage = outcome.error, !errorMessage.isEmpty {
                     self.presentError(NotesError.Message(message: errorMessage))
                 }
@@ -926,6 +1306,9 @@ final class FileBrowserViewController: UIViewController {
             guard let self else { return }
             do {
                 try await self.store.trashItem(path: entry.path)
+                if entry.isDir {
+                    self.pruneExpandedPaths(under: entry.path)
+                }
                 if self.selectedFilePath == entry.path {
                     self.selectedFilePath = nil
                 }
@@ -937,7 +1320,7 @@ final class FileBrowserViewController: UIViewController {
     }
 
     private func makeSwipeActions(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard let entry = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        guard let entry = entry(at: indexPath) else { return nil }
         let trashAction = UIContextualAction(style: .destructive, title: "Trash") { [weak self] _, _, completion in
             self?.trash(entry: entry)
             completion(true)
@@ -1014,8 +1397,15 @@ private final class SpaceTitleHeaderView: UICollectionReusableView {
     private let titleButton = UIButton(type: .system)
 
     override init(frame: CGRect) {
-        super.init(frame: frame)
+        let initialFrame = frame.isEmpty
+            ? CGRect(origin: .zero, size: CGSize(width: 36, height: 44))
+            : frame
+        super.init(frame: initialFrame)
         configureViews()
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        intrinsicContentSize
     }
 
     @available(*, unavailable)
@@ -1081,7 +1471,7 @@ extension FileBrowserViewController: UICollectionViewDelegate {
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard let entry = dataSource.itemIdentifier(for: indexPath), let space = currentSpace else { return }
+        guard let entry = entry(at: indexPath), let space = currentSpace else { return }
 
         if entry.isDir {
             collectionView.deselectItem(at: indexPath, animated: true)
@@ -1098,7 +1488,7 @@ extension FileBrowserViewController: UICollectionViewDelegate {
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first,
-              let entry = dataSource.itemIdentifier(for: indexPath)
+              let entry = entry(at: indexPath)
         else {
             return nil
         }
@@ -1116,7 +1506,7 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
         itemsForBeginning session: UIDragSession,
         at indexPath: IndexPath
     ) -> [UIDragItem] {
-        guard let entry = dataSource.itemIdentifier(for: indexPath) else { return [] }
+        guard let entry = entry(at: indexPath) else { return [] }
         let provider = NSItemProvider(object: entry.path as NSString)
         let dragItem = UIDragItem(itemProvider: provider)
         dragItem.localObject = entry
@@ -1133,16 +1523,13 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
         withDestinationIndexPath destinationIndexPath: IndexPath?
     ) -> UICollectionViewDropProposal {
         guard let destinationIndexPath,
-              let target = dataSource.itemIdentifier(for: destinationIndexPath),
-              target.isDir
+              let target = entry(at: destinationIndexPath)
         else {
             return UICollectionViewDropProposal(operation: .forbidden)
         }
 
-        // Prevent dropping a folder onto itself.
         let draggedEntries = session.items.compactMap { $0.localObject as? FileEntryDto }
-        let targetNormalized = BookmarkManager.normalizePath(target.path)
-        if draggedEntries.contains(where: { BookmarkManager.normalizePath($0.path) == targetNormalized }) {
+        guard Self.canDrop(entries: draggedEntries, onto: target) else {
             return UICollectionViewDropProposal(operation: .forbidden)
         }
 
@@ -1154,19 +1541,21 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
         performDropWith coordinator: UICollectionViewDropCoordinator
     ) {
         guard let destinationIndexPath = coordinator.destinationIndexPath,
-              let target = dataSource.itemIdentifier(for: destinationIndexPath),
-              target.isDir
+              let target = entry(at: destinationIndexPath)
         else {
             return
         }
 
         let entries = coordinator.items.compactMap { $0.dragItem.localObject as? FileEntryDto }
-        guard !entries.isEmpty else { return }
+        guard Self.canDrop(entries: entries, onto: target) else { return }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let (outcome, _) = try await self.store.moveItems(entries: entries, to: target.path)
+                for movedEntry in entries where movedEntry.isDir {
+                    self.pruneExpandedPaths(under: movedEntry.path)
+                }
                 if let errorMessage = outcome.error, !errorMessage.isEmpty {
                     self.presentError(NotesError.Message(message: errorMessage))
                 }
@@ -1175,5 +1564,278 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
                 self.presentError(error)
             }
         }
+    }
+}
+
+// MARK: - File Browser Cell & Disclosure Chevron
+
+private final class FileBrowserCell: UICollectionViewListCell {
+    private let disclosureButton = FolderDisclosureButton()
+    private var isShowingDisclosure = false
+
+    private lazy var disclosureAccessory = UICellAccessory.customView(
+        configuration: UICellAccessory.CustomViewConfiguration(
+            customView: disclosureButton,
+            placement: .trailing(displayed: .always),
+            isHidden: false,
+            reservedLayoutWidth: .actual,
+            maintainsFixedSize: true
+        )
+    )
+
+    var onToggleExpand: (() -> Void)? {
+        didSet {
+            disclosureButton.onTap = onToggleExpand
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        indentationWidth = 20
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onToggleExpand = nil
+        disclosureButton.resetAnimations()
+    }
+
+    func configure(entry: FileEntryDto, depth: Int, isExpanded: Bool) {
+        var content = defaultContentConfiguration()
+        content.attributedText = FileDisplayFormatting.attributedDisplayName(for: entry)
+        content.textProperties.numberOfLines = 1
+
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+        content.image = UIImage(
+            systemName: FileDisplayFormatting.symbolName(for: entry.kind),
+            withConfiguration: symbolConfig
+        )
+        content.imageProperties.tintColor = FileDisplayFormatting.symbolTintColor(for: entry.kind)
+        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
+
+        contentConfiguration = content
+        indentationLevel = depth
+        accessibilityLabel = FileDisplayFormatting.plainDisplayName(for: entry)
+
+        if entry.isDir {
+            if !isShowingDisclosure {
+                accessories = [disclosureAccessory]
+                isShowingDisclosure = true
+            }
+            UIView.performWithoutAnimation {
+                disclosureButton.setExpanded(isExpanded, folderName: entry.name, animated: false)
+            }
+        } else if isShowingDisclosure {
+            accessories = []
+            isShowingDisclosure = false
+        }
+    }
+
+    func setExpanded(_ expanded: Bool, folderName: String, animated: Bool) {
+        disclosureButton.setExpanded(expanded, folderName: folderName, animated: animated)
+    }
+
+    func tapDisclosureForTesting() -> Bool {
+        guard isShowingDisclosure else { return false }
+        disclosureButton.sendActions(for: .touchUpInside)
+        return true
+    }
+}
+
+private final class FolderDisclosureButton: UIControl, UIPointerInteractionDelegate {
+    private let chevronImageView = UIImageView()
+    var onTap: (() -> Void)?
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: 36, height: 44)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            chevronImageView.alpha = isHighlighted ? 0.45 : 1.0
+        }
+    }
+
+    override init(frame: CGRect) {
+        let initialFrame = frame.isEmpty
+            ? CGRect(origin: .zero, size: CGSize(width: 36, height: 44))
+            : frame
+        super.init(frame: initialFrame)
+        configureViews()
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        intrinsicContentSize
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    private func configureViews() {
+        backgroundColor = .clear
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        chevronImageView.image = UIImage(systemName: "chevron.right", withConfiguration: symbolConfig)?
+            .imageFlippedForRightToLeftLayoutDirection()
+        chevronImageView.tintColor = .tertiaryLabel
+        chevronImageView.contentMode = .center
+        chevronImageView.isUserInteractionEnabled = false
+        chevronImageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chevronImageView)
+
+        NSLayoutConstraint.activate([
+            chevronImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevronImageView.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            chevronImageView.widthAnchor.constraint(equalToConstant: 20),
+            chevronImageView.heightAnchor.constraint(equalToConstant: 20),
+        ])
+
+        addAction(UIAction { [weak self] _ in
+            self?.onTap?()
+        }, for: .touchUpInside)
+
+        addInteraction(UIPointerInteraction(delegate: self))
+    }
+
+    func setExpanded(_ expanded: Bool, folderName: String, animated: Bool) {
+        accessibilityLabel = "\(expanded ? "Collapse" : "Expand") \(folderName)"
+        accessibilityValue = expanded ? "Expanded" : "Collapsed"
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let expandedAngle: CGFloat = isRTL ? -.pi / 2 : .pi / 2
+        let targetTransform = expanded
+            ? CGAffineTransform(rotationAngle: expandedAngle)
+            : .identity
+
+        let apply = {
+            self.chevronImageView.transform = targetTransform
+        }
+        if animated {
+            UIView.animate(
+                withDuration: FileBrowserViewController.folderAnimationDuration,
+                delay: 0,
+                usingSpringWithDamping: FileBrowserViewController.folderAnimationDamping,
+                initialSpringVelocity: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: apply
+            )
+        } else {
+            apply()
+        }
+    }
+
+    func resetAnimations() {
+        chevronImageView.layer.removeAllAnimations()
+        chevronImageView.alpha = 1.0
+    }
+
+    func pointerInteraction(
+        _ interaction: UIPointerInteraction,
+        styleFor region: UIPointerRegion
+    ) -> UIPointerStyle? {
+        let preview = UITargetedPreview(view: chevronImageView)
+        return UIPointerStyle(effect: .highlight(preview))
+    }
+}
+
+// MARK: - Folder Slide Animation Layout
+
+/// Compositional list layout subclass that slides inserted folder contents down
+/// from beneath their parent folder row on expand, and slides removed contents
+/// back up beneath the parent row on collapse.
+private final class FolderTreeCollectionViewLayout: UICollectionViewCompositionalLayout {
+    struct SlideTransition {
+        enum Direction {
+            case expand
+            case collapse
+        }
+
+        let direction: Direction
+        let anchorFrame: CGRect
+        let orderByIndexPath: [IndexPath: Int]
+
+        init(direction: Direction, anchorFrame: CGRect, affectedIndexPaths: [IndexPath]) {
+            self.direction = direction
+            self.anchorFrame = anchorFrame
+            var lookup: [IndexPath: Int] = [:]
+            lookup.reserveCapacity(affectedIndexPaths.count)
+            for (offset, indexPath) in affectedIndexPaths.enumerated() {
+                lookup[indexPath] = offset
+            }
+            self.orderByIndexPath = lookup
+        }
+
+        func apply(
+            to attributes: UICollectionViewLayoutAttributes,
+            for indexPath: IndexPath
+        ) -> UICollectionViewLayoutAttributes? {
+            guard let order = orderByIndexPath[indexPath],
+                  let copy = attributes.copy() as? UICollectionViewLayoutAttributes
+            else {
+                return nil
+            }
+            if !UIAccessibility.isReduceMotionEnabled {
+                let tuckedY = max(
+                    anchorFrame.minY,
+                    anchorFrame.maxY - copy.frame.height
+                )
+                copy.frame.origin.y = tuckedY
+            }
+            copy.alpha = 0
+            copy.zIndex = -(order + 1)
+            return copy
+        }
+    }
+
+    var pendingTransition: SlideTransition?
+    private var activeTransition: SlideTransition?
+
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        super.prepare(forCollectionViewUpdates: updateItems)
+        activeTransition = pendingTransition
+        pendingTransition = nil
+    }
+
+    override func initialLayoutAttributesForAppearingItem(
+        at itemIndexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        guard let attributes = super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) else {
+            return nil
+        }
+        if let transition = activeTransition,
+           transition.direction == .expand,
+           let adjusted = transition.apply(to: attributes, for: itemIndexPath)
+        {
+            return adjusted
+        }
+        return attributes
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(
+        at itemIndexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        guard let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) else {
+            return nil
+        }
+        if let transition = activeTransition,
+           transition.direction == .collapse,
+           let adjusted = transition.apply(to: attributes, for: itemIndexPath)
+        {
+            return adjusted
+        }
+        return attributes
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        activeTransition = nil
+        super.finalizeCollectionViewUpdates()
     }
 }

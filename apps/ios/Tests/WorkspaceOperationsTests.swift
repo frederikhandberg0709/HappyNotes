@@ -316,6 +316,182 @@ final class WorkspaceOperationsTests: XCTestCase {
         }
     }
 
+    func testFolderChevronExpandsAndCollapsesInlineIncludingNestedFolders() async throws {
+        let dataDir = tempDir.appendingPathComponent("AppData", isDirectory: true)
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+
+        let store = makeStore(dataDir: dataDir)
+        let space = try await store.createSpace(inParent: spacesParent, name: "TreeSpace")
+        let projectsURL = URL(fileURLWithPath: space.path).appendingPathComponent("Projects", isDirectory: true)
+        let nestedURL = projectsURL.appendingPathComponent("iOS", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedURL, withIntermediateDirectories: true)
+        let rootNoteURL = URL(fileURLWithPath: space.path).appendingPathComponent("Welcome.md")
+        let childNoteURL = projectsURL.appendingPathComponent("Overview.md")
+        let grandchildNoteURL = nestedURL.appendingPathComponent("Roadmap.md")
+        try "# Welcome\n".write(to: rootNoteURL, atomically: true, encoding: .utf8)
+        try "# Overview\n".write(to: childNoteURL, atomically: true, encoding: .utf8)
+        try "# Roadmap\n".write(to: grandchildNoteURL, atomically: true, encoding: .utf8)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let split = MainSplitViewController(store: store)
+        window.rootViewController = split
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        split.fileBrowser(split.fileBrowser, didSelectSpace: space)
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 2
+        }
+
+        // Initially collapsed: Projects + Welcome.md at depth 0, no disclosure chevron on file.
+        let initialRows = split.fileBrowser.visibleRowsForTesting()
+        XCTAssertEqual(initialRows.map(\.entry.name), ["Projects", "Welcome.md"])
+        XCTAssertEqual(initialRows.map(\.depth), [0, 0])
+        XCTAssertEqual(initialRows.map(\.isExpanded), [false, false])
+        XCTAssertFalse(split.fileBrowser.tapDisclosureButtonForTesting(forPath: rootNoteURL.path))
+
+        // Tap the chevron on Projects: expands inline without pushing a subfolder controller.
+        XCTAssertTrue(split.fileBrowser.tapDisclosureButtonForTesting(forPath: projectsURL.path))
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 4
+        }
+        XCTAssertEqual(split.filesNavigation.viewControllers.count, 1)
+
+        let afterExpand = split.fileBrowser.visibleRowsForTesting()
+        XCTAssertEqual(afterExpand.map(\.entry.name), ["Projects", "iOS", "Overview.md", "Welcome.md"])
+        XCTAssertEqual(afterExpand.map(\.depth), [0, 1, 1, 0])
+        XCTAssertEqual(afterExpand.map(\.isExpanded), [true, false, false, false])
+
+        // Tap the chevron on nested folder iOS: grandchildren appear at depth 2.
+        XCTAssertTrue(split.fileBrowser.tapDisclosureButtonForTesting(forPath: nestedURL.path))
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 5
+        }
+        let afterNestedExpand = split.fileBrowser.visibleRowsForTesting()
+        XCTAssertEqual(
+            afterNestedExpand.map(\.entry.name),
+            ["Projects", "iOS", "Roadmap.md", "Overview.md", "Welcome.md"]
+        )
+        XCTAssertEqual(afterNestedExpand.map(\.depth), [0, 1, 2, 1, 0])
+        XCTAssertEqual(afterNestedExpand.map(\.isExpanded), [true, true, false, false, false])
+
+        // Collapse Projects: hides both direct children and grandchildren.
+        XCTAssertTrue(split.fileBrowser.tapDisclosureButtonForTesting(forPath: projectsURL.path))
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 2
+        }
+        let afterCollapse = split.fileBrowser.visibleRowsForTesting()
+        XCTAssertEqual(afterCollapse.map(\.entry.name), ["Projects", "Welcome.md"])
+        XCTAssertEqual(afterCollapse.map(\.isExpanded), [false, false])
+
+        // Re-expanding Projects restores previously expanded nested folder iOS.
+        XCTAssertTrue(split.fileBrowser.tapDisclosureButtonForTesting(forPath: projectsURL.path))
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 5
+        }
+        let afterReexpand = split.fileBrowser.visibleRowsForTesting()
+        XCTAssertEqual(
+            afterReexpand.map(\.entry.name),
+            ["Projects", "iOS", "Roadmap.md", "Overview.md", "Welcome.md"]
+        )
+        XCTAssertEqual(afterReexpand.map(\.depth), [0, 1, 2, 1, 0])
+
+        // Verify slide animation layout tucks appearing/disappearing children behind the anchor folder row.
+        let anchorFrame = CGRect(x: 16, y: 120, width: 340, height: 44)
+        let sampleAttrs = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 1, section: 0))
+        sampleAttrs.frame = CGRect(x: 16, y: 164, width: 340, height: 44)
+        let expandStart = try XCTUnwrap(
+            split.fileBrowser.slideTransitionFramesForTesting(
+                direction: true,
+                anchorFrame: anchorFrame,
+                affectedIndexPaths: [IndexPath(item: 1, section: 0), IndexPath(item: 2, section: 0)],
+                sampleAttributes: sampleAttrs
+            )
+        )
+        XCTAssertEqual(expandStart.y, anchorFrame.minY, accuracy: 0.01)
+        XCTAssertEqual(expandStart.alpha, 0, accuracy: 0.01)
+        XCTAssertLessThan(expandStart.zIndex, 0)
+
+        let collapseEnd = try XCTUnwrap(
+            split.fileBrowser.slideTransitionFramesForTesting(
+                direction: false,
+                anchorFrame: anchorFrame,
+                affectedIndexPaths: [IndexPath(item: 1, section: 0)],
+                sampleAttributes: sampleAttrs
+            )
+        )
+        XCTAssertEqual(collapseEnd.y, anchorFrame.minY, accuracy: 0.01)
+        XCTAssertEqual(collapseEnd.alpha, 0, accuracy: 0.01)
+        XCTAssertLessThan(collapseEnd.zIndex, 0)
+    }
+
+    func testDragDropForbidsDroppingFolderIntoOwnDescendantOrCurrentParent() {
+        let rootFolder = FileEntryDto(
+            name: "Projects",
+            baseName: "Projects",
+            visibleExtension: "",
+            path: "/tmp/Space/Projects",
+            fileUrl: "file:///tmp/Space/Projects",
+            isDir: true,
+            kind: .folder
+        )
+        let childFolder = FileEntryDto(
+            name: "iOS",
+            baseName: "iOS",
+            visibleExtension: "",
+            path: "/tmp/Space/Projects/iOS",
+            fileUrl: "file:///tmp/Space/Projects/iOS",
+            isDir: true,
+            kind: .folder
+        )
+        let siblingFolder = FileEntryDto(
+            name: "Archive",
+            baseName: "Archive",
+            visibleExtension: "",
+            path: "/tmp/Space/Archive",
+            fileUrl: "file:///tmp/Space/Archive",
+            isDir: true,
+            kind: .folder
+        )
+        let nestedNote = FileEntryDto(
+            name: "Roadmap.md",
+            baseName: "Roadmap",
+            visibleExtension: "",
+            path: "/tmp/Space/Projects/iOS/Roadmap.md",
+            fileUrl: "file:///tmp/Space/Projects/iOS/Roadmap.md",
+            isDir: false,
+            kind: .markdown
+        )
+
+        XCTAssertFalse(FileBrowserViewController.canDrop(entries: [rootFolder], onto: rootFolder))
+        XCTAssertFalse(FileBrowserViewController.canDrop(entries: [rootFolder], onto: childFolder))
+        XCTAssertFalse(FileBrowserViewController.canDrop(entries: [nestedNote], onto: childFolder))
+        XCTAssertFalse(FileBrowserViewController.canDrop(entries: [rootFolder], onto: nestedNote))
+        XCTAssertTrue(FileBrowserViewController.canDrop(entries: [rootFolder], onto: siblingFolder))
+        XCTAssertTrue(FileBrowserViewController.canDrop(entries: [nestedNote], onto: rootFolder))
+        XCTAssertTrue(FileBrowserViewController.canDrop(entries: [nestedNote], onto: siblingFolder))
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(3),
+        condition: @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !condition() {
+            if clock.now >= deadline {
+                XCTFail("Timed out waiting for condition")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
     private func flattenMenuActions(_ menu: UIMenu) -> [UIAction] {
         var result: [UIAction] = []
         for child in menu.children {
