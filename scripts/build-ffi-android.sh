@@ -52,10 +52,19 @@ cargo run -p notes-ffi --features bindgen-cli --bin uniffi-bindgen -- \
 
 if [ "$BINDINGS_ONLY" -eq 0 ]; then
     if ! command -v cargo-ndk >/dev/null 2>&1; then
-        echo "Warning: cargo-ndk not found; skipping Android .so compilation." >&2
+        echo "Error: cargo-ndk not found (pass --bindings-only to skip Android .so compilation)." >&2
         echo "Install with: cargo install cargo-ndk" >&2
         echo "And add targets: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android" >&2
-        exit 0
+        exit 1
+    fi
+
+    if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+        for candidate in /opt/homebrew/share/android-ndk /usr/local/share/android-ndk; do
+            if [ -d "$candidate" ]; then
+                export ANDROID_NDK_HOME="$candidate"
+                break
+            fi
+        done
     fi
 
     echo "==> Building Android JNI libraries via cargo-ndk ($PROFILE, API $ANDROID_API)..."
@@ -63,7 +72,7 @@ if [ "$BINDINGS_ONLY" -eq 0 ]; then
         -t arm64-v8a \
         -t armeabi-v7a \
         -t x86_64 \
-        -p "$ANDROID_API" \
+        --platform "$ANDROID_API" \
         -o "$OUT_JNILIBS_DIR" \
         build -p notes-ffi --lib $CARGO_PROFILE_FLAG
 fi

@@ -777,6 +777,16 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_notes_ffi_checksum_func_compute_media_layout(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_func_primary_color_presets(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_func_resolve_chosen_media_folder(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_func_settings_constants(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_func_validate_media_folder_path(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_active_workspace(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_add_bookmark(
@@ -785,11 +795,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_bookmarks(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_can_open_in_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_cancel_search(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_clear_space_icon(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_close_canvas_session(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_close_note_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_close_tabs(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_create_canvas_file(
     ): Int
@@ -807,17 +823,29 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked_in_space(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_list_directory(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_move_items(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_move_tab(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_open_canvas_session(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_open_empty_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_open_file_tab(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_open_note_session(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_open_workspace(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_refresh_bookmarks(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open_from_tabs(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_reload_spaces(
     ): Int
@@ -831,9 +859,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_search_quick_open(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_search_workspace(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_select_adjacent_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_select_tab(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_set_bookmarked_in_space(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_set_space_emoji(
     ): Int
@@ -846,6 +882,14 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_notes_ffi_checksum_method_notescontroller_spaces(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_supported_code_languages(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_tab_go_back(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_tab_go_forward(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_tab_return_to_start(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_tabs_state(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_trash_item(
     ): Int
@@ -1138,12 +1182,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_bookmarks(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_can_open_in_tab(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_cancel_search(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_notes_ffi_fn_method_notescontroller_clear_space_icon(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_notes_ffi_fn_method_notescontroller_close_canvas_session(`ptr`: Long,`sessionId`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_notes_ffi_fn_method_notescontroller_close_note_session(`ptr`: Long,`sessionId`: Long,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_close_tabs(`ptr`: Long,`tabIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_create_canvas_file(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_create_folder(`ptr`: Long,`parent`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1160,17 +1210,29 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked_in_space(`ptr`: Long,`spaceRoot`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_notes_ffi_fn_method_notescontroller_list_directory(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_move_items(`ptr`: Long,`sourcePaths`: RustBuffer.ByValue,`destinationDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_move_tab(`ptr`: Long,`fromIndex`: Int,`toIndex`: Int,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_notes_ffi_fn_method_notescontroller_open_canvas_session(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_notes_ffi_fn_method_notescontroller_open_empty_tab(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_notes_ffi_fn_method_notescontroller_open_file_tab(`ptr`: Long,`path`: RustBuffer.ByValue,`placement`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_open_note_session(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_notes_ffi_fn_method_notescontroller_open_workspace(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_refresh_bookmarks(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_notes_ffi_fn_method_notescontroller_refresh_quick_open(`ptr`: Long,`openTabs`: RustBuffer.ByValue,`recentFiles`: RustBuffer.ByValue,`activeTabId`: Int,`activeFile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_notes_ffi_fn_method_notescontroller_refresh_quick_open_from_tabs(`ptr`: Long,`activeFile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_notes_ffi_fn_method_notescontroller_reload_spaces(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
@@ -1184,10 +1246,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_rewrite_closed_canvases(`ptr`: Long,`relocations`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_search_all_spaces(`ptr`: Long,`openTabs`: RustBuffer.ByValue,`activeFile`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,`currentSpaceOnly`: Byte,`fileKinds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_search_quick_open(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_search_workspace(`ptr`: Long,`openTabs`: RustBuffer.ByValue,`activeFile`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_select_adjacent_tab(`ptr`: Long,`forward`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_notes_ffi_fn_method_notescontroller_select_tab(`ptr`: Long,`tabId`: Int,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_set_bookmarked_in_space(`ptr`: Long,`spaceRoot`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`bookmarked`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_notes_ffi_fn_method_notescontroller_set_space_emoji(`ptr`: Long,`folder`: RustBuffer.ByValue,`emoji`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_notes_ffi_fn_method_notescontroller_set_space_image(`ptr`: Long,`folder`: RustBuffer.ByValue,`imagePath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1199,6 +1269,14 @@ internal object UniffiLib {
     external fun uniffi_notes_ffi_fn_method_notescontroller_spaces(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_supported_code_languages(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_tab_go_back(`ptr`: Long,`tabId`: Int,`steps`: Int,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_tab_go_forward(`ptr`: Long,`tabId`: Int,`steps`: Int,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_tab_return_to_start(`ptr`: Long,`tabId`: Int,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_notes_ffi_fn_method_notescontroller_tabs_state(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_trash_item(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -1456,6 +1534,16 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_notes_ffi_fn_init_callback_vtable_platformtrashprovider(`vtable`: UniffiVTableCallbackInterfacePlatformTrashProvider,
     ): Unit
+    external fun uniffi_notes_ffi_fn_func_compute_media_layout(`naturalWidth`: Double,`naturalHeight`: Double,`availableWidth`: Double,`requestedWidth`: Double,`isWiki`: Byte,`hasCaption`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_func_primary_color_presets(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_func_resolve_chosen_media_folder(`workspaceDir`: RustBuffer.ByValue,`chosenDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_func_settings_constants(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_func_validate_media_folder_path(`raw`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_notes_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_notes_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1575,6 +1663,21 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_notes_ffi_checksum_func_compute_media_layout() and 0xFFFF) != 40331) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_func_primary_color_presets() and 0xFFFF) != 45109) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_func_resolve_chosen_media_folder() and 0xFFFF) != 36471) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_func_settings_constants() and 0xFFFF) != 44279) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_func_validate_media_folder_path() and 0xFFFF) != 9386) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_active_workspace() and 0xFFFF) != 62666) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1587,6 +1690,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_bookmarks() and 0xFFFF) != 33607) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_can_open_in_tab() and 0xFFFF) != 56845) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_cancel_search() and 0xFFFF) != 49345) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_clear_space_icon() and 0xFFFF) != 45948) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1594,6 +1703,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_close_note_session() and 0xFFFF) != 63903) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_close_tabs() and 0xFFFF) != 878) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_create_canvas_file() and 0xFFFF) != 51793) {
@@ -1620,13 +1732,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked() and 0xFFFF) != 11219) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_is_bookmarked_in_space() and 0xFFFF) != 33164) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_list_directory() and 0xFFFF) != 17451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_move_items() and 0xFFFF) != 782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_move_tab() and 0xFFFF) != 31800) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_canvas_session() and 0xFFFF) != 52618) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_empty_tab() and 0xFFFF) != 39143) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_file_tab() and 0xFFFF) != 35758) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_note_session() and 0xFFFF) != 2789) {
@@ -1635,7 +1759,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_open_workspace() and 0xFFFF) != 14022) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_refresh_bookmarks() and 0xFFFF) != 26765) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open() and 0xFFFF) != 30490) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_refresh_quick_open_from_tabs() and 0xFFFF) != 8930) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_reload_spaces() and 0xFFFF) != 18495) {
@@ -1656,10 +1786,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases() and 0xFFFF) != 47562) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces() and 0xFFFF) != 33103) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_search_quick_open() and 0xFFFF) != 64884) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_search_workspace() and 0xFFFF) != 11296) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_select_adjacent_tab() and 0xFFFF) != 7176) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_select_tab() and 0xFFFF) != 17463) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_set_bookmarked_in_space() and 0xFFFF) != 15369) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_set_space_emoji() and 0xFFFF) != 11844) {
@@ -1678,6 +1820,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_supported_code_languages() and 0xFFFF) != 16982) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_tab_go_back() and 0xFFFF) != 53059) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_tab_go_forward() and 0xFFFF) != 38139) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_tab_return_to_start() and 0xFFFF) != 42052) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_tabs_state() and 0xFFFF) != 2893) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_trash_item() and 0xFFFF) != 3311) {
@@ -5238,11 +5392,27 @@ public interface NotesControllerInterface {
     
     fun `bookmarks`(): List<BookmarkDto>
     
+    /**
+     * Whether `path` can be opened in a tab (notes, canvases, images, videos).
+     */
+    fun `canOpenInTab`(`path`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Cooperatively cancels any in-flight multi-Space search scan.
+     */
+    fun `cancelSearch`()
+    
     fun `clearSpaceIcon`(`folder`: kotlin.String)
     
     fun `closeCanvasSession`(`sessionId`: kotlin.ULong): kotlin.Boolean
     
     fun `closeNoteSession`(`sessionId`: kotlin.ULong): kotlin.Boolean
+    
+    /**
+     * Closes `tab_ids` in order. When the selected tab closes, the tab before it
+     * (or after it, or Home) is selected, as on desktop.
+     */
+    fun `closeTabs`(`tabIds`: List<kotlin.Int>): CloseTabResultDto
     
     fun `createCanvasFile`(`folder`: kotlin.String): FileEntryDto
     
@@ -5260,17 +5430,47 @@ public interface NotesControllerInterface {
     
     fun `isBookmarked`(`path`: kotlin.String): kotlin.Boolean
     
+    /**
+     * Whether `path` is bookmarked in the Space at `space_root` (any registered Space,
+     * not only the active one).
+     */
+    fun `isBookmarkedInSpace`(`spaceRoot`: kotlin.String, `path`: kotlin.String): kotlin.Boolean
+    
     fun `listDirectory`(`folder`: kotlin.String): List<FileEntryDto>
     
     fun `moveItems`(`sourcePaths`: List<kotlin.String>, `destinationDir`: kotlin.String): MoveItemsOutcomeDto
     
+    fun `moveTab`(`fromIndex`: kotlin.UInt, `toIndex`: kotlin.UInt): kotlin.Boolean
+    
     fun `openCanvasSession`(`path`: kotlin.String): CanvasSession
+    
+    fun `openEmptyTab`(): kotlin.Int
+    
+    /**
+     * Opens `path` in a tab picked by `placement`. Fails for folders and files
+     * that open outside tabs.
+     */
+    fun `openFileTab`(`path`: kotlin.String, `placement`: TabPlacementDto): OpenFileTabResultDto
     
     fun `openNoteSession`(`path`: kotlin.String): NoteSession
     
     fun `openWorkspace`(`folder`: kotlin.String)
     
+    /**
+     * Re-reads the active workspace's `bookmarks.json` after outside changes (another
+     * app or a sync). Returns whether the list changed; `revisions().bookmarks` moves
+     * only then.
+     */
+    fun `refreshBookmarks`(): kotlin.Boolean
+    
     fun `refreshQuickOpen`(`openTabs`: List<QuickOpenTabInputDto>, `recentFiles`: List<QuickOpenRecentInputDto>, `activeTabId`: kotlin.Int, `activeFile`: kotlin.String?): kotlin.ULong
+    
+    /**
+     * Re-indexes the active Space for quick open, adding the open tabs and
+     * recent files kept by the controller (`tabs_state`), so an empty query
+     * lists recent and open files first.
+     */
+    fun `refreshQuickOpenFromTabs`(`activeFile`: kotlin.String?): kotlin.ULong
     
     fun `reloadSpaces`()
     
@@ -5287,9 +5487,33 @@ public interface NotesControllerInterface {
     
     fun `rewriteClosedCanvases`(`relocations`: List<ReferenceRelocationDto>): ClosedCanvasRewriteReportDto
     
+    /**
+     * Searches files, folders, and full-text note/canvas contents across all
+     * registered Spaces (or only the open Space when `current_space_only` is
+     * true), prioritizing the open Space first. A non-empty `file_kinds` keeps
+     * only files of those kinds (no folders). Snapshots controller state
+     * briefly and releases the main controller mutex before scanning disk.
+     */
+    fun `searchAllSpaces`(`openTabs`: List<OpenTabSearchInputDto>, `activeFile`: kotlin.String?, `query`: kotlin.String, `options`: SearchOptionsDto, `currentSpaceOnly`: kotlin.Boolean, `fileKinds`: List<EntryKindDto>): MultiSpaceSearchResponseDto
+    
     fun `searchQuickOpen`(`query`: kotlin.String, `limit`: kotlin.UInt): QuickOpenResponseDto
     
     fun `searchWorkspace`(`openTabs`: List<OpenTabSearchInputDto>, `activeFile`: kotlin.String?, `query`: kotlin.String, `options`: SearchOptionsDto): SearchResponseDto
+    
+    /**
+     * Selects the next or previous tab (⌥⌘→ / ⌥⌘← on desktop); past either end
+     * is Home.
+     */
+    fun `selectAdjacentTab`(`forward`: kotlin.Boolean)
+    
+    fun `selectTab`(`tabId`: kotlin.Int): kotlin.Boolean
+    
+    /**
+     * Adds or removes a bookmark in the Space at `space_root`. For the active
+     * workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
+     * `bookmarks.json` updated.
+     */
+    fun `setBookmarkedInSpace`(`spaceRoot`: kotlin.String, `path`: kotlin.String, `bookmarked`: kotlin.Boolean)
     
     fun `setSpaceEmoji`(`folder`: kotlin.String, `emoji`: kotlin.String)
     
@@ -5305,6 +5529,26 @@ public interface NotesControllerInterface {
      * Supported syntax-highlighting languages for fenced code blocks.
      */
     fun `supportedCodeLanguages`(): List<CodeLanguageInfoDto>
+    
+    /**
+     * Goes `steps` files back in tab `tab_id`'s own history. False when the tab
+     * has fewer files to go back to.
+     */
+    fun `tabGoBack`(`tabId`: kotlin.Int, `steps`: kotlin.UInt): kotlin.Boolean
+    
+    /**
+     * Goes `steps` files forward in tab `tab_id`'s own history.
+     */
+    fun `tabGoForward`(`tabId`: kotlin.Int, `steps`: kotlin.UInt): kotlin.Boolean
+    
+    /**
+     * Takes tab `tab_id` back past its first file to where it started (an
+     * empty tab, shown as the Files list on iPhone). Its files stay on the
+     * forward list.
+     */
+    fun `tabReturnToStart`(`tabId`: kotlin.Int): kotlin.Boolean
+    
+    fun `tabsState`(): TabsStateDto
     
     fun `trashItem`(`path`: kotlin.String)
     
@@ -5495,6 +5739,38 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     
 
     
+    /**
+     * Whether `path` can be opened in a tab (notes, canvases, images, videos).
+     */override fun `canOpenInTab`(`path`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_can_open_in_tab(
+        it,
+        
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Cooperatively cancels any in-flight multi-Space search scan.
+     */override fun `cancelSearch`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_cancel_search(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
     @Throws(NotesException::class)override fun `clearSpaceIcon`(`folder`: kotlin.String)
         = 
     callWithHandle {
@@ -5530,6 +5806,24 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         it,
         
         FfiConverterULong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Closes `tab_ids` in order. When the selected tab closes, the tab before it
+     * (or after it, or Home) is selected, as on desktop.
+     */override fun `closeTabs`(`tabIds`: List<kotlin.Int>): CloseTabResultDto {
+            return FfiConverterTypeCloseTabResultDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_close_tabs(
+        it,
+        
+        FfiConverterSequenceInt.lower(`tabIds`),_status)
 }
     }
     )
@@ -5657,6 +5951,25 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     
 
     
+    /**
+     * Whether `path` is bookmarked in the Space at `space_root` (any registered Space,
+     * not only the active one).
+     */override fun `isBookmarkedInSpace`(`spaceRoot`: kotlin.String, `path`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_is_bookmarked_in_space(
+        it,
+        
+        FfiConverterString.lower(`spaceRoot`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(NotesException::class)override fun `listDirectory`(`folder`: kotlin.String): List<FileEntryDto> {
             return FfiConverterSequenceTypeFileEntryDto.lift(
     callWithHandle {
@@ -5686,6 +5999,21 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     }
     
 
+    override fun `moveTab`(`fromIndex`: kotlin.UInt, `toIndex`: kotlin.UInt): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_move_tab(
+        it,
+        
+        FfiConverterUInt.lower(`fromIndex`),
+        FfiConverterUInt.lower(`toIndex`),_status)
+}
+    }
+    )
+    }
+    
+
     
     @Throws(NotesException::class)override fun `openCanvasSession`(`path`: kotlin.String): CanvasSession {
             return FfiConverterTypeCanvasSession.lift(
@@ -5695,6 +6023,39 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         it,
         
         FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `openEmptyTab`(): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_open_empty_tab(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Opens `path` in a tab picked by `placement`. Fails for folders and files
+     * that open outside tabs.
+     */
+    @Throws(NotesException::class)override fun `openFileTab`(`path`: kotlin.String, `placement`: TabPlacementDto): OpenFileTabResultDto {
+            return FfiConverterTypeOpenFileTabResultDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_open_file_tab(
+        it,
+        
+        FfiConverterString.lower(`path`),
+        FfiConverterTypeTabPlacementDto.lower(`placement`),_status)
 }
     }
     )
@@ -5730,6 +6091,24 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     
     
 
+    
+    /**
+     * Re-reads the active workspace's `bookmarks.json` after outside changes (another
+     * app or a sync). Returns whether the list changed; `revisions().bookmarks` moves
+     * only then.
+     */override fun `refreshBookmarks`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_refresh_bookmarks(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `refreshQuickOpen`(`openTabs`: List<QuickOpenTabInputDto>, `recentFiles`: List<QuickOpenRecentInputDto>, `activeTabId`: kotlin.Int, `activeFile`: kotlin.String?): kotlin.ULong {
             return FfiConverterULong.lift(
     callWithHandle {
@@ -5740,6 +6119,25 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         FfiConverterSequenceTypeQuickOpenTabInputDto.lower(`openTabs`),
         FfiConverterSequenceTypeQuickOpenRecentInputDto.lower(`recentFiles`),
         FfiConverterInt.lower(`activeTabId`),
+        FfiConverterOptionalString.lower(`activeFile`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Re-indexes the active Space for quick open, adding the open tabs and
+     * recent files kept by the controller (`tabs_state`), so an empty query
+     * lists recent and open files first.
+     */override fun `refreshQuickOpenFromTabs`(`activeFile`: kotlin.String?): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_refresh_quick_open_from_tabs(
+        it,
+        
         FfiConverterOptionalString.lower(`activeFile`),_status)
 }
     }
@@ -5832,6 +6230,32 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     }
     
 
+    
+    /**
+     * Searches files, folders, and full-text note/canvas contents across all
+     * registered Spaces (or only the open Space when `current_space_only` is
+     * true), prioritizing the open Space first. A non-empty `file_kinds` keeps
+     * only files of those kinds (no folders). Snapshots controller state
+     * briefly and releases the main controller mutex before scanning disk.
+     */override fun `searchAllSpaces`(`openTabs`: List<OpenTabSearchInputDto>, `activeFile`: kotlin.String?, `query`: kotlin.String, `options`: SearchOptionsDto, `currentSpaceOnly`: kotlin.Boolean, `fileKinds`: List<EntryKindDto>): MultiSpaceSearchResponseDto {
+            return FfiConverterTypeMultiSpaceSearchResponseDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_search_all_spaces(
+        it,
+        
+        FfiConverterSequenceTypeOpenTabSearchInputDto.lower(`openTabs`),
+        FfiConverterOptionalString.lower(`activeFile`),
+        FfiConverterString.lower(`query`),
+        FfiConverterTypeSearchOptionsDto.lower(`options`),
+        FfiConverterBoolean.lower(`currentSpaceOnly`),
+        FfiConverterSequenceTypeEntryKindDto.lower(`fileKinds`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `searchQuickOpen`(`query`: kotlin.String, `limit`: kotlin.UInt): QuickOpenResponseDto {
             return FfiConverterTypeQuickOpenResponseDto.lift(
     callWithHandle {
@@ -5862,6 +6286,58 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Selects the next or previous tab (⌥⌘→ / ⌥⌘← on desktop); past either end
+     * is Home.
+     */override fun `selectAdjacentTab`(`forward`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_select_adjacent_tab(
+        it,
+        
+        FfiConverterBoolean.lower(`forward`),_status)
+}
+    }
+    
+    
+
+    override fun `selectTab`(`tabId`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_select_tab(
+        it,
+        
+        FfiConverterInt.lower(`tabId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Adds or removes a bookmark in the Space at `space_root`. For the active
+     * workspace this is `add_bookmark` / `remove_bookmark`; another Space has its own
+     * `bookmarks.json` updated.
+     */
+    @Throws(NotesException::class)override fun `setBookmarkedInSpace`(`spaceRoot`: kotlin.String, `path`: kotlin.String, `bookmarked`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_set_bookmarked_in_space(
+        it,
+        
+        FfiConverterString.lower(`spaceRoot`),
+        FfiConverterString.lower(`path`),
+        FfiConverterBoolean.lower(`bookmarked`),_status)
+}
+    }
+    
     
 
     
@@ -5942,6 +6418,75 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_supported_code_languages(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Goes `steps` files back in tab `tab_id`'s own history. False when the tab
+     * has fewer files to go back to.
+     */override fun `tabGoBack`(`tabId`: kotlin.Int, `steps`: kotlin.UInt): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_tab_go_back(
+        it,
+        
+        FfiConverterInt.lower(`tabId`),
+        FfiConverterUInt.lower(`steps`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Goes `steps` files forward in tab `tab_id`'s own history.
+     */override fun `tabGoForward`(`tabId`: kotlin.Int, `steps`: kotlin.UInt): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_tab_go_forward(
+        it,
+        
+        FfiConverterInt.lower(`tabId`),
+        FfiConverterUInt.lower(`steps`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Takes tab `tab_id` back past its first file to where it started (an
+     * empty tab, shown as the Files list on iPhone). Its files stay on the
+     * forward list.
+     */override fun `tabReturnToStart`(`tabId`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_tab_return_to_start(
+        it,
+        
+        FfiConverterInt.lower(`tabId`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `tabsState`(): TabsStateDto {
+            return FfiConverterTypeTabsStateDto.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_tabs_state(
         it,
         _status)
 }
@@ -6995,6 +7540,87 @@ public object FfiConverterTypeCanvasStateDto: FfiConverterRustBuffer<CanvasState
 
 
 
+data class ChosenMediaFolderDto (
+    var `isSpaceRoot`: kotlin.Boolean
+    , 
+    var `relativePath`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChosenMediaFolderDto: FfiConverterRustBuffer<ChosenMediaFolderDto> {
+    override fun read(buf: ByteBuffer): ChosenMediaFolderDto {
+        return ChosenMediaFolderDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChosenMediaFolderDto) = (
+            FfiConverterBoolean.allocationSize(value.`isSpaceRoot`) +
+            FfiConverterString.allocationSize(value.`relativePath`)
+    )
+
+    override fun write(value: ChosenMediaFolderDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`isSpaceRoot`, buf)
+            FfiConverterString.write(value.`relativePath`, buf)
+    }
+}
+
+
+
+data class CloseTabResultDto (
+    var `closed`: kotlin.Boolean
+    , 
+    var `selectedTabId`: kotlin.Int
+    , 
+    var `isHomeSelected`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCloseTabResultDto: FfiConverterRustBuffer<CloseTabResultDto> {
+    override fun read(buf: ByteBuffer): CloseTabResultDto {
+        return CloseTabResultDto(
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CloseTabResultDto) = (
+            FfiConverterBoolean.allocationSize(value.`closed`) +
+            FfiConverterInt.allocationSize(value.`selectedTabId`) +
+            FfiConverterBoolean.allocationSize(value.`isHomeSelected`)
+    )
+
+    override fun write(value: CloseTabResultDto, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`closed`, buf)
+            FfiConverterInt.write(value.`selectedTabId`, buf)
+            FfiConverterBoolean.write(value.`isHomeSelected`, buf)
+    }
+}
+
+
+
 data class ClosedCanvasRewriteReportDto (
     var `scanned`: kotlin.ULong
     , 
@@ -7583,6 +8209,10 @@ data class FileSearchGroupDto (
     var `truncated`: kotlin.Boolean
     , 
     var `matches`: List<GlobalSearchLineMatchDto>
+    , 
+    var `baseMatches`: List<TextRangeDto>
+    , 
+    var `extensionMatches`: List<TextRangeDto>
     
 ){
     
@@ -7613,6 +8243,8 @@ public object FfiConverterTypeFileSearchGroupDto: FfiConverterRustBuffer<FileSea
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeGlobalSearchLineMatchDto.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
         )
     }
 
@@ -7630,7 +8262,9 @@ public object FfiConverterTypeFileSearchGroupDto: FfiConverterRustBuffer<FileSea
             FfiConverterBoolean.allocationSize(value.`isActiveTab`) +
             FfiConverterULong.allocationSize(value.`matchCount`) +
             FfiConverterBoolean.allocationSize(value.`truncated`) +
-            FfiConverterSequenceTypeGlobalSearchLineMatchDto.allocationSize(value.`matches`)
+            FfiConverterSequenceTypeGlobalSearchLineMatchDto.allocationSize(value.`matches`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`baseMatches`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`extensionMatches`)
     )
 
     override fun write(value: FileSearchGroupDto, buf: ByteBuffer) {
@@ -7648,6 +8282,8 @@ public object FfiConverterTypeFileSearchGroupDto: FfiConverterRustBuffer<FileSea
             FfiConverterULong.write(value.`matchCount`, buf)
             FfiConverterBoolean.write(value.`truncated`, buf)
             FfiConverterSequenceTypeGlobalSearchLineMatchDto.write(value.`matches`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`baseMatches`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`extensionMatches`, buf)
     }
 }
 
@@ -8527,6 +9163,59 @@ public object FfiConverterTypeMediaBlockFormatDto: FfiConverterRustBuffer<MediaB
 
 
 
+data class MediaLayoutDto (
+    var `mediaWidth`: kotlin.Double
+    , 
+    var `mediaHeight`: kotlin.Double
+    , 
+    var `captionHeight`: kotlin.Double
+    , 
+    var `captionFontSize`: kotlin.Double
+    , 
+    var `totalHeight`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaLayoutDto: FfiConverterRustBuffer<MediaLayoutDto> {
+    override fun read(buf: ByteBuffer): MediaLayoutDto {
+        return MediaLayoutDto(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaLayoutDto) = (
+            FfiConverterDouble.allocationSize(value.`mediaWidth`) +
+            FfiConverterDouble.allocationSize(value.`mediaHeight`) +
+            FfiConverterDouble.allocationSize(value.`captionHeight`) +
+            FfiConverterDouble.allocationSize(value.`captionFontSize`) +
+            FfiConverterDouble.allocationSize(value.`totalHeight`)
+    )
+
+    override fun write(value: MediaLayoutDto, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`mediaWidth`, buf)
+            FfiConverterDouble.write(value.`mediaHeight`, buf)
+            FfiConverterDouble.write(value.`captionHeight`, buf)
+            FfiConverterDouble.write(value.`captionFontSize`, buf)
+            FfiConverterDouble.write(value.`totalHeight`, buf)
+    }
+}
+
+
+
 data class MoveItemsOutcomeDto (
     var `moved`: List<MovedItemDto>
     , 
@@ -8613,6 +9302,132 @@ public object FfiConverterTypeMovedItemDto: FfiConverterRustBuffer<MovedItemDto>
             FfiConverterString.write(value.`name`, buf)
             FfiConverterBoolean.write(value.`isDir`, buf)
             FfiConverterTypeEntryKindDto.write(value.`kind`, buf)
+    }
+}
+
+
+
+data class MultiSpaceSearchResponseDto (
+    var `error`: kotlin.String?
+    , 
+    var `openSpacePath`: kotlin.String?
+    , 
+    var `openSpaceName`: kotlin.String?
+    , 
+    var `totalItemMatches`: kotlin.ULong
+    , 
+    var `totalContentMatches`: kotlin.ULong
+    , 
+    var `totalContentFiles`: kotlin.ULong
+    , 
+    var `scannedFiles`: kotlin.ULong
+    , 
+    var `truncated`: kotlin.Boolean
+    , 
+    var `spaces`: List<SpaceSearchResultDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMultiSpaceSearchResponseDto: FfiConverterRustBuffer<MultiSpaceSearchResponseDto> {
+    override fun read(buf: ByteBuffer): MultiSpaceSearchResponseDto {
+        return MultiSpaceSearchResponseDto(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeSpaceSearchResultDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MultiSpaceSearchResponseDto) = (
+            FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterOptionalString.allocationSize(value.`openSpacePath`) +
+            FfiConverterOptionalString.allocationSize(value.`openSpaceName`) +
+            FfiConverterULong.allocationSize(value.`totalItemMatches`) +
+            FfiConverterULong.allocationSize(value.`totalContentMatches`) +
+            FfiConverterULong.allocationSize(value.`totalContentFiles`) +
+            FfiConverterULong.allocationSize(value.`scannedFiles`) +
+            FfiConverterBoolean.allocationSize(value.`truncated`) +
+            FfiConverterSequenceTypeSpaceSearchResultDto.allocationSize(value.`spaces`)
+    )
+
+    override fun write(value: MultiSpaceSearchResponseDto, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterOptionalString.write(value.`openSpacePath`, buf)
+            FfiConverterOptionalString.write(value.`openSpaceName`, buf)
+            FfiConverterULong.write(value.`totalItemMatches`, buf)
+            FfiConverterULong.write(value.`totalContentMatches`, buf)
+            FfiConverterULong.write(value.`totalContentFiles`, buf)
+            FfiConverterULong.write(value.`scannedFiles`, buf)
+            FfiConverterBoolean.write(value.`truncated`, buf)
+            FfiConverterSequenceTypeSpaceSearchResultDto.write(value.`spaces`, buf)
+    }
+}
+
+
+
+data class OpenFileTabResultDto (
+    var `tabId`: kotlin.Int
+    , 
+    var `reusedExisting`: kotlin.Boolean
+    , 
+    var `replacedEmpty`: kotlin.Boolean
+    , 
+    var `createdNew`: kotlin.Boolean
+    , 
+    var `kind`: TabKindDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOpenFileTabResultDto: FfiConverterRustBuffer<OpenFileTabResultDto> {
+    override fun read(buf: ByteBuffer): OpenFileTabResultDto {
+        return OpenFileTabResultDto(
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeTabKindDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OpenFileTabResultDto) = (
+            FfiConverterInt.allocationSize(value.`tabId`) +
+            FfiConverterBoolean.allocationSize(value.`reusedExisting`) +
+            FfiConverterBoolean.allocationSize(value.`replacedEmpty`) +
+            FfiConverterBoolean.allocationSize(value.`createdNew`) +
+            FfiConverterTypeTabKindDto.allocationSize(value.`kind`)
+    )
+
+    override fun write(value: OpenFileTabResultDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`tabId`, buf)
+            FfiConverterBoolean.write(value.`reusedExisting`, buf)
+            FfiConverterBoolean.write(value.`replacedEmpty`, buf)
+            FfiConverterBoolean.write(value.`createdNew`, buf)
+            FfiConverterTypeTabKindDto.write(value.`kind`, buf)
     }
 }
 
@@ -8784,6 +9599,89 @@ public object FfiConverterTypeOutlineEntryDto: FfiConverterRustBuffer<OutlineEnt
 
 
 
+data class PathSearchMatchDto (
+    var `key`: kotlin.String
+    , 
+    var `url`: kotlin.String
+    , 
+    var `path`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `relativeDir`: kotlin.String
+    , 
+    var `isDir`: kotlin.Boolean
+    , 
+    var `kind`: EntryKindDto
+    , 
+    var `baseMatches`: List<TextRangeDto>
+    , 
+    var `extensionMatches`: List<TextRangeDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePathSearchMatchDto: FfiConverterRustBuffer<PathSearchMatchDto> {
+    override fun read(buf: ByteBuffer): PathSearchMatchDto {
+        return PathSearchMatchDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeEntryKindDto.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
+            FfiConverterSequenceTypeTextRangeDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PathSearchMatchDto) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterString.allocationSize(value.`relativeDir`) +
+            FfiConverterBoolean.allocationSize(value.`isDir`) +
+            FfiConverterTypeEntryKindDto.allocationSize(value.`kind`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`baseMatches`) +
+            FfiConverterSequenceTypeTextRangeDto.allocationSize(value.`extensionMatches`)
+    )
+
+    override fun write(value: PathSearchMatchDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterString.write(value.`relativeDir`, buf)
+            FfiConverterBoolean.write(value.`isDir`, buf)
+            FfiConverterTypeEntryKindDto.write(value.`kind`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`baseMatches`, buf)
+            FfiConverterSequenceTypeTextRangeDto.write(value.`extensionMatches`, buf)
+    }
+}
+
+
+
 data class PresentationRequestDto (
     var `selectionStart`: kotlin.Int
     , 
@@ -8857,6 +9755,44 @@ public object FfiConverterTypePresentationRequestDto: FfiConverterRustBuffer<Pre
             FfiConverterString.write(value.`mathInkColor`, buf)
             FfiConverterDouble.write(value.`textWidth`, buf)
             FfiConverterDouble.write(value.`devicePixelRatio`, buf)
+    }
+}
+
+
+
+data class PrimaryColorPresetDto (
+    var `name`: kotlin.String
+    , 
+    var `hex`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePrimaryColorPresetDto: FfiConverterRustBuffer<PrimaryColorPresetDto> {
+    override fun read(buf: ByteBuffer): PrimaryColorPresetDto {
+        return PrimaryColorPresetDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PrimaryColorPresetDto) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`hex`)
+    )
+
+    override fun write(value: PrimaryColorPresetDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`hex`, buf)
     }
 }
 
@@ -9930,6 +10866,69 @@ public object FfiConverterTypeSearchResponseDto: FfiConverterRustBuffer<SearchRe
 
 
 
+data class SettingsConstantsDto (
+    var `defaultMediaFolderPath`: kotlin.String
+    , 
+    var `defaultPrimaryColorHex`: kotlin.String
+    , 
+    var `grayscalePrimaryColorHex`: kotlin.String
+    , 
+    var `defaultTextScale`: kotlin.Double
+    , 
+    var `minTextScale`: kotlin.Double
+    , 
+    var `maxTextScale`: kotlin.Double
+    , 
+    var `textScaleStep`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer<SettingsConstantsDto> {
+    override fun read(buf: ByteBuffer): SettingsConstantsDto {
+        return SettingsConstantsDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SettingsConstantsDto) = (
+            FfiConverterString.allocationSize(value.`defaultMediaFolderPath`) +
+            FfiConverterString.allocationSize(value.`defaultPrimaryColorHex`) +
+            FfiConverterString.allocationSize(value.`grayscalePrimaryColorHex`) +
+            FfiConverterDouble.allocationSize(value.`defaultTextScale`) +
+            FfiConverterDouble.allocationSize(value.`minTextScale`) +
+            FfiConverterDouble.allocationSize(value.`maxTextScale`) +
+            FfiConverterDouble.allocationSize(value.`textScaleStep`)
+    )
+
+    override fun write(value: SettingsConstantsDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`defaultMediaFolderPath`, buf)
+            FfiConverterString.write(value.`defaultPrimaryColorHex`, buf)
+            FfiConverterString.write(value.`grayscalePrimaryColorHex`, buf)
+            FfiConverterDouble.write(value.`defaultTextScale`, buf)
+            FfiConverterDouble.write(value.`minTextScale`, buf)
+            FfiConverterDouble.write(value.`maxTextScale`, buf)
+            FfiConverterDouble.write(value.`textScaleStep`, buf)
+    }
+}
+
+
+
 data class SettingsDto (
     var `version`: kotlin.UInt
     , 
@@ -10036,6 +11035,89 @@ public object FfiConverterTypeSpaceDto: FfiConverterRustBuffer<SpaceDto> {
 
 
 
+data class SpaceSearchResultDto (
+    var `spacePath`: kotlin.String
+    , 
+    var `spaceName`: kotlin.String
+    , 
+    var `isOpenSpace`: kotlin.Boolean
+    , 
+    var `icon`: SpaceIconDto
+    , 
+    var `itemMatches`: List<PathSearchMatchDto>
+    , 
+    var `contentGroups`: List<FileSearchGroupDto>
+    , 
+    var `totalItemMatches`: kotlin.ULong
+    , 
+    var `totalContentMatches`: kotlin.ULong
+    , 
+    var `totalContentFiles`: kotlin.ULong
+    , 
+    var `scannedFiles`: kotlin.ULong
+    , 
+    var `truncated`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSpaceSearchResultDto: FfiConverterRustBuffer<SpaceSearchResultDto> {
+    override fun read(buf: ByteBuffer): SpaceSearchResultDto {
+        return SpaceSearchResultDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeSpaceIconDto.read(buf),
+            FfiConverterSequenceTypePathSearchMatchDto.read(buf),
+            FfiConverterSequenceTypeFileSearchGroupDto.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SpaceSearchResultDto) = (
+            FfiConverterString.allocationSize(value.`spacePath`) +
+            FfiConverterString.allocationSize(value.`spaceName`) +
+            FfiConverterBoolean.allocationSize(value.`isOpenSpace`) +
+            FfiConverterTypeSpaceIconDto.allocationSize(value.`icon`) +
+            FfiConverterSequenceTypePathSearchMatchDto.allocationSize(value.`itemMatches`) +
+            FfiConverterSequenceTypeFileSearchGroupDto.allocationSize(value.`contentGroups`) +
+            FfiConverterULong.allocationSize(value.`totalItemMatches`) +
+            FfiConverterULong.allocationSize(value.`totalContentMatches`) +
+            FfiConverterULong.allocationSize(value.`totalContentFiles`) +
+            FfiConverterULong.allocationSize(value.`scannedFiles`) +
+            FfiConverterBoolean.allocationSize(value.`truncated`)
+    )
+
+    override fun write(value: SpaceSearchResultDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`spacePath`, buf)
+            FfiConverterString.write(value.`spaceName`, buf)
+            FfiConverterBoolean.write(value.`isOpenSpace`, buf)
+            FfiConverterTypeSpaceIconDto.write(value.`icon`, buf)
+            FfiConverterSequenceTypePathSearchMatchDto.write(value.`itemMatches`, buf)
+            FfiConverterSequenceTypeFileSearchGroupDto.write(value.`contentGroups`, buf)
+            FfiConverterULong.write(value.`totalItemMatches`, buf)
+            FfiConverterULong.write(value.`totalContentMatches`, buf)
+            FfiConverterULong.write(value.`totalContentFiles`, buf)
+            FfiConverterULong.write(value.`scannedFiles`, buf)
+            FfiConverterBoolean.write(value.`truncated`, buf)
+    }
+}
+
+
+
 data class SpacingGuideDto (
     var `orientation`: GuideOrientationDto
     , 
@@ -10132,6 +11214,154 @@ public object FfiConverterTypeSyntaxHighlightSpanDto: FfiConverterRustBuffer<Syn
             FfiConverterInt.write(value.`start`, buf)
             FfiConverterInt.write(value.`end`, buf)
             FfiConverterUByte.write(value.`kind`, buf)
+    }
+}
+
+
+
+data class TabDto (
+    var `id`: kotlin.Int
+    , 
+    var `kind`: TabKindDto
+    , 
+    /**
+     * File name (with extension) for file tabs, "New tab" for empty tabs.
+     */
+    var `title`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `path`: kotlin.String?
+    , 
+    var `fileUrl`: kotlin.String?
+    , 
+    var `modified`: kotlin.Boolean
+    , 
+    /**
+     * Files this tab showed before the current one, oldest first.
+     */
+    var `back`: List<TabHistoryEntryDto>
+    , 
+    /**
+     * Files left by going back, the next one first.
+     */
+    var `forward`: List<TabHistoryEntryDto>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTabDto: FfiConverterRustBuffer<TabDto> {
+    override fun read(buf: ByteBuffer): TabDto {
+        return TabDto(
+            FfiConverterInt.read(buf),
+            FfiConverterTypeTabKindDto.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeTabHistoryEntryDto.read(buf),
+            FfiConverterSequenceTypeTabHistoryEntryDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TabDto) = (
+            FfiConverterInt.allocationSize(value.`id`) +
+            FfiConverterTypeTabKindDto.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterOptionalString.allocationSize(value.`path`) +
+            FfiConverterOptionalString.allocationSize(value.`fileUrl`) +
+            FfiConverterBoolean.allocationSize(value.`modified`) +
+            FfiConverterSequenceTypeTabHistoryEntryDto.allocationSize(value.`back`) +
+            FfiConverterSequenceTypeTabHistoryEntryDto.allocationSize(value.`forward`)
+    )
+
+    override fun write(value: TabDto, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`id`, buf)
+            FfiConverterTypeTabKindDto.write(value.`kind`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
+            FfiConverterOptionalString.write(value.`fileUrl`, buf)
+            FfiConverterBoolean.write(value.`modified`, buf)
+            FfiConverterSequenceTypeTabHistoryEntryDto.write(value.`back`, buf)
+            FfiConverterSequenceTypeTabHistoryEntryDto.write(value.`forward`, buf)
+    }
+}
+
+
+
+/**
+ * A file in a tab's own history.
+ */
+data class TabHistoryEntryDto (
+    var `kind`: TabKindDto
+    , 
+    var `title`: kotlin.String
+    , 
+    var `baseName`: kotlin.String
+    , 
+    var `visibleExtension`: kotlin.String
+    , 
+    var `path`: kotlin.String?
+    , 
+    var `fileUrl`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTabHistoryEntryDto: FfiConverterRustBuffer<TabHistoryEntryDto> {
+    override fun read(buf: ByteBuffer): TabHistoryEntryDto {
+        return TabHistoryEntryDto(
+            FfiConverterTypeTabKindDto.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TabHistoryEntryDto) = (
+            FfiConverterTypeTabKindDto.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`baseName`) +
+            FfiConverterString.allocationSize(value.`visibleExtension`) +
+            FfiConverterOptionalString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`fileUrl`)
+    )
+
+    override fun write(value: TabHistoryEntryDto, buf: ByteBuffer) {
+            FfiConverterTypeTabKindDto.write(value.`kind`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`baseName`, buf)
+            FfiConverterString.write(value.`visibleExtension`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
+            FfiConverterString.write(value.`fileUrl`, buf)
     }
 }
 
@@ -10334,6 +11564,52 @@ public object FfiConverterTypeTableCellPositionDto: FfiConverterRustBuffer<Table
 
 
 
+/**
+ * The open tabs in order. `selected_tab_id` is 0 when Home (no tab) is selected.
+ */
+data class TabsStateDto (
+    var `tabs`: List<TabDto>
+    , 
+    var `selectedTabId`: kotlin.Int
+    , 
+    var `isHomeSelected`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTabsStateDto: FfiConverterRustBuffer<TabsStateDto> {
+    override fun read(buf: ByteBuffer): TabsStateDto {
+        return TabsStateDto(
+            FfiConverterSequenceTypeTabDto.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TabsStateDto) = (
+            FfiConverterSequenceTypeTabDto.allocationSize(value.`tabs`) +
+            FfiConverterInt.allocationSize(value.`selectedTabId`) +
+            FfiConverterBoolean.allocationSize(value.`isHomeSelected`)
+    )
+
+    override fun write(value: TabsStateDto, buf: ByteBuffer) {
+            FfiConverterSequenceTypeTabDto.write(value.`tabs`, buf)
+            FfiConverterInt.write(value.`selectedTabId`, buf)
+            FfiConverterBoolean.write(value.`isHomeSelected`, buf)
+    }
+}
+
+
+
 data class TextRangeDto (
     var `start`: kotlin.UInt
     , 
@@ -10506,6 +11782,44 @@ public object FfiConverterTypeUtf16TextEditDto: FfiConverterRustBuffer<Utf16Text
             FfiConverterString.write(value.`replacement`, buf)
             FfiConverterInt.write(value.`selectionStart`, buf)
             FfiConverterInt.write(value.`selectionEnd`, buf)
+    }
+}
+
+
+
+data class ValidatedMediaFolderDto (
+    var `normalized`: kotlin.String
+    , 
+    var `usedDefault`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeValidatedMediaFolderDto: FfiConverterRustBuffer<ValidatedMediaFolderDto> {
+    override fun read(buf: ByteBuffer): ValidatedMediaFolderDto {
+        return ValidatedMediaFolderDto(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ValidatedMediaFolderDto) = (
+            FfiConverterString.allocationSize(value.`normalized`) +
+            FfiConverterBoolean.allocationSize(value.`usedDefault`)
+    )
+
+    override fun write(value: ValidatedMediaFolderDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`normalized`, buf)
+            FfiConverterBoolean.write(value.`usedDefault`, buf)
     }
 }
 
@@ -11454,6 +12768,91 @@ public object FfiConverterTypeSpaceIconDto : FfiConverterRustBuffer<SpaceIconDto
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class TabKindDto {
+    
+    EMPTY,
+    NOTE,
+    IMAGE,
+    VIDEO,
+    CANVAS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTabKindDto: FfiConverterRustBuffer<TabKindDto> {
+    override fun read(buf: ByteBuffer) = try {
+        TabKindDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TabKindDto) = 4UL
+
+    override fun write(value: TabKindDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Which tab `open_file_tab` opens a file in. A file already open in a tab
+ * always selects that tab.
+ */
+
+enum class TabPlacementDto {
+    
+    /**
+     * Replace the selected tab's file, like following a link in a browser tab.
+     */
+    SELECTED_TAB,
+    /**
+     * Add a tab after the others.
+     */
+    NEW_TAB,
+    /**
+     * Fill an empty tab if there is one, otherwise add a tab.
+     */
+    REUSE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTabPlacementDto: FfiConverterRustBuffer<TabPlacementDto> {
+    override fun read(buf: ByteBuffer) = try {
+        TabPlacementDto.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TabPlacementDto) = 4UL
+
+    override fun write(value: TabPlacementDto, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -13100,6 +14499,62 @@ public object FfiConverterSequenceTypeOutlineEntryDto: FfiConverterRustBuffer<Li
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypePathSearchMatchDto: FfiConverterRustBuffer<List<PathSearchMatchDto>> {
+    override fun read(buf: ByteBuffer): List<PathSearchMatchDto> {
+        val len = buf.getInt()
+        return List<PathSearchMatchDto>(len) {
+            FfiConverterTypePathSearchMatchDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PathSearchMatchDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePathSearchMatchDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PathSearchMatchDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePathSearchMatchDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePrimaryColorPresetDto: FfiConverterRustBuffer<List<PrimaryColorPresetDto>> {
+    override fun read(buf: ByteBuffer): List<PrimaryColorPresetDto> {
+        val len = buf.getInt()
+        return List<PrimaryColorPresetDto>(len) {
+            FfiConverterTypePrimaryColorPresetDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PrimaryColorPresetDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePrimaryColorPresetDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PrimaryColorPresetDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePrimaryColorPresetDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeQuickOpenHitDto: FfiConverterRustBuffer<List<QuickOpenHitDto>> {
     override fun read(buf: ByteBuffer): List<QuickOpenHitDto> {
         val len = buf.getInt()
@@ -13492,6 +14947,34 @@ public object FfiConverterSequenceTypeSpaceDto: FfiConverterRustBuffer<List<Spac
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeSpaceSearchResultDto: FfiConverterRustBuffer<List<SpaceSearchResultDto>> {
+    override fun read(buf: ByteBuffer): List<SpaceSearchResultDto> {
+        val len = buf.getInt()
+        return List<SpaceSearchResultDto>(len) {
+            FfiConverterTypeSpaceSearchResultDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SpaceSearchResultDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSpaceSearchResultDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SpaceSearchResultDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSpaceSearchResultDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeSpacingGuideDto: FfiConverterRustBuffer<List<SpacingGuideDto>> {
     override fun read(buf: ByteBuffer): List<SpacingGuideDto> {
         val len = buf.getInt()
@@ -13538,6 +15021,62 @@ public object FfiConverterSequenceTypeSyntaxHighlightSpanDto: FfiConverterRustBu
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSyntaxHighlightSpanDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTabDto: FfiConverterRustBuffer<List<TabDto>> {
+    override fun read(buf: ByteBuffer): List<TabDto> {
+        val len = buf.getInt()
+        return List<TabDto>(len) {
+            FfiConverterTypeTabDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TabDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTabDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TabDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTabDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTabHistoryEntryDto: FfiConverterRustBuffer<List<TabHistoryEntryDto>> {
+    override fun read(buf: ByteBuffer): List<TabHistoryEntryDto> {
+        val len = buf.getInt()
+        return List<TabHistoryEntryDto>(len) {
+            FfiConverterTypeTabHistoryEntryDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TabHistoryEntryDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTabHistoryEntryDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TabHistoryEntryDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTabHistoryEntryDto.write(it, buf)
         }
     }
 }
@@ -13604,6 +15143,34 @@ public object FfiConverterSequenceTypeTextRangeDto: FfiConverterRustBuffer<List<
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeEntryKindDto: FfiConverterRustBuffer<List<EntryKindDto>> {
+    override fun read(buf: ByteBuffer): List<EntryKindDto> {
+        val len = buf.getInt()
+        return List<EntryKindDto>(len) {
+            FfiConverterTypeEntryKindDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EntryKindDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEntryKindDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EntryKindDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEntryKindDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String, kotlin.Int>> {
     override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.Int> {
         val len = buf.getInt()
@@ -13636,4 +15203,82 @@ public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String
         }
     }
 }
+        /**
+         * Sizes an inline media preview exactly like the desktop editor, from the media's
+         * natural pixel size, the text column width, and the source's requested width.
+         */ fun `computeMediaLayout`(`naturalWidth`: kotlin.Double, `naturalHeight`: kotlin.Double, `availableWidth`: kotlin.Double, `requestedWidth`: kotlin.Double, `isWiki`: kotlin.Boolean, `hasCaption`: kotlin.Boolean): MediaLayoutDto {
+            return FfiConverterTypeMediaLayoutDto.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_func_compute_media_layout(
+    
+        
+        FfiConverterDouble.lower(`naturalWidth`),
+        FfiConverterDouble.lower(`naturalHeight`),
+        FfiConverterDouble.lower(`availableWidth`),
+        FfiConverterDouble.lower(`requestedWidth`),
+        FfiConverterBoolean.lower(`isWiki`),
+        FfiConverterBoolean.lower(`hasCaption`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Canonical accent-color presets shared across desktop and mobile.
+         */ fun `primaryColorPresets`(): List<PrimaryColorPresetDto> {
+            return FfiConverterSequenceTypePrimaryColorPresetDto.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_func_primary_color_presets(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Resolves a user-chosen existing folder inside `workspace_dir` to a Space-relative
+         * media subfolder path (or indicates that the Space root itself was chosen).
+         */
+    @Throws(NotesException::class) fun `resolveChosenMediaFolder`(`workspaceDir`: kotlin.String, `chosenDir`: kotlin.String): ChosenMediaFolderDto {
+            return FfiConverterTypeChosenMediaFolderDto.lift(
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_func_resolve_chosen_media_folder(
+    
+        
+        FfiConverterString.lower(`workspaceDir`),
+        FfiConverterString.lower(`chosenDir`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Canonical settings defaults and bounds from `notes-core`.
+         */ fun `settingsConstants`(): SettingsConstantsDto {
+            return FfiConverterTypeSettingsConstantsDto.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_func_settings_constants(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Validates and normalizes a relative media subfolder path using `notes-core` rules.
+         */
+    @Throws(NotesException::class) fun `validateMediaFolderPath`(`raw`: kotlin.String): ValidatedMediaFolderDto {
+            return FfiConverterTypeValidatedMediaFolderDto.lift(
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_func_validate_media_folder_path(
+    
+        
+        FfiConverterString.lower(`raw`),_status)
+}
+    )
+    }
+    
+
 
