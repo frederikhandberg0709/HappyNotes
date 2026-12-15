@@ -10,6 +10,8 @@ MouseArea {
     property string tooltipKey: "button:editor-link"
     property bool tooltipsEnabled: true
     property string tooltipText: qsTr("Open link")
+    // Whether hovering a "media:" target shows the tooltip (callers with a thumbnail preview opt out).
+    property bool mediaTooltips: false
     signal activated(string url)
 
     readonly property string hoveredLink: (enabled && modifierHeld && containsMouse && layoutVersion >= 0)
@@ -54,7 +56,8 @@ MouseArea {
         hoverSource: "editor"
         hoverKey: root.tooltipKey
         hovered: root.tooltipsEnabled && !!root.tooltipHost
-                 && root.hoveredLink !== "" && !root.hoveredLink.startsWith("media:")
+                 && root.hoveredLink !== ""
+                 && (root.mediaTooltips || !root.hoveredLink.startsWith("media:"))
                  && !root.pressed
         text: root.tooltipText
     }

@@ -3263,7 +3263,7 @@ Item {
                     return root.canOpenLink(url) ? url : ""
                 }
 
-                function mediaLinkAt(x, y) {
+                function mediaSyntaxAt(x, y) {
                     if (root.readingMode || editor.mapToItem(root, x, y).y < root.topInset)
                         return null
                     const position = positionAt(x, y)
@@ -3273,20 +3273,41 @@ Item {
                         position, x, y, rect.x, rect.y, rect.height)
                     if (!hit || hit.start === undefined)
                         return null
-                    if (!root.sourceMode && !hit.isMissing)
+                    return hit
+                }
+
+                // Media link syntax that shows a hover thumbnail: every link in source mode;
+                // in live mode only missing media, since the preview is already rendered inline.
+                function mediaLinkAt(x, y) {
+                    const hit = mediaSyntaxAt(x, y)
+                    if (!hit || (!root.sourceMode && !hit.isMissing))
                         return null
                     return hit
+                }
+
+                // Media link syntax that Cmd-click opens in the viewer. In live mode the syntax
+                // is only visible (and hit-testable) while its media block is active; collapsed
+                // blocks keep the source as an invisible spacer under the rendered preview.
+                function openableMediaLinkAt(x, y) {
+                    const hit = mediaSyntaxAt(x, y)
+                    if (!hit || !hit.canPreview)
+                        return null
+                    if (root.sourceMode)
+                        return hit
+                    for (const media of renderedMedia) {
+                        if (media && media.active && media.start < hit.end && hit.start < media.end)
+                            return hit
+                    }
+                    return null
                 }
 
                 function interactiveLinkAt(x, y) {
                     const url = linkAt(x, y)
                     if (url)
                         return url
-                    if (root.sourceMode) {
-                        const media = mediaLinkAt(x, y)
-                        if (media && media.canPreview)
-                            return "media:" + media.start + ":" + media.end
-                    }
+                    const media = openableMediaLinkAt(x, y)
+                    if (media)
+                        return "media:" + media.start + ":" + media.end + ":" + (media.isVideo ? "video" : "image")
                     return ""
                 }
 
@@ -3300,12 +3321,16 @@ Item {
                     tooltipKey: "button:editor-link:" + root.tabId
                     tooltipsEnabled: root.isCurrentTab && root.windowActive && !root.modalBlocked
                                      && !editorScrollView.moving
+                    // Source mode shows a thumbnail preview for media links instead of a tooltip.
+                    mediaTooltips: !root.sourceMode
+                    tooltipText: !editorLinkArea.hoveredLink.startsWith("media:") ? qsTr("Open link")
+                                 : editorLinkArea.hoveredLink.endsWith(":video") ? qsTr("Open video") : qsTr("Open image")
                     linkAt: (x, y) => editor.interactiveLinkAt(x, y)
                     onActivated: function(target) {
                         root.dismissSourceMediaHover(true, false)
                         if (target.startsWith("media:")) {
-                            const media = editor.mediaLinkAt(editorLinkArea.mouseX, editorLinkArea.mouseY)
-                            if (media && media.canPreview)
+                            const media = editor.openableMediaLinkAt(editorLinkArea.mouseX, editorLinkArea.mouseY)
+                            if (media)
                                 editor.openMediaViewer(media)
                             return
                         }
