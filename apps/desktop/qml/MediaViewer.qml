@@ -18,6 +18,8 @@ FocusScope {
     // Space covered by floating sidebars.
     property real leftInset: 0
     property real rightInset: 0
+    // The view the viewer sits in front of. Its content is drawn blurred behind the media.
+    property Item backdropHost: null
     property bool resumePlayback: false
     property real closeProgress: 0
     property string mediaUrl: ""
@@ -682,11 +684,114 @@ FocusScope {
         }
     }
 
+    // Blurred copy of what the viewer covers. Every child of `backdropHost` except the one
+    // holding the viewer is captured into one composite, so the blur works for any tab.
+    Item {
+        id: backdropBlur
+        readonly property bool active: root.backdropHost !== null && root.visible
+            && GraphicsInfo.api !== GraphicsInfo.Software
+        readonly property var layers: {
+            const host = root.backdropHost
+            if (!active)
+                return []
+            // The host's child that holds the viewer must stay out of the capture.
+            let own = root
+            while (own && own.parent !== host)
+                own = own.parent
+            const items = []
+            const children = host.children
+            for (let i = 0; i < children.length; ++i) {
+                if (children[i] !== own)
+                    items.push(children[i])
+            }
+            // Stable sort keeps declaration order between equal z values.
+            return items.map((item, index) => ({ item, index }))
+                .sort((a, b) => a.item.z - b.item.z || a.index - b.index)
+                .map(entry => entry.item)
+        }
+
+        anchors.fill: parent
+        visible: active && root.backdropOpacity > 0.001
+        opacity: root.backdropOpacity
+
+        Item {
+            id: backdropComposite
+            width: root.width
+            height: root.height
+            visible: false
+
+            // Opaque base so content with see-through areas never shows sharp under the blur.
+            Rectangle {
+                anchors.fill: parent
+                color: root.palette.window
+            }
+
+            Repeater {
+                model: backdropBlur.layers
+
+                ShaderEffectSource {
+                    required property Item modelData
+                    readonly property point origin: (modelData.x, modelData.y, root.width, root.height,
+                        root.mapFromItem(root.backdropHost, modelData.x, modelData.y))
+                    x: origin.x
+                    y: origin.y
+                    width: modelData.width
+                    height: modelData.height
+                    visible: modelData.visible
+                    opacity: modelData.opacity
+                    sourceItem: backdropBlur.visible && modelData.visible ? modelData : null
+                    live: true
+                    hideSource: false
+                }
+            }
+        }
+
+        ShaderEffectSource {
+            id: backdropCapture
+            anchors.fill: parent
+            visible: false
+            sourceItem: backdropBlur.visible ? backdropComposite : null
+            // The blur hides detail, so half resolution keeps the capture cheap.
+            textureSize: Qt.size(Math.max(1, Math.round(width * 0.5)), Math.max(1, Math.round(height * 0.5)))
+            live: true
+            hideSource: true
+            smooth: true
+            wrapMode: ShaderEffectSource.ClampToEdge
+        }
+
+        Rectangle {
+            id: backdropMaskShape
+            anchors.fill: parent
+            radius: 10
+            antialiasing: true
+            visible: false
+        }
+
+        ShaderEffectSource {
+            id: backdropMaskTexture
+            sourceItem: backdropBlur.visible ? backdropMaskShape : null
+            hideSource: true
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: parent
+            source: backdropCapture
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            maskEnabled: true
+            maskSource: backdropMaskTexture
+            autoPaddingEnabled: false
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "black"
         radius: 10
-        opacity: 0.86 * root.backdropOpacity
+        // Lighter over the blur so the blurred content still reads through.
+        opacity: (backdropBlur.active ? 0.7 : 0.86) * root.backdropOpacity
 
         MouseArea {
             anchors.fill: parent

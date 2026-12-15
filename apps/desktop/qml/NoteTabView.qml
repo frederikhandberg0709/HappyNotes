@@ -4482,6 +4482,7 @@ Item {
             active: false
             sourceComponent: MediaViewer {
                 anchors.fill: parent
+                backdropHost: root
                 topInset: root.topInset
                 leftInset: root.leftInset
                 rightInset: root.rightInset
