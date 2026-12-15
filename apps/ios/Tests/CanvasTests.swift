@@ -128,7 +128,8 @@ final class CanvasTests: XCTestCase {
 
         XCTAssertFalse(gentle.isActive)
         XCTAssertFalse(strong.isActive)
-        XCTAssertGreaterThan(gentleDistance, 150)
+        XCTAssertGreaterThan(gentleDistance, 25)
+        XCTAssertLessThan(gentleDistance, 120)
         XCTAssertGreaterThan(strongDx, gentleDistance * 3.0)
         XCTAssertLessThan(strongDy, -gentleDistance * 1.5)
     }

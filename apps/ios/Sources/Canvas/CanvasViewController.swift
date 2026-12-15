@@ -60,23 +60,25 @@ final class CanvasGridBackgroundView: UIView {
     }
 }
 
-/// Frame-rate-independent inertial deceleration matching `UIScrollView.DecelerationRate.normal`.
+/// Frame-rate-independent inertial deceleration tuned for calm, controlled canvas panning.
 struct CanvasPanDeceleration {
-    static let defaultRate: CGFloat = UIScrollView.DecelerationRate.normal.rawValue // 0.998 per ms
-    static let minimumLaunchSpeed: CGFloat = 45.0
-    static let stopSpeed: CGFloat = 12.0
-    static let maxLaunchSpeed: CGFloat = 6000.0
+    static let defaultRate: CGFloat = 0.992 // Faster, more controlled decay than UIScrollView.normal (0.998)
+    static let launchDamping: CGFloat = 0.65
+    static let minimumLaunchSpeed: CGFloat = 180.0
+    static let stopSpeed: CGFloat = 18.0
+    static let maxLaunchSpeed: CGFloat = 2800.0
 
     var velocity: CGPoint
     let rate: CGFloat
 
     init(velocity: CGPoint, rate: CGFloat = CanvasPanDeceleration.defaultRate) {
-        let speed = hypot(velocity.x, velocity.y)
+        let damped = CGPoint(x: velocity.x * Self.launchDamping, y: velocity.y * Self.launchDamping)
+        let speed = hypot(damped.x, damped.y)
         if speed > Self.maxLaunchSpeed, speed > 0 {
             let scale = Self.maxLaunchSpeed / speed
-            self.velocity = CGPoint(x: velocity.x * scale, y: velocity.y * scale)
+            self.velocity = CGPoint(x: damped.x * scale, y: damped.y * scale)
         } else {
-            self.velocity = velocity
+            self.velocity = damped
         }
         self.rate = rate
     }
@@ -131,12 +133,9 @@ final class CanvasViewController: UIViewController {
     private let worldView = UIView()
     private let guideOverlay = CanvasGuideOverlayView()
 
-    // Floating glass bottom toolbar
+    // Floating glass zoom pill
     private let toolbarBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-    private let undoButton = UIButton(type: .system)
-    private let redoButton = UIButton(type: .system)
     private let zoomButton = UIButton(type: .system)
-    private let addButton = UIButton(type: .system)
 
     // Viewport state
     private(set) var panOffset: CGPoint = CGPoint(x: 40, y: 80)
@@ -167,6 +166,9 @@ final class CanvasViewController: UIViewController {
     private var decelerationDisplayLink: CADisplayLink?
     private var lastDecelerationTimestamp: CFTimeInterval = 0
     private var previousPinchScale: CGFloat = 1.0
+    private var isPinching = false
+    private var didPinchDuringPanGesture = false
+    private var pinchEndedAt: CFTimeInterval = 0
     private var lastSnappedX = false
     private var lastSnappedY = false
     private let snapHaptic = UIImpactFeedbackGenerator(style: .light)
@@ -273,6 +275,26 @@ final class CanvasViewController: UIViewController {
         moreBarButtonItem?.menu = makeNavigationMenu()
     }
 
+    private func makeUndoRedoActions() -> [UIMenuElement] {
+        let canUndo = canvasState?.canUndo ?? false
+        let canRedo = canvasState?.canRedo ?? false
+        let undoAction = UIAction(
+            title: "Undo",
+            image: UIImage(systemName: "arrow.uturn.backward"),
+            attributes: canUndo ? [] : .disabled
+        ) { [weak self] _ in
+            self?.performUndo()
+        }
+        let redoAction = UIAction(
+            title: "Redo",
+            image: UIImage(systemName: "arrow.uturn.forward"),
+            attributes: canRedo ? [] : .disabled
+        ) { [weak self] _ in
+            self?.performRedo()
+        }
+        return [undoAction, redoAction]
+    }
+
     private func makeNavigationMenu() -> UIMenu {
         let bookmarked = store.isBookmarked(path: canvasPath)
         let bookmarkAction = UIAction(
@@ -285,6 +307,12 @@ final class CanvasViewController: UIViewController {
                 self.refreshNavigationMenu()
             }
         }
+
+        let insertMenu = UIMenu(
+            title: "Insert",
+            image: UIImage(systemName: "plus"),
+            children: makeAddCardMenu(at: nil).children
+        )
 
         let attachmentsAction = UIAction(
             title: "Attachments",
@@ -315,7 +343,9 @@ final class CanvasViewController: UIViewController {
         }
 
         return UIMenu(children: [
-            UIMenu(options: .displayInline, children: [pasteAction, attachmentsAction, zoomFitAction]),
+            UIMenu(options: .displayInline, children: [insertMenu, pasteAction]),
+            UIMenu(options: .displayInline, children: makeUndoRedoActions()),
+            UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction]),
             UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
         ])
     }
@@ -360,64 +390,33 @@ final class CanvasViewController: UIViewController {
 
     private func configureFloatingToolbar() {
         toolbarBlur.translatesAutoresizingMaskIntoConstraints = false
-        toolbarBlur.layer.cornerRadius = 24
+        toolbarBlur.layer.cornerRadius = 20
         toolbarBlur.layer.cornerCurve = .continuous
         toolbarBlur.clipsToBounds = true
         toolbarBlur.layer.borderWidth = 1.0 / UIScreen.main.scale
         toolbarBlur.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
 
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 6
-        stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
-
-        var addConfig = UIButton.Configuration.filled()
-        addConfig.image = UIImage(systemName: "plus")
-        addConfig.cornerStyle = .capsule
-        addConfig.buttonSize = .small
-        addButton.configuration = addConfig
-        addButton.accessibilityLabel = "Add Card"
-        addButton.showsMenuAsPrimaryAction = true
-        addButton.menu = makeAddCardMenu(at: nil)
-
-        undoButton.setImage(UIImage(systemName: "arrow.uturn.backward"), for: .normal)
-        undoButton.accessibilityLabel = "Undo"
-        undoButton.addAction(UIAction { [weak self] _ in self?.performUndo() }, for: .touchUpInside)
-        undoButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        undoButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
-
-        redoButton.setImage(UIImage(systemName: "arrow.uturn.forward"), for: .normal)
-        redoButton.accessibilityLabel = "Redo"
-        redoButton.addAction(UIAction { [weak self] _ in self?.performRedo() }, for: .touchUpInside)
-        redoButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        redoButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
-
         var zoomConfig = UIButton.Configuration.plain()
         zoomConfig.title = "100%"
         zoomConfig.buttonSize = .small
+        zoomConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
         zoomButton.configuration = zoomConfig
+        zoomButton.translatesAutoresizingMaskIntoConstraints = false
         zoomButton.accessibilityLabel = "Reset Zoom"
         zoomButton.addAction(UIAction { [weak self] _ in self?.toggleZoomFitOrReset() }, for: .touchUpInside)
 
-        stack.addArrangedSubview(addButton)
-        stack.addArrangedSubview(undoButton)
-        stack.addArrangedSubview(redoButton)
-        stack.addArrangedSubview(zoomButton)
-        toolbarBlur.contentView.addSubview(stack)
+        toolbarBlur.contentView.addSubview(zoomButton)
         view.addSubview(toolbarBlur)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: toolbarBlur.contentView.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: toolbarBlur.contentView.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: toolbarBlur.contentView.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: toolbarBlur.contentView.bottomAnchor),
+            zoomButton.topAnchor.constraint(equalTo: toolbarBlur.contentView.topAnchor),
+            zoomButton.leadingAnchor.constraint(equalTo: toolbarBlur.contentView.leadingAnchor),
+            zoomButton.trailingAnchor.constraint(equalTo: toolbarBlur.contentView.trailingAnchor),
+            zoomButton.bottomAnchor.constraint(equalTo: toolbarBlur.contentView.bottomAnchor),
 
             toolbarBlur.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             toolbarBlur.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            toolbarBlur.heightAnchor.constraint(equalToConstant: 48),
+            toolbarBlur.heightAnchor.constraint(equalToConstant: 40),
         ])
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
@@ -449,6 +448,7 @@ final class CanvasViewController: UIViewController {
 
         let marquee = UILongPressGestureRecognizer(target: self, action: #selector(handleMarqueeLongPress(_:)))
         marquee.minimumPressDuration = 0.35
+        marquee.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         marquee.delegate = self
         viewportContainer.addGestureRecognizer(marquee)
     }
@@ -498,8 +498,7 @@ final class CanvasViewController: UIViewController {
         do {
             let state = try session.state()
             canvasState = state
-            undoButton.isEnabled = state.canUndo
-            redoButton.isEnabled = state.canRedo
+            refreshNavigationMenu()
             let validIDs = Set(state.cards.map(\.id))
             selectedCardIDs = selectedCardIDs.intersection(validIDs)
             syncCardViews(for: state)
@@ -793,18 +792,16 @@ final class CanvasViewController: UIViewController {
         case .began:
             stopPanDeceleration()
             endAnyActiveTextEditing()
-            // Two-finger swipe, indirect trackpad scroll (`numberOfTouches == 0`), or Option-drag always pans the canvas.
-            if gesture.numberOfTouches == 2 || gesture.numberOfTouches == 0 || gesture.modifierFlags.contains(.alternate) {
-                dragMode = .panning
-                lastPanTouchCount = gesture.numberOfTouches
-                smoothedPanVelocity = .zero
-                lastPanSampleTime = now
-                gesture.setTranslation(.zero, in: viewportContainer)
-            } else if let hit = hitCardView(at: loc), !hit.isWebActive {
-                if !selectedCardIDs.contains(hit.card.id) {
-                    selectedCardIDs = [hit.card.id]
-                    updateVisibleCardViews()
-                }
+            didPinchDuringPanGesture = isPinching || (now - pinchEndedAt < 0.15)
+            // On mobile, an object must already be selected before dragging moves it;
+            // dragging anywhere else (including unselected objects) pans the canvas.
+            if gesture.numberOfTouches == 1,
+               !gesture.modifierFlags.contains(.alternate),
+               !didPinchDuringPanGesture,
+               let hit = hitCardView(at: loc),
+               !hit.isWebActive,
+               selectedCardIDs.contains(hit.card.id)
+            {
                 var frames: [String: CGRect] = [:]
                 for id in selectedCardIDs {
                     if let view = cardViews[id] {
@@ -836,9 +833,22 @@ final class CanvasViewController: UIViewController {
             case .panning:
                 gesture.setTranslation(.zero, in: viewportContainer)
                 let touchCount = gesture.numberOfTouches
+                if isPinching {
+                    didPinchDuringPanGesture = true
+                    smoothedPanVelocity = .zero
+                    lastPanTouchCount = touchCount
+                    lastPanSampleTime = now
+                    return
+                }
+                if didPinchDuringPanGesture {
+                    // After a two-finger pinch, ignore trailing 1-finger movement as fingers lift
+                    // so zooming does not accidentally pan the canvas at gesture end.
+                    smoothedPanVelocity = .zero
+                    lastPanTouchCount = touchCount
+                    lastPanSampleTime = now
+                    return
+                }
                 if touchCount != lastPanTouchCount {
-                    // One finger was added or lifted mid-swipe; ignore this frame's centroid jump
-                    // and keep the prior smoothed velocity intact for momentum release.
                     lastPanTouchCount = touchCount
                     lastPanSampleTime = now
                     return
@@ -854,8 +864,8 @@ final class CanvasViewController: UIViewController {
                         smoothedPanVelocity = instant
                     } else {
                         smoothedPanVelocity = CGPoint(
-                            x: smoothedPanVelocity.x * 0.35 + instant.x * 0.65,
-                            y: smoothedPanVelocity.y * 0.35 + instant.y * 0.65
+                            x: smoothedPanVelocity.x * 0.45 + instant.x * 0.55,
+                            y: smoothedPanVelocity.y * 0.45 + instant.y * 0.55
                         )
                     }
                 }
@@ -899,9 +909,9 @@ final class CanvasViewController: UIViewController {
         case .ended, .cancelled, .failed:
             switch dragMode {
             case .panning:
-                if gesture.state == .ended {
+                if gesture.state == .ended, !didPinchDuringPanGesture, !isPinching, (now - pinchEndedAt >= 0.15) {
                     let idleTime = now - lastPanSampleTime
-                    if idleTime < 0.1 {
+                    if idleTime < 0.06 {
                         let gestureVel = gesture.velocity(in: viewportContainer)
                         let launchVelocity = hypot(smoothedPanVelocity.x, smoothedPanVelocity.y) >= CanvasPanDeceleration.minimumLaunchSpeed
                             ? smoothedPanVelocity
@@ -909,6 +919,7 @@ final class CanvasViewController: UIViewController {
                         startPanDeceleration(velocity: launchVelocity)
                     }
                 }
+                didPinchDuringPanGesture = false
             case .movingCards(let startFrames, let anchorID, let initialRect):
                 endGuides()
                 if let finalFrame = cardViews[anchorID]?.frame {
@@ -980,6 +991,9 @@ final class CanvasViewController: UIViewController {
         let centroid = gesture.location(in: viewportContainer)
         switch gesture.state {
         case .began:
+            isPinching = true
+            didPinchDuringPanGesture = true
+            smoothedPanVelocity = .zero
             stopPanDeceleration()
             previousPinchScale = gesture.scale
         case .changed:
@@ -990,12 +1004,16 @@ final class CanvasViewController: UIViewController {
             let clamped = max(Self.minZoom, min(Self.maxZoom, oldScale * factor))
             let appliedFactor = clamped / oldScale
             zoomScale = clamped
-            // Scale incrementally around centroid so simultaneous two-finger pan and pinch compose cleanly.
             panOffset = CGPoint(
                 x: centroid.x - (centroid.x - panOffset.x) * appliedFactor,
                 y: centroid.y - (centroid.y - panOffset.y) * appliedFactor
             )
             applyWorldTransform()
+        case .ended, .cancelled, .failed:
+            isPinching = false
+            pinchEndedAt = CACurrentMediaTime()
+            smoothedPanVelocity = .zero
+            stopPanDeceleration()
         default:
             break
         }
@@ -1762,8 +1780,11 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
             }
             let addMenu = self.makeAddCardMenu(at: worldPt)
             return UIMenu(children: [
-                UIMenu(title: "Add Card", image: UIImage(systemName: "plus"), children: addMenu.children),
-                paste,
+                UIMenu(options: .displayInline, children: [
+                    UIMenu(title: "Insert", image: UIImage(systemName: "plus"), children: addMenu.children),
+                    paste,
+                ]),
+                UIMenu(options: .displayInline, children: self.makeUndoRedoActions()),
             ])
         }
     }

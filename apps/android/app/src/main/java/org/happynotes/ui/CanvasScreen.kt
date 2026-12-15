@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
@@ -63,6 +64,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -353,8 +355,94 @@ fun CanvasScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = { scope.launch { session?.let { saveNow(it) } } }) {
-                        Icon(Icons.Default.Save, contentDescription = "Save canvas")
+                    Box {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Canvas options")
+                        }
+                        DropdownMenu(
+                            expanded = showAddMenu,
+                            onDismissRequest = { showAddMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                                text = { Text("Insert Text Card") },
+                                onClick = {
+                                    showAddMenu = false
+                                    insertCardAtCenter(NewCanvasCardDto.Text(""))
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                                text = { Text("Insert Link Card…") },
+                                onClick = {
+                                    showAddMenu = false
+                                    urlDialogIsWeb = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
+                                text = { Text("Insert Web Card…") },
+                                onClick = {
+                                    showAddMenu = false
+                                    urlDialogIsWeb = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                                text = { Text("Insert Folder") },
+                                onClick = {
+                                    showAddMenu = false
+                                    insertCardAtCenter(NewCanvasCardDto.Folder)
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                                text = { Text("Import Photo / File…") },
+                                onClick = {
+                                    showAddMenu = false
+                                    relinkTargetCardId = null
+                                    mediaPickerLauncher.launch(arrayOf("image/*", "video/*", "*/*"))
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                enabled = canvasState?.canUndo == true,
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null) },
+                                text = { Text("Undo") },
+                                onClick = {
+                                    showAddMenu = false
+                                    session?.let { active ->
+                                        if (runCatching { active.undo() }.getOrDefault(false)) {
+                                            refreshState(active)
+                                            autosaveNonce++
+                                        }
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                enabled = canvasState?.canRedo == true,
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = null) },
+                                text = { Text("Redo") },
+                                onClick = {
+                                    showAddMenu = false
+                                    session?.let { active ->
+                                        if (runCatching { active.redo() }.getOrDefault(false)) {
+                                            refreshState(active)
+                                            autosaveNonce++
+                                        }
+                                    }
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
+                                text = { Text("Save") },
+                                onClick = {
+                                    showAddMenu = false
+                                    scope.launch { session?.let { saveNow(it) } }
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -371,6 +459,9 @@ fun CanvasScreen(
                         onTap = {
                             selectedCardId = null
                             editingTextCardId = null
+                        },
+                        onLongPress = {
+                            showAddMenu = true
                         },
                         onDoubleTap = { tapOffset ->
                             val (wx, wy) = CanvasViewportMath.screenToWorld(
@@ -402,6 +493,7 @@ fun CanvasScreen(
                         val velocityTracker = VelocityTracker()
                         var cumulativePan = Offset.Zero
                         var lastTouchCount = 1
+                        var didPinchInGesture = false
                         var moved = false
                         val touchSlop = viewConfiguration.touchSlop
                         var pastTouchSlop = false
@@ -415,6 +507,10 @@ fun CanvasScreen(
                             val activeChanges = event.changes.filter { it.pressed }
                             val touchCount = activeChanges.size
                             if (touchCount == 0) break
+
+                            if (touchCount >= 2) {
+                                didPinchInGesture = true
+                            }
 
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
@@ -435,6 +531,11 @@ fun CanvasScreen(
                                     lastTouchCount = touchCount
                                     continue
                                 }
+                                if (didPinchInGesture && touchCount < 2) {
+                                    // Suppress trailing 1-finger movement as fingers lift after pinching.
+                                    lastTouchCount = touchCount
+                                    continue
+                                }
                                 if (zoomChange != 1f || panChange != Offset.Zero) {
                                     moved = true
                                     val oldZoom = zoom
@@ -448,11 +549,13 @@ fun CanvasScreen(
                                         panX = centroid.x - (centroid.x - panX) * factor
                                         panY = centroid.y - (centroid.y - panY) * factor
                                     }
-                                    panX += panChange.x
-                                    panY += panChange.y
-                                    cumulativePan += panChange
-                                    val uptime = activeChanges.maxOf { it.uptimeMillis }
-                                    velocityTracker.addPosition(uptime, cumulativePan)
+                                    if (!didPinchInGesture) {
+                                        panX += panChange.x
+                                        panY += panChange.y
+                                        cumulativePan += panChange
+                                        val uptime = activeChanges.maxOf { it.uptimeMillis }
+                                        velocityTracker.addPosition(uptime, cumulativePan)
+                                    }
                                     event.changes.forEach {
                                         if (it.positionChanged()) it.consume()
                                     }
@@ -461,13 +564,13 @@ fun CanvasScreen(
                             lastTouchCount = touchCount
                         } while (event.changes.any { it.pressed })
 
-                        if (moved) {
+                        if (moved && !didPinchInGesture) {
                             val velocity = velocityTracker.calculateVelocity()
                             val speed = sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
-                            if (speed >= 120f) {
-                                val vx = velocity.x.coerceIn(-8000f, 8000f)
-                                val vy = velocity.y.coerceIn(-8000f, 8000f)
-                                val decay = exponentialDecay<Float>(frictionMultiplier = 1.15f)
+                            if (speed >= 320f) {
+                                val vx = (velocity.x * 0.65f).coerceIn(-3200f, 3200f)
+                                val vy = (velocity.y * 0.65f).coerceIn(-3200f, 3200f)
+                                val decay = exponentialDecay<Float>(frictionMultiplier = 2.6f)
                                 flingJob = scope.launch {
                                     launch {
                                         var prev = 0f
@@ -816,9 +919,9 @@ fun CanvasScreen(
                 }
             }
 
-            // 4. Floating bottom pill toolbar
+            // 4. Compact floating zoom pill
             Surface(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(22.dp),
                 tonalElevation = 6.dp,
                 shadowElevation = 6.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
@@ -826,90 +929,11 @@ fun CanvasScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 16.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                TextButton(
+                    onClick = { zoomToFit() },
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 ) {
-                    Box {
-                        IconButton(onClick = { showAddMenu = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "Add card")
-                        }
-                        DropdownMenu(
-                            expanded = showAddMenu,
-                            onDismissRequest = { showAddMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
-                                text = { Text("Text Card") },
-                                onClick = {
-                                    showAddMenu = false
-                                    insertCardAtCenter(NewCanvasCardDto.Text(""))
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
-                                text = { Text("Link Card…") },
-                                onClick = {
-                                    showAddMenu = false
-                                    urlDialogIsWeb = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
-                                text = { Text("Web Card (WebView)…") },
-                                onClick = {
-                                    showAddMenu = false
-                                    urlDialogIsWeb = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                                text = { Text("Folder") },
-                                onClick = {
-                                    showAddMenu = false
-                                    insertCardAtCenter(NewCanvasCardDto.Folder)
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
-                                text = { Text("Import Photo / File…") },
-                                onClick = {
-                                    showAddMenu = false
-                                    relinkTargetCardId = null
-                                    mediaPickerLauncher.launch(arrayOf("image/*", "video/*", "*/*"))
-                                }
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        enabled = canvasState?.canUndo == true,
-                        onClick = {
-                            session?.let { active ->
-                                if (runCatching { active.undo() }.getOrDefault(false)) {
-                                    refreshState(active)
-                                    autosaveNonce++
-                                }
-                            }
-                        }
-                    ) { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo") }
-
-                    IconButton(
-                        enabled = canvasState?.canRedo == true,
-                        onClick = {
-                            session?.let { active ->
-                                if (runCatching { active.redo() }.getOrDefault(false)) {
-                                    refreshState(active)
-                                    autosaveNonce++
-                                }
-                            }
-                        }
-                    ) { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo") }
-
-                    TextButton(onClick = { zoomToFit() }) {
-                        Text("${(zoom * 100).roundToInt()}%")
-                    }
+                    Text("${(zoom * 100).roundToInt()}%")
                 }
             }
         }
@@ -1036,8 +1060,10 @@ private fun CanvasCardItem(
                         )
                     }
                 }
-                .pointerInput(card.id, isWebActive, isEditingText) {
-                    if (!isWebActive && !isEditingText) {
+                .pointerInput(card.id, isSelected, isWebActive, isEditingText) {
+                    // Objects must be selected first before dragging moves them;
+                    // dragging an unselected card falls through to pan the canvas.
+                    if (isSelected && !isWebActive && !isEditingText) {
                         detectDragGestures(
                             onDragStart = { onDragMove(Offset.Zero, DragPhase.START) },
                             onDragEnd = { onDragMove(Offset.Zero, DragPhase.END) },
