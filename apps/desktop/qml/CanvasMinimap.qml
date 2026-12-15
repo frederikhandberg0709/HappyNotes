@@ -33,21 +33,49 @@ Item {
     readonly property real padding: 10
     readonly property real cornerRadius: 12
 
-    // Holds the layout still while the pointer drags in it, so the frame stays under the pointer.
-    property bool frozen: false
-    property rect frozenBounds
-    // The content and the frame both fit, with a little room around them.
-    readonly property rect liveBounds: {
-        const content = contentBounds
-        const view = viewRect
-        const left = Math.min(content.x, view.x)
-        const top = Math.min(content.y, view.y)
-        const right = Math.max(content.x + content.width, view.x + view.width)
-        const bottom = Math.max(content.y + content.height, view.y + view.height)
-        const margin = Math.max(right - left, bottom - top) * 0.04
-        return Qt.rect(left - margin, top - margin, right - left + 2 * margin, bottom - top + 2 * margin)
+    function union(a, b) {
+        const left = Math.min(a.x, b.x)
+        const top = Math.min(a.y, b.y)
+        return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left,
+            Math.max(a.y + a.height, b.y + b.height) - top)
     }
-    readonly property rect bounds: frozen ? frozenBounds : liveBounds
+
+    function grown(rect, fraction) {
+        const margin = Math.max(rect.width, rect.height) * fraction
+        return Qt.rect(rect.x - margin, rect.y - margin, rect.width + 2 * margin, rect.height + 2 * margin)
+    }
+
+    // The content and the frame both fit, with a little room around them.
+    readonly property rect liveBounds: grown(union(contentBounds, viewRect), 0.04)
+    // Follows `liveBounds` smoothly, so the map glides instead of jumping when its fit changes.
+    property rect easedBounds
+    Component.onCompleted: easedBounds = liveBounds
+    // The frame always fits, so it is never cut off while the map catches up.
+    readonly property rect bounds: union(easedBounds, grown(viewRect, 0.02))
+
+    function sameRect(a, b) {
+        const tolerance = Math.max(b.width, b.height) * 0.0005
+        return Math.abs(a.x - b.x) <= tolerance && Math.abs(a.y - b.y) <= tolerance
+            && Math.abs(a.width - b.width) <= tolerance && Math.abs(a.height - b.height) <= tolerance
+    }
+
+    onVisibleChanged: easedBounds = liveBounds
+
+    FrameAnimation {
+        running: root.visible && !root.sameRect(root.easedBounds, root.liveBounds)
+        onTriggered: {
+            const from = root.easedBounds
+            const to = root.liveBounds
+            // Covers about two thirds of the remaining distance every 90 ms, at any frame rate.
+            const t = 1 - Math.exp(-frameTime / 0.09)
+            const mix = (a, b) => a + (b - a) * t
+            const left = mix(from.x, to.x)
+            const top = mix(from.y, to.y)
+            const next = Qt.rect(left, top, mix(from.x + from.width, to.x + to.width) - left,
+                mix(from.y + from.height, to.y + to.height) - top)
+            root.easedBounds = root.sameRect(next, to) ? to : next
+        }
+    }
     readonly property real mapScale: Math.min(map.width / Math.max(1, bounds.width),
         map.height / Math.max(1, bounds.height))
     readonly property real originX: (map.width - bounds.width * mapScale) / 2 - bounds.x * mapScale
@@ -170,9 +198,10 @@ Item {
             acceptedButtons: Qt.LeftButton
             cursorShape: pressed ? Qt.ClosedHandCursor : overView ? Qt.OpenHandCursor : Qt.PointingHandCursor
 
-            // Where in the frame it was grabbed, from its center in canvas coordinates.
-            property point grab: Qt.point(0, 0)
             property point pressPosition
+            property point lastPosition
+            // Where the view's center is being moved to, in canvas coordinates.
+            property point target
             property bool panning: false
             readonly property bool overView: {
                 const point = root.toCanvas(Qt.point(mouseX, mouseY))
@@ -181,24 +210,16 @@ Item {
                     && point.y >= view.y && point.y <= view.y + view.height
             }
 
-            function centerAt(position, animated) {
-                const point = root.toCanvas(position)
-                root.centerRequested(Qt.point(point.x - grab.x, point.y - grab.y), animated)
-            }
-
             onPressed: mouse => {
-                root.frozenBounds = root.liveBounds
-                root.frozen = true
                 pressPosition = Qt.point(mouse.x, mouse.y)
-                const point = root.toCanvas(pressPosition)
+                lastPosition = pressPosition
                 const view = root.viewRect
                 // Dragging the frame moves it from where it was grabbed. Elsewhere the view jumps there.
                 panning = overView
-                grab = panning
-                    ? Qt.point(point.x - (view.x + view.width / 2), point.y - (view.y + view.height / 2))
-                    : Qt.point(0, 0)
+                target = panning ? Qt.point(view.x + view.width / 2, view.y + view.height / 2)
+                    : root.toCanvas(pressPosition)
                 if (!panning)
-                    centerAt(pressPosition, true)
+                    root.centerRequested(target, true)
             }
             onPositionChanged: mouse => {
                 if (!pressed)
@@ -206,10 +227,13 @@ Item {
                 if (!panning && Math.hypot(mouse.x - pressPosition.x, mouse.y - pressPosition.y) < 3)
                     return
                 panning = true
-                centerAt(Qt.point(mouse.x, mouse.y), false)
+                // Follow the pointer's movement rather than its position, since the map rescales
+                // as the frame moves.
+                target = Qt.point(target.x + (mouse.x - lastPosition.x) / root.mapScale,
+                    target.y + (mouse.y - lastPosition.y) / root.mapScale)
+                lastPosition = Qt.point(mouse.x, mouse.y)
+                root.centerRequested(target, false)
             }
-            onReleased: root.frozen = false
-            onCanceled: root.frozen = false
         }
     }
 
