@@ -334,6 +334,13 @@ FocusScope {
     function updateSwipe(distance, trackpad) {
         const progress = Math.max(0, Math.abs(distance) - swipeDeadZone) / (swipeThreshold - swipeDeadZone)
         updateDismissProgress(Math.sign(distance) * progress, trackpad)
+        // Like a pinch, a swipe that goes far enough closes the viewer without waiting for release.
+        if (progress >= maxInteractiveProgress) {
+            const gesture = dismissGesture
+            // Input turns off while the viewer closes, so the scroll never reports its end.
+            scrollActive = false
+            finishDismissGesture(gesture, false)
+        }
     }
 
     function stretchForOverflow(overflow) {
