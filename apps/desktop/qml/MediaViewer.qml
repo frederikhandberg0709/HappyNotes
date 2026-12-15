@@ -44,7 +44,7 @@ FocusScope {
         ? videoFrameOverlay.hasRenderedFrame || posterCacheKey !== "" || videoPlayer.error !== MediaPlayer.NoError
         : fullImage.status === Image.Ready || fullImage.status === Image.Error)
 
-    // Draws the `shownCard` of its parent, see CardPreview.
+    // Draws the `shownCard` of its parent, see CardPreview. A card with its own `delegate` uses that.
     property Component cardDelegate: null
     readonly property real cardAspect: 89 / 120
     // Returns the center, size and rotation of a card's place behind the viewer, in this item,
@@ -195,7 +195,7 @@ FocusScope {
 
         onCardChanged: if (card) shownCard = card
         active: !!card
-        sourceComponent: root.cardDelegate
+        sourceComponent: shownCard?.delegate ?? root.cardDelegate
         width: Math.max(0, Math.min(360, parent.width, parent.height * root.cardAspect))
         height: width / root.cardAspect
     }

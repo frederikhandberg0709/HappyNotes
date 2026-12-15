@@ -364,7 +364,8 @@ Item {
             kind: item.isVideo ? "video" : "image",
             cacheKey: cacheKey,
             remoteUrl: remoteUrl,
-            aspect: item.mediaWidth / item.mediaHeight
+            aspect: item.mediaWidth / item.mediaHeight,
+            delegate: mediaFlightCard
         }
     }
 
@@ -4562,6 +4563,47 @@ Item {
         }
     }
 
+    // Draws a note's media preview while it flies between the note and the viewer. Cards carry it,
+    // so a viewer that belongs to a canvas also draws the note's own thumbnails.
+    Component {
+        id: mediaFlightCard
+
+        Item {
+            readonly property var card: parent?.shownCard ?? null
+            // 1 shows the media like the viewer does, without round corners or play button.
+            readonly property real stageBlend: parent?.stageBlend ?? 0
+            readonly property bool showsMedia: !!card?.cacheKey || flightRemote.status === Image.Ready
+            readonly property real mediaAspect: card?.aspect ?? 0
+
+            RoundedMediaImage {
+                anchors.fill: parent
+                visible: !!parent.card?.cacheKey
+                store: mediaStore
+                cacheKey: parent.card?.cacheKey ?? ""
+                revision: editor.mediaCacheRevision
+                cornerRadius: 10 * (1 - parent.stageBlend)
+                preserveAspectCrop: true
+            }
+
+            Image {
+                id: flightRemote
+                anchors.fill: parent
+                visible: !parent.card?.cacheKey
+                source: parent.card?.remoteUrl ?? ""
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: false
+            }
+
+            VideoPlayGlyph {
+                anchors.centerIn: parent
+                width: Math.min(72, Math.min(parent.width, parent.height) * 0.30)
+                height: width
+                opacity: 1 - parent.stageBlend
+                visible: parent.card?.kind === "video" && parent.showsMedia
+            }
+        }
+    }
+
     Item {
         id: viewer
         z: 20
@@ -4602,41 +4644,7 @@ Item {
                 rightInset: root.rightInset
                 activeTab: root.isCurrentTab
                 inputBlocked: root.modalBlocked
-                // Draws a note's media preview while it flies between the note and the viewer.
-                cardDelegate: Item {
-                    readonly property var card: parent?.shownCard ?? null
-                    // 1 shows the media like the viewer does, without round corners or play button.
-                    readonly property real stageBlend: parent?.stageBlend ?? 0
-                    readonly property bool showsMedia: !!card?.cacheKey || flightRemote.status === Image.Ready
-                    readonly property real mediaAspect: card?.aspect ?? 0
-
-                    RoundedMediaImage {
-                        anchors.fill: parent
-                        visible: !!parent.card?.cacheKey
-                        store: mediaStore
-                        cacheKey: parent.card?.cacheKey ?? ""
-                        revision: editor.mediaCacheRevision
-                        cornerRadius: 10 * (1 - parent.stageBlend)
-                        preserveAspectCrop: true
-                    }
-
-                    Image {
-                        id: flightRemote
-                        anchors.fill: parent
-                        visible: !parent.card?.cacheKey
-                        source: parent.card?.remoteUrl ?? ""
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: false
-                    }
-
-                    VideoPlayGlyph {
-                        anchors.centerIn: parent
-                        width: Math.min(72, Math.min(parent.width, parent.height) * 0.30)
-                        height: width
-                        opacity: 1 - parent.stageBlend
-                        visible: parent.card?.kind === "video" && parent.showsMedia
-                    }
-                }
+                cardDelegate: mediaFlightCard
                 onViewerClosed: editor.restoreSelectionAfterViewer()
             }
         }
