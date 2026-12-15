@@ -365,6 +365,7 @@ impl CanvasStore {
             "webUrl": http_url(url),
             "scrollOffset": card.scroll_offset(),
             "magnification": card.magnification(),
+            "scrollAnchor": card.scroll_anchor(),
             "reference": reference,
             "referenceUrl": reference_url,
             "referenceBaseName": display_name.base_name,

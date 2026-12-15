@@ -45,15 +45,21 @@ private:
 class DocumentWatcher : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString fileUrl READ fileUrl WRITE setFileUrl NOTIFY fileUrlChanged)
+    // The file's size and modification time as last observed; empty while it is missing.
+    Q_PROPERTY(QString revision READ revision NOTIFY revisionChanged)
 
 public:
     explicit DocumentWatcher(QObject *parent = nullptr);
     QString fileUrl() const { return fileUrl_; }
     void setFileUrl(const QString &url);
+    QString revision() const { return revision_; }
+    // The revision as it is on disk right now, for comparing against `revision` later.
+    Q_INVOKABLE QString currentRevision() const;
 
 signals:
     void fileUrlChanged();
     void changed();
+    void revisionChanged();
 
 private:
     using FileStamp = std::tuple<qint64, QDateTime, QDateTime>;
@@ -68,6 +74,7 @@ private:
     QString fileUrl_;
     QString path_;
     std::optional<FileStamp> observedStamp_;
+    QString revision_;
 };
 
 #endif // NOTES_QT_EDITOR_WORKSPACE_WATCHER_H

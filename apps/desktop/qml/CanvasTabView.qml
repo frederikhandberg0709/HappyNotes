@@ -876,6 +876,7 @@ FocusScope {
     }
 
     function closeMarkdownEditor(editor) {
+        saveMarkdownScroll(markdownEditingId, editor)
         editor.finishingCanvasEdit = true
         markdownEditor = null
         // Switch back to the passive preview after the current input handler returns.
@@ -885,6 +886,20 @@ FocusScope {
                 markdownEditingId = ""
         })
         updateModified()
+    }
+
+    // A Markdown card keeps the part of its note it was left scrolled to, in its capture and when edited again.
+    function saveMarkdownScroll(id, editor) {
+        const card = cardItemById(id)
+        if (!card?.markdownCard || !editor)
+            return
+        const anchor = editor.currentCanvasScrollAnchor()
+        const stored = card.modelData.scrollAnchor ?? null
+        if (!anchor === !stored && (!anchor
+            || (anchor.position === stored.position && Math.abs(anchor.offset - stored.offset) < 0.5)))
+            return
+        if (file.updateMarkdownCard(id, JSON.stringify({ scrollAnchor: anchor })))
+            refreshCards()
     }
 
     function boundedZoom(scale) {
@@ -4194,6 +4209,9 @@ FocusScope {
                     // Set when the note itself could not be opened, so the card says so instead of staying blank.
                     property string missingKey: ""
                     property int noteRevision: 0
+                    // Bumped to retake a capture that was taken before its media had loaded.
+                    property int mediaRevision: 0
+                    property int provisionalRetries: 0
                     // The loaded note has drawn its text and media, so it can replace the capture.
                     property bool liveSettled: false
                     property double settleDeadline: 0
@@ -4201,11 +4219,14 @@ FocusScope {
                     readonly property bool loaderReady: inlineMarkdown.status === Loader.Ready && inlineMarkdown.noteLoaded
                     readonly property bool awaitingSettle: usedByCard && loaderReady && !liveSettled
                     readonly property string key: usedByCard ? JSON.stringify([
-                        cardItem.referenceUrl, noteRevision, Math.round(logicalWidth), Math.round(logicalHeight),
+                        cardItem.referenceUrl, noteRevision, mediaRevision,
+                        Math.round(logicalWidth), Math.round(logicalHeight),
                         cardItem.appearance.fontSizePoints, MarkdownEditorSettings.textScale,
-                        colors.text.toString(), colors.base.toString()
+                        colors.text.toString(), colors.base.toString(), cardItem.modelData.scrollAnchor ?? null
                     ]) : ""
                     readonly property bool hasCapture: !!capture?.result && capture.url === cardItem.referenceUrl
+                    // Taken when its media had not loaded in time: shown, but retaken once the media is ready.
+                    readonly property bool provisional: hasCapture && !!capture.provisional
                     readonly property bool adequate: failedKey === key
                         || (!!capture && capture.key === key && capture.scale >= rasterScale * 0.999)
                     readonly property bool wantsCapture: usedByCard && !adequate && !live && !capturing
@@ -4217,7 +4238,11 @@ FocusScope {
                     // The live note stays loaded until a capture has fully faded in over it.
                     readonly property bool fadingIn: shown && opacity < 1
                     // The live note shows while live or fading out, and while loading for a first capture.
-                    readonly property bool liveVisible: live || fadingIn || (capturing && !hasCapture)
+                    // Captures are transparent, so a note still laying out stays hidden under one rather than
+                    // showing through it at a different layout.
+                    readonly property bool liveVisible: hasCapture
+                        ? liveSettled && (live || fadingIn)
+                        : live || capturing
                     opacity: shown ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity {
@@ -4239,7 +4264,7 @@ FocusScope {
                                 live = true
                         } else if (live && !pendingExit) {
                             // Capture the note as it is before unloading it, so nothing changes on screen.
-                            if (loaderReady && !adequate) {
+                            if (loaderReady && (!adequate || provisional)) {
                                 pendingExit = true
                                 startCapture(true)
                             } else {
@@ -4259,10 +4284,13 @@ FocusScope {
 
                     function finishCapture(next, failed) {
                         captureTimer.stop()
-                        if (failed)
+                        if (failed) {
                             failedKey = failed
-                        else if (next)
+                        } else if (next) {
+                            if (!next.provisional)
+                                provisionalRetries = 0
                             setCapture(next)
+                        }
                         capturing = false
                         root.markdownCaptureCount--
                         if (pendingExit) {
@@ -4305,11 +4333,18 @@ FocusScope {
                                 finishCapture(null, key)
                             return
                         }
-                        if (!timedOut && !inlineMarkdown.item.snapshotReady())
+                        const editor = inlineMarkdown.item
+                        const ready = editor.snapshotReady()
+                        if (!ready && !timedOut)
                             return
                         captureTimer.stop()
+                        // Media still loading when time runs out, for example a video downloading from
+                        // iCloud, is retaken once it is local instead of keeping the half-drawn note.
+                        const waitingFiles = ready ? [] : editor.snapshotPendingMedia()
+                            .filter(file => CloudFiles.isPlaceholder(file) || CloudFiles.isDownloading(file))
                         const next = { key, url: cardItem.referenceUrl, width: logicalWidth, height: logicalHeight,
-                            scale: rasterScale }
+                            scale: rasterScale, provisional: !ready, waitingFiles,
+                            diskRevision: noteWatcher.fileUrl ? noteWatcher.currentRevision() : "" }
                         const started = inlineMarkdown.grabToImage(result => {
                             if (markdownCapture.capturing)
                                 markdownCapture.finishCapture(Object.assign(next, { result }))
@@ -4355,6 +4390,41 @@ FocusScope {
                         function onMarkdownSaved(url) {
                             if (url === cardItem.referenceUrl)
                                 markdownCapture.noteRevision++
+                        }
+                    }
+                    // Edits made elsewhere, in a note tab, another app or on another device, retake the capture.
+                    DocumentWatcher {
+                        id: noteWatcher
+                        fileUrl: markdownCapture.usedByCard && cardItem.inViewport ? cardItem.referenceUrl : ""
+                        onRevisionChanged: markdownCapture.checkDiskRevision()
+                    }
+                    function checkDiskRevision() {
+                        const current = noteWatcher.revision
+                        if (!hasCapture || !noteWatcher.fileUrl || !current)
+                            return
+                        if (!capture.diskRevision) {
+                            capture.diskRevision = current
+                        } else if (capture.diskRevision !== current
+                            && !CloudFiles.isPlaceholder(cardItem.referenceUrl)) {
+                            noteRevision++
+                        }
+                    }
+                    Connections {
+                        target: markdownCapture.provisional && markdownCapture.capture.waitingFiles.length > 0
+                            ? CloudFiles : null
+                        function onFileDownloaded(file, ok) {
+                            if (ok && markdownCapture.capture.waitingFiles.some(waiting => !CloudFiles.isPlaceholder(waiting)))
+                                markdownCapture.mediaRevision++
+                        }
+                    }
+                    // Media that was slow without downloading, such as a long video poster, gets a few more tries.
+                    Timer {
+                        interval: 2000 * (markdownCapture.provisionalRetries + 1)
+                        running: markdownCapture.provisional && markdownCapture.capture.waitingFiles.length === 0
+                            && markdownCapture.provisionalRetries < 3 && !markdownCapture.capturing
+                        onTriggered: {
+                            markdownCapture.provisionalRetries++
+                            markdownCapture.mediaRevision++
                         }
                     }
                     Timer {
@@ -4533,6 +4603,7 @@ FocusScope {
                             baseFontSize: !cardItem.textCard ? (cardItem.appearance.fontSizePoints ?? 9.75) : cardItem.fontSizePoints
                             customCanvasFontSize: cardItem.markdownCard && cardItem.appearance.fontSizePoints !== null
                             canvasPreview: !cardItem.editingMarkdown && !cardItem.editingText
+                            canvasScrollAnchor: cardItem.markdownCard ? (cardItem.modelData.scrollAnchor ?? null) : null
                             allowRemoteMedia: !root.snapshotMode
                             visible: cardItem.textCard || inlineMarkdown.noteLoaded
                             devicePixelRatio: root.snapshotMode

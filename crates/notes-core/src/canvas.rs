@@ -14,6 +14,15 @@ pub struct Position {
     pub y: f64,
 }
 
+/// Where a Markdown card's note is scrolled to: the first visible source position (UTF-16
+/// offset) and how far below the top of its line the view starts. A text anchor survives
+/// card resizes and font changes that would move a pixel offset onto other content.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ScrollAnchor {
+    pub position: u64,
+    pub offset: f64,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Size {
     pub width: f64,
@@ -189,6 +198,10 @@ impl Card {
     pub fn magnification(&self) -> Option<f64> {
         self.fields.get("magnification").and_then(web_magnification)
     }
+
+    pub fn scroll_anchor(&self) -> Option<ScrollAnchor> {
+        self.fields.get("scrollAnchor").and_then(markdown_scroll_anchor)
+    }
 }
 
 pub const TEXT_FONT_SIZE_MIN: f64 = 1.0;
@@ -211,6 +224,13 @@ fn web_scroll_offset(value: &Value) -> Option<Position> {
     let x = object.get("x")?.as_f64()?;
     let y = object.get("y")?.as_f64()?;
     (x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0).then_some(Position { x, y })
+}
+
+fn markdown_scroll_anchor(value: &Value) -> Option<ScrollAnchor> {
+    let object = value.as_object()?;
+    let position = object.get("position")?.as_u64()?;
+    let offset = object.get("offset")?.as_f64()?;
+    (offset.is_finite() && offset >= 0.0).then_some(ScrollAnchor { position, offset })
 }
 
 fn append_markdown_run(source: &mut String, text: &str, (emphasis, strike): (&str, &str)) {
@@ -576,6 +596,7 @@ impl CanvasDocument {
     pub fn update_markdown_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
         if !changes.iter().all(|(key, value)| match key.as_str() {
             "fontSizePoints" => value.is_null() || text_font_size(value).is_some(),
+            "scrollAnchor" => value.is_null() || markdown_scroll_anchor(value).is_some(),
             _ => false,
         }) {
             return false;
@@ -1548,6 +1569,45 @@ mod tests {
             Map::from_iter([("fontSizePoints".into(), Value::Null)]),
         ));
         assert_eq!(reopened.cards()[0].font_size_points(), None);
+    }
+
+    #[test]
+    fn updates_markdown_card_scroll_anchor() {
+        let mut document = CanvasDocument::default();
+        let id = document
+            .add(
+                Position { x: 0.0, y: 0.0 },
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "notes/demo.md",
+                },
+            )
+            .unwrap();
+        assert_eq!(document.cards()[0].scroll_anchor(), None);
+        for invalid in [
+            json!({ "position": -1, "offset": 0 }),
+            json!({ "position": 3, "offset": -2 }),
+            json!({ "position": 3 }),
+            json!(12),
+        ] {
+            assert!(!document.update_markdown_card(
+                id,
+                Map::from_iter([("scrollAnchor".into(), invalid)]),
+            ));
+        }
+        assert!(document.update_markdown_card(
+            id,
+            Map::from_iter([("scrollAnchor".into(), json!({ "position": 42, "offset": 7.5 }))]),
+        ));
+        let anchor = ScrollAnchor { position: 42, offset: 7.5 };
+        assert_eq!(document.cards()[0].scroll_anchor(), Some(anchor));
+        let mut reopened = CanvasDocument::read(&document.encode().unwrap()).unwrap();
+        assert_eq!(reopened.cards()[0].scroll_anchor(), Some(anchor));
+        assert!(reopened.update_markdown_card(
+            id,
+            Map::from_iter([("scrollAnchor".into(), Value::Null)]),
+        ));
+        assert_eq!(reopened.cards()[0].scroll_anchor(), None);
     }
 
     #[test]

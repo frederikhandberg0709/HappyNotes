@@ -73,10 +73,22 @@ Item {
         editor.clearActiveTableCell()
         editor.deselect()
         editorScrollView.cancelFlick()
-        editorScrollView.contentY = 0
+        // A Markdown card keeps showing the part of its note it was left at; text objects start at the top.
+        if (canvasMarkdownCard)
+            applyCanvasScroll()
+        else
+            editorScrollView.contentY = 0
         finishingCanvasEdit = false
         Qt.callLater(editor.refreshMarkdown)
     }
+    readonly property bool canvasMarkdownCard: embeddedInCanvas && !canvasTextObject
+    // Where a Markdown card's note is scrolled to: { position, offset } from the card, or null for the top.
+    property var canvasScrollAnchor: null
+    onCanvasScrollAnchorChanged: applyCanvasScroll()
+    // A freshly loaded card note holds its anchor while its layout settles, also once editing starts,
+    // until the reader scrolls or types.
+    property bool canvasScrollPending: false
+    property bool applyingCanvasScroll: false
     property string editorLayoutMode: "page"
     property bool paragraphFocusEnabled: false
     component ParagraphFade: NumberAnimation {
@@ -714,6 +726,73 @@ Item {
         return editor.renderedMedia.every((item, index) =>
             (!item.freshnessKey || editor.mediaMetrics[item.occurrenceId]?.status !== "loading")
             && mediaRepeater.itemAt(index)?.playGlyphReady)
+            && mediaLayoutConsistent() && canvasScrollSettled()
+    }
+
+    // True when every loaded preview has the height the text layout reserves for it. A preview
+    // can draw at its new size one refresh before the text makes room for it, covering the text
+    // and media below; a capture taken then keeps that overlap, so ask for the refresh and wait.
+    function mediaLayoutConsistent() {
+        const consistent = !editor.markdownDirty && editor.renderedMedia.every(item => {
+            const metrics = item.freshnessKey ? editor.mediaMetrics[item.occurrenceId] : null
+            if (!metrics || metrics.status !== "ready" || !(metrics.totalHeight > 0))
+                return true
+            const height = Math.ceil(metrics.totalHeight)
+            // Active and inline previews also reserve the gap around them.
+            return item.active ? item.reservedHeight >= height : item.reservedHeight === height
+        })
+        if (!consistent)
+            Qt.callLater(editor.refreshMarkdown)
+        return consistent
+    }
+
+    // Media that has not loaded yet, such as files still downloading from iCloud.
+    function snapshotPendingMedia() {
+        return editor.renderedMedia
+            .filter(item => item.freshnessKey && editor.mediaMetrics[item.occurrenceId]?.status === "loading")
+            .map(item => item.fileUrl)
+    }
+
+    // The scroll position as a text anchor, which survives resizes that move pixel offsets, or null at the top.
+    function currentCanvasScrollAnchor() {
+        const scrollY = Math.max(0, editorScrollView.contentY)
+        if (scrollY < 0.5)
+            return null
+        const visibleY = scrollY + topInset - editor.y
+        const position = editor.positionAt(editor.textLeft, visibleY)
+        const line = editor.positionToRectangle(position)
+        return { position, offset: Math.round(Math.max(0, visibleY - line.y) * 100) / 100 }
+    }
+
+    function canvasScrollTarget() {
+        const anchor = canvasScrollAnchor
+        if (!anchor)
+            return 0
+        const maxY = Math.max(0, editorScrollView.contentHeight - editorScrollView.height)
+        const line = editor.positionToRectangle(Math.max(0, Math.min(anchor.position, editor.length)))
+        const targetY = editor.y + line.y + Math.min(anchor.offset, Math.max(0, line.height - 1)) - topInset
+        return Math.max(0, Math.min(targetY, maxY))
+    }
+
+    // A Markdown card stays at its anchor while its layout changes, for example as media loads and
+    // takes its height: always while it is not being edited, and after loading until the reader takes over.
+    function applyCanvasScroll() {
+        if (!canvasMarkdownCard || !(canvasPreview || canvasScrollPending))
+            return
+        const targetY = canvasScrollTarget()
+        if (Math.abs(editorScrollView.contentY - targetY) < 0.5)
+            return
+        applyingCanvasScroll = true
+        editorScrollView.contentY = targetY
+        applyingCanvasScroll = false
+    }
+
+    function canvasScrollSettled() {
+        if (!canvasMarkdownCard || !(canvasPreview || canvasScrollPending)
+            || Math.abs(editorScrollView.contentY - canvasScrollTarget()) < 0.5)
+            return true
+        applyCanvasScroll()
+        return false
     }
 
     function restoreCanvasText() {
@@ -803,6 +882,9 @@ Item {
         Qt.callLater(editor.refreshMarkdown)
         Qt.callLater(root.refreshAttachments)
         Qt.callLater(root.refreshOutline)
+        canvasScrollPending = canvasMarkdownCard
+        applyCanvasScroll()
+        Qt.callLater(root.applyCanvasScroll)
         return true
     }
 
@@ -1955,8 +2037,12 @@ Item {
             : Math.max(height, editor.implicitHeight)
 
         Component.onCompleted: inspector.installOverscrollFilter(editorScrollView)
+        onContentHeightChanged: root.applyCanvasScroll()
+        onHeightChanged: root.applyCanvasScroll()
 
         onContentYChanged: {
+            if (!root.applyingCanvasScroll && !root.canvasPreview)
+                root.canvasScrollPending = false
             editor.mediaScrollVersion += 1
             if (root.hoveredSourceMedia !== null)
                 root.dismissSourceMediaHover(false, true)
@@ -4073,6 +4159,7 @@ Item {
                     listLayoutVersion += 1
                     headingLayoutVersion += 1
                     codeBlockLayoutVersion += 1
+                    root.applyCanvasScroll()
                 }
 
                 function relayoutForWidth() {
@@ -4303,6 +4390,8 @@ Item {
                         return
                     root.adjustPendingWebMediaPositions(lastSyncedText, text)
                     lastSyncedText = text
+                    // Typing takes over from the card's stored scroll; loadFile sets it again after loading.
+                    root.canvasScrollPending = false
                     if (syncingFromTableCell)
                         root.noteTyping()
                     if (root.hoveredSourceMedia !== null)

@@ -251,8 +251,22 @@ void DocumentWatcher::setFileUrl(const QString &url)
         refreshPaths();
         debounceTimer_.start();
         availabilityTimer_.start();
+    } else if (!revision_.isEmpty()) {
+        revision_.clear();
+        emit revisionChanged();
     }
     emit fileUrlChanged();
+}
+
+QString DocumentWatcher::currentRevision() const
+{
+    // Size and modification time only: metadata changes such as iCloud eviction or tags
+    // leave the contents, and so any capture of them, as they were.
+    const auto stamp = fileStamp();
+    if (!stamp)
+        return {};
+    return QString::number(std::get<0>(*stamp)) + QLatin1Char('|')
+        + QString::number(std::get<1>(*stamp).toMSecsSinceEpoch());
 }
 
 std::optional<DocumentWatcher::FileStamp> DocumentWatcher::fileStamp() const
@@ -284,6 +298,11 @@ void DocumentWatcher::refreshPaths()
     if (current && !watcher_.files().contains(path_))
         watcher_.addPath(path_);
     observedStamp_ = current;
+    const QString revision = currentRevision();
+    if (revision != revision_) {
+        revision_ = revision;
+        emit revisionChanged();
+    }
 
     QDir directory(QFileInfo(path_).absolutePath());
     while (!directory.exists() && !directory.isRoot())
