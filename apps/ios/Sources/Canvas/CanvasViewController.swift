@@ -129,7 +129,10 @@ final class CanvasViewController: UIViewController {
     private(set) var canvasState: CanvasStateDto?
 
     private let gridView = CanvasGridBackgroundView()
-    private let viewportContainer = UIView()
+    /// Hosted as a non-scrolling `UIScrollView` so UIKit's native iOS 26/27
+    /// `topEdgeEffect` (`.soft`) renders the system progressive header blur
+    /// automatically behind the navigation bar title and controls.
+    private let viewportContainer = UIScrollView()
     private let worldView = UIView()
     private let guideOverlay = CanvasGuideOverlayView()
 
@@ -249,14 +252,40 @@ final class CanvasViewController: UIViewController {
         updateRootTabBarVisibility(documentVisible: false, animated: animated)
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        syncScrollEdgeContainerGeometry()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        syncScrollEdgeContainerGeometry()
+
         if !hasCenteredInitialViewport, canvasState != nil, viewportContainer.bounds.width > 0 {
             hasCenteredInitialViewport = true
             zoomToFit(animated: false)
         } else {
             updateVisibleCardViews()
         }
+    }
+
+    /// Keeps the backing scroll view's `contentSize` taller than its bounds and
+    /// `contentOffset` at `.zero` (past `-adjustedContentInset.top`) so UIKit's
+    /// native iOS 26/27 `.soft` top scroll-edge blur stays active over the canvas.
+    private func syncScrollEdgeContainerGeometry() {
+        let topInset = max(viewportContainer.adjustedContentInset.top, view.safeAreaInsets.top, 100)
+        let targetContentSize = CGSize(
+            width: viewportContainer.bounds.width,
+            height: viewportContainer.bounds.height + topInset + 1
+        )
+        if viewportContainer.contentSize != targetContentSize {
+            viewportContainer.contentSize = targetContentSize
+        }
+        if viewportContainer.contentOffset != .zero {
+            viewportContainer.contentOffset = .zero
+        }
+        gridView.frame = viewportContainer.bounds
+        guideOverlay.frame = viewportContainer.bounds
     }
 
     // MARK: - Setup
@@ -269,6 +298,22 @@ final class CanvasViewController: UIViewController {
         more.accessibilityLabel = "Canvas options"
         moreBarButtonItem = more
         navigationItem.rightBarButtonItem = more
+
+        setContentScrollView(viewportContainer, for: .top)
+        if #available(iOS 26.0, *) {
+            viewportContainer.topEdgeEffect.style = .soft
+            viewportContainer.topEdgeEffect.isHidden = false
+            viewportContainer.bottomEdgeEffect.isHidden = true
+            viewportContainer.leftEdgeEffect.isHidden = true
+            viewportContainer.rightEdgeEffect.isHidden = true
+        } else {
+            let blurred = UINavigationBarAppearance()
+            blurred.configureWithTransparentBackground()
+            blurred.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+            navigationItem.standardAppearance = blurred
+            navigationItem.scrollEdgeAppearance = blurred
+            navigationItem.compactAppearance = blurred
+        }
     }
 
     private func refreshNavigationMenu() {
@@ -351,37 +396,32 @@ final class CanvasViewController: UIViewController {
     }
 
     private func configureCanvasHierarchy() {
-        gridView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(gridView)
-
         viewportContainer.translatesAutoresizingMaskIntoConstraints = false
+        viewportContainer.isScrollEnabled = false
+        viewportContainer.bounces = false
+        viewportContainer.showsVerticalScrollIndicator = false
+        viewportContainer.showsHorizontalScrollIndicator = false
+        viewportContainer.contentInsetAdjustmentBehavior = .always
         viewportContainer.clipsToBounds = true
-        viewportContainer.backgroundColor = .clear
+        viewportContainer.backgroundColor = .systemBackground
         view.addSubview(viewportContainer)
+
+        gridView.frame = viewportContainer.bounds
+        viewportContainer.addSubview(gridView)
 
         worldView.layer.anchorPoint = .zero
         worldView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         worldView.clipsToBounds = false
         viewportContainer.addSubview(worldView)
 
-        guideOverlay.translatesAutoresizingMaskIntoConstraints = false
+        guideOverlay.frame = viewportContainer.bounds
         viewportContainer.addSubview(guideOverlay)
 
         NSLayoutConstraint.activate([
-            gridView.topAnchor.constraint(equalTo: view.topAnchor),
-            gridView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            gridView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            gridView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
             viewportContainer.topAnchor.constraint(equalTo: view.topAnchor),
             viewportContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             viewportContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             viewportContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            guideOverlay.topAnchor.constraint(equalTo: viewportContainer.topAnchor),
-            guideOverlay.leadingAnchor.constraint(equalTo: viewportContainer.leadingAnchor),
-            guideOverlay.trailingAnchor.constraint(equalTo: viewportContainer.trailingAnchor),
-            guideOverlay.bottomAnchor.constraint(equalTo: viewportContainer.bottomAnchor),
         ])
 
         let bgContextMenu = UIContextMenuInteraction(delegate: self)
