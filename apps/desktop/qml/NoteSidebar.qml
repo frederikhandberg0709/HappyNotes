@@ -19,6 +19,7 @@ Pane {
     // Room the docked titlebar leaves for the host sidebar's toggle button.
     property real titleBarLeadingInset: 0
     property real titleBarTrailingInset: 0
+    readonly property bool listFollowsHeader: !selectionBar.visible && !emptyFolderLabel.visible
     readonly property bool darkMode: AppearanceSettings.darkTheme
     property real preferredFloatingWidth: 260
     property real contentOpacity: 1
@@ -78,8 +79,8 @@ Pane {
     readonly property real dragAutoScrollSpeed: {
         if (!dragActive || fileList.height <= 0)
             return 0
-        const minY = fileList.originY
-        const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
+        const minY = fileList.originY - fileList.topMargin
+        const maxY = minY + Math.max(0, fileList.contentHeight + fileList.topMargin + fileList.bottomMargin - fileList.height)
         if (maxY <= minY)
             return 0
         if (pointerSidebarX < -16 || pointerSidebarX >= width - leftPadding)
@@ -145,8 +146,8 @@ Pane {
         repeat: true
         running: sidebar.dragActive && sidebar.dragAutoScrollSpeed !== 0
         onTriggered: {
-            const minY = fileList.originY
-            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
+            const minY = fileList.originY - fileList.topMargin
+            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.topMargin + fileList.bottomMargin - fileList.height)
             if (maxY <= minY)
                 return
             const nextY = Math.max(minY, Math.min(maxY, fileList.contentY + sidebar.dragAutoScrollSpeed))
@@ -162,8 +163,8 @@ Pane {
         interval: sidebar.folderAnimDuration + 20
         repeat: false
         onTriggered: {
-            const minY = fileList.originY
-            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
+            const minY = fileList.originY - fileList.topMargin
+            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.topMargin + fileList.bottomMargin - fileList.height)
             const clampedY = Math.max(minY, Math.min(fileList.contentY, maxY))
             if (Math.abs(fileList.contentY - clampedY) > 0.5) {
                 scrollBoundsAnim.stop()
@@ -1291,8 +1292,8 @@ Pane {
 
             if (!didAnimate) {
                 Qt.callLater(function() {
-                    const minY = fileList.originY
-                    const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
+                    const minY = fileList.originY - fileList.topMargin
+                    const maxY = minY + Math.max(0, fileList.contentHeight + fileList.topMargin + fileList.bottomMargin - fileList.height)
                     fileList.contentY = Math.max(minY, Math.min(savedY, maxY))
                 })
             }
@@ -1497,8 +1498,8 @@ Pane {
                 to = row.y - edgeGap
             else if (row.y + row.height + edgeGap > to + fileList.height)
                 to = row.y + row.height + edgeGap - fileList.height
-            const minY = fileList.originY
-            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.bottomMargin - fileList.height)
+            const minY = fileList.originY - fileList.topMargin
+            const maxY = minY + Math.max(0, fileList.contentHeight + fileList.topMargin + fileList.bottomMargin - fileList.height)
             to = Math.max(minY, Math.min(to, maxY))
         }
         if (Math.abs(to - from) < 0.5)
@@ -1637,6 +1638,10 @@ Pane {
                 Layout.fillHeight: false
                 Layout.leftMargin: -sidebar.leftPadding
                 Layout.rightMargin: -sidebar.rightPadding
+                // The file list starts flush under the header so its scroll hairline marks the
+                // header's bottom edge, keeping the title and traffic lights vertically centered
+                // in the band above it; the list's top margin keeps the usual gap instead.
+                Layout.bottomMargin: sidebar.listFollowsHeader ? -sidebarLayout.spacing : 0
                 spacing: 0
 
                 Item {
@@ -1925,7 +1930,13 @@ Pane {
                 Accessible.name: qsTr("Files")
                 clip: true
                 spacing: 2
+                topMargin: sidebar.listFollowsHeader ? sidebarLayout.spacing : 0
                 bottomMargin: sidebar.docked ? 8 : 0
+                // Flickable keeps contentY when the margin changes; stay pinned to the top.
+                onTopMarginChanged: {
+                    if (contentY <= originY + 0.5)
+                        contentY = originY - topMargin
+                }
                 // The view follows the current row (keyboard navigation) through its implicit
                 // highlight; move it instantly instead of at the default 400px/s crawl.
                 highlightMoveVelocity: -1
