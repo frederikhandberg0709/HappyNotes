@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Notes.Editor
 
 // An overview of the whole canvas. Every object shows the way it looks on the canvas, and a
@@ -80,6 +81,16 @@ Item {
         map.height / Math.max(1, bounds.height))
     readonly property real originX: (map.width - bounds.width * mapScale) / 2 - bounds.x * mapScale
     readonly property real originY: (map.height - bounds.height * mapScale) / 2 - bounds.y * mapScale
+
+    // The part of the canvas in view, in map coordinates. Never smaller than a few pixels.
+    readonly property rect frameRect: {
+        const width = viewRect.width * mapScale
+        const height = viewRect.height * mapScale
+        const shownWidth = Math.max(6, width)
+        const shownHeight = Math.max(6, height)
+        return Qt.rect(originX + viewRect.x * mapScale - (shownWidth - width) / 2,
+            originY + viewRect.y * mapScale - (shownHeight - height) / 2, shownWidth, shownHeight)
+    }
 
     function toCanvas(point) {
         return Qt.point((point.x - originX) / mapScale, (point.y - originY) / mapScale)
@@ -175,22 +186,6 @@ Item {
             }
         }
 
-        // The part of the canvas in view.
-        Rectangle {
-            readonly property real viewX: root.originX + root.viewRect.x * root.mapScale
-            readonly property real viewY: root.originY + root.viewRect.y * root.mapScale
-            readonly property real minimumSize: 6
-            x: viewX - Math.max(0, minimumSize - root.viewRect.width * root.mapScale) / 2
-            y: viewY - Math.max(0, minimumSize - root.viewRect.height * root.mapScale) / 2
-            width: Math.max(minimumSize, root.viewRect.width * root.mapScale)
-            height: Math.max(minimumSize, root.viewRect.height * root.mapScale)
-            radius: 3
-            color: Qt.rgba(1, 1, 1, pointer.containsPress ? 0.16 : 0.10)
-            border.width: 1.5
-            border.color: Qt.rgba(1, 1, 1, 0.9)
-            antialiasing: true
-        }
-
         MouseArea {
             id: pointer
             anchors.fill: parent
@@ -234,6 +229,83 @@ Item {
                 lastPosition = Qt.point(mouse.x, mouse.y)
                 root.centerRequested(target, false)
             }
+        }
+    }
+
+    // Darkens everything outside the frame, inside the minimap's rounded shape.
+    Item {
+        id: shade
+        readonly property rect hole: Qt.rect(map.x - x + root.frameRect.x, map.y - y + root.frameRect.y,
+            root.frameRect.width, root.frameRect.height)
+        readonly property color color: Qt.rgba(0, 0, 0, 0.34)
+        // Inside the outline, so it stays crisp.
+        anchors.fill: parent
+        anchors.margins: 1
+        layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+        layer.effect: MultiEffect {
+            autoPaddingEnabled: false
+            maskEnabled: true
+            maskSource: shadeMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1
+        }
+
+        Rectangle {
+            width: shade.width
+            height: Math.max(0, shade.hole.y)
+            color: shade.color
+        }
+
+        Rectangle {
+            y: shade.hole.y + shade.hole.height
+            width: shade.width
+            height: Math.max(0, shade.height - y)
+            color: shade.color
+        }
+
+        Rectangle {
+            y: shade.hole.y
+            width: Math.max(0, shade.hole.x)
+            height: shade.hole.height
+            color: shade.color
+        }
+
+        Rectangle {
+            x: shade.hole.x + shade.hole.width
+            y: shade.hole.y
+            width: Math.max(0, shade.width - x)
+            height: shade.hole.height
+            color: shade.color
+        }
+    }
+
+    Item {
+        id: shadeMask
+        anchors.fill: shade
+        visible: false
+        layer.enabled: shade.layer.enabled
+
+        Rectangle {
+            anchors.fill: parent
+            radius: root.cornerRadius - 1
+            antialiasing: true
+        }
+    }
+
+    // The part of the canvas in view.
+    Rectangle {
+        readonly property bool active: pointer.overView || (pointer.pressed && pointer.panning)
+        x: map.x + root.frameRect.x
+        y: map.y + root.frameRect.y
+        width: root.frameRect.width
+        height: root.frameRect.height
+        radius: 2
+        color: "transparent"
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, active ? 0.62 : 0.42)
+        antialiasing: true
+        Behavior on border.color {
+            ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
         }
     }
 
