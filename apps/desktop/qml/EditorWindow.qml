@@ -45,6 +45,10 @@ AppearanceWindow {
     // top row and the traffic lights center 26 points down instead of 20.
     readonly property bool tallTitleBar: macTitleBar && floatingSidebars && !fullWidthToolbar
     readonly property int sidebarTopInset: floatingSidebars ? (tallTitleBar ? 6 : floatingSidebarInset) : 0
+    // Gap between the tab bar and floating sidebar cards; the editor page uses the
+    // same gap so its top edge lines up with the cards.
+    readonly property int floatingToolbarGap: 4
+    readonly property real editorPageTopGap: floatingSidebars ? floatingToolbarGap : 30
     // Leading space in the top row that keeps clear of the traffic lights, in window coordinates.
     readonly property real titleBarControlsReserve: macTitleBar && visibility !== Window.FullScreen
         && titleBarIntegration.controlsRect.width > 0
@@ -4357,7 +4361,7 @@ AppearanceWindow {
         anchors.leftMargin: window.floatingSidebarInset
         anchors.top: parent.top
         anchors.topMargin: window.fullWidthToolbar
-            ? (window.floatingSidebars ? tabBar.height + 4 : tabBar.height)
+            ? (window.floatingSidebars ? tabBar.height + window.floatingToolbarGap : tabBar.height)
             : window.sidebarTopInset
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.floatingSidebarInset
@@ -4896,8 +4900,26 @@ AppearanceWindow {
             anchors.top: parent.top
             height: tabBar.height + 28
             z: 5
-            opacity: viewer?.visible ? viewer.topBlurOpacity : 1
-            visible: opacity > 0
+            // Scroll offset of whatever is showing under the tab bar. Views without
+            // one (canvas, image, video) keep the blur fully on.
+            readonly property real scrollOffset: tabManager.isHomeSelected ? homeTabView.topScrollOffset
+                : window.activeTabIsEmpty ? emptyTabView.topScrollOffset
+                : (window.activeTabView?.topScrollOffset ?? scrollFadeDistance)
+            // The blur fades in over the first stretch of scrolling instead of
+            // sitting over content that is still at rest.
+            readonly property real scrollFadeDistance: 36
+            readonly property real scrollTarget: {
+                const t = Math.max(0, Math.min(1, scrollOffset / scrollFadeDistance))
+                return t * t * (3 - 2 * t)
+            }
+            // Eases toward the scroll-linked target so jumps (tab switches,
+            // scroll-to-top, outline navigation) glide rather than pop.
+            property real scrollProgress: scrollTarget
+            Behavior on scrollProgress {
+                SmoothedAnimation { velocity: -1; duration: 220 }
+            }
+            opacity: (viewer?.visible ? viewer.topBlurOpacity : 1) * scrollProgress
+            visible: opacity > 0.001
             sourceItem: tabContentContainer
             devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
             tintColor: Qt.alpha(window.activeNoteView !== null && !window.showsPageOutline ? Qt.tint(window.palette.window, Qt.alpha(window.palette.base, AppearanceSettings.panelBackgroundOpacity)) : window.palette.window, AppearanceSettings.translucent ? 0.38 : 1)
@@ -5107,7 +5129,7 @@ AppearanceWindow {
         anchors.rightMargin: window.floatingSidebarInset
         anchors.top: parent.top
         anchors.topMargin: window.fullWidthToolbar
-            ? (window.floatingSidebars ? tabBar.height + 4 : tabBar.height)
+            ? (window.floatingSidebars ? tabBar.height + window.floatingToolbarGap : tabBar.height)
             : window.sidebarTopInset
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.floatingSidebarInset

@@ -17,6 +17,9 @@ Item {
     onDiskWarningChanged: if (!diskWarning.length) autoSave.documentEdited()
     property int tabId: 0
     property real topInset: 0
+    // Space between the tab bar and the top edge of the page. The window sets
+    // this so the page lines up with the floating sidebar cards.
+    property real pageTopGap: 30
     property real leftInset: 0
     property real rightInset: 0
     property Item scrollBarOverlay: null
@@ -213,6 +216,8 @@ Item {
     readonly property color editorAccentColor: editor.selectionColor
     readonly property Item mediaViewer: externalMediaViewer ?? viewer
     readonly property alias scrollViewport: editorScrollView
+    // How far content has scrolled under the tab bar; the window fades the nav blur in from it.
+    readonly property real topScrollOffset: Math.max(0, editorScrollView.contentY)
 
     property int searchAnchorPos: 0
     property int searchActiveStart: -1
@@ -1764,7 +1769,7 @@ Item {
             || MarkdownEditorSettings.fullWidthEditorWidth >= MarkdownEditorSettings.maximumEditorWidth
         ? contentAreaWidth
         : Math.min(contentAreaWidth, MarkdownEditorSettings.fullWidthEditorWidth + editor.leftPadding * 2)
-    readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + 30
+    readonly property real pageTopMargin: root.snapshotMode ? 0 : root.topInset + root.pageTopGap
     readonly property real pageBottomMargin: root.snapshotMode ? 0 : Math.max(30, root.formattingToolbarClearance)
     // Snapshots are shown in floating previews with nothing behind them to blur,
     // so they always use a solid black or white page regardless of window style.

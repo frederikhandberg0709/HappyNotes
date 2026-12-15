@@ -14,6 +14,8 @@ Item {
     property real leftInset: 0
     property real rightInset: 0
     property Item scrollBarOverlay: null
+    // How far content has scrolled under the tab bar; the window fades the nav blur in from it.
+    readonly property real topScrollOffset: Math.max(0, homeScrollView.contentItem.contentY)
 
     signal openRecentRequested(var entry)
     signal openFolderRequested()
