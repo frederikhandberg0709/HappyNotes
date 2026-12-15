@@ -60,6 +60,50 @@ final class CanvasGridBackgroundView: UIView {
     }
 }
 
+/// Frame-rate-independent inertial deceleration matching `UIScrollView.DecelerationRate.normal`.
+struct CanvasPanDeceleration {
+    static let defaultRate: CGFloat = UIScrollView.DecelerationRate.normal.rawValue // 0.998 per ms
+    static let minimumLaunchSpeed: CGFloat = 45.0
+    static let stopSpeed: CGFloat = 12.0
+    static let maxLaunchSpeed: CGFloat = 6000.0
+
+    var velocity: CGPoint
+    let rate: CGFloat
+
+    init(velocity: CGPoint, rate: CGFloat = CanvasPanDeceleration.defaultRate) {
+        let speed = hypot(velocity.x, velocity.y)
+        if speed > Self.maxLaunchSpeed, speed > 0 {
+            let scale = Self.maxLaunchSpeed / speed
+            self.velocity = CGPoint(x: velocity.x * scale, y: velocity.y * scale)
+        } else {
+            self.velocity = velocity
+        }
+        self.rate = rate
+    }
+
+    var isActive: Bool {
+        hypot(velocity.x, velocity.y) >= Self.stopSpeed
+    }
+
+    /// Advances inertia by `dt` seconds and returns the exact analytical screen-space displacement.
+    mutating func step(dt: TimeInterval) -> CGPoint {
+        let clampedDt = max(0, min(dt, 1.0 / 30.0))
+        guard clampedDt > 0, isActive else {
+            velocity = .zero
+            return .zero
+        }
+        let decay = pow(rate, CGFloat(clampedDt * 1000.0))
+        let lnRatePerSec = log(rate) * 1000.0
+        let factor = (decay - 1.0) / lnRatePerSec
+        let displacement = CGPoint(x: velocity.x * factor, y: velocity.y * factor)
+        velocity = CGPoint(x: velocity.x * decay, y: velocity.y * decay)
+        if !isActive {
+            velocity = .zero
+        }
+        return displacement
+    }
+}
+
 /// Touch-first infinite canvas backed by `CanvasSession` in `notes-core`.
 ///
 /// Renders cards in CoreAnimation world space with viewport culling, supports pan/pinch,
@@ -109,15 +153,20 @@ final class CanvasViewController: UIViewController {
     // Drag / resize / marquee gesture state
     private enum DragMode {
         case none
-        case panning(startOffset: CGPoint)
+        case panning
         case movingCards(startFrames: [String: CGRect], anchorID: String, initialRect: CGRect)
         case resizingCard(cardID: String, corner: CanvasResizeCorner, initialRect: CGRect)
         case marquee(startPoint: CGPoint)
     }
 
     private var dragMode: DragMode = .none
-    private var pinchStartScale: CGFloat = 1.0
-    private var pinchAnchorWorld: CGPoint = .zero
+    private var lastPanTouchCount: Int = 0
+    private var smoothedPanVelocity: CGPoint = .zero
+    private var lastPanSampleTime: CFTimeInterval = 0
+    private var panDeceleration: CanvasPanDeceleration?
+    private var decelerationDisplayLink: CADisplayLink?
+    private var lastDecelerationTimestamp: CFTimeInterval = 0
+    private var previousPinchScale: CGFloat = 1.0
     private var lastSnappedX = false
     private var lastSnappedY = false
     private let snapHaptic = UIImpactFeedbackGenerator(style: .light)
@@ -146,6 +195,7 @@ final class CanvasViewController: UIViewController {
     }
 
     deinit {
+        decelerationDisplayLink?.invalidate()
         autosaveTimer?.invalidate()
         if let backgroundObserver {
             NotificationCenter.default.removeObserver(backgroundObserver)
@@ -191,6 +241,7 @@ final class CanvasViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        stopPanDeceleration()
         endAnyActiveTextEditing()
         triggerAutosaveImmediately()
         updateRootTabBarVisibility(documentVisible: false, animated: animated)
@@ -614,6 +665,7 @@ final class CanvasViewController: UIViewController {
     }
 
     func zoomToFit(animated: Bool) {
+        stopPanDeceleration()
         guard let state = canvasState else { return }
         let topLevel = state.cards.filter { $0.folderId == nil }
         let bounds = viewportContainer.bounds
@@ -659,6 +711,7 @@ final class CanvasViewController: UIViewController {
     }
 
     private func toggleZoomFitOrReset() {
+        stopPanDeceleration()
         if abs(zoomScale - 1.0) < 0.05 {
             zoomToFit(animated: true)
         } else {
@@ -734,12 +787,19 @@ final class CanvasViewController: UIViewController {
     @objc private func handleCanvasPan(_ gesture: UIPanGestureRecognizer) {
         let loc = gesture.location(in: viewportContainer)
         let translation = gesture.translation(in: viewportContainer)
+        let now = CACurrentMediaTime()
 
         switch gesture.state {
         case .began:
+            stopPanDeceleration()
             endAnyActiveTextEditing()
-            if gesture.numberOfTouches == 2 || gesture.modifierFlags.contains(.alternate) {
-                dragMode = .panning(startOffset: panOffset)
+            // Two-finger swipe, indirect trackpad scroll (`numberOfTouches == 0`), or Option-drag always pans the canvas.
+            if gesture.numberOfTouches == 2 || gesture.numberOfTouches == 0 || gesture.modifierFlags.contains(.alternate) {
+                dragMode = .panning
+                lastPanTouchCount = gesture.numberOfTouches
+                smoothedPanVelocity = .zero
+                lastPanSampleTime = now
+                gesture.setTranslation(.zero, in: viewportContainer)
             } else if let hit = hitCardView(at: loc), !hit.isWebActive {
                 if !selectedCardIDs.contains(hit.card.id) {
                     selectedCardIDs = [hit.card.id]
@@ -757,19 +817,49 @@ final class CanvasViewController: UIViewController {
                     lastSnappedY = false
                     dragMode = .movingCards(startFrames: frames, anchorID: hit.card.id, initialRect: initialRect)
                 } else {
-                    dragMode = .panning(startOffset: panOffset)
+                    dragMode = .panning
+                    lastPanTouchCount = gesture.numberOfTouches
+                    smoothedPanVelocity = .zero
+                    lastPanSampleTime = now
+                    gesture.setTranslation(.zero, in: viewportContainer)
                 }
             } else {
-                dragMode = .panning(startOffset: panOffset)
+                dragMode = .panning
+                lastPanTouchCount = gesture.numberOfTouches
+                smoothedPanVelocity = .zero
+                lastPanSampleTime = now
+                gesture.setTranslation(.zero, in: viewportContainer)
             }
 
         case .changed:
             switch dragMode {
-            case .panning(let startOffset):
+            case .panning:
+                gesture.setTranslation(.zero, in: viewportContainer)
+                let touchCount = gesture.numberOfTouches
+                if touchCount != lastPanTouchCount {
+                    // One finger was added or lifted mid-swipe; ignore this frame's centroid jump
+                    // and keep the prior smoothed velocity intact for momentum release.
+                    lastPanTouchCount = touchCount
+                    lastPanSampleTime = now
+                    return
+                }
                 panOffset = CGPoint(
-                    x: startOffset.x + translation.x,
-                    y: startOffset.y + translation.y
+                    x: panOffset.x + translation.x,
+                    y: panOffset.y + translation.y
                 )
+                let dt = now - lastPanSampleTime
+                if dt > 0.001, dt < 0.1 {
+                    let instant = CGPoint(x: translation.x / CGFloat(dt), y: translation.y / CGFloat(dt))
+                    if smoothedPanVelocity == .zero {
+                        smoothedPanVelocity = instant
+                    } else {
+                        smoothedPanVelocity = CGPoint(
+                            x: smoothedPanVelocity.x * 0.35 + instant.x * 0.65,
+                            y: smoothedPanVelocity.y * 0.35 + instant.y * 0.65
+                        )
+                    }
+                }
+                lastPanSampleTime = now
                 applyWorldTransform()
 
             case .movingCards(let startFrames, _, let initialRect):
@@ -808,6 +898,17 @@ final class CanvasViewController: UIViewController {
 
         case .ended, .cancelled, .failed:
             switch dragMode {
+            case .panning:
+                if gesture.state == .ended {
+                    let idleTime = now - lastPanSampleTime
+                    if idleTime < 0.1 {
+                        let gestureVel = gesture.velocity(in: viewportContainer)
+                        let launchVelocity = hypot(smoothedPanVelocity.x, smoothedPanVelocity.y) >= CanvasPanDeceleration.minimumLaunchSpeed
+                            ? smoothedPanVelocity
+                            : gestureVel
+                        startPanDeceleration(velocity: launchVelocity)
+                    }
+                }
             case .movingCards(let startFrames, let anchorID, let initialRect):
                 endGuides()
                 if let finalFrame = cardViews[anchorID]?.frame {
@@ -831,18 +932,68 @@ final class CanvasViewController: UIViewController {
         }
     }
 
+    func startPanDeceleration(velocity: CGPoint) {
+        stopPanDeceleration()
+        guard hypot(velocity.x, velocity.y) >= CanvasPanDeceleration.minimumLaunchSpeed else {
+            return
+        }
+        panDeceleration = CanvasPanDeceleration(velocity: velocity)
+        lastDecelerationTimestamp = 0
+        let link = CADisplayLink(target: self, selector: #selector(handleDecelerationTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        decelerationDisplayLink = link
+    }
+
+    func stopPanDeceleration() {
+        decelerationDisplayLink?.invalidate()
+        decelerationDisplayLink = nil
+        panDeceleration = nil
+        lastDecelerationTimestamp = 0
+    }
+
+    @objc private func handleDecelerationTick(_ link: CADisplayLink) {
+        guard var inertia = panDeceleration else {
+            stopPanDeceleration()
+            return
+        }
+        let dt: TimeInterval
+        if lastDecelerationTimestamp == 0 {
+            dt = link.targetTimestamp - link.timestamp
+        } else {
+            dt = link.timestamp - lastDecelerationTimestamp
+        }
+        lastDecelerationTimestamp = link.timestamp
+
+        let delta = inertia.step(dt: dt)
+        panOffset = CGPoint(x: panOffset.x + delta.x, y: panOffset.y + delta.y)
+        applyWorldTransform()
+
+        if inertia.isActive {
+            panDeceleration = inertia
+        } else {
+            stopPanDeceleration()
+        }
+    }
+
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         let centroid = gesture.location(in: viewportContainer)
         switch gesture.state {
         case .began:
-            pinchStartScale = zoomScale
-            pinchAnchorWorld = screenToWorld(centroid)
+            stopPanDeceleration()
+            previousPinchScale = gesture.scale
         case .changed:
-            let clamped = max(Self.minZoom, min(Self.maxZoom, pinchStartScale * gesture.scale))
+            guard previousPinchScale > 0 else { return }
+            let factor = gesture.scale / previousPinchScale
+            previousPinchScale = gesture.scale
+            let oldScale = zoomScale
+            let clamped = max(Self.minZoom, min(Self.maxZoom, oldScale * factor))
+            let appliedFactor = clamped / oldScale
             zoomScale = clamped
+            // Scale incrementally around centroid so simultaneous two-finger pan and pinch compose cleanly.
             panOffset = CGPoint(
-                x: centroid.x - pinchAnchorWorld.x * clamped,
-                y: centroid.y - pinchAnchorWorld.y * clamped
+                x: centroid.x - (centroid.x - panOffset.x) * appliedFactor,
+                y: centroid.y - (centroid.y - panOffset.y) * appliedFactor
             )
             applyWorldTransform()
         default:
@@ -1352,6 +1503,7 @@ extension CanvasViewController: UIGestureRecognizerDelegate {
         if let touched = touch.view, touched.isDescendant(of: toolbarBlur) {
             return false
         }
+        stopPanDeceleration()
         return true
     }
 }

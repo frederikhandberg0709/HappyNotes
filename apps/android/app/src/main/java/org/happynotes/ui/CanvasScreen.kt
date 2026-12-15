@@ -10,14 +10,21 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +91,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -96,6 +105,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -173,6 +183,7 @@ fun CanvasScreen(
     var panX by remember(canvasPath) { mutableFloatStateOf(48f) }
     var panY by remember(canvasPath) { mutableFloatStateOf(96f) }
     var zoom by remember(canvasPath) { mutableFloatStateOf(1f) }
+    var flingJob by remember(canvasPath) { mutableStateOf<Job?>(null) }
     var selectedCardId by remember(canvasPath) { mutableStateOf<String?>(null) }
     var editingTextCardId by remember(canvasPath) { mutableStateOf<String?>(null) }
     var activeWebCardIds by remember(canvasPath) { mutableStateOf<Set<String>>(emptySet()) }
@@ -271,6 +282,7 @@ fun CanvasScreen(
     }
 
     fun zoomToFit() {
+        flingJob?.cancel()
         val state = canvasState ?: return
         val topLevel = state.cards.filter { it.folderId == null }
         if (topLevel.isEmpty() || viewportSize.width == 0 || viewportSize.height == 0) {
@@ -384,17 +396,100 @@ fun CanvasScreen(
                     )
                 }
                 .pointerInput(Unit) {
-                    detectTransformGestures { centroid, pan, zoomChange, _ ->
-                        val oldZoom = zoom
-                        val newZoom = (oldZoom * zoomChange).coerceIn(
-                            CanvasViewportMath.MIN_ZOOM,
-                            CanvasViewportMath.MAX_ZOOM
-                        )
-                        val worldCx = (centroid.x - panX) / oldZoom
-                        val worldCy = (centroid.y - panY) / oldZoom
-                        zoom = newZoom
-                        panX = centroid.x - worldCx * newZoom + pan.x
-                        panY = centroid.y - worldCy * newZoom + pan.y
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        flingJob?.cancel()
+                        val velocityTracker = VelocityTracker()
+                        var cumulativePan = Offset.Zero
+                        var lastTouchCount = 1
+                        var moved = false
+                        val touchSlop = viewConfiguration.touchSlop
+                        var pastTouchSlop = false
+                        var zoomAccum = 1f
+                        var panAccum = Offset.Zero
+
+                        velocityTracker.addPosition(firstDown.uptimeMillis, cumulativePan)
+
+                        do {
+                            val event = awaitPointerEvent()
+                            val activeChanges = event.changes.filter { it.pressed }
+                            val touchCount = activeChanges.size
+                            if (touchCount == 0) break
+
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = false)
+
+                            if (!pastTouchSlop) {
+                                zoomAccum *= zoomChange
+                                panAccum += panChange
+                                val centroidSize = event.calculateCentroid(useCurrent = true)
+                                val zoomMotion = abs(1f - zoomAccum) * 100f
+                                if (panAccum.getDistance() > touchSlop || zoomMotion > touchSlop || (touchCount >= 2 && centroidSize != Offset.Unspecified)) {
+                                    pastTouchSlop = true
+                                }
+                            }
+
+                            if (pastTouchSlop) {
+                                if (touchCount != lastTouchCount) {
+                                    lastTouchCount = touchCount
+                                    continue
+                                }
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    moved = true
+                                    val oldZoom = zoom
+                                    val newZoom = (oldZoom * zoomChange).coerceIn(
+                                        CanvasViewportMath.MIN_ZOOM,
+                                        CanvasViewportMath.MAX_ZOOM
+                                    )
+                                    val factor = newZoom / oldZoom
+                                    zoom = newZoom
+                                    if (centroid != Offset.Unspecified && factor != 1f) {
+                                        panX = centroid.x - (centroid.x - panX) * factor
+                                        panY = centroid.y - (centroid.y - panY) * factor
+                                    }
+                                    panX += panChange.x
+                                    panY += panChange.y
+                                    cumulativePan += panChange
+                                    val uptime = activeChanges.maxOf { it.uptimeMillis }
+                                    velocityTracker.addPosition(uptime, cumulativePan)
+                                    event.changes.forEach {
+                                        if (it.positionChanged()) it.consume()
+                                    }
+                                }
+                            }
+                            lastTouchCount = touchCount
+                        } while (event.changes.any { it.pressed })
+
+                        if (moved) {
+                            val velocity = velocityTracker.calculateVelocity()
+                            val speed = sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
+                            if (speed >= 120f) {
+                                val vx = velocity.x.coerceIn(-8000f, 8000f)
+                                val vy = velocity.y.coerceIn(-8000f, 8000f)
+                                val decay = exponentialDecay<Float>(frictionMultiplier = 1.15f)
+                                flingJob = scope.launch {
+                                    launch {
+                                        var prev = 0f
+                                        AnimationState(initialValue = 0f, initialVelocity = vx)
+                                            .animateDecay(decay) {
+                                                val delta = value - prev
+                                                prev = value
+                                                panX += delta
+                                            }
+                                    }
+                                    launch {
+                                        var prev = 0f
+                                        AnimationState(initialValue = 0f, initialVelocity = vy)
+                                            .animateDecay(decay) {
+                                                val delta = value - prev
+                                                prev = value
+                                                panY += delta
+                                            }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
         ) {

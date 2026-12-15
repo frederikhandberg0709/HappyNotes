@@ -110,4 +110,26 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(back.x, worldPt.x, accuracy: 0.001)
         XCTAssertEqual(back.y, worldPt.y, accuracy: 0.001)
     }
+
+    func testPanDecelerationCoastsProportionallyToSwipeForceAndStops() {
+        var gentle = CanvasPanDeceleration(velocity: CGPoint(x: 400, y: 0))
+        var strong = CanvasPanDeceleration(velocity: CGPoint(x: 1600, y: -800))
+
+        var gentleDistance: CGFloat = 0
+        var strongDx: CGFloat = 0
+        var strongDy: CGFloat = 0
+
+        for _ in 0..<240 {
+            gentleDistance += gentle.step(dt: 1.0 / 60.0).x
+            let step = strong.step(dt: 1.0 / 60.0)
+            strongDx += step.x
+            strongDy += step.y
+        }
+
+        XCTAssertFalse(gentle.isActive)
+        XCTAssertFalse(strong.isActive)
+        XCTAssertGreaterThan(gentleDistance, 150)
+        XCTAssertGreaterThan(strongDx, gentleDistance * 3.0)
+        XCTAssertLessThan(strongDy, -gentleDistance * 1.5)
+    }
 }
