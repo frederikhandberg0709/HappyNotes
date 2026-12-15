@@ -3515,6 +3515,79 @@ FocusScope {
                     height: width
                 }
 
+                // Stands in for a card whose file is still downloading: a translucent panel at the card's saved
+                // size, with a highlight sweeping across it, under the spinner.
+                Loader {
+                    anchors.fill: moveArea
+                    anchors.margins: cardItem.contentInset
+                    active: cloudSpinner.active
+
+                    sourceComponent: Item {
+                        id: cloudPlaceholder
+                        readonly property real radius: Math.max(0, cardItem.cornerRadius - cardItem.contentInset)
+                        readonly property bool masked: radius > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+                        readonly property color highlight: colors.text
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: cloudPlaceholder.radius
+                            color: Qt.alpha(colors.base, AppearanceSettings.translucent ? 0.3 : 0.55)
+                            border.width: 1
+                            border.color: Qt.alpha(cloudPlaceholder.highlight, 0.08)
+                        }
+
+                        Item {
+                            id: cloudShimmer
+                            anchors.fill: parent
+                            clip: !cloudPlaceholder.masked
+                            layer.enabled: cloudPlaceholder.masked
+                            layer.effect: MultiEffect {
+                                autoPaddingEnabled: false
+                                maskEnabled: true
+                                maskSource: cloudShimmerMask
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 1
+                            }
+
+                            // A slanted band that travels from beyond the left edge to beyond the right one.
+                            Rectangle {
+                                property real progress: 0
+                                width: Math.max(40, Math.min(cloudShimmer.width * 0.55, 360))
+                                height: Math.hypot(cloudShimmer.width, cloudShimmer.height) + width
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: -1.5 * width + progress * (cloudShimmer.width + 2 * width)
+                                rotation: 18
+                                antialiasing: true
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0; color: Qt.alpha(cloudPlaceholder.highlight, 0) }
+                                    GradientStop { position: 0.5; color: Qt.alpha(cloudPlaceholder.highlight, 0.12) }
+                                    GradientStop { position: 1; color: Qt.alpha(cloudPlaceholder.highlight, 0) }
+                                }
+                                SequentialAnimation on progress {
+                                    running: cardItem.inViewport
+                                    loops: Animation.Infinite
+                                    NumberAnimation { from: 0; to: 1; duration: 1500; easing.type: Easing.InOutSine }
+                                    PauseAnimation { duration: 350 }
+                                }
+                            }
+                        }
+
+                        Item {
+                            id: cloudShimmerMask
+                            anchors.fill: cloudShimmer
+                            visible: false
+                            layer.enabled: cloudPlaceholder.masked
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: cloudPlaceholder.radius
+                                antialiasing: true
+                            }
+                        }
+                    }
+                }
+
                 Loader {
                     id: cloudSpinner
                     anchors.centerIn: parent
