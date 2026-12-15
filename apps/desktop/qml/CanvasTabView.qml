@@ -55,6 +55,7 @@ FocusScope {
     signal actionPromptDismissRequested()
     signal fileSavedAs(string fileUrl)
     signal fileRequested(string fileUrl)
+    signal revealRequested(string fileUrl)
     signal markdownSaved(string fileUrl)
     signal snapshotRequested(string fileUrl)
     signal itemRenamed(string oldUrl, string newUrl, string newName, bool isDir)
@@ -1847,6 +1848,18 @@ FocusScope {
             fileRequested(url)
         else
             fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
+    }
+
+    readonly property string revealMenuLabel: Qt.platform.os === "osx"
+        ? qsTr("Reveal in Finder")
+        : (Qt.platform.os === "windows" ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
+
+    function revealReference(card) {
+        const url = card?.reference ? file.referenceUrl(card.reference) : ""
+        if (url)
+            revealRequested(url)
+        else
+            fileError(qsTr("Could not reveal item"), qsTr("The referenced file could not be found in this workspace."))
     }
 
     function setGeometry(id, x, y, width, height) {
@@ -5223,6 +5236,14 @@ FocusScope {
             }
         }
 
+        readonly property MenuItem reveal: MenuItem {
+            text: root.revealMenuLabel
+            onTriggered: {
+                if (root.selectedCard)
+                    root.revealReference(root.selectedCard)
+            }
+        }
+
         readonly property MenuItem locateFile: MenuItem {
             text: qsTr("Locate File…")
             enabled: !!root.selectedCard?.reference && !root.selectedCard?.referenceUrl
@@ -5282,7 +5303,7 @@ FocusScope {
         function syncOptionalItems() {
             for (let i = count - 1; i >= 0; --i) {
                 const item = itemAt(i)
-                if ([cardMenuItems.openInNewTab, cardMenuItems.locateFile, cardMenuItems.linkPreview,
+                if ([cardMenuItems.openInNewTab, cardMenuItems.reveal, cardMenuItems.locateFile, cardMenuItems.linkPreview,
                      cardMenuItems.toggleWebLoad, cardMenuItems.rename, cardMenuItems.ungroup].includes(item))
                     takeItem(i)
             }
@@ -5297,6 +5318,8 @@ FocusScope {
                 insertItem(insertAt++, cardMenuItems.linkPreview)
             else if (card && card.kind === "web" && !!card.webUrl)
                 insertItem(insertAt++, cardMenuItems.toggleWebLoad)
+            if (card && !!card.reference && !!card.referenceUrl)
+                insertItem(insertAt++, cardMenuItems.reveal)
             if (card && cardItem?.canRename
                     && (card.kind === "folder" || GeneralSettings.canvasNameLabels || !!card.referenceUrl))
                 insertItem(insertAt++, cardMenuItems.rename)
@@ -5437,6 +5460,11 @@ FocusScope {
             text: qsTr("Open in New Tab")
             enabled: !!memberMenu.member?.reference
             onTriggered: root.openReference(memberMenu.member)
+        }
+        MenuItem {
+            text: root.revealMenuLabel
+            enabled: !!memberMenu.member?.reference && !!memberMenu.member?.referenceUrl
+            onTriggered: root.revealReference(memberMenu.member)
         }
         MenuSeparator {}
         MenuItem {

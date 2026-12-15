@@ -114,6 +114,7 @@ QtObject {
             onActionPromptDismissRequested: tabHost.dismissActionToast()
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onFileRequested: url => tabHost.openFileInTab(url, "", "")
+            onRevealRequested: url => tabHost.revealUrlInFileManager(url)
             onMarkdownSaved: url => tabHost.refreshNoteFromCanvas(url)
             onSnapshotRequested: url => tabHost.queueCanvasSnapshot(url)
             onItemRenamed: (oldUrl, newUrl, newName, isDir) =>
