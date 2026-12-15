@@ -67,7 +67,9 @@ Item {
             page.excerpt = card.plainText || card.text || ""
             return
         }
-        const note = (kind === "markdown" || kind === "note") && card.referenceUrl ? noteExcerpt(card.reference).trim() : ""
+        const isNote = (kind === "markdown" || kind === "note") && !!card.referenceUrl
+        // A note that is still in the cloud shows its excerpt once it has downloaded.
+        const note = isNote && CloudFiles.ensureLocal(card.referenceUrl) ? noteExcerpt(card.reference).trim() : ""
         // Notes often start with their own name, which is already the heading.
         const name = card?.referenceBaseName ?? ""
         page.excerpt = name && note.split("\n", 1)[0].trim() === name ? note.slice(note.indexOf(name) + name.length).trim() : note
@@ -77,6 +79,14 @@ Item {
     Component.onCompleted: reloadExcerpt()
 
     SystemPalette { id: colors }
+
+    Connections {
+        target: CloudFiles
+        function onFileDownloaded(file, ok) {
+            if (ok && file === root.referenceUrl)
+                root.reloadExcerpt()
+        }
+    }
 
     Connections {
         target: root.isMedia ? root.mediaStore : null

@@ -71,12 +71,60 @@ Item {
         return kind === "markdown" ? markdownStyle : canvasStyle
     }
 
-    function cached(fileUrl, kind) {
+    // Snapshots that wait for files to download from the cloud, by the downloading file's URL.
+    property var downloadWaiters: ({})
+
+    function waitForDownload(file, fileUrl, kind) {
+        const waiters = downloadWaiters[file] || []
+        if (!waiters.some(waiter => waiter.fileUrl === fileUrl && waiter.kind === kind))
+            waiters.push({ fileUrl, kind })
+        downloadWaiters[file] = waiters
+    }
+
+    Connections {
+        target: CloudFiles
+        function onFileDownloaded(file, ok) {
+            const waiters = root.downloadWaiters[file]
+            if (!waiters)
+                return
+            delete root.downloadWaiters[file]
+            for (const { fileUrl, kind } of waiters) {
+                if (!ok) {
+                    root.snapshotReady(fileUrl, kind, { status: "failed" })
+                    continue
+                }
+                const snapshot = root.cached(fileUrl, kind)
+                if (!snapshot)
+                    root.queueCapture(fileUrl, kind, true)
+                else if (snapshot.status !== "loading")
+                    root.snapshotReady(fileUrl, kind, snapshot)
+            }
+        }
+    }
+
+    // Returns the stored snapshot, null when the file needs a new one, or a loading status
+    // while files it needs download from the cloud; `snapshotReady` follows once they have.
+    function cached(fileUrl, kind, retried = false) {
         const cache = kind === "markdown" ? markdownCache : canvasCache
         const result = cache.cachedSnapshot(fileUrl, workspaceFolder, styleFor(kind))
         if (!result)
             return null
-        return result === "empty" ? { status: "empty" } : JSON.parse(result)
+        if (result === "empty")
+            return { status: "empty" }
+        const snapshot = JSON.parse(result)
+        if (snapshot.status !== "download")
+            return snapshot
+        let downloading = false
+        for (const file of snapshot.files) {
+            if (!CloudFiles.ensureLocal(file)) {
+                waitForDownload(file, fileUrl, kind)
+                downloading = true
+            }
+        }
+        if (downloading)
+            return { status: "loading" }
+        // The files finished downloading in the meantime.
+        return retried ? null : cached(fileUrl, kind, true)
     }
 
     function preview(fileUrl, kind) {
@@ -134,8 +182,14 @@ Item {
             return
         const { fileUrl, kind, source } = queue.shift()
         const snapshot = cached(fileUrl, kind)
-        if (snapshot) {
-            snapshotReady(fileUrl, kind, snapshot)
+        // Opening a file that is still in the cloud would freeze the app until it downloads,
+        // so it renders once it has; other files render meanwhile.
+        const downloading = !snapshot && !CloudFiles.ensureLocal(fileUrl)
+        if (snapshot || downloading) {
+            if (downloading)
+                waitForDownload(fileUrl, fileUrl, kind)
+            else if (snapshot.status !== "loading")
+                snapshotReady(fileUrl, kind, snapshot)
             if (queue.length)
                 scheduleNext(delayFor(queue[0], true))
             return
@@ -210,7 +264,9 @@ Item {
                 root.capture()
             } else {
                 const extraTime = root.markdown ? 4000 * renderer.item.snapshotVideoCount : 0
-                if (Date.now() >= root.deadline + extraTime) {
+                // Media that downloads from the cloud can take a while longer.
+                const downloadTime = CloudFiles.pendingCount > 0 ? 30000 : 0
+                if (Date.now() >= root.deadline + extraTime + downloadTime) {
                     stop()
                     root.finish({ status: "failed" })
                 }

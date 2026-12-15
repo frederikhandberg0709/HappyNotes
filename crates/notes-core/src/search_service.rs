@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::{
     canvas::CanvasDocument,
     normalize_line_endings,
+    storage::is_dataless,
     workspace::{classify_file_kind, parse_file_display_name, parse_file_url, path_to_file_url, EntryKind},
     CompiledGlobalSearch, GlobalSearchLineMatch, SearchOptions,
 };
@@ -34,11 +35,6 @@ const MAX_CACHE_ENTRIES: usize = 10_000;
 /// Soft wall-clock safety budget for a multi-Space scan so slow or unresponsive
 /// cloud File Providers (e.g. iCloud Drive) can never spin indefinitely.
 const MAX_MULTI_SPACE_SCAN_DURATION: Duration = Duration::from_secs(6);
-/// Apple APFS / File Provider flag marking cloud-evicted (dataless) files whose
-/// contents are not downloaded locally. Calling `fs::read` on such files blocks
-/// synchronously in the kernel waiting for `fileproviderd` to download them.
-#[cfg(any(target_os = "ios", target_os = "macos"))]
-const SF_DATALESS: u32 = 0x4000_0000;
 
 enum CachedContent {
     Text(String),
@@ -345,23 +341,6 @@ fn decode_utf8_text(bytes: &[u8]) -> Option<String> {
     Some(normalize_line_endings(text))
 }
 
-#[cfg(target_os = "ios")]
-fn is_dataless_file(meta: &fs::Metadata) -> bool {
-    use std::os::ios::fs::MetadataExt;
-    (meta.st_flags() & SF_DATALESS) != 0
-}
-
-#[cfg(target_os = "macos")]
-fn is_dataless_file(meta: &fs::Metadata) -> bool {
-    use std::os::macos::fs::MetadataExt;
-    (meta.st_flags() & SF_DATALESS) != 0
-}
-
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
-fn is_dataless_file(_meta: &fs::Metadata) -> bool {
-    false
-}
-
 /// Returns true when an `EntryKind::File` has a known plain-text/code extension
 /// safe to read for full-text search (skipping PDFs, archives, Office docs,
 /// design blobs, audio, fonts, databases, etc.).
@@ -493,7 +472,7 @@ fn load_cached_file<'a>(
     meta: &fs::Metadata,
     kind: EntryKind,
 ) -> Option<&'a CachedContent> {
-    if is_dataless_file(meta) {
+    if is_dataless(meta) {
         return None;
     }
     load_cached_file_with_stat(
@@ -1117,7 +1096,7 @@ where
                     // Decide whether we can scan file contents without triggering
                     // blocking cloud downloads or reading binary blobs.
                     let can_scan_content = live_text.is_some()
-                        || (!is_dataless_file(&meta)
+                        || (!is_dataless(&meta)
                             && byte_len <= MAX_FILE_BYTES
                             && match entry_kind {
                                 EntryKind::Markdown | EntryKind::Canvas => true,

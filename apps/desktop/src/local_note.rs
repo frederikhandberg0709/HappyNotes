@@ -358,7 +358,7 @@ impl ffi::LocalNote {
             }
             let root = snapshot_root(&path, workspace).ok()?;
             let workspace_dir = local_path(workspace).ok();
-            read_snapshot(&path, &root, MARKDOWN_SNAPSHOT_VERSION, style, |revision| {
+            read_snapshot(&path, &root, &[&path], MARKDOWN_SNAPSHOT_VERSION, style, |revision| {
                 read_file(&path).is_ok_and(|bytes| {
                     markdown_snapshot_is_current(&path, &bytes, workspace_dir.as_deref(), revision)
                 })

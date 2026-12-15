@@ -168,6 +168,20 @@ private:
     void onVideoMetaDataChanged();
     void onVideoTimeout();
 
+    // A decode waiting for its cloud-evicted file to download.
+    struct CloudWaiter {
+        enum Kind { Media, Thumbnail, VideoPoster, VideoThumbnail };
+        Kind kind = Media;
+        QString fileUrl;
+        QString freshnessKey;
+        QString cacheKey;
+        int noteGeneration = 0;
+    };
+
+    // Returns true when `localPath` is downloading; the request is answered once it is local.
+    bool waitForCloudFile(const QString &localPath, const CloudWaiter &waiter);
+    void onCloudFileDownloaded(const QString &localPath, bool ok);
+
     void storeMetadata(const QString &freshnessKey, const MetaEntry &entry);
     void storeImage(const QString &freshnessKey, const QString &cacheKey, const QImage &image);
     void touchImage(const QString &cacheKey) const;
@@ -184,6 +198,7 @@ private:
     QHash<QString, MetaEntry> metaCache_;
     QHash<QString, QString> latestImageKey_;
     QSet<QString> inFlight_;
+    QHash<QString, QList<CloudWaiter>> cloudWaiters_;
 
     // Reusable silent QMediaPlayer + QVideoSink for bounded video poster extraction.
     QMediaPlayer *videoPlayer_ = nullptr;

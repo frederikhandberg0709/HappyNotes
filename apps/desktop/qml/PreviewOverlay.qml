@@ -260,6 +260,8 @@ Item {
         source: root.fileSnapshot?.url || ""
         visible: !!root.fileSnapshot && root.status === "ready"
         fillMode: Image.PreserveAspectFit
+        // Snapshots live in the Space, so reading one can wait on its cloud provider.
+        asynchronous: true
         cache: false
         onStatusChanged: if (status === Image.Error && root.isOpen) root.status = "failed"
     }

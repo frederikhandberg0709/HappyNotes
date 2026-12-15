@@ -2818,6 +2818,9 @@ FocusScope {
                 readonly property bool inlineVideoPlaying: inlineVideo
                     && inlineVideoPlayer.playbackState === MediaPlayer.PlayingState
                 readonly property bool mediaCard: modelData.kind === "image" || videoCard
+                // The card's file is downloading from the cloud before it can show.
+                readonly property bool cloudDownloading: (mediaCard || markdownCard) && !!referenceUrl
+                    && CloudFiles.pendingCount >= 0 && CloudFiles.isDownloading(referenceUrl)
                 readonly property bool linkCard: modelData.kind === "link"
                 readonly property bool folderCard: modelData.kind === "folder"
                 readonly property bool folderOpen: folderCard && root.openFolderId === modelData.id
@@ -3009,6 +3012,8 @@ FocusScope {
                     if (playGlyph.active && !playGlyph.item?.ready)
                         return false
                     if (folder.item && !folder.item.contentReady())
+                        return false
+                    if (inlineMarkdown.noteDownloading)
                         return false
                     return !inlineMarkdown.active || inlineMarkdown.item?.snapshotMediaReady() === true
                 }
@@ -3489,9 +3494,22 @@ FocusScope {
                     active: cardItem.videoCard && !!cardItem.referenceUrl
                     // Shown again when inline playback pauses or ends, to resume it.
                     visible: active && !cardItem.mediaFlight && !cardItem.inMediaViewer && !cardItem.inlineVideoPlaying
+                        && !cloudSpinner.active
                     sourceComponent: VideoPlayGlyph {}
                     width: Math.min(72, Math.min(cardItem.visibleSize.width, cardItem.visibleSize.height) * 0.30)
                     height: width
+                }
+
+                Loader {
+                    id: cloudSpinner
+                    anchors.centerIn: parent
+                    active: !root.snapshotMode && cardItem.cloudDownloading && !mediaImage.visible
+                    width: Math.max(12, Math.min(32, Math.min(cardItem.width, cardItem.height) * 0.25))
+                    height: width
+                    sourceComponent: BusyIndicator {
+                        running: true
+                        Accessible.name: qsTr("Downloading")
+                    }
                 }
 
                 Text {
@@ -3511,7 +3529,7 @@ FocusScope {
                     transformOrigin: Item.TopLeft
                     visible: cardItem.markdownCard && (markdownCapture.usedByCard
                         ? markdownCapture.missingKey === markdownCapture.key
-                        : inlineMarkdown.visible && !inlineMarkdown.noteLoaded)
+                        : inlineMarkdown.visible && !inlineMarkdown.noteLoaded && !inlineMarkdown.noteDownloading)
                     text: cardItem.referenceUrl ? qsTr("Unable to load Markdown") : qsTr("Missing file")
                     color: colors.text
                     font.pointSize: cardItem.fontSizePoints
@@ -4191,6 +4209,7 @@ FocusScope {
                     readonly property bool adequate: failedKey === key
                         || (!!capture && capture.key === key && capture.scale >= rasterScale * 0.999)
                     readonly property bool wantsCapture: usedByCard && !adequate && !live && !capturing
+                        && !inlineMarkdown.noteDownloading
                         && !!cardItem.referenceUrl && cardItem.inViewport && root.zoomSettled
                         && cardItem.width >= 12 && cardItem.height >= 12
                         && root.markdownCaptureCount < root.maxMarkdownCaptures
@@ -4268,6 +4287,11 @@ FocusScope {
                     }
 
                     function grab() {
+                        // A note still downloading from the cloud is captured once it has.
+                        if (inlineMarkdown.noteDownloading) {
+                            finishCapture(null, "")
+                            return
+                        }
                         // A note that fails to load is not retried until it or the card changes.
                         if (inlineMarkdown.status === Loader.Error
                             || (inlineMarkdown.status === Loader.Ready && !inlineMarkdown.noteLoaded)) {
@@ -4427,6 +4451,8 @@ FocusScope {
                     Loader {
                         id: inlineMarkdown
                         property bool noteLoaded: false
+                        // The note is downloading from the cloud and loads once it is local.
+                        property bool noteDownloading: false
                         readonly property real snapshotScale: root.snapshotMode ? root.snapshotPixelScale : 1
                         readonly property bool readableSize: cardItem.width * snapshotScale >= 42
                             && cardItem.height * snapshotScale >= 22
@@ -4448,8 +4474,28 @@ FocusScope {
                         enabled: cardItem.editingMarkdown || (cardItem.editingText && root.inputEnabled)
 
                         function loadNote(silent, reuseLayout) {
-                            noteLoaded = !!cardItem.referenceUrl && item.loadFile(cardItem.referenceUrl, silent, reuseLayout)
+                            // Reading a note that is still in the cloud would freeze the app until it downloads.
+                            noteDownloading = !!cardItem.referenceUrl && !CloudFiles.ensureLocal(cardItem.referenceUrl)
+                            noteLoaded = !noteDownloading && !!cardItem.referenceUrl
+                                && item.loadFile(cardItem.referenceUrl, silent, reuseLayout)
                             return noteLoaded
+                        }
+
+                        Connections {
+                            target: inlineMarkdown.noteDownloading ? CloudFiles : null
+                            function onFileDownloaded(file, ok) {
+                                if (file !== cardItem.referenceUrl)
+                                    return
+                                inlineMarkdown.noteDownloading = false
+                                if (!ok) {
+                                    markdownCapture.missingKey = markdownCapture.key
+                                    markdownCapture.failedKey = markdownCapture.key
+                                    return
+                                }
+                                if (inlineMarkdown.item)
+                                    inlineMarkdown.loadNote(true)
+                                markdownCapture.noteRevision++
+                            }
                         }
 
                         onLoaded: {

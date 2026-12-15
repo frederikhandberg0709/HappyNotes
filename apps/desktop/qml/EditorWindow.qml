@@ -278,6 +278,11 @@ AppearanceWindow {
     }
     property var activeTabInfo: null
     property var activeTabView: null
+    // Callbacks of files opened while they download from the cloud, run once they are open.
+    property var pendingOpenCallbacks: ({})
+    // The selected note or canvas is still downloading from the cloud.
+    readonly property bool activeTabDownloading: !activeTabView && !!activeTabInfo && !!activeTabInfo.fileUrl
+        && CloudFiles.pendingCount >= 0 && CloudFiles.isDownloading(activeTabInfo.fileUrl)
     onActiveTabViewChanged: {
         if (toastOverlay.replacesBottomControls)
             toastOverlay.dismiss();
@@ -739,6 +744,13 @@ AppearanceWindow {
         target: tabManager
         function onRevisionChanged() {
             window.syncTabState();
+        }
+    }
+
+    Connections {
+        target: CloudFiles
+        function onFileDownloaded(file, ok) {
+            window.handleCloudFileDownloaded(file, ok);
         }
     }
 
@@ -1364,7 +1376,8 @@ AppearanceWindow {
 
         const selectedId = tabManager.isHomeSelected ? 0 : tabManager.selectedTabId;
         if (!restoringSessionTabs && selectedId > 0 && !tabViews[selectedId]
-                && activeTabInfo && activeTabInfo.fileUrl && activeTabInfo.fileUrl.length > 0) {
+                && activeTabInfo && activeTabInfo.fileUrl && activeTabInfo.fileUrl.length > 0
+                && fileReadyToOpen(activeTabInfo.fileUrl, fileTabKind(activeTabInfo.fileUrl, activeTabInfo.kind))) {
             const kind = fileTabKind(activeTabInfo.fileUrl, activeTabInfo.kind);
             const view = prepareFileTabView(activeTabInfo.fileUrl, activeTabInfo.title || "", kind, false);
             if (view) {
@@ -1464,6 +1477,33 @@ AppearanceWindow {
 
     function createNoteTabView(tabId) {
         return tabViewFactory.createTabView("note", window, tabId);
+    }
+
+    // Notes and canvases are read as soon as their tab view is made, which would freeze the
+    // app while a cloud provider downloads the file. Such a tab shows a loading indicator
+    // until the file is local, and gets its view then.
+    function fileReadyToOpen(url, kind) {
+        return (kind !== "note" && kind !== "canvas") || CloudFiles.ensureLocal(url);
+    }
+
+    function handleCloudFileDownloaded(url, ok) {
+        const tabId = tabManager.findTabIdByUrl(url);
+        const onOpened = pendingOpenCallbacks[url];
+        delete pendingOpenCallbacks[url];
+        // Other tabs without a view try again when they are selected.
+        if (tabId <= 0 || tabViews[tabId] || tabManager.isHomeSelected || tabId !== tabManager.selectedTabId)
+            return;
+        if (!ok) {
+            const info = tabManager.tabById(tabId);
+            performCloseTab(tabId);
+            showFileError(qsTr("Could not open file"),
+                qsTr("“%1” could not be downloaded. Check your internet connection and try again.")
+                    .arg(info?.title || decodeURIComponent(url.split("/").pop())));
+            return;
+        }
+        syncTabState();
+        if (onOpened && tabViews[tabId])
+            onOpened();
     }
 
     function prepareFileTabView(url, name, kind, silent) {
@@ -1722,6 +1762,14 @@ AppearanceWindow {
             return;
         }
 
+        if (!fileReadyToOpen(url, kind)) {
+            // The tab opens right away and loads once the file has downloaded.
+            const pending = tabManager.openFileTab(url, name, kind);
+            if (pending && pending.tabId > 0 && onOpened)
+                pendingOpenCallbacks[url] = onOpened;
+            return;
+        }
+
         const view = prepareFileTabView(url, name, kind, false);
         if (!view)
             return;
@@ -1749,7 +1797,8 @@ AppearanceWindow {
             return;
 
         let view = null;
-        if (entry.tabId < 0) {
+        // A file still downloading gets its view once it is local, like a newly opened one.
+        if (entry.tabId < 0 && fileReadyToOpen(entry.url, fileTabKind(entry.url, entry.kind))) {
             view = prepareFileTabView(entry.url, entry.name, entry.kind, false);
             if (!view)
                 return;
@@ -1764,6 +1813,7 @@ AppearanceWindow {
         if (view) {
             installFileTabView(tabId, view);
         } else {
+            syncTabState();
             dismissHoverPreview("all", true, false);
             if (activeDocumentView)
                 Qt.callLater(activeDocumentView.focusEditor);
@@ -4809,6 +4859,36 @@ AppearanceWindow {
                 onOpenFolderRequested: window.workspace ? window.launchWindowRequested() : folderDialog.open()
                 onOpenFileRequested: openDialog.open()
                 onNewTabRequested: window.openEmptyTab()
+            }
+
+            // A note or canvas that is downloading from the cloud before it can open.
+            ColumnLayout {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: tabBar.height / 2
+                spacing: 10
+                visible: window.activeTabDownloading
+
+                BusyIndicator {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: 28
+                    implicitHeight: 28
+                    running: parent.visible
+                }
+
+                FileDisplayNameLabel {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: Math.min(implicitWidth, 360)
+                    baseName: window.activeTabInfo?.baseName ?? ""
+                    visibleExtension: window.activeTabInfo?.visibleExtension ?? ""
+                    font.pixelSize: 13
+                }
+
+                Label {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: qsTr("Downloading…")
+                    font.pixelSize: 11
+                    color: Qt.alpha(window.palette.windowText, 0.6)
+                }
             }
 
             EmptyTabView {

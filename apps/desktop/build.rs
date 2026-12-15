@@ -117,6 +117,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/editor_document.cpp");
     println!("cargo:rerun-if-changed=src/link_thumbnail.h");
     println!("cargo:rerun-if-changed=src/link_thumbnail.cpp");
+    println!("cargo:rerun-if-changed=src/cloud_files.h");
+    println!("cargo:rerun-if-changed=src/cloud_files.cpp");
     println!("cargo:rerun-if-changed=src/media_image.h");
     println!("cargo:rerun-if-changed=src/media_image.cpp");
     println!("cargo:rerun-if-changed=src/media_viewer_scroll.h");
@@ -297,6 +299,8 @@ fn main() {
         "src/app_lifecycle.cpp",
         "src/appearance_settings.h",
         "src/appearance_settings.cpp",
+        "src/cloud_files.h",
+        "src/cloud_files.cpp",
         "src/general_settings.h",
         "src/general_settings.cpp",
         "src/link_thumbnail.h",

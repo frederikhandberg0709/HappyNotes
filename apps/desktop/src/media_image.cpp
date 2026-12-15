@@ -1,4 +1,5 @@
 #include "media_image.h"
+#include "cloud_files.h"
 #include "link_thumbnail.h"
 #ifdef Q_OS_MACOS
 #include "macos_video_thumbnail.h"
@@ -40,6 +41,7 @@
 
 void registerMediaQmlTypes()
 {
+    registerCloudFilesQmlType();
     qmlRegisterType<LinkThumbnailStore>("Notes.Editor", 1, 0, "LinkThumbnailStore");
     qmlRegisterType<MediaImageStore>("Notes.Editor", 1, 0, "MediaImageStore");
     qmlRegisterType<RoundedMediaImage>("Notes.Editor", 1, 0, "RoundedMediaImage");
@@ -652,6 +654,8 @@ QSizeF computeThumbnailPreviewSize(qreal naturalWidth, qreal naturalHeight)
 MediaImageStore::MediaImageStore(QObject *parent)
     : QObject(parent)
 {
+    connect(CloudFiles::instance(), &CloudFiles::fileDownloaded,
+            this, &MediaImageStore::onCloudFileDownloaded);
 }
 
 MediaImageStore::~MediaImageStore()
@@ -1080,6 +1084,8 @@ void MediaImageStore::enqueueVideoPoster(const QString &localPath,
                                          const QString &freshnessKey,
                                          int noteGeneration)
 {
+    if (waitForCloudFile(localPath, {CloudWaiter::VideoPoster, {}, freshnessKey, {}, noteGeneration}))
+        return;
 #ifdef Q_OS_MACOS
     const QString posterKey = buildVideoPosterKey(freshnessKey);
     if (inFlight_.contains(posterKey))
@@ -1118,6 +1124,11 @@ void MediaImageStore::enqueueVideoThumbnail(const QString &fileUrl,
                                             const QString &freshnessKey,
                                             qreal devicePixelRatio)
 {
+    if (source.isLocalFile()
+        && waitForCloudFile(source.toLocalFile(),
+                            {CloudWaiter::VideoThumbnail, fileUrl, freshnessKey, {}, 0})) {
+        return;
+    }
 #ifdef Q_OS_MACOS
     if (source.isLocalFile()) {
         const QString posterKey = buildVideoPosterKey(freshnessKey);
@@ -1315,6 +1326,60 @@ void MediaImageStore::onVideoTimeout()
         failActiveVideoJob();
 }
 
+bool MediaImageStore::waitForCloudFile(const QString &localPath, const CloudWaiter &waiter)
+{
+    // Decoding an evicted file would hold a decode worker until the download finishes, so
+    // other media would queue behind it. The download runs on its own threads instead.
+    if (CloudFiles::instance()->ensureLocal(localPath))
+        return false;
+    QList<CloudWaiter> &waiters = cloudWaiters_[localPath];
+    const bool known = std::any_of(waiters.cbegin(), waiters.cend(), [&](const CloudWaiter &other) {
+        return other.kind == waiter.kind && other.fileUrl == waiter.fileUrl
+            && other.freshnessKey == waiter.freshnessKey && other.cacheKey == waiter.cacheKey
+            && other.noteGeneration == waiter.noteGeneration;
+    });
+    if (!known)
+        waiters.append(waiter);
+    return true;
+}
+
+void MediaImageStore::onCloudFileDownloaded(const QString &localPath, bool ok)
+{
+    const QList<CloudWaiter> waiters = cloudWaiters_.take(localPath);
+    for (const CloudWaiter &waiter : waiters) {
+        switch (waiter.kind) {
+        case CloudWaiter::Media:
+            if (!ok) {
+                onDecodeFinished(waiter.noteGeneration, waiter.freshnessKey, waiter.cacheKey,
+                                 waiter.cacheKey, false, 0, 0, {});
+            } else if (waiter.noteGeneration == currentNoteGeneration_) {
+                // The view asks again and the decode now finds the file local.
+                emit mediaUpdated(waiter.noteGeneration, waiter.freshnessKey);
+            }
+            break;
+        case CloudWaiter::Thumbnail:
+            if (ok)
+                emit thumbnailUpdated(waiter.fileUrl);
+            else
+                onThumbnailDecodeFinished(waiter.fileUrl, waiter.freshnessKey, waiter.cacheKey,
+                                          waiter.cacheKey, false, 0, 0, {});
+            break;
+        case CloudWaiter::VideoPoster:
+        case CloudWaiter::VideoThumbnail: {
+            const bool thumbnail = waiter.kind == CloudWaiter::VideoThumbnail;
+            if (!ok)
+                onAsyncVideoDecoded(thumbnail, waiter.fileUrl, waiter.freshnessKey,
+                                    waiter.noteGeneration, false, 0, 0, {});
+            else if (thumbnail)
+                emit thumbnailUpdated(waiter.fileUrl);
+            else if (waiter.noteGeneration == currentNoteGeneration_)
+                emit mediaUpdated(waiter.noteGeneration, waiter.freshnessKey);
+            break;
+        }
+        }
+    }
+}
+
 void MediaImageStore::enqueueDecode(const QString &localPath,
                                     const QString &freshnessKey,
                                     const QString &cacheKey,
@@ -1330,6 +1395,8 @@ void MediaImageStore::enqueueDecode(const QString &localPath,
                                     bool clampBlockHeight)
 {
     if (inFlight_.contains(cacheKey))
+        return;
+    if (waitForCloudFile(localPath, {CloudWaiter::Media, {}, freshnessKey, cacheKey, noteGeneration}))
         return;
     inFlight_.insert(cacheKey);
 
@@ -1360,6 +1427,8 @@ void MediaImageStore::enqueueThumbnailDecode(const QString &fileUrl,
                                              qreal dpr)
 {
     if (inFlight_.contains(cacheKey))
+        return;
+    if (waitForCloudFile(localPath, {CloudWaiter::Thumbnail, fileUrl, freshnessKey, cacheKey, 0}))
         return;
     inFlight_.insert(cacheKey);
 

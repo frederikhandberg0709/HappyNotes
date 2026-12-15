@@ -420,7 +420,8 @@ impl ffi::CanvasFile {
         let lookup = || {
             let path = local_path(url).ok()?;
             let root = snapshot_root(&path, workspace).ok()?;
-            read_snapshot(&path, &root, CANVAS_SNAPSHOT_VERSION, style, |revision| {
+            // The revision check only reads file metadata, so only the snapshot is read.
+            read_snapshot(&path, &root, &[], CANVAS_SNAPSHOT_VERSION, style, |revision| {
                 snapshot_is_current(&path, &root, revision)
             })
         };

@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use cxx_qt_lib::{QImage, QString, QUrl};
 use notes_core::storage::{
-    snapshot_path, snapshot_root as core_snapshot_root, write_file_atomically,
+    path_is_dataless, snapshot_path, snapshot_root as core_snapshot_root, write_file_atomically,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::local_note::local_path;
+use crate::local_note::{local_path, path_url};
 
 #[cxx::bridge]
 mod ffi {
@@ -39,14 +39,31 @@ pub(crate) fn encode_png(image: &QImage, (width, height): (i32, i32)) -> Option<
     (!bytes.is_empty()).then(|| bytes.as_slice().to_vec())
 }
 
+/// Looks up the cached snapshot of `path`.
+///
+/// Reading the snapshot, or a `sources` file `revision_is_current` reads, blocks while
+/// its cloud provider downloads it. When any of them is not downloaded, this returns
+/// `{"status": "download", "files": [...]}` with their URLs instead, so the caller can
+/// download them in the background and look again.
 pub(crate) fn read_snapshot(
     path: &Path,
     root: &Path,
+    sources: &[&Path],
     version: u64,
     style: &QString,
     revision_is_current: impl FnOnce(&Value) -> bool,
 ) -> Option<QString> {
     let snapshot = snapshot_path(path, root, false)?;
+    let downloads: Vec<String> = std::iter::once(snapshot.as_path())
+        .chain(sources.iter().copied())
+        .filter(|file| path_is_dataless(file))
+        .filter_map(|file| path_url(file).map(|url| String::from(&url)))
+        .collect();
+    if !downloads.is_empty() {
+        return Some(QString::from(
+            json!({ "status": "download", "files": downloads }).to_string(),
+        ));
+    }
     let metadata: Value = serde_json::from_str(&String::from(&ffi::read_snapshot_metadata(
         &QString::from(snapshot.to_str()?),
     )))

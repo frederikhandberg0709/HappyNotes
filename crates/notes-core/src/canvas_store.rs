@@ -19,8 +19,8 @@ use crate::{
     },
     reading_selected_text,
     storage::{
-        file_contents_match, file_size_and_modified_ns, read_file, same_path, snapshot_root,
-        write_file_atomically,
+        file_contents_match, file_size_and_modified_ns, path_is_dataless, read_file, same_path,
+        snapshot_root, write_file_atomically,
     },
     web_media::{self, MediaDestination},
     workspace::{
@@ -676,10 +676,15 @@ impl CanvasStore {
         }
     }
 
-    /// Reads the beginning of a referenced Markdown note as plain text.
+    /// Reads the beginning of a referenced Markdown note as plain text. Returns `None` for
+    /// a note that is not downloaded from the cloud, since reading it would block.
     pub fn note_excerpt(&self, reference: &str) -> Option<String> {
         const EXCERPT_BYTES: u64 = 2048;
-        let file = fs::File::open(self.resolve_reference(reference)?).ok()?;
+        let path = self.resolve_reference(reference)?;
+        if path_is_dataless(&path) {
+            return None;
+        }
+        let file = fs::File::open(path).ok()?;
         let mut bytes = Vec::new();
         file.take(EXCERPT_BYTES).read_to_end(&mut bytes).ok()?;
         let source = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");

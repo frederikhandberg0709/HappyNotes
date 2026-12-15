@@ -156,6 +156,55 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     read().map_err(|error| error.to_string())
 }
 
+/// Apple APFS / File Provider flag marking cloud-evicted (dataless) files whose
+/// contents are not downloaded locally.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+const SF_DATALESS: u32 = 0x4000_0000;
+
+/// Returns `true` when `meta` describes a file whose contents live only in the cloud
+/// (iCloud Drive, Dropbox and other File Providers evict files to save space).
+///
+/// Reading such a file blocks the calling thread until the provider has downloaded it,
+/// so callers on a UI thread must check this first and download it elsewhere. Reading
+/// the metadata itself never downloads anything.
+#[cfg(target_os = "macos")]
+pub fn is_dataless(meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    (meta.st_flags() & SF_DATALESS) != 0
+}
+
+#[cfg(target_os = "ios")]
+pub fn is_dataless(meta: &fs::Metadata) -> bool {
+    use std::os::ios::fs::MetadataExt;
+    (meta.st_flags() & SF_DATALESS) != 0
+}
+
+/// Windows Cloud Files placeholders (OneDrive, iCloud for Windows, Google Drive) whose
+/// contents are fetched when the file is read.
+#[cfg(windows)]
+pub fn is_dataless(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    meta.file_attributes()
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", windows)))]
+pub fn is_dataless(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// Returns `true` when the file at `path` exists but is not downloaded locally.
+/// See [`is_dataless`].
+pub fn path_is_dataless(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && is_dataless(&meta))
+}
+
 /// Returns `true` when `path` is readable as a regular file and its bytes match `expected`.
 pub fn file_contents_match(path: &Path, expected: &[u8]) -> bool {
     read_file(path).is_ok_and(|bytes| bytes == expected)
@@ -367,6 +416,19 @@ mod tests {
             PathBuf::from("/tmp/happynotes-test/settings.json")
         );
         assert_eq!(paths.cache_dir, PathBuf::from("/tmp/happynotes-test/cache"));
+    }
+
+    #[test]
+    fn local_files_folders_and_missing_paths_are_not_dataless() {
+        let dir = temp_dir("notes_core_dataless");
+        let file = dir.join("photo.png");
+        fs::write(&file, b"png").unwrap();
+
+        assert!(!path_is_dataless(&file));
+        assert!(!path_is_dataless(&dir));
+        assert!(!path_is_dataless(&dir.join("missing.png")));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
