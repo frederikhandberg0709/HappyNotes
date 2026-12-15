@@ -355,6 +355,13 @@ final class WorkspaceOperationsTests: XCTestCase {
         XCTAssertEqual(initialRows.map(\.isExpanded), [false, false])
         XCTAssertFalse(split.fileBrowser.tapDisclosureButtonForTesting(forPath: rootNoteURL.path))
 
+        // Chevron hit area reaches all the way to the trailing edge (and full height) of the folder row,
+        // without intercepting taps on the folder label itself.
+        XCTAssertTrue(split.fileBrowser.disclosureHitTestForTesting(forPath: projectsURL.path, trailingInset: 2, verticalFraction: 0.5))
+        XCTAssertTrue(split.fileBrowser.disclosureHitTestForTesting(forPath: projectsURL.path, trailingInset: 2, verticalFraction: 0.05))
+        XCTAssertTrue(split.fileBrowser.disclosureHitTestForTesting(forPath: projectsURL.path, trailingInset: 2, verticalFraction: 0.95))
+        XCTAssertFalse(split.fileBrowser.disclosureHitTestForTesting(forPath: projectsURL.path, trailingInset: 160, verticalFraction: 0.5))
+
         // Tap the chevron on Projects: expands inline without pushing a subfolder controller.
         XCTAssertTrue(split.fileBrowser.tapDisclosureButtonForTesting(forPath: projectsURL.path))
         try await waitUntil {

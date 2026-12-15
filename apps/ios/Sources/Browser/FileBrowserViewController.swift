@@ -1243,6 +1243,20 @@ final class FileBrowserViewController: UIViewController {
         return cell.tapDisclosureForTesting()
     }
 
+    func disclosureHitTestForTesting(forPath path: String, trailingInset: CGFloat, verticalFraction: CGFloat = 0.5) -> Bool {
+        let key = BookmarkManager.normalizePath(path)
+        guard let indexPath = dataSource.indexPath(for: key) else { return false }
+        collectionView.layoutIfNeeded()
+        guard let cell = collectionView.cellForItem(at: indexPath) as? FileBrowserCell else {
+            return false
+        }
+        let point = CGPoint(
+            x: cell.bounds.maxX - trailingInset,
+            y: cell.bounds.height * verticalFraction
+        )
+        return cell.disclosureHitTestForTesting(at: point)
+    }
+
     func slideTransitionFramesForTesting(
         direction: Bool,
         anchorFrame: CGRect,
@@ -2060,6 +2074,7 @@ private final class FileBrowserCell: UICollectionViewListCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         indentationWidth = 20
+        disclosureButton.enclosingCell = self
         configureDropHighlightView()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: Self, _) in
             cell.updateDropHighlightColors()
@@ -2075,6 +2090,19 @@ private final class FileBrowserCell: UICollectionViewListCell {
         super.layoutSubviews()
         dropHighlightView.frame = bounds.insetBy(dx: 4, dy: 2)
         bringSubviewToFront(dropHighlightView)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if isShowingDisclosure,
+           bounds.contains(point),
+           !disclosureButton.isHidden,
+           disclosureButton.isUserInteractionEnabled,
+           disclosureButton.alpha > 0.01,
+           disclosureButton.expandedHitRect(in: self).contains(point)
+        {
+            return disclosureButton
+        }
+        return super.hitTest(point, with: event)
     }
 
     override func tintColorDidChange() {
@@ -2196,10 +2224,20 @@ private final class FileBrowserCell: UICollectionViewListCell {
         disclosureButton.sendActions(for: .touchUpInside)
         return true
     }
+
+    func disclosureHitTestForTesting(at pointInCell: CGPoint) -> Bool {
+        guard isShowingDisclosure else { return false }
+        guard let hit = hitTest(pointInCell, with: nil), hit === disclosureButton else {
+            return false
+        }
+        let pointInButton = disclosureButton.convert(pointInCell, from: self)
+        return disclosureButton.point(inside: pointInButton, with: nil)
+    }
 }
 
 private final class FolderDisclosureButton: UIControl, UIPointerInteractionDelegate {
     private let chevronImageView = UIImageView()
+    weak var enclosingCell: UIView?
     var onTap: (() -> Void)?
 
     override var intrinsicContentSize: CGSize {
@@ -2222,6 +2260,34 @@ private final class FolderDisclosureButton: UIControl, UIPointerInteractionDeleg
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         intrinsicContentSize
+    }
+
+    func expandedHitRect(in cell: UIView) -> CGRect {
+        let frameInCell = cell.convert(bounds, from: self)
+        let isRTL = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        if isRTL {
+            return CGRect(
+                x: cell.bounds.minX,
+                y: cell.bounds.minY,
+                width: max(frameInCell.width, frameInCell.maxX - cell.bounds.minX),
+                height: cell.bounds.height
+            )
+        }
+        return CGRect(
+            x: frameInCell.minX,
+            y: cell.bounds.minY,
+            width: max(frameInCell.width, cell.bounds.maxX - frameInCell.minX),
+            height: cell.bounds.height
+        )
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) {
+            return true
+        }
+        guard let cell = enclosingCell else { return false }
+        let pointInCell = cell.convert(point, from: self)
+        return expandedHitRect(in: cell).contains(pointInCell)
     }
 
     @available(*, unavailable)
