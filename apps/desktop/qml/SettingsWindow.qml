@@ -1676,6 +1676,26 @@ AppearanceWindow {
                         }
 
                         SettingsGroup {
+                            page: SettingsWindow.Canvas
+                            title: qsTr("Navigation")
+
+                            SettingRow {
+                                id: canvasMinimapRow
+                                title: qsTr("Show minimap")
+                                description: qsTr("Show an overview of the whole canvas in the corner, with a frame around the part you are looking at. Click or drag in it to move there.")
+                                searchKeywords: qsTr("canvas minimap overview map navigator viewport navigation")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: GeneralSettings.canvasMinimap
+                                    onToggled: GeneralSettings.canvasMinimap = checked
+                                    Accessible.name: canvasMinimapRow.title
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
                             page: SettingsWindow.Experimental
                             title: qsTr("Window layout")
 

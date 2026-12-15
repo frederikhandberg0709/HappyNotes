@@ -515,6 +515,8 @@ impl From<GeneralSettingsDto> for GeneralSettings {
             sidebar_border_opacity: value.sidebar_border_opacity,
             space_switcher_in_sidebar: value.space_switcher_in_sidebar,
             canvas_name_labels: value.canvas_name_labels,
+            // Desktop only, so mobile settings leave it at its default.
+            canvas_minimap: GeneralSettings::default().canvas_minimap,
         }
     }
 }

@@ -57,6 +57,7 @@ GeneralSettings::GeneralSettings(QObject *parent)
     sidebarBorderOpacity_ = snapshot.sidebar_border_opacity;
     spaceSwitcherInSidebar_ = snapshot.space_switcher_in_sidebar;
     canvasNameLabels_ = snapshot.canvas_name_labels;
+    canvasMinimap_ = snapshot.canvas_minimap;
 }
 
 void GeneralSettings::persist()
@@ -73,6 +74,7 @@ void GeneralSettings::persist()
     snapshot.sidebar_border_opacity = sidebarBorderOpacity_;
     snapshot.space_switcher_in_sidebar = spaceSwitcherInSidebar_;
     snapshot.canvas_name_labels = canvasNameLabels_;
+    snapshot.canvas_minimap = canvasMinimap_;
 
     const auto saved = notes_settings::save_general_settings(snapshot);
     autoSave_ = saved.auto_save;
@@ -86,6 +88,7 @@ void GeneralSettings::persist()
     sidebarBorderOpacity_ = saved.sidebar_border_opacity;
     spaceSwitcherInSidebar_ = saved.space_switcher_in_sidebar;
     canvasNameLabels_ = saved.canvas_name_labels;
+    canvasMinimap_ = saved.canvas_minimap;
 }
 
 void GeneralSettings::setAutoSave(bool enabled)
@@ -244,4 +247,13 @@ void GeneralSettings::setCanvasNameLabels(bool enabled)
     canvasNameLabels_ = enabled;
     persist();
     emit canvasNameLabelsChanged();
+}
+
+void GeneralSettings::setCanvasMinimap(bool enabled)
+{
+    if (canvasMinimap_ == enabled)
+        return;
+    canvasMinimap_ = enabled;
+    persist();
+    emit canvasMinimapChanged();
 }

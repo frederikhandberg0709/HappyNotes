@@ -3722,6 +3722,13 @@ AppearanceWindow {
                 checked: AppearanceSettings.canvasObjectGuidelines
                 onTriggered: AppearanceSettings.canvasObjectGuidelines = checked
             }
+            Action {
+                text: qsTr("Show Minimap")
+                enabled: window.active && !window.modalBlocked
+                checkable: true
+                checked: GeneralSettings.canvasMinimap
+                onTriggered: GeneralSettings.canvasMinimap = checked
+            }
             MenuSeparator {}
             Action {
                 text: qsTr("Show File Details on Hover")

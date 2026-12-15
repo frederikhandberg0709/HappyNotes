@@ -976,6 +976,49 @@ FocusScope {
         zoomAt(factor, viewport.width / 2, viewport.height / 2)
     }
 
+    // The middle of the part of the canvas clear of floating sidebars, in viewport coordinates.
+    function visibleCenter() {
+        return Qt.point(leftInset + Math.max(1, viewport.width - leftInset - rightInset) / 2, viewport.height / 2)
+    }
+
+    // Moves the view, keeping its zoom, so a canvas point is in the middle of it.
+    function centerViewOn(point, animated) {
+        zoomAnimation.stop()
+        cancelCameraFlight()
+        const center = visibleCenter()
+        if (!animated) {
+            setCamera(center.x - point.x * zoom, center.y - point.y * zoom, zoom)
+            return
+        }
+        cameraFlight = {
+            anchor: point,
+            fromPoint: Qt.point(offsetX + point.x * zoom, offsetY + point.y * zoom),
+            toPoint: center,
+            fromZoom: zoom,
+            toZoom: zoom,
+            done: () => {}
+        }
+        cameraFlightProgress = 0
+        cameraFlightAnimation.restart()
+    }
+
+    // Scrolling over the minimap pans or zooms the canvas the way it does over the canvas itself.
+    function minimapWheel(event) {
+        if (!zoomEnabled || panArea.pressed)
+            return
+        const zoomGesture = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
+        const hasPixelDelta = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0
+        const trackpadScroll = hasPixelDelta && (event.phase !== Qt.NoScrollPhase
+            || event.device.type === PointerDevice.TouchPad)
+        if (trackpadScroll && !zoomGesture) {
+            zoomAnimation.stop()
+            panBy(event.pixelDelta.x, event.pixelDelta.y)
+        } else {
+            const center = visibleCenter()
+            zoomWithWheel(event, center)
+        }
+    }
+
     function animateCenterZoom(factor) {
         // Repeated shortcuts step from the pending destination while animating from the visible zoom.
         const destination = zoomAnimation.running ? zoomAnimation.to : zoom
@@ -5076,7 +5119,6 @@ FocusScope {
         required property string shortcutSequence
         property bool showsPlus: false
         property bool canZoom: true
-        readonly property bool blurAvailable: GraphicsInfo.api !== GraphicsInfo.Software
         readonly property bool visuallyPressed: down || shortcutPressTimer.running
 
         enabled: canZoom
@@ -5112,90 +5154,26 @@ FocusScope {
             id: surface
 
             readonly property real cornerRadius: 10
-            readonly property real blurPadding: 24
 
             scale: button.visuallyPressed ? 0.92 : button.hovered && button.enabled ? 1.10 : 1
             Behavior on scale {
                 NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
             }
 
-            ShaderEffectSource {
-                id: backdrop
-                anchors.fill: mask
-                visible: false
-                sourceItem: button.blurAvailable && button.visible ? viewport : null
-                // Include pixels beyond the rounded mask so blur can sample across its edges.
-                sourceRect: {
-                    const w = (surface.width + 2 * surface.blurPadding) * surface.scale
-                    const h = (surface.height + 2 * surface.blurPadding) * surface.scale
+            CanvasGlassSurface {
+                anchors.fill: parent
+                backdropSource: button.visible ? viewport : null
+                backdropRect: {
+                    const w = (surface.width + 2 * blurPadding) * surface.scale
+                    const h = (surface.height + 2 * blurPadding) * surface.scale
                     const x = zoomControls.x + button.x + button.width / 2 - viewport.x
                     const y = zoomControls.y + button.y + button.height / 2 - viewport.y
                     return Qt.rect(x - w / 2, y - h / 2, w, h)
                 }
-                // Capture at 1x logical size: cheaper, and the blur radius is in texture pixels,
-                // so a Retina-resolution capture would halve how strong the frosting looks.
-                textureSize: Qt.size(Math.max(1, Math.round(mask.width)), Math.max(1, Math.round(mask.height)))
-                smooth: true
-                wrapMode: ShaderEffectSource.ClampToEdge
-            }
-
-            Item {
-                id: mask
-                anchors.fill: parent
-                anchors.margins: -surface.blurPadding
-                visible: false
-                layer.enabled: button.blurAvailable
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: surface.blurPadding
-                    radius: surface.cornerRadius
-                }
-            }
-
-            // Translucent window styles show the desktop through the button, so blur it natively.
-            NativeBlurRegion {
-                anchors.fill: parent
-                active: AppearanceSettings.translucent && zoomControls.shown && zoomControls.opacity > 0.15
                 cornerRadius: surface.cornerRadius
-                blurRadius: GeneralSettings.sidebarBlurRadius
-                dark: AppearanceSettings.darkTheme
-            }
-
-            // The canvas background is drawn by the window, outside the captured viewport, so the
-            // capture is transparent between cards. Without an opaque base, blurred text becomes a
-            // faint smear and the sharp text underneath shows straight through. Translucent window
-            // styles skip it so the button shows what is behind the window, like the sidebar.
-            Rectangle {
-                anchors.fill: parent
-                radius: surface.cornerRadius
-                visible: button.blurAvailable && !AppearanceSettings.translucent
-                color: colors.window
-            }
-
-            MultiEffect {
-                anchors.fill: mask
-                visible: button.blurAvailable
-                source: backdrop
-                autoPaddingEnabled: false
-                blurEnabled: true
-                blur: 1
-                // The capture is at 1x while sidebars blur a half-resolution capture,
-                // so two thirds of the setting keeps the default at the original 32.
-                blurMax: Math.max(4, Math.round(GeneralSettings.sidebarBlurRadius * 2 / 3))
-                maskEnabled: true
-                maskSource: mask
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: surface.cornerRadius
-                color: Qt.rgba(0.10, 0.10, 0.12, !button.blurAvailable ? 0.85
+                nativeBlurActive: AppearanceSettings.translucent && zoomControls.shown && zoomControls.opacity > 0.15
+                tint: Qt.rgba(0.10, 0.10, 0.12, !blurAvailable ? 0.85
                     : button.visuallyPressed ? 0.63 : button.hovered ? 0.48 : 0.56)
-                border.color: Qt.rgba(1, 1, 1, 0.23)
-                Behavior on color {
-                    ColorAnimation { duration: 150; easing.type: Easing.OutCubic }
-                }
             }
 
             ControlsImpl.ColorImage {
@@ -5211,6 +5189,55 @@ FocusScope {
                 opacity: button.canZoom ? 1 : 0.4
             }
         }
+    }
+
+    CanvasMinimap {
+        id: minimap
+        readonly property bool wanted: GeneralSettings.canvasMinimap && !root.snapshotMode && root.cards.length > 0
+        readonly property real visibleWidth: viewport.width - root.leftInset - root.rightInset
+        // Beside the zoom controls when there is room, otherwise above them.
+        readonly property bool besideControls: x + width + 16 <= zoomControls.x
+        readonly property real bottomEdge: besideControls
+            ? viewport.y + viewport.height - zoomControls.bottomMargin
+            : zoomControls.y - zoomControls.slideOffset - 10
+        readonly property bool fits: width >= 140 && bottomEdge - height >= viewport.y + 16
+        readonly property bool shown: wanted && zoomControls.shown && fits
+        property real slideOffset: shown ? 0 : 14
+
+        width: Math.min(224, Math.round(visibleWidth - 32))
+        height: 148
+        x: Math.round(viewport.x + root.leftInset + 16)
+        y: bottomEdge - height + slideOffset
+        opacity: shown ? 1 : 0
+        visible: opacity > 0.001
+        enabled: shown && root.zoomEnabled
+
+        Behavior on slideOffset {
+            NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+        }
+        Behavior on opacity {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        model: cardModel
+        folderMembers: root.folderMembers
+        selectedIds: root.selectedIds
+        contentBounds: root.contentBounds(root.cards)
+        viewRect: Qt.rect((root.leftInset - root.offsetX) / root.zoom, -root.offsetY / root.zoom,
+            Math.max(1, viewport.width - root.leftInset - root.rightInset) / root.zoom,
+            Math.max(1, viewport.height) / root.zoom)
+        selectionOffset: Qt.point(root.cardDragDelta.x / root.zoom, root.cardDragDelta.y / root.zoom)
+        mediaStore: root.mediaStore
+        linkThumbnails: root.linkThumbnailStore
+        mediaFreshnessKey: card => root.mediaFreshnessKey(card)
+        noteExcerpt: reference => file.noteExcerpt(reference)
+        webPreviewSource: card => root.webPreviewSource(card)
+        backdropSource: visible ? viewport : null
+        backdropRect: Qt.rect(x - viewport.x - blurPadding, y - viewport.y - blurPadding,
+            width + 2 * blurPadding, height + 2 * blurPadding)
+        nativeBlurActive: AppearanceSettings.translucent && shown && opacity > 0.15
+        onCenterRequested: (canvasPoint, animated) => root.centerViewOn(canvasPoint, animated)
+        onWheelReceived: event => root.minimapWheel(event)
     }
 
     RowLayout {

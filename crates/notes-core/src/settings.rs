@@ -199,6 +199,7 @@ pub struct GeneralSettings {
     pub sidebar_border_opacity: f64,
     pub space_switcher_in_sidebar: bool,
     pub canvas_name_labels: bool,
+    pub canvas_minimap: bool,
 }
 
 impl Default for GeneralSettings {
@@ -215,6 +216,7 @@ impl Default for GeneralSettings {
             sidebar_border_opacity: DEFAULT_SIDEBAR_BORDER_OPACITY,
             space_switcher_in_sidebar: false,
             canvas_name_labels: false,
+            canvas_minimap: true,
         }
     }
 }

@@ -61,6 +61,7 @@ mod ffi {
         sidebar_border_opacity: f64,
         space_switcher_in_sidebar: bool,
         canvas_name_labels: bool,
+        canvas_minimap: bool,
     }
 
     struct AppearanceSettingsSnapshot {
@@ -195,6 +196,7 @@ fn general_to_snapshot(s: &GeneralSettings) -> ffi::GeneralSettingsSnapshot {
         sidebar_border_opacity: s.sidebar_border_opacity,
         space_switcher_in_sidebar: s.space_switcher_in_sidebar,
         canvas_name_labels: s.canvas_name_labels,
+        canvas_minimap: s.canvas_minimap,
     }
 }
 
@@ -211,6 +213,7 @@ fn general_from_snapshot(s: &ffi::GeneralSettingsSnapshot) -> GeneralSettings {
         sidebar_border_opacity: s.sidebar_border_opacity,
         space_switcher_in_sidebar: s.space_switcher_in_sidebar,
         canvas_name_labels: s.canvas_name_labels,
+        canvas_minimap: s.canvas_minimap,
     }
     .normalized()
 }

@@ -32,6 +32,8 @@ class GeneralSettings : public QObject {
     Q_PROPERTY(bool spaceSwitcherInSidebar READ spaceSwitcherInSidebar WRITE setSpaceSwitcherInSidebar NOTIFY spaceSwitcherInSidebarChanged)
     // Shows names below every object on the canvas, like folders do.
     Q_PROPERTY(bool canvasNameLabels READ canvasNameLabels WRITE setCanvasNameLabels NOTIFY canvasNameLabelsChanged)
+    // Shows an overview of the whole board in the corner of the canvas.
+    Q_PROPERTY(bool canvasMinimap READ canvasMinimap WRITE setCanvasMinimap NOTIFY canvasMinimapChanged)
 
 public:
     enum MediaFolderMode {
@@ -85,6 +87,9 @@ public:
     bool canvasNameLabels() const { return canvasNameLabels_; }
     void setCanvasNameLabels(bool enabled);
 
+    bool canvasMinimap() const { return canvasMinimap_; }
+    void setCanvasMinimap(bool enabled);
+
 signals:
     void autoSaveChanged();
     void mediaFolderModeChanged();
@@ -97,6 +102,7 @@ signals:
     void sidebarBorderOpacityChanged();
     void spaceSwitcherInSidebarChanged();
     void canvasNameLabelsChanged();
+    void canvasMinimapChanged();
 
 private:
     void persist();
@@ -112,6 +118,7 @@ private:
     qreal sidebarBorderOpacity_;
     bool spaceSwitcherInSidebar_;
     bool canvasNameLabels_;
+    bool canvasMinimap_;
 };
 
 #endif // NOTES_QT_EDITOR_GENERAL_SETTINGS_H
