@@ -54,6 +54,13 @@ void main() {
     // the bottom edge, so no feather is needed. Otherwise it is drawn over the
     // opaque live content: feather opacity to 0 at the bottom tail (where blur
     // is already near-zero) to guarantee zero visible seam.
-    float edgeAlpha = mix(1.0 - smoothstep(0.84, 1.0, v), 1.0, clamp(replacesContent, 0.0, 1.0));
+    if (replacesContent > 0.5) {
+        // The content under the strip is hidden entirely, so fading this overlay's
+        // alpha would let the window behind show through. Fade by blending toward
+        // the sharp capture instead, which keeps the strip as opaque as the content.
+        fragColor = mix(texture(src0, sampleUv), tinted, clamp(qt_Opacity, 0.0, 1.0));
+        return;
+    }
+    float edgeAlpha = 1.0 - smoothstep(0.84, 1.0, v);
     fragColor = tinted * (edgeAlpha * qt_Opacity);
 }

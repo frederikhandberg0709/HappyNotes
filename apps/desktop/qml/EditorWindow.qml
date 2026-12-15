@@ -4860,7 +4860,9 @@ AppearanceWindow {
             visible: tabContentLayer.active
             property variant source: tabContentLayer
             property real maskHeight: height > 0 ? Math.min(1, (navBlur.y + navBlur.height - y) / height) : 0
-            property real maskStrength: navBlur.opacity
+            // The nav blur fully replaces the strip whenever it shows and fades by
+            // blending toward the sharp capture, so the two never stack translucently.
+            property real maskStrength: navBlur.visible ? 1 : 0
             fragmentShader: "qrc:/qt/qml/Notes/Editor/shaders/content_mask.frag.qsb"
         }
 

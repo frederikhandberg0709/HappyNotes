@@ -84,7 +84,11 @@ FocusScope {
     readonly property real dismissalEnd: 2.8
     readonly property real dismissAmount: Math.abs(dismissProgress)
     readonly property real backdropOpacity: flightProgress * Math.max(0, 1 - dismissAmount / dismissalEnd)
-    readonly property real topBlurOpacity: 1 - opacity * backdropOpacity * (1 - zoomChromeProgress)
+    // Swiped media moves under the tab bar, so it needs the tab bar blur like zoomed media.
+    property real swipeChromeProgress: visible && (dismissGesture === "scroll"
+        || dismissGesture === "touchSwipe") ? 1 : 0
+    readonly property real topBlurOpacity: 1 - opacity * backdropOpacity
+        * (1 - Math.max(zoomChromeProgress, swipeChromeProgress))
     readonly property bool gestureInputEnabled: visible && !inputBlocked && !closing && !opening
         && !slideAnimation.running && !dismissing && !isScrubbing && !isDraggingVolume
     readonly property bool canNavigateByPointer: hasMediaSequence && gestureInputEnabled
@@ -207,6 +211,11 @@ FocusScope {
     }
 
     Behavior on zoomChromeProgress {
+        enabled: root.visible
+        NumberAnimation { duration: 160; easing.type: Easing.InOutQuad }
+    }
+
+    Behavior on swipeChromeProgress {
         enabled: root.visible
         NumberAnimation { duration: 160; easing.type: Easing.InOutQuad }
     }
@@ -870,7 +879,8 @@ FocusScope {
         anchors.topMargin: root.topInset
         anchors.leftMargin: root.leftInset
         anchors.rightMargin: root.rightInset
-        clip: root.isVideo || root.dismissGesture !== "" || root.slideProgress !== 0
+        // Media being swiped away may pass under the tab bar, like zoomed media does.
+        clip: root.slideProgress !== 0
         focus: true
 
         Keys.onPressed: function(event) {
