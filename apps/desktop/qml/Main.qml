@@ -69,6 +69,7 @@ QtObject {
             windowActive: tabHost.active
             linkModifierHeld: app.appLifecycle.linkModifierHeld
             modalBlocked: tabHost.modalBlocked
+            bottomControlsSuppressed: tabHost.actionPromptActive
             tooltipHost: tabHost
             searchDocked: tabHost.searchDocked
             devicePixelRatio: tabHost.screen ? tabHost.screen.devicePixelRatio : 1.0
@@ -80,8 +81,10 @@ QtObject {
                 tabHost.tabRegistry.updateTab(id, title, url || "", modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
             onToastRequested: (heading, message, isError) => tabHost.showToast(heading, message, isError)
-            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss) =>
-                tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss)
+            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss, iconName) =>
+                tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss, iconName)
+            onActionPromptConfirmRequested: tabHost.confirmActionToast()
+            onActionPromptDismissRequested: tabHost.dismissActionToast()
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onSnapshotRequested: url => tabHost.queueMarkdownSnapshot(url)
             onNoteLinkRequested: url => tabHost.openFileInTab(url, "", "note")
@@ -99,13 +102,16 @@ QtObject {
             textBaseFontSize: tabHost.font.pointSize
             linkModifierHeld: app.appLifecycle.linkModifierHeld
             modalBlocked: tabHost.modalBlocked
+            bottomControlsSuppressed: tabHost.actionPromptActive
             tooltipHost: tabHost
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url, modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
             onToastRequested: (heading, message, isError) => tabHost.showToast(heading, message, isError)
-            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss) =>
-                tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss)
+            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss, iconName) =>
+                tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss, iconName)
+            onActionPromptConfirmRequested: tabHost.confirmActionToast()
+            onActionPromptDismissRequested: tabHost.dismissActionToast()
             onFileSavedAs: url => tabHost.revealSavedTabFile(url)
             onFileRequested: url => tabHost.openFileInTab(url, "", "")
             onMarkdownSaved: url => tabHost.refreshNoteFromCanvas(url)

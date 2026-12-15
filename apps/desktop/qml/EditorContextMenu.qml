@@ -7,8 +7,10 @@ Menu {
     required property TextEdit target
     property bool canUndo: target ? target.canUndo : false
     property bool canRedo: target ? target.canRedo : false
+    property bool canPasteMedia: false
     property bool allowListActions: false
     property var copySelection: null
+    property var pasteAction: null
 
     signal undoTriggered()
     signal redoTriggered()
@@ -53,8 +55,8 @@ Menu {
     }
     MenuItem {
         text: qsTr("&Paste")
-        enabled: root.editable && root.target.canPaste
-        onTriggered: root.target.paste()
+        enabled: root.editable && (root.target.canPaste || root.canPasteMedia)
+        onTriggered: root.pasteAction ? root.pasteAction() : root.target.paste()
     }
     MenuItem {
         text: qsTr("&Delete")

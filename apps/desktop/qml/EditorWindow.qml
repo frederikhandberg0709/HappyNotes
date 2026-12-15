@@ -278,6 +278,11 @@ AppearanceWindow {
     }
     property var activeTabInfo: null
     property var activeTabView: null
+    onActiveTabViewChanged: {
+        if (toastOverlay.replacesBottomControls)
+            toastOverlay.dismiss();
+    }
+    readonly property bool actionPromptActive: toastOverlay.replacesBottomControls
     readonly property bool dragCursorActive: (active && activeTabView?.cardMoveActive === true)
         || tabBar.dragActive
         || (!noteSidebar.isMobilePlatform && noteSidebar.dragActive && !noteSidebar.dropTargetForbidden)
@@ -2240,8 +2245,17 @@ AppearanceWindow {
         toastOverlay.show(heading, message, isError !== false);
     }
 
-    function showActionToast(heading, message, actionLabel, onConfirm, onDismiss) {
-        toastOverlay.showAction(heading, message, actionLabel, onConfirm, onDismiss);
+    function showActionToast(heading, message, actionLabel, onConfirm, onDismiss, iconName) {
+        toastOverlay.showAction(heading, message, actionLabel, onConfirm, onDismiss, iconName);
+    }
+
+    function confirmActionToast() {
+        toastOverlay.triggerAction();
+    }
+
+    function dismissActionToast() {
+        if (toastOverlay.replacesBottomControls)
+            toastOverlay.dismiss();
     }
 
     function toggleOpenQuickly() {
@@ -5875,8 +5889,11 @@ AppearanceWindow {
         anchors.leftMargin: window.leftSidebarOccupiedWidth
         anchors.rightMargin: window.rightSidebarOccupiedWidth
         bottomOffset: diskWarningBanner.height
-            + Math.max(22, (window.activeTabView?.bottomControlsHeight ?? 0) + 8)
-        held: window.activeNoteView?.formattingMenuOpen ?? false
+            + (displayedHasAction
+                ? 16
+                : Math.max(22, (window.activeTabView?.bottomControlsHeight ?? 0) + 12))
+        held: !displayedHasAction && (window.activeNoteView?.formattingMenuOpen ?? false)
+        shortcutsEnabled: window.active && !window.modalBlocked
         backdropSource: windowBackdropTarget
         devicePixelRatio: window.screen ? window.screen.devicePixelRatio : 1.0
     }

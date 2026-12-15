@@ -170,6 +170,7 @@ Item {
     // A video playing in place has the keyboard, so menu shortcuts leave the text alone.
     readonly property bool canFormat: !mediaViewer.opened && !inlineVideoId && !editor.readOnly && !editor.inputMethodComposing
     readonly property bool allowsFormattingToolbar: !embeddedInCanvas && !snapshotMode && !readingMode && !mediaViewer.opened
+    property bool bottomControlsSuppressed: false
     readonly property bool formattingMenuOpen: formattingToolbar.menuOpen
     // Space taken by the formatting toolbar above the bottom edge. Toasts stay above it, and it
     // stays reserved while the toolbar is hidden so that they never move.
@@ -237,7 +238,9 @@ Item {
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
     signal toastRequested(string heading, string message, bool isError)
-    signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss)
+    signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss, string iconName)
+    signal actionPromptConfirmRequested()
+    signal actionPromptDismissRequested()
     signal fileSavedAs(string fileUrl)
     signal inlineNoteSaved(string fileUrl)
     signal snapshotRequested(string fileUrl)
@@ -1230,33 +1233,42 @@ Item {
         finishWebMediaResult(jobId, result, false)
     }
 
-    function handleWebMediaDropped(x, y, html, urls, text, directPayloadId, directMimeType) {
-        let candidates = []
-        try {
-            candidates = JSON.parse(webMediaStore.extractCandidates(
-                html, urls, text, directPayloadId.length > 0, directMimeType) || "[]")
-        } catch (e) {
-            candidates = []
+    function formatWebMediaSource(candidate) {
+        if (!candidate)
+            return ""
+        const rawUrl = (candidate.url || "").trim()
+        if (rawUrl.length > 0) {
+            if (/^data:/i.test(rawUrl))
+                return candidate.alt || qsTr("From clipboard")
+            if (/^file:/i.test(rawUrl))
+                return candidate.label || rawUrl.split("/").pop()
+            const cleaned = rawUrl
+                .replace(/^https?:\/\/(?:www\.)?/i, "")
+                .replace(/[?#].*$/, "")
+                .replace(/\/+$/, "")
+            const xMatch = cleaned.match(/^((?:x|twitter)\.com\/[^/]+)\/status\/\d+/i)
+            if (xMatch)
+                return xMatch[1]
+            return cleaned || rawUrl
         }
-        if (!candidates.length) {
-            if (directPayloadId)
-                webMediaDropArea.releaseDirectPayload(directPayloadId)
-            return
-        }
+        if (candidate.kind === "direct")
+            return candidate.alt || qsTr("From clipboard")
+        return candidate.label || ""
+    }
 
+    function startWebMediaCandidates(insertPos, candidates, directPayloadId, directMimeType) {
         const targetRoot = resolveWebMediaRoot()
         if (!targetRoot.length) {
             if (directPayloadId)
                 webMediaDropArea.releaseDirectPayload(directPayloadId)
             toastRequested(
                 qsTr("Cannot save media"),
-                qsTr("Save this note or open a Space before dropping media."),
+                qsTr("Save this note or open a Space before inserting media."),
                 true)
             return
         }
 
-        const dropPoint = editor.mapFromItem(webMediaDropArea, x, y)
-        const dropPos = Math.max(0, Math.min(editor.length, editor.positionAt(dropPoint.x, dropPoint.y)))
+        const clampedPos = Math.max(0, Math.min(editor.length, insertPos))
         const assignDirectToFirst = directPayloadId.length > 0 && candidates.length === 1
         if (directPayloadId.length > 0 && !assignDirectToFirst)
             webMediaDropArea.releaseDirectPayload(directPayloadId)
@@ -1267,7 +1279,7 @@ Item {
             const jobId = "note-media-" + (nextWebMediaJobSeq++)
             added.push({
                 id: jobId,
-                position: dropPos,
+                position: clampedPos,
                 label: cand.label || (cand.isVideo ? qsTr("video") : qsTr("image")),
                 alt: cand.alt || "",
                 isVideo: !!cand.isVideo,
@@ -1302,6 +1314,118 @@ Item {
                 Qt.callLater(() => root.finishDirectWebMediaJob(job.id))
             }
         }
+    }
+
+    function handleWebMediaDropped(x, y, html, urls, text, directPayloadId, directMimeType) {
+        let candidates = []
+        try {
+            candidates = JSON.parse(webMediaStore.extractCandidates(
+                html, urls, text, directPayloadId.length > 0, directMimeType) || "[]")
+        } catch (e) {
+            candidates = []
+        }
+        if (!candidates.length) {
+            if (directPayloadId)
+                webMediaDropArea.releaseDirectPayload(directPayloadId)
+            return
+        }
+
+        const dropPoint = editor.mapFromItem(webMediaDropArea, x, y)
+        const dropPos = Math.max(0, Math.min(editor.length, editor.positionAt(dropPoint.x, dropPoint.y)))
+        startWebMediaCandidates(dropPos, candidates, directPayloadId, directMimeType)
+    }
+
+    function clipboardHasWebMedia() {
+        if (!root.acceptsWebMediaDrop)
+            return false
+        const clip = webMediaDropArea.readClipboard()
+        const directPayloadId = clip.directPayloadId || ""
+        const hasDirect = directPayloadId.length > 0
+        if (directPayloadId)
+            webMediaDropArea.releaseDirectPayload(directPayloadId)
+        if (hasDirect)
+            return true
+        const urls = clip.urls || []
+        return urls.some(u => /^file:/i.test((u || "").trim()))
+    }
+
+    // Returns whether the clipboard had media to offer in a markdown note.
+    function promptPasteWebMedia() {
+        if (!root.acceptsWebMediaDrop || editor.readOnly || editor.inputMethodComposing)
+            return false
+        const clip = webMediaDropArea.readClipboard()
+        const html = clip.html || ""
+        const urls = clip.urls || []
+        const text = clip.text || ""
+        const directPayloadId = clip.directPayloadId || ""
+        const directMimeType = clip.directMimeType || ""
+
+        // Do not hijack rich-text prose copied from a webpage just because its HTML has an <img>.
+        const trimmedText = text.trim()
+        const hasFileUrls = urls.some(u => /^file:/i.test((u || "").trim()))
+        if (trimmedText.length > 0 && !directPayloadId.length && !hasFileUrls) {
+            const lines = trimmedText.split(/\r?\n/)
+                .map(line => line.trim())
+                .filter(line => line.length > 0)
+            const allUrls = lines.length > 0
+                && lines.every(line => /^(?:https?:\/\/\S+|data:|file:)/i.test(line))
+            if (!allUrls)
+                return false
+        }
+
+        let candidates = []
+        try {
+            candidates = JSON.parse(webMediaStore.extractCandidates(
+                html, urls, text, directPayloadId.length > 0, directMimeType) || "[]")
+        } catch (e) {
+            candidates = []
+        }
+        if (!candidates.length) {
+            if (directPayloadId)
+                webMediaDropArea.releaseDirectPayload(directPayloadId)
+            return false
+        }
+
+        const first = candidates[0]
+        const isDirect = first.kind === "direct" || first.kind === "local_file"
+        const heading = candidates.length > 1
+            ? qsTr("Download %1 media items?").arg(candidates.length)
+            : first.isVideo
+                ? (isDirect ? qsTr("Insert video?") : qsTr("Download video?"))
+                : (isDirect ? qsTr("Save image?") : qsTr("Download image?"))
+        const message = candidates.length > 1
+            ? candidates.slice(0, 3).map(c => c.label).join(", ")
+            : formatWebMediaSource(first)
+        const actionLabel = (candidates.length === 1 && isDirect)
+            ? qsTr("Insert")
+            : qsTr("Download")
+        const iconName = candidates.length > 1
+            ? "download"
+            : (first.isVideo ? "video" : "image")
+
+        const selStart = Math.min(editor.selectionStart, editor.selectionEnd)
+        const selEnd = Math.max(editor.selectionStart, editor.selectionEnd)
+        const cursorAtPrompt = editor.cursorPosition
+        actionToastRequested(
+            heading,
+            message,
+            actionLabel,
+            () => {
+                let insertPos = Math.max(0, Math.min(editor.length, cursorAtPrompt))
+                if (selStart !== selEnd
+                        && Math.min(editor.selectionStart, editor.selectionEnd) === selStart
+                        && Math.max(editor.selectionStart, editor.selectionEnd) === selEnd) {
+                    editor.remove(selStart, selEnd)
+                    insertPos = selStart
+                }
+                root.startWebMediaCandidates(insertPos, candidates, directPayloadId, directMimeType)
+            },
+            () => {
+                if (directPayloadId)
+                    webMediaDropArea.releaseDirectPayload(directPayloadId)
+            },
+            iconName)
+        return true
     }
 
     function captureScrollAnchor() {
@@ -3247,6 +3371,10 @@ Item {
                     canRedo: editor.customCanRedo
                     allowListActions: true
                     copySelection: root.readingMode ? editor.copyReadingSelection : null
+                    pasteAction: function() {
+                        if (!root.promptPasteWebMedia())
+                            editor.paste()
+                    }
                     onUndoTriggered: editor.performUndo()
                     onRedoTriggered: editor.performRedo()
                     onBoldTriggered: editor.toggleBold()
@@ -3335,9 +3463,11 @@ Item {
                         if (!activeFocus)
                             forceActiveFocus()
                         refreshMarkdown()
+                        editorContextMenu.canPasteMedia = root.clipboardHasWebMedia()
                         const popupPos = mapFromItem(null, sceneX, sceneY)
                         editorContextMenu.popup(editor, popupPos.x, popupPos.y)
                     } else {
+                        editorContextMenu.canPasteMedia = root.clipboardHasWebMedia()
                         const rect = positionToRectangle(cursorPosition)
                         editorContextMenu.popup(editor, rect.x, rect.y + rect.height)
                     }
@@ -3631,6 +3761,24 @@ Item {
                         return
                     }
 
+                    if (root.bottomControlsSuppressed) {
+                        if (modifiers === Qt.NoModifier
+                                && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                            event.accepted = true
+                            root.actionPromptConfirmRequested()
+                            return
+                        }
+                        if (modifiers === Qt.NoModifier && event.key === Qt.Key_Escape) {
+                            event.accepted = true
+                            root.actionPromptDismissRequested()
+                            return
+                        }
+                        if ((modifiers === Qt.NoModifier || modifiers === Qt.ShiftModifier)
+                                && event.text.length > 0 && event.key !== Qt.Key_Escape) {
+                            root.actionPromptDismissRequested()
+                        }
+                    }
+
                     if (modifiers === Qt.NoModifier || modifiers === Qt.ShiftModifier) {
                         // Backspace, Return, and Tab also carry text; arrow keys do not.
                         if ((event.text.length > 0 && event.key !== Qt.Key_Escape) || event.key === Qt.Key_Delete)
@@ -3706,6 +3854,18 @@ Item {
                     if (event.matches(StandardKey.Cut) && selectionStart === selectionEnd) {
                         event.accepted = true
                         cutParagraph()
+                        return
+                    }
+
+                    if (event.key === Qt.Key_V && modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                        event.accepted = true
+                        paste()
+                        return
+                    }
+
+                    if (event.matches(StandardKey.Paste) && !(modifiers & Qt.ShiftModifier)
+                            && root.promptPasteWebMedia()) {
+                        event.accepted = true
                         return
                     }
 
@@ -4240,7 +4400,7 @@ Item {
         z: 16
         x: Math.round(root.leftInset + (root.contentAreaWidth - width) / 2)
         availableWidth: root.contentAreaWidth - 32
-        shown: root.allowsFormattingToolbar && root.isCurrentTab && !root.modalBlocked
+        shown: root.allowsFormattingToolbar && !root.bottomControlsSuppressed && root.isCurrentTab && !root.modalBlocked
             && (menuOpen || (root.editorHasFocus && !slashCommandPopup.visible && !noteLinkPopup.visible
                 && !editor.inputMethodComposing
                 && (!root.typing || editor.selectionStart !== editor.selectionEnd)))

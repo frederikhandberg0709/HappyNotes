@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.impl as ControlsImpl
-import QtQuick.Effects
 import QtQuick.Layouts
 import Notes.Editor
 
@@ -13,35 +12,49 @@ Item {
     property string message: ""
     property bool isError: true
     property string actionLabel: ""
+    property string actionIconName: "download"
     property var confirmCallback: null
     property var dismissCallback: null
     property bool showing: false
+    property bool pendingAction: false
+    // Keeps the action-bar layout and bottom slot stable while fading out.
+    property bool displayedHasAction: false
     // Distance from the window's bottom edge, above the controls of the active tab.
     property real bottomOffset: 22
     // Keeps the toast from expiring while something covers it.
     property bool held: false
+    // Enables Return/Escape shortcuts while an action prompt is visible.
+    property bool shortcutsEnabled: true
     // Live content blurred behind the card. It must not contain the toast itself.
     property Item backdropSource: null
     property real devicePixelRatio: 1.0
 
-    readonly property bool hasAction: actionLabel.length > 0
+    readonly property bool hasAction: pendingAction && actionLabel.length > 0
+    readonly property bool replacesBottomControls: showing && hasAction
     readonly property int autoHideMs: hasAction ? 10000 : (isError ? 5200 : 3200)
-    readonly property real cardRadius: 14
+    // Concentric with the 8px-radius ActionButtons inside 8px padding.
+    readonly property real cardRadius: displayedHasAction ? 16 : 14
     readonly property color errorColor: darkMode ? "#e5484d" : "#dc3e42"
-    readonly property color toneColor: isError ? errorColor : palette.highlight
-    readonly property string iconName: hasAction ? "download" : (isError ? "circle-alert" : "info")
+    readonly property string iconName: displayedHasAction
+        ? (actionIconName.length > 0 ? actionIconName : "download")
+        : (isError ? "circle-alert" : "info")
+    readonly property real baseBorderOpacity: GeneralSettings.sidebarBorderOpacity
+        * (darkMode ? 1.0 : 0.72)
+    readonly property real hoverBorderBoost: darkMode ? 0.10 : 0.08
 
     function clearPendingAction(invokeDismiss) {
         const cb = dismissCallback
         confirmCallback = null
         dismissCallback = null
-        actionLabel = ""
+        pendingAction = false
         if (invokeDismiss && typeof cb === "function")
             cb()
     }
 
     function show(nextHeading, nextMessage, error = true) {
         clearPendingAction(true)
+        actionLabel = ""
+        displayedHasAction = false
         heading = nextHeading || ""
         message = nextMessage || ""
         isError = !!error
@@ -49,23 +62,28 @@ Item {
         dismissTimer.restart()
     }
 
-    function showAction(nextHeading, nextMessage, nextActionLabel, onConfirm, onDismiss) {
+    function showAction(nextHeading, nextMessage, nextActionLabel, onConfirm, onDismiss, nextIconName) {
         clearPendingAction(true)
         heading = nextHeading || ""
         message = nextMessage || ""
         isError = false
         actionLabel = nextActionLabel || qsTr("Download")
+        actionIconName = nextIconName || "download"
         confirmCallback = onConfirm || null
         dismissCallback = onDismiss || null
+        pendingAction = true
+        displayedHasAction = true
         showing = true
         dismissTimer.restart()
     }
 
     function triggerAction() {
+        if (!hasAction)
+            return
         const cb = confirmCallback
         confirmCallback = null
         dismissCallback = null
-        actionLabel = ""
+        pendingAction = false
         dismissTimer.stop()
         showing = false
         if (typeof cb === "function")
@@ -84,6 +102,25 @@ Item {
     anchors.bottomMargin: bottomOffset
     height: card.height
     visible: card.opacity > 0.001
+
+    onVisibleChanged: {
+        if (!visible && !showing && !pendingAction) {
+            actionLabel = ""
+            displayedHasAction = false
+        }
+    }
+
+    Shortcut {
+        sequences: ["Return", "Enter"]
+        enabled: root.replacesBottomControls && root.shortcutsEnabled && !root.held
+        onActivated: root.triggerAction()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.replacesBottomControls && root.shortcutsEnabled && !root.held
+        onActivated: root.dismiss()
+    }
 
     Timer {
         id: dismissTimer
@@ -109,21 +146,24 @@ Item {
         }
 
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(Math.max(root.hasAction ? 360 : 260, contentRow.implicitWidth + 28),
-                        Math.min(560, Math.max(260, root.width - 48)))
-        height: contentRow.implicitHeight + 24
+        width: root.displayedHasAction
+            ? Math.min(Math.max(300, contentRow.implicitWidth + 22),
+                       Math.min(440, Math.max(260, root.width - 48)))
+            : Math.min(Math.max(240, contentRow.implicitWidth + 26),
+                       Math.min(460, Math.max(240, root.width - 48)))
+        height: contentRow.implicitHeight + (root.displayedHasAction ? 16 : 20)
         opacity: root.showing ? 1.0 : 0.0
-        y: root.showing ? 0 : 14
+        y: root.showing ? 0 : 12
         scale: root.showing ? 1.0 : 0.96
 
         Behavior on opacity {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
         Behavior on y {
-            NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+            NumberAnimation { duration: 240; easing.type: Easing.OutBack; easing.overshoot: 1.25 }
         }
         Behavior on scale {
-            NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+            NumberAnimation { duration: 240; easing.type: Easing.OutBack; easing.overshoot: 1.25 }
         }
 
         Accessible.role: Accessible.AlertMessage
@@ -133,7 +173,7 @@ Item {
 
         HoverHandler {
             id: toastHover
-            cursorShape: root.hasAction ? Qt.ArrowCursor : Qt.PointingHandCursor
+            cursorShape: root.displayedHasAction ? Qt.ArrowCursor : Qt.PointingHandCursor
             onHoveredChanged: {
                 if (!hovered && root.showing)
                     dismissTimer.restart()
@@ -141,29 +181,29 @@ Item {
         }
 
         TapHandler {
-            enabled: !root.hasAction
+            enabled: !root.displayedHasAction
             onTapped: root.dismiss()
         }
 
-        Rectangle {
-            id: shadowEmitter
+        // Hollow in translucent mode so the native desktop vibrancy shows through cleanly.
+        FloatingCardShadow {
             anchors.fill: parent
-            radius: root.cardRadius
-            color: root.darkMode ? "#121216" : "#ffffff"
-            antialiasing: true
-            visible: false
+            cornerRadius: root.cardRadius
+            fillColor: root.darkMode ? "#121216" : "#ffffff"
+            hollow: AppearanceSettings.translucent
+            shadowColor: Qt.alpha("#000000", root.darkMode ? 0.44 : 0.16)
+            shadowBlur: 0.82
+            blurMax: 28
+            shadowVerticalOffset: 8
         }
 
-        MultiEffect {
-            anchors.fill: shadowEmitter
-            source: shadowEmitter
-            autoPaddingEnabled: true
-            shadowEnabled: true
-            shadowColor: Qt.alpha("#000000", root.darkMode ? 0.55 : 0.2)
-            shadowOpacity: 1.0
-            shadowBlur: 1.0
-            blurMax: 40
-            shadowVerticalOffset: 10
+        // Translucent window styles show the desktop through the bar, so blur it natively.
+        NativeBlurRegion {
+            anchors.fill: parent
+            active: AppearanceSettings.translucent && root.showing && card.opacity > 0.15
+            cornerRadius: root.cardRadius
+            blurRadius: GeneralSettings.sidebarBlurRadius
+            dark: root.darkMode
         }
 
         SidebarBlurBackdrop {
@@ -173,7 +213,7 @@ Item {
             sourceX: card.backdropOrigin.x
             sourceY: card.backdropOrigin.y
             cornerRadius: root.cardRadius
-            blurRadius: 40
+            blurRadius: GeneralSettings.sidebarBlurRadius
             devicePixelRatio: root.devicePixelRatio
         }
 
@@ -181,67 +221,55 @@ Item {
             anchors.fill: parent
             radius: root.cardRadius
             antialiasing: true
-            color: root.darkMode
-                ? Qt.alpha(Qt.tint(root.palette.window, Qt.alpha("#ffffff", 0.06)), root.backdropSource ? 0.78 : 0.95)
-                : Qt.alpha(root.palette.base, root.backdropSource ? 0.84 : 0.97)
+            color: AppearanceSettings.translucent
+                ? Qt.alpha(root.palette.window, Math.max(GeneralSettings.sidebarOpacity, root.darkMode ? 0.48 : 0.68))
+                : (root.darkMode
+                    ? Qt.alpha(Qt.tint(root.palette.window, Qt.alpha("#ffffff", 0.05)), root.backdropSource ? 0.78 : 0.96)
+                    : Qt.alpha(root.palette.base, root.backdropSource ? 0.84 : 0.97))
             border.width: 1
-            // Brighten the outline on hover, matching the floating sidebar cards.
+            // Match the floating sidebar cards' border language and hover boost.
             border.color: root.isError
                 ? Qt.alpha(root.errorColor, toastHover.hovered ? 0.55 : 0.36)
-                : Qt.alpha(root.palette.windowText, toastHover.hovered
-                    ? (root.darkMode ? 0.24 : 0.18)
-                    : (root.darkMode ? 0.14 : 0.10))
+                : Qt.alpha(root.palette.windowText, Math.min(1.0,
+                    root.baseBorderOpacity + (toastHover.hovered ? root.hoverBorderBoost : 0)))
 
             Behavior on border.color {
                 ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
             }
 
-            // Specular rim along the top edge.
             Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: root.cardRadius
-                anchors.rightMargin: root.cardRadius
-                anchors.topMargin: 1
-                height: 1
-                color: Qt.alpha("#ffffff", root.darkMode ? 0.09 : 0.6)
+                anchors.fill: parent
+                visible: !root.isError
+                radius: root.cardRadius
+                antialiasing: true
+                color: Qt.alpha(root.palette.highlight, root.darkMode ? 0.035 : 0.025)
             }
         }
 
         RowLayout {
             id: contentRow
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            anchors.topMargin: 12
-            anchors.bottomMargin: 12
-            spacing: 12
+            anchors.leftMargin: root.displayedHasAction ? 14 : 13
+            anchors.rightMargin: root.displayedHasAction ? 8 : 13
+            anchors.topMargin: root.displayedHasAction ? 8 : 10
+            anchors.bottomMargin: root.displayedHasAction ? 8 : 10
+            spacing: 10
 
-            Rectangle {
+            ControlsImpl.ColorImage {
                 Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 34
-                Layout.preferredHeight: 34
-                radius: 10
-                antialiasing: true
-                color: Qt.alpha(root.toneColor, root.darkMode ? 0.18 : 0.12)
-                border.width: 1
-                border.color: Qt.alpha(root.toneColor, root.darkMode ? 0.26 : 0.18)
-
-                ControlsImpl.ColorImage {
-                    anchors.centerIn: parent
-                    width: 17
-                    height: 17
-                    sourceSize: Qt.size(34, 34)
-                    source: "qrc:/qt/qml/Notes/Editor/assets/lucide/" + root.iconName + ".svg"
-                    color: root.toneColor
-                }
+                Layout.preferredWidth: 16
+                Layout.preferredHeight: 16
+                sourceSize: Qt.size(32, 32)
+                source: "qrc:/qt/qml/Notes/Editor/assets/lucide/" + root.iconName + ".svg"
+                color: root.isError
+                    ? root.errorColor
+                    : Qt.alpha(root.palette.windowText, root.displayedHasAction ? 0.58 : 0.65)
             }
 
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 2
+                spacing: 1
 
                 Label {
                     Layout.fillWidth: true
@@ -251,30 +279,30 @@ Item {
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                     color: root.palette.windowText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
+                    wrapMode: root.displayedHasAction ? Text.NoWrap : Text.Wrap
+                    maximumLineCount: root.displayedHasAction ? 1 : 2
                     elide: Text.ElideRight
                 }
 
-                // Action prompts usually show a URL, so keep it on one line and elide the middle.
+                // Action prompts show a compact media source on one line.
                 Label {
                     Layout.fillWidth: true
                     visible: text.length > 0
                     text: root.message
                     textFormat: Text.PlainText
                     font.pixelSize: 12
-                    color: Qt.alpha(root.palette.windowText, 0.62)
-                    wrapMode: root.hasAction ? Text.NoWrap : Text.Wrap
-                    maximumLineCount: root.hasAction ? 1 : 2
-                    elide: root.hasAction ? Text.ElideMiddle : Text.ElideRight
+                    color: Qt.alpha(root.palette.windowText, 0.56)
+                    wrapMode: root.displayedHasAction ? Text.NoWrap : Text.Wrap
+                    maximumLineCount: root.displayedHasAction ? 1 : 2
+                    elide: root.displayedHasAction ? Text.ElideMiddle : Text.ElideRight
                 }
             }
 
             RowLayout {
-                visible: root.hasAction
+                visible: root.displayedHasAction
                 Layout.alignment: Qt.AlignVCenter
-                Layout.leftMargin: 4
-                spacing: 8
+                Layout.leftMargin: 6
+                spacing: 6
 
                 ActionButton {
                     text: qsTr("Cancel")

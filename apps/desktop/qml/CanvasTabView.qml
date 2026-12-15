@@ -46,10 +46,13 @@ FocusScope {
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
     // Space taken by the zoom controls above the bottom edge; toasts stay above it.
-    readonly property real bottomControlsHeight: zoomControls.height + zoomControls.anchors.bottomMargin
+    readonly property real bottomControlsHeight: zoomControls.height + zoomControls.bottomMargin
+    property bool bottomControlsSuppressed: false
 
     signal toastRequested(string heading, string message, bool isError)
-    signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss)
+    signal actionToastRequested(string heading, string message, string actionLabel, var onConfirm, var onDismiss, string iconName)
+    signal actionPromptConfirmRequested()
+    signal actionPromptDismissRequested()
     signal fileSavedAs(string fileUrl)
     signal fileRequested(string fileUrl)
     signal markdownSaved(string fileUrl)
@@ -1669,6 +1672,29 @@ FocusScope {
         focusEditor()
     }
 
+    function formatWebMediaSource(candidate) {
+        if (!candidate)
+            return ""
+        const rawUrl = (candidate.url || "").trim()
+        if (rawUrl.length > 0) {
+            if (/^data:/i.test(rawUrl))
+                return candidate.alt || qsTr("From clipboard")
+            if (/^file:/i.test(rawUrl))
+                return candidate.label || rawUrl.split("/").pop()
+            const cleaned = rawUrl
+                .replace(/^https?:\/\/(?:www\.)?/i, "")
+                .replace(/[?#].*$/, "")
+                .replace(/\/+$/, "")
+            const xMatch = cleaned.match(/^((?:x|twitter)\.com\/[^/]+)\/status\/\d+/i)
+            if (xMatch)
+                return xMatch[1]
+            return cleaned || rawUrl
+        }
+        if (candidate.kind === "direct")
+            return candidate.alt || qsTr("From clipboard")
+        return candidate.label || ""
+    }
+
     // Returns whether the clipboard had media to offer.
     function promptPasteWebMedia(point, clip) {
         const html = clip.html || ""
@@ -1693,16 +1719,19 @@ FocusScope {
         const first = candidates[0]
         const isDirect = first.kind === "direct" || first.kind === "local_file"
         const heading = candidates.length > 1
-            ? qsTr("Download and insert %1 media items?").arg(candidates.length)
+            ? qsTr("Download %1 media items?").arg(candidates.length)
             : first.isVideo
-                ? qsTr("Download and insert video?")
-                : (isDirect ? qsTr("Save and insert image?") : qsTr("Download and insert image?"))
+                ? (isDirect ? qsTr("Insert video?") : qsTr("Download video?"))
+                : (isDirect ? qsTr("Save image?") : qsTr("Download image?"))
         const message = candidates.length > 1
             ? candidates.slice(0, 3).map(c => c.label).join(", ")
-            : (first.url && first.url.length > 0 ? first.url : first.label)
+            : formatWebMediaSource(first)
         const actionLabel = (candidates.length === 1 && isDirect)
             ? qsTr("Insert")
             : qsTr("Download")
+        const iconName = candidates.length > 1
+            ? "download"
+            : (first.isVideo ? "video" : "image")
 
         const insertX = point.x
         const insertY = point.y
@@ -1714,7 +1743,8 @@ FocusScope {
             () => {
                 if (directPayloadId)
                     canvasWebMediaDropArea.releaseDirectPayload(directPayloadId)
-            })
+            },
+            iconName)
         return true
     }
 
@@ -2432,6 +2462,18 @@ FocusScope {
             }
             if (!root.commandEnabled || panArea.selecting)
                 return
+            if (root.bottomControlsSuppressed && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
+                if (event.key === Qt.Key_Escape) {
+                    root.actionPromptDismissRequested()
+                    event.accepted = true
+                    return
+                }
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    root.actionPromptConfirmRequested()
+                    event.accepted = true
+                    return
+                }
+            }
             if (event.key === Qt.Key_Space) {
                 root.spaceHeld = true
                 event.accepted = true
@@ -4441,11 +4483,16 @@ FocusScope {
                             isCurrentTab: root.isCurrentTab && !canvasPreview
                             windowActive: root.Window.window?.active === true
                             modalBlocked: root.modalBlocked
+                            bottomControlsSuppressed: root.bottomControlsSuppressed
                             linkModifierHeld: root.linkModifierHeld
                             tooltipHost: root.tooltipHost
                             externalMediaViewer: viewer
                             onFileError: (heading, message) => root.fileError(heading, message)
                             onToastRequested: (heading, message, isError) => root.toastRequested(heading, message, isError)
+                            onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss, iconName) =>
+                                root.actionToastRequested(heading, message, actionLabel, onConfirm, onDismiss, iconName)
+                            onActionPromptConfirmRequested: root.actionPromptConfirmRequested()
+                            onActionPromptDismissRequested: root.actionPromptDismissRequested()
                             onInlineNoteSaved: url => root.markdownSaved(url)
                             onNoteLinkRequested: url => {
                                 if (cardItem.editingText)
@@ -4906,7 +4953,7 @@ FocusScope {
             // Translucent window styles show the desktop through the button, so blur it natively.
             NativeBlurRegion {
                 anchors.fill: parent
-                active: AppearanceSettings.translucent && button.visible
+                active: AppearanceSettings.translucent && zoomControls.shown && zoomControls.opacity > 0.15
                 cornerRadius: surface.cornerRadius
                 blurRadius: GeneralSettings.sidebarBlurRadius
                 dark: AppearanceSettings.darkTheme
@@ -4965,12 +5012,24 @@ FocusScope {
 
     RowLayout {
         id: zoomControls
-        anchors.horizontalCenter: viewport.horizontalCenter
-        anchors.bottom: viewport.bottom
-        anchors.bottomMargin: 16
+        readonly property real bottomMargin: 16
+        readonly property bool shown: !root.snapshotMode && !root.bottomControlsSuppressed
+        property real slideOffset: shown ? 0 : 14
+
+        x: Math.round(viewport.x + root.leftInset
+            + Math.max(0, viewport.width - root.leftInset - root.rightInset - width) / 2)
+        y: viewport.y + viewport.height - height - bottomMargin + slideOffset
         spacing: 6
-        visible: !root.snapshotMode
-        enabled: root.zoomEnabled
+        opacity: shown ? 1 : 0
+        visible: opacity > 0.001
+        enabled: root.zoomEnabled && shown
+
+        Behavior on slideOffset {
+            NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+        }
+        Behavior on opacity {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
 
         ZoomButton {
             id: zoomOutButton
