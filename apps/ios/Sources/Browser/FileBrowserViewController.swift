@@ -29,6 +29,20 @@ final class FileBrowserViewController: UIViewController {
     private static let maxExpansionDepth = 16
     fileprivate static let folderAnimationDuration: TimeInterval = 0.28
     fileprivate static let folderAnimationDamping: CGFloat = 1.0
+    static var springExpandDelay: Duration = .milliseconds(600)
+
+    enum DropValidation: Equatable {
+        case valid
+        case noOp
+        case forbidden
+    }
+
+    struct DropTarget: Equatable {
+        let directoryPath: String
+        let normalizedDirectoryPath: String
+        let isCurrentDirectory: Bool
+        let hoveredFolderRow: VisibleRow?
+    }
 
     struct VisibleRow: Equatable {
         let id: String
@@ -72,6 +86,10 @@ final class FileBrowserViewController: UIViewController {
     private var selectedFilePath: String?
     private var loadTask: Task<Void, Never>?
     private var folderToggleTasks: [String: Task<Void, Never>] = [:]
+    private var springExpandTask: Task<Void, Never>?
+    private var springExpandCandidateKey: String?
+    private var highlightedDropFolderKey: String?
+    private var isRootDropHighlighted = false
     private var activeExpandIndexPaths: Set<IndexPath>?
     private var capturedAppearingSlides: [PendingSlideCell] = []
     private var isShowingInlineTitle = false
@@ -104,6 +122,7 @@ final class FileBrowserViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        springExpandTask?.cancel()
         for task in folderToggleTasks.values {
             task.cancel()
         }
@@ -219,6 +238,7 @@ final class FileBrowserViewController: UIViewController {
     }
 
     private func resetExpansionState() {
+        clearDragDropState()
         for task in folderToggleTasks.values {
             task.cancel()
         }
@@ -349,6 +369,7 @@ final class FileBrowserViewController: UIViewController {
         let cellRegistration = UICollectionView.CellRegistration<FileBrowserCell, String> { [weak self] cell, _, rowID in
             guard let self, let row = self.rowsByID[rowID] else { return }
             cell.configure(entry: row.entry, depth: row.depth, isExpanded: row.isExpanded)
+            cell.setDropTargetHighlighted(row.id == self.highlightedDropFolderKey, animated: false)
             if row.entry.isDir {
                 let folderPath = row.entry.path
                 cell.onToggleExpand = { [weak self] in
@@ -368,6 +389,7 @@ final class FileBrowserViewController: UIViewController {
                 title: self.currentSpaceTitleText,
                 menu: self.makeDeferredSpacesMenu()
             )
+            headerView.setDropTargetHighlighted(self.isRootDropHighlighted)
         }
 
         dataSource = UICollectionViewDiffableDataSource<Int, String>(
@@ -678,6 +700,9 @@ final class FileBrowserViewController: UIViewController {
 
     func toggleFolderExpansion(for folderPath: String) {
         let key = BookmarkManager.normalizePath(folderPath)
+        if springExpandCandidateKey == key {
+            cancelSpringExpand()
+        }
         if let inFlight = folderToggleTasks.removeValue(forKey: key) {
             inFlight.cancel()
             return
@@ -687,6 +712,12 @@ final class FileBrowserViewController: UIViewController {
         } else {
             expandFolder(folderPath: folderPath, normalizedKey: key)
         }
+    }
+
+    private func expandFolderIfNeeded(folderPath: String) {
+        let key = BookmarkManager.normalizePath(folderPath)
+        guard !expandedFolders.contains(key), folderToggleTasks[key] == nil else { return }
+        expandFolder(folderPath: folderPath, normalizedKey: key)
     }
 
     private func collapseFolder(normalizedKey key: String) {
@@ -1029,36 +1060,176 @@ final class FileBrowserViewController: UIViewController {
         }
     }
 
-    private func entry(at indexPath: IndexPath) -> FileEntryDto? {
+    private func row(at indexPath: IndexPath) -> VisibleRow? {
         guard let rowID = dataSource.itemIdentifier(for: indexPath) else { return nil }
-        return rowsByID[rowID]?.entry
+        return rowsByID[rowID]
     }
 
-    static func canDrop(entries draggedEntries: [FileEntryDto], onto target: FileEntryDto) -> Bool {
-        guard target.isDir, !draggedEntries.isEmpty else { return false }
-        let targetNormalized = BookmarkManager.normalizePath(target.path)
-        for dragged in draggedEntries {
-            let draggedNormalized = BookmarkManager.normalizePath(dragged.path)
-            if draggedNormalized == targetNormalized {
-                return false
+    private func entry(at indexPath: IndexPath) -> FileEntryDto? {
+        row(at: indexPath)?.entry
+    }
+
+    func resolveDropTarget(at indexPath: IndexPath?) -> DropTarget? {
+        guard let currentDirectoryPath else { return nil }
+        let currentNorm = BookmarkManager.normalizePath(currentDirectoryPath)
+
+        if let indexPath, let hoveredRow = row(at: indexPath) {
+            if hoveredRow.entry.isDir {
+                return DropTarget(
+                    directoryPath: hoveredRow.entry.path,
+                    normalizedDirectoryPath: hoveredRow.id,
+                    isCurrentDirectory: false,
+                    hoveredFolderRow: hoveredRow
+                )
             }
-            if dragged.isDir && targetNormalized.hasPrefix(draggedNormalized + "/") {
-                return false
+            let parentPath = URL(fileURLWithPath: hoveredRow.entry.path)
+                .deletingLastPathComponent().path
+            let parentNorm = BookmarkManager.normalizePath(parentPath)
+            if parentNorm == currentNorm {
+                return DropTarget(
+                    directoryPath: currentDirectoryPath,
+                    normalizedDirectoryPath: currentNorm,
+                    isCurrentDirectory: true,
+                    hoveredFolderRow: nil
+                )
             }
-            let parentNormalized = BookmarkManager.normalizePath(
-                URL(fileURLWithPath: dragged.path).deletingLastPathComponent().path
+            return DropTarget(
+                directoryPath: parentPath,
+                normalizedDirectoryPath: parentNorm,
+                isCurrentDirectory: false,
+                hoveredFolderRow: nil
             )
-            if parentNormalized == targetNormalized {
+        }
+
+        return DropTarget(
+            directoryPath: currentDirectoryPath,
+            normalizedDirectoryPath: currentNorm,
+            isCurrentDirectory: true,
+            hoveredFolderRow: nil
+        )
+    }
+
+    static func canSpringExpand(
+        folderPath: String,
+        forDraggedEntries draggedEntries: [FileEntryDto]
+    ) -> Bool {
+        guard !draggedEntries.isEmpty else { return false }
+        let targetNorm = BookmarkManager.normalizePath(folderPath)
+        for dragged in draggedEntries where dragged.isDir {
+            let draggedNorm = BookmarkManager.normalizePath(dragged.path)
+            if targetNorm == draggedNorm || targetNorm.hasPrefix(draggedNorm + "/") {
                 return false
             }
         }
         return true
     }
 
+    static func isHoveringDraggedRow(
+        _ hoveredEntry: FileEntryDto?,
+        draggedEntries: [FileEntryDto]
+    ) -> Bool {
+        guard let hoveredEntry else { return false }
+        let hoveredNorm = BookmarkManager.normalizePath(hoveredEntry.path)
+        return draggedEntries.contains { BookmarkManager.normalizePath($0.path) == hoveredNorm }
+    }
+
+    static func dropValidation(
+        entries draggedEntries: [FileEntryDto],
+        intoDirectory targetDirectoryPath: String,
+        hoveringOwnRow: Bool = false
+    ) -> DropValidation {
+        guard !draggedEntries.isEmpty else { return .noOp }
+        let targetNormalized = BookmarkManager.normalizePath(targetDirectoryPath)
+        var hasMovableItem = false
+
+        for dragged in draggedEntries {
+            let draggedNormalized = BookmarkManager.normalizePath(dragged.path)
+            if dragged.isDir {
+                if targetNormalized.hasPrefix(draggedNormalized + "/") {
+                    return .forbidden
+                }
+                if draggedNormalized == targetNormalized {
+                    return hoveringOwnRow ? .noOp : .forbidden
+                }
+            }
+            let parentNormalized = BookmarkManager.normalizePath(
+                URL(fileURLWithPath: dragged.path).deletingLastPathComponent().path
+            )
+            if parentNormalized != targetNormalized {
+                hasMovableItem = true
+            }
+        }
+        return hasMovableItem ? .valid : .noOp
+    }
+
+    static func movableEntries(
+        _ draggedEntries: [FileEntryDto],
+        intoDirectory targetDirectoryPath: String
+    ) -> [FileEntryDto] {
+        let targetNormalized = BookmarkManager.normalizePath(targetDirectoryPath)
+        return draggedEntries.filter { dragged in
+            let parentNormalized = BookmarkManager.normalizePath(
+                URL(fileURLWithPath: dragged.path).deletingLastPathComponent().path
+            )
+            return parentNormalized != targetNormalized
+        }
+    }
+
+    static func canDrop(entries draggedEntries: [FileEntryDto], intoDirectory targetDirectoryPath: String) -> Bool {
+        dropValidation(entries: draggedEntries, intoDirectory: targetDirectoryPath) == .valid
+    }
+
+    static func canDrop(entries draggedEntries: [FileEntryDto], onto target: FileEntryDto) -> Bool {
+        let targetDirectory = target.isDir
+            ? target.path
+            : URL(fileURLWithPath: target.path).deletingLastPathComponent().path
+        return canDrop(entries: draggedEntries, intoDirectory: targetDirectory)
+    }
+
     // MARK: - Testing Hooks
 
     func visibleRowsForTesting() -> [VisibleRow] {
         visibleRows
+    }
+
+    func highlightedDropFolderKeyForTesting() -> String? {
+        highlightedDropFolderKey
+    }
+
+    func isRootDropHighlightedForTesting() -> Bool {
+        isRootDropHighlighted
+    }
+
+    func simulateDropUpdateForTesting(
+        at indexPath: IndexPath?,
+        draggedEntries: [FileEntryDto]
+    ) -> UICollectionViewDropProposal {
+        evaluateDropUpdate(at: indexPath, draggedEntries: draggedEntries)
+    }
+
+    func simulateDropEndForTesting() {
+        clearDragDropState()
+    }
+
+    func simulatePerformDropForTesting(
+        at indexPath: IndexPath?,
+        draggedEntries: [FileEntryDto]
+    ) async {
+        let target = resolveDropTarget(at: indexPath)
+        clearDragDropState()
+        guard let target else { return }
+        let hoveredEntry = indexPath.flatMap { entry(at: $0) }
+        let hoveringOwnRow = Self.isHoveringDraggedRow(hoveredEntry, draggedEntries: draggedEntries)
+        guard Self.dropValidation(
+            entries: draggedEntries,
+            intoDirectory: target.directoryPath,
+            hoveringOwnRow: hoveringOwnRow
+        ) == .valid else {
+            return
+        }
+        let entriesToMove = Self.movableEntries(draggedEntries, intoDirectory: target.directoryPath)
+        guard !entriesToMove.isEmpty else { return }
+        await performMoveEntries(entriesToMove, to: target.directoryPath)
     }
 
     @discardableResult
@@ -1476,6 +1647,7 @@ final class FileBrowserViewController: UIViewController {
 /// the Bookmarks large-title aesthetic) that opens the Spaces switcher menu on tap.
 private final class SpaceTitleHeaderView: UICollectionReusableView {
     private let titleButton = UIButton(type: .system)
+    private var isDropTargetHighlighted = false
 
     override init(frame: CGRect) {
         let initialFrame = frame.isEmpty
@@ -1523,7 +1695,7 @@ private final class SpaceTitleHeaderView: UICollectionReusableView {
         config.contentInsets = .zero
         config.title = title
         config.titleLineBreakMode = .byTruncatingTail
-        config.baseForegroundColor = .label
+        config.baseForegroundColor = isDropTargetHighlighted ? tintColor : .label
         config.image = chevron
         config.imagePlacement = .trailing
         config.imagePadding = 8
@@ -1536,6 +1708,15 @@ private final class SpaceTitleHeaderView: UICollectionReusableView {
         titleButton.configuration = config
         titleButton.menu = menu
         titleButton.accessibilityLabel = "\(title), Switch Space"
+    }
+
+    func setDropTargetHighlighted(_ highlighted: Bool) {
+        guard isDropTargetHighlighted != highlighted else { return }
+        isDropTargetHighlighted = highlighted
+        if var config = titleButton.configuration {
+            config.baseForegroundColor = highlighted ? tintColor : .label
+            titleButton.configuration = config
+        }
     }
 }
 
@@ -1609,6 +1790,10 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
         return [dragItem]
     }
 
+    func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: UIDragSession) {
+        clearDragDropState()
+    }
+
     func collectionView(_ collectionView: UICollectionView, canHandle session: UIDropSession) -> Bool {
         session.localDragSession != nil && session.items.contains { $0.localObject is FileEntryDto }
     }
@@ -1618,47 +1803,231 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
         dropSessionDidUpdate session: UIDropSession,
         withDestinationIndexPath destinationIndexPath: IndexPath?
     ) -> UICollectionViewDropProposal {
-        guard let destinationIndexPath,
-              let target = entry(at: destinationIndexPath)
-        else {
-            return UICollectionViewDropProposal(operation: .forbidden)
-        }
-
         let draggedEntries = session.items.compactMap { $0.localObject as? FileEntryDto }
-        guard Self.canDrop(entries: draggedEntries, onto: target) else {
-            return UICollectionViewDropProposal(operation: .forbidden)
-        }
+        let dropIndexPath = resolvedDropIndexPath(
+            destinationIndexPath: destinationIndexPath,
+            session: session
+        )
+        return evaluateDropUpdate(at: dropIndexPath, draggedEntries: draggedEntries)
+    }
 
-        return UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath)
+    func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: UIDropSession) {
+        clearDragDropState()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, dropSessionDidEnd session: UIDropSession) {
+        clearDragDropState()
     }
 
     func collectionView(
         _ collectionView: UICollectionView,
         performDropWith coordinator: UICollectionViewDropCoordinator
     ) {
-        guard let destinationIndexPath = coordinator.destinationIndexPath,
-              let target = entry(at: destinationIndexPath)
-        else {
+        let dropIndexPath = resolvedDropIndexPath(
+            destinationIndexPath: coordinator.destinationIndexPath,
+            session: coordinator.session
+        )
+        let target = resolveDropTarget(at: dropIndexPath)
+        clearDragDropState()
+
+        guard let target else { return }
+
+        let entries = coordinator.items.compactMap { $0.dragItem.localObject as? FileEntryDto }
+        let hoveredEntry = dropIndexPath.flatMap { entry(at: $0) }
+        let hoveringOwnRow = Self.isHoveringDraggedRow(hoveredEntry, draggedEntries: entries)
+        guard Self.dropValidation(
+            entries: entries,
+            intoDirectory: target.directoryPath,
+            hoveringOwnRow: hoveringOwnRow
+        ) == .valid else {
             return
         }
 
-        let entries = coordinator.items.compactMap { $0.dragItem.localObject as? FileEntryDto }
-        guard Self.canDrop(entries: entries, onto: target) else { return }
+        let entriesToMove = Self.movableEntries(entries, intoDirectory: target.directoryPath)
+        guard !entriesToMove.isEmpty else { return }
 
+        if !target.isCurrentDirectory,
+           let folderIndexPath = dataSource.indexPath(for: target.normalizedDirectoryPath),
+           collectionView.indexPathsForVisibleItems.contains(folderIndexPath)
+        {
+            for item in coordinator.items {
+                coordinator.drop(item.dragItem, toItemAt: folderIndexPath)
+            }
+        }
+
+        let destinationPath = target.directoryPath
         Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                let (outcome, _) = try await self.store.moveItems(entries: entries, to: target.path)
-                for movedEntry in entries where movedEntry.isDir {
-                    self.pruneExpandedPaths(under: movedEntry.path)
-                }
-                if let errorMessage = outcome.error, !errorMessage.isEmpty {
-                    self.presentError(NotesError.Message(detail: errorMessage))
-                }
-                self.loadCurrentDirectory(animated: true)
-            } catch {
-                self.presentError(error)
+            await self.performMoveEntries(entriesToMove, to: destinationPath)
+        }
+    }
+
+    private func evaluateDropUpdate(
+        at dropIndexPath: IndexPath?,
+        draggedEntries: [FileEntryDto]
+    ) -> UICollectionViewDropProposal {
+        guard let target = resolveDropTarget(at: dropIndexPath) else {
+            clearDragDropState()
+            return UICollectionViewDropProposal(operation: .cancel)
+        }
+
+        let hoveredEntry = dropIndexPath.flatMap { entry(at: $0) }
+        let hoveringOwnRow = Self.isHoveringDraggedRow(hoveredEntry, draggedEntries: draggedEntries)
+        let validation = Self.dropValidation(
+            entries: draggedEntries,
+            intoDirectory: target.directoryPath,
+            hoveringOwnRow: hoveringOwnRow
+        )
+
+        updateSpringExpand(for: target, draggedEntries: draggedEntries)
+        updateDropHighlight(for: target, validation: validation)
+
+        switch validation {
+        case .valid:
+            return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
+        case .noOp:
+            return UICollectionViewDropProposal(operation: .cancel)
+        case .forbidden:
+            return UICollectionViewDropProposal(operation: .forbidden)
+        }
+    }
+
+    private func resolvedDropIndexPath(
+        destinationIndexPath: IndexPath?,
+        session: UIDropSession
+    ) -> IndexPath? {
+        if let destinationIndexPath, row(at: destinationIndexPath) != nil {
+            return destinationIndexPath
+        }
+        return indexPathForDropLocation(session.location(in: collectionView))
+    }
+
+    private func indexPathForDropLocation(_ point: CGPoint) -> IndexPath? {
+        if let direct = collectionView.indexPathForItem(at: point), row(at: direct) != nil {
+            return direct
+        }
+        guard collectionView.numberOfSections > 0 else { return nil }
+        let itemCount = collectionView.numberOfItems(inSection: 0)
+        guard itemCount > 0,
+              let firstFrame = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame,
+              let lastFrame = collectionView.layoutAttributesForItem(at: IndexPath(item: itemCount - 1, section: 0))?.frame,
+              point.y >= firstFrame.minY,
+              point.y <= lastFrame.maxY
+        else {
+            return nil
+        }
+
+        // Clamp horizontally into the inset-grouped card and probe across 1pt
+        // list separators so hovering between rows inside an expanded folder
+        // stays attached to that folder instead of flickering to root.
+        let clampedX = min(max(point.x, firstFrame.minX + 1), firstFrame.maxX - 1)
+        let clampedPoint = CGPoint(x: clampedX, y: point.y)
+        if let direct = collectionView.indexPathForItem(at: clampedPoint), row(at: direct) != nil {
+            return direct
+        }
+        for deltaY: CGFloat in [-3, 3] {
+            let probe = CGPoint(x: clampedX, y: point.y + deltaY)
+            if let nearby = collectionView.indexPathForItem(at: probe), row(at: nearby) != nil {
+                return nearby
             }
+        }
+        return nil
+    }
+
+    private func updateSpringExpand(for target: DropTarget, draggedEntries: [FileEntryDto]) {
+        guard let folderRow = target.hoveredFolderRow,
+              !folderRow.isExpanded,
+              folderToggleTasks[folderRow.id] == nil,
+              Self.canSpringExpand(folderPath: folderRow.entry.path, forDraggedEntries: draggedEntries)
+        else {
+            cancelSpringExpand()
+            return
+        }
+
+        if springExpandCandidateKey == folderRow.id {
+            return
+        }
+
+        cancelSpringExpand()
+        let folderKey = folderRow.id
+        let folderPath = folderRow.entry.path
+        let delay = Self.springExpandDelay
+        springExpandCandidateKey = folderKey
+        springExpandTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self,
+                  !Task.isCancelled,
+                  self.springExpandCandidateKey == folderKey
+            else {
+                return
+            }
+            self.springExpandCandidateKey = nil
+            self.springExpandTask = nil
+            let feedback = UIImpactFeedbackGenerator(style: .light)
+            feedback.impactOccurred()
+            self.expandFolderIfNeeded(folderPath: folderPath)
+        }
+    }
+
+    private func cancelSpringExpand() {
+        springExpandTask?.cancel()
+        springExpandTask = nil
+        springExpandCandidateKey = nil
+    }
+
+    private func updateDropHighlight(for target: DropTarget?, validation: DropValidation) {
+        let nextFolderKey: String? = (validation == .valid && target?.isCurrentDirectory == false)
+            ? target?.normalizedDirectoryPath
+            : nil
+        let nextRootHighlighted = (validation == .valid && target?.isCurrentDirectory == true)
+
+        if highlightedDropFolderKey != nextFolderKey {
+            if let previousKey = highlightedDropFolderKey,
+               let previousIndexPath = dataSource.indexPath(for: previousKey),
+               let previousCell = collectionView.cellForItem(at: previousIndexPath) as? FileBrowserCell
+            {
+                previousCell.setDropTargetHighlighted(false, animated: true)
+            }
+            highlightedDropFolderKey = nextFolderKey
+            if let nextFolderKey,
+               let nextIndexPath = dataSource.indexPath(for: nextFolderKey),
+               let nextCell = collectionView.cellForItem(at: nextIndexPath) as? FileBrowserCell
+            {
+                nextCell.setDropTargetHighlighted(true, animated: true)
+            }
+        }
+
+        if isRootDropHighlighted != nextRootHighlighted {
+            isRootDropHighlighted = nextRootHighlighted
+            spaceHeaderView?.setDropTargetHighlighted(nextRootHighlighted)
+        }
+    }
+
+    private func clearDragDropState() {
+        cancelSpringExpand()
+        updateDropHighlight(for: nil, validation: .noOp)
+    }
+
+    private func performMoveEntries(_ entries: [FileEntryDto], to destinationPath: String) async {
+        do {
+            let (outcome, _) = try await store.moveItems(entries: entries, to: destinationPath)
+            for movedEntry in entries where movedEntry.isDir {
+                pruneExpandedPaths(under: movedEntry.path)
+            }
+            if let selected = selectedFilePath {
+                let normalizedSelected = BookmarkManager.normalizePath(selected)
+                if let moved = outcome.moved.first(where: {
+                    BookmarkManager.normalizePath($0.oldPath) == normalizedSelected
+                }) {
+                    selectedFilePath = moved.newPath
+                }
+            }
+            if let errorMessage = outcome.error, !errorMessage.isEmpty {
+                presentError(NotesError.Message(detail: errorMessage))
+            }
+            loadCurrentDirectory(animated: true)
+        } catch {
+            presentError(error)
         }
     }
 }
@@ -1667,7 +2036,9 @@ extension FileBrowserViewController: UICollectionViewDragDelegate, UICollectionV
 
 private final class FileBrowserCell: UICollectionViewListCell {
     private let disclosureButton = FolderDisclosureButton()
+    private let dropHighlightView = UIView()
     private var isShowingDisclosure = false
+    private var isDropTargetHighlighted = false
     private var slideToken: UInt64 = 0
 
     private lazy var disclosureAccessory = UICellAccessory.customView(
@@ -1689,11 +2060,59 @@ private final class FileBrowserCell: UICollectionViewListCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         indentationWidth = 20
+        configureDropHighlightView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: Self, _) in
+            cell.updateDropHighlightColors()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        dropHighlightView.frame = bounds.insetBy(dx: 4, dy: 2)
+        bringSubviewToFront(dropHighlightView)
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateDropHighlightColors()
+    }
+
+    private func configureDropHighlightView() {
+        dropHighlightView.isUserInteractionEnabled = false
+        dropHighlightView.alpha = 0
+        dropHighlightView.layer.cornerRadius = 10
+        dropHighlightView.layer.cornerCurve = .continuous
+        dropHighlightView.layer.borderWidth = 1.5
+        updateDropHighlightColors()
+        addSubview(dropHighlightView)
+    }
+
+    private func updateDropHighlightColors() {
+        dropHighlightView.backgroundColor = tintColor.withAlphaComponent(0.14)
+        dropHighlightView.layer.borderColor = tintColor.withAlphaComponent(0.45).cgColor
+    }
+
+    func setDropTargetHighlighted(_ highlighted: Bool, animated: Bool) {
+        guard isDropTargetHighlighted != highlighted else { return }
+        isDropTargetHighlighted = highlighted
+        let targetAlpha: CGFloat = highlighted ? 1 : 0
+        if animated {
+            UIView.animate(
+                withDuration: 0.14,
+                delay: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.dropHighlightView.alpha = targetAlpha
+            }
+        } else {
+            dropHighlightView.layer.removeAllAnimations()
+            dropHighlightView.alpha = targetAlpha
+        }
     }
 
     override func prepareForReuse() {
@@ -1703,6 +2122,7 @@ private final class FileBrowserCell: UICollectionViewListCell {
         contentView.alpha = 1
         disclosureButton.alpha = 1
         disclosureButton.resetAnimations()
+        setDropTargetHighlighted(false, animated: false)
     }
 
     func prepareSlideAppear() -> UInt64 {

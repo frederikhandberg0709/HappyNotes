@@ -505,6 +505,228 @@ final class WorkspaceOperationsTests: XCTestCase {
         XCTAssertTrue(FileBrowserViewController.canDrop(entries: [rootFolder], onto: siblingFolder))
         XCTAssertTrue(FileBrowserViewController.canDrop(entries: [nestedNote], onto: rootFolder))
         XCTAssertTrue(FileBrowserViewController.canDrop(entries: [nestedNote], onto: siblingFolder))
+
+        // Dropping onto a file resolves to that file's parent directory.
+        let rootNote = FileEntryDto(
+            name: "Welcome.md",
+            baseName: "Welcome",
+            visibleExtension: ".md",
+            path: "/tmp/Space/Welcome.md",
+            fileUrl: "file:///tmp/Space/Welcome.md",
+            isDir: false,
+            kind: .markdown
+        )
+        let otherRootNote = FileEntryDto(
+            name: "Ideas.md",
+            baseName: "Ideas",
+            visibleExtension: ".md",
+            path: "/tmp/Space/Ideas.md",
+            fileUrl: "file:///tmp/Space/Ideas.md",
+            isDir: false,
+            kind: .markdown
+        )
+        let projectChildNote = FileEntryDto(
+            name: "Overview.md",
+            baseName: "Overview",
+            visibleExtension: ".md",
+            path: "/tmp/Space/Projects/Overview.md",
+            fileUrl: "file:///tmp/Space/Projects/Overview.md",
+            isDir: false,
+            kind: .markdown
+        )
+
+        XCTAssertTrue(FileBrowserViewController.canDrop(entries: [rootNote], onto: projectChildNote))
+        XCTAssertTrue(FileBrowserViewController.canDrop(entries: [rootNote], onto: nestedNote))
+        XCTAssertTrue(FileBrowserViewController.canDrop(entries: [nestedNote], onto: rootNote))
+        XCTAssertFalse(FileBrowserViewController.canDrop(entries: [rootNote], onto: otherRootNote))
+        XCTAssertFalse(FileBrowserViewController.canDrop(entries: [rootFolder], onto: projectChildNote))
+
+        // Hovering a folder's own row is a no-op (cancel), while hovering a child/descendant is forbidden.
+        XCTAssertEqual(
+            FileBrowserViewController.dropValidation(
+                entries: [rootFolder],
+                intoDirectory: rootFolder.path,
+                hoveringOwnRow: true
+            ),
+            .noOp
+        )
+        XCTAssertEqual(
+            FileBrowserViewController.dropValidation(
+                entries: [rootFolder],
+                intoDirectory: rootFolder.path,
+                hoveringOwnRow: false
+            ),
+            .forbidden
+        )
+        XCTAssertEqual(
+            FileBrowserViewController.dropValidation(
+                entries: [rootFolder],
+                intoDirectory: childFolder.path,
+                hoveringOwnRow: false
+            ),
+            .forbidden
+        )
+    }
+
+    func testDragSpringExpandsCollapsedFolderAndDropsOntoExpandedChildrenOrRoot() async throws {
+        let dataDir = tempDir.appendingPathComponent("AppData", isDirectory: true)
+        let spacesParent = tempDir.appendingPathComponent("Spaces", isDirectory: true)
+        try FileManager.default.createDirectory(at: spacesParent, withIntermediateDirectories: true)
+
+        let store = makeStore(dataDir: dataDir)
+        let space = try await store.createSpace(inParent: spacesParent, name: "DragSpace")
+        let importantURL = URL(fileURLWithPath: space.path).appendingPathComponent("Important notes", isDirectory: true)
+        let nestedURL = importantURL.appendingPathComponent("Subfolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedURL, withIntermediateDirectories: true)
+
+        let rootNoteURL = URL(fileURLWithPath: space.path).appendingPathComponent("Testing Markdown.md")
+        let siblingRootNoteURL = URL(fileURLWithPath: space.path).appendingPathComponent("Cars.md")
+        let childNoteURL = importantURL.appendingPathComponent("Testing code block.md")
+        let grandchildNoteURL = nestedURL.appendingPathComponent("Deep.md")
+        try "# Testing Markdown\n".write(to: rootNoteURL, atomically: true, encoding: .utf8)
+        try "# Cars\n".write(to: siblingRootNoteURL, atomically: true, encoding: .utf8)
+        try "# Code block\n".write(to: childNoteURL, atomically: true, encoding: .utf8)
+        try "# Deep\n".write(to: grandchildNoteURL, atomically: true, encoding: .utf8)
+
+        let originalDelay = FileBrowserViewController.springExpandDelay
+        FileBrowserViewController.springExpandDelay = .milliseconds(80)
+        defer { FileBrowserViewController.springExpandDelay = originalDelay }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let split = MainSplitViewController(store: store)
+        window.rootViewController = split
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        split.fileBrowser(split.fileBrowser, didSelectSpace: space)
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 3
+        }
+
+        let initialRows = split.fileBrowser.visibleRowsForTesting()
+        let folderIndex = try XCTUnwrap(initialRows.firstIndex(where: { $0.entry.name == "Important notes" }))
+        let rootNoteIndex = try XCTUnwrap(initialRows.firstIndex(where: { $0.entry.name == "Testing Markdown.md" }))
+        let siblingRootIndex = try XCTUnwrap(initialRows.firstIndex(where: { $0.entry.name == "Cars.md" }))
+        let importantEntry = initialRows[folderIndex].entry
+        let rootNoteEntry = initialRows[rootNoteIndex].entry
+
+        // 1. Dragging a folder over itself does not spring-expand and returns .cancel (no forbidden badge on lift).
+        let selfProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: IndexPath(item: folderIndex, section: 0),
+            draggedEntries: [importantEntry]
+        )
+        XCTAssertEqual(selfProposal.operation, .cancel)
+        XCTAssertNil(split.fileBrowser.highlightedDropFolderKeyForTesting())
+        try await Task.sleep(for: .milliseconds(140))
+        XCTAssertFalse(split.fileBrowser.visibleRowsForTesting()[folderIndex].isExpanded)
+        split.fileBrowser.simulateDropEndForTesting()
+
+        // 2. Dragging a root file over a sibling root file returns .cancel (no-op, no forbidden badge).
+        let sameParentProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: IndexPath(item: siblingRootIndex, section: 0),
+            draggedEntries: [rootNoteEntry]
+        )
+        XCTAssertEqual(sameParentProposal.operation, .cancel)
+        XCTAssertFalse(split.fileBrowser.isRootDropHighlightedForTesting())
+
+        // 3. Moving away before springExpandDelay cancels auto-expand.
+        let briefHoverProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: IndexPath(item: folderIndex, section: 0),
+            draggedEntries: [rootNoteEntry]
+        )
+        XCTAssertEqual(briefHoverProposal.operation, .move)
+        XCTAssertEqual(
+            split.fileBrowser.highlightedDropFolderKeyForTesting(),
+            BookmarkManager.normalizePath(importantURL.path)
+        )
+        split.fileBrowser.simulateDropEndForTesting()
+        XCTAssertNil(split.fileBrowser.highlightedDropFolderKeyForTesting())
+        try await Task.sleep(for: .milliseconds(140))
+        XCTAssertFalse(split.fileBrowser.visibleRowsForTesting()[folderIndex].isExpanded)
+
+        // 4. Hovering over collapsed "Important notes" past springExpandDelay auto-expands it inline.
+        let hoverProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: IndexPath(item: folderIndex, section: 0),
+            draggedEntries: [rootNoteEntry]
+        )
+        XCTAssertEqual(hoverProposal.operation, .move)
+        try await waitUntil {
+            split.fileBrowser.visibleRowsForTesting().count == 5
+        }
+        let expandedRows = split.fileBrowser.visibleRowsForTesting()
+        XCTAssertEqual(
+            expandedRows.map(\.entry.name),
+            ["Important notes", "Subfolder", "Testing code block.md", "Cars.md", "Testing Markdown.md"]
+        )
+
+        // 5. Dragging over a child file inside the just-expanded folder highlights the parent folder
+        //    and proposes .move (not .forbidden), and dropping moves the file into "Important notes".
+        let childFileIndex = try XCTUnwrap(expandedRows.firstIndex(where: { $0.entry.name == "Testing code block.md" }))
+        let overChildProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: IndexPath(item: childFileIndex, section: 0),
+            draggedEntries: [rootNoteEntry]
+        )
+        XCTAssertEqual(overChildProposal.operation, .move)
+        XCTAssertEqual(
+            split.fileBrowser.highlightedDropFolderKeyForTesting(),
+            BookmarkManager.normalizePath(importantURL.path)
+        )
+
+        await split.fileBrowser.simulatePerformDropForTesting(
+            at: IndexPath(item: childFileIndex, section: 0),
+            draggedEntries: [rootNoteEntry]
+        )
+        try await waitUntil {
+            FileManager.default.fileExists(
+                atPath: importantURL.appendingPathComponent("Testing Markdown.md").path
+            )
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rootNoteURL.path))
+        XCTAssertNil(split.fileBrowser.highlightedDropFolderKeyForTesting())
+
+        // Wait for visible rows to reflect the moved file inside expanded "Important notes".
+        try await waitUntil {
+            let rows = split.fileBrowser.visibleRowsForTesting()
+            return rows.first(where: { $0.entry.name == "Testing Markdown.md" })?.depth == 1
+        }
+
+        // 6. Dragging a nested file onto a root file or empty space proposes .move to root and moves it back out.
+        let rowsAfterMoveIn = split.fileBrowser.visibleRowsForTesting()
+        let movedNoteEntry = try XCTUnwrap(rowsAfterMoveIn.first(where: { $0.entry.name == "Testing Markdown.md" })?.entry)
+        let carsIndex = try XCTUnwrap(rowsAfterMoveIn.firstIndex(where: { $0.entry.name == "Cars.md" }))
+
+        let toRootViaFileProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: IndexPath(item: carsIndex, section: 0),
+            draggedEntries: [movedNoteEntry]
+        )
+        XCTAssertEqual(toRootViaFileProposal.operation, .move)
+        XCTAssertTrue(split.fileBrowser.isRootDropHighlightedForTesting())
+        XCTAssertNil(split.fileBrowser.highlightedDropFolderKeyForTesting())
+
+        let toRootViaEmptySpaceProposal = split.fileBrowser.simulateDropUpdateForTesting(
+            at: nil,
+            draggedEntries: [movedNoteEntry]
+        )
+        XCTAssertEqual(toRootViaEmptySpaceProposal.operation, .move)
+        XCTAssertTrue(split.fileBrowser.isRootDropHighlightedForTesting())
+
+        await split.fileBrowser.simulatePerformDropForTesting(
+            at: nil,
+            draggedEntries: [movedNoteEntry]
+        )
+        try await waitUntil {
+            FileManager.default.fileExists(atPath: rootNoteURL.path)
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: importantURL.appendingPathComponent("Testing Markdown.md").path
+            )
+        )
+        XCTAssertFalse(split.fileBrowser.isRootDropHighlightedForTesting())
     }
 
     private func waitUntil(
