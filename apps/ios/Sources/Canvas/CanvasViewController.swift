@@ -198,6 +198,8 @@ final class CanvasViewController: UIViewController {
     private var pinchEndedAt: CFTimeInterval = 0
     private var lastSnappedX = false
     private var lastSnappedY = false
+    /// Whether the current move or resize snaps and shows guidelines ("Show Object Guidelines").
+    private var guidesActive = false
     private let snapHaptic = UIImpactFeedbackGenerator(style: .light)
 
     // Pending pickers
@@ -220,6 +222,7 @@ final class CanvasViewController: UIViewController {
     private var isSaving = false
     private var backgroundObserver: NSObjectProtocol?
     private var bookmarksObserver: NSObjectProtocol?
+    private var settingsObserver: NSObjectProtocol?
     private var moreBarButtonItem: UIBarButtonItem?
 
     init(store: NotesStore, canvasPath: String, spaceRootPath: String? = nil) {
@@ -242,6 +245,9 @@ final class CanvasViewController: UIViewController {
         }
         if let bookmarksObserver {
             store.notificationCenter.removeObserver(bookmarksObserver)
+        }
+        if let settingsObserver {
+            store.notificationCenter.removeObserver(settingsObserver)
         }
         if let session {
             let store = self.store
@@ -415,6 +421,15 @@ final class CanvasViewController: UIViewController {
             self?.zoomToFit(animated: true)
         }
 
+        let guidelinesShown = store.settings().appearance.canvasObjectGuidelines
+        let guidelinesAction = UIAction(
+            title: "Show Object Guidelines",
+            image: UIImage(systemName: "ruler"),
+            state: guidelinesShown ? .on : .off
+        ) { [weak self] _ in
+            self?.setObjectGuidelinesShown(!guidelinesShown)
+        }
+
         let saveAction = UIAction(
             title: "Save",
             image: UIImage(systemName: "square.and.arrow.down")
@@ -425,9 +440,23 @@ final class CanvasViewController: UIViewController {
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [insertMenu, pasteAction]),
             UIMenu(options: .displayInline, children: makeUndoRedoActions()),
-            UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction]),
+            UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction, guidelinesAction]),
             UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
         ])
+    }
+
+    /// Same setting as desktop's View ▸ Show Object Guidelines: snapping and alignment and
+    /// spacing guidelines while moving or resizing objects.
+    private func setObjectGuidelinesShown(_ shown: Bool) {
+        do {
+            try store.mutateSettings { $0.appearance.canvasObjectGuidelines = shown }
+        } catch {
+            showErrorAlert(title: "Could Not Save Setting", message: error.localizedDescription)
+        }
+        if !shown {
+            endGuides()
+        }
+        refreshNavigationMenu()
     }
 
     private func configureCanvasHierarchy() {
@@ -550,6 +579,15 @@ final class CanvasViewController: UIViewController {
                 self?.refreshNavigationMenu()
             }
         }
+        settingsObserver = store.notificationCenter.addObserver(
+            forName: NotesStore.settingsDidChangeNotification,
+            object: store,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNavigationMenu()
+            }
+        }
     }
 
     // MARK: - Session Loading & Synchronization
@@ -641,6 +679,7 @@ final class CanvasViewController: UIViewController {
                     webPreviewPath: webPreviewPath
                 )
                 existing.isSelectedCard = isSelected
+                existing.canvasZoom = zoomScale
                 worldView.bringSubviewToFront(existing)
             } else {
                 let view = CanvasCardView(card: card)
@@ -653,6 +692,7 @@ final class CanvasViewController: UIViewController {
                     webPreviewPath: webPreviewPath
                 )
                 view.isSelectedCard = isSelected
+                view.canvasZoom = zoomScale
                 worldView.addSubview(view)
                 cardViews[card.id] = view
             }
@@ -972,15 +1012,8 @@ final class CanvasViewController: UIViewController {
                     width: Double(initialRect.width),
                     height: Double(initialRect.height)
                 )
-                let threshold = 6.0 / Double(max(zoomScale, 0.25))
-                if let session, let snapped = try? session.snapMove(rect: candidate, threshold: threshold) {
-                    if (snapped.snappedX && !lastSnappedX) || (snapped.snappedY && !lastSnappedY) {
-                        snapHaptic.impactOccurred()
-                    }
-                    lastSnappedX = snapped.snappedX
-                    lastSnappedY = snapped.snappedY
-                    guideOverlay.alignmentGuides = snapped.alignmentGuides
-                    guideOverlay.spacingGuides = snapped.spacingGuides
+                if guidesActive, let session, let snapped = try? session.snapMove(rect: candidate, threshold: snapThreshold) {
+                    applySnapFeedback(snapped)
 
                     let dx = CGFloat(snapped.x) - initialRect.minX
                     let dy = CGFloat(snapped.y) - initialRect.minY
@@ -1156,7 +1189,8 @@ final class CanvasViewController: UIViewController {
     }
 
     private func beginGuides(excluding excludedIDs: Set<String>) {
-        guard let session, let state = canvasState else { return }
+        guidesActive = store.settings().appearance.canvasObjectGuidelines
+        guard guidesActive, let session, let state = canvasState else { return }
         let refs: [GuideRectDto] = state.cards
             .filter { $0.folderId == nil && !excludedIDs.contains($0.id) }
             .map {
@@ -1178,7 +1212,10 @@ final class CanvasViewController: UIViewController {
     }
 
     private func endGuides() {
-        try? session?.endGuideSession()
+        if guidesActive {
+            try? session?.endGuideSession()
+        }
+        guidesActive = false
         guideOverlay.clearGuides()
     }
 
@@ -1805,6 +1842,111 @@ extension CanvasViewController: CanvasCardViewDelegate {
         }
     }
 
+    /// Text, notes and websites reflow their contents, so they resize freely. Every other
+    /// object (images, videos, links, folders) keeps its proportions, like desktop.
+    private static func resizesFreely(_ kind: String) -> Bool {
+        ["text", "markdown", "note", "web"].contains(kind)
+    }
+
+    /// The snap threshold in canvas units: a constant distance on screen.
+    private var snapThreshold: Double {
+        6.0 / Double(max(zoomScale, 0.25))
+    }
+
+    /// Shows a snap's guidelines, with a tap of haptics as an edge first snaps.
+    private func applySnapFeedback(_ snapped: CanvasGuideResultDto) {
+        if (snapped.snappedX && !lastSnappedX) || (snapped.snappedY && !lastSnappedY) {
+            snapHaptic.impactOccurred()
+        }
+        lastSnappedX = snapped.snappedX
+        lastSnappedY = snapped.snappedY
+        guideOverlay.alignmentGuides = snapped.alignmentGuides
+        guideOverlay.spacingGuides = snapped.spacingGuides
+    }
+
+    /// Resizes `initial` by dragging `corner` by (`dx`, `dy`) canvas units, each side on its own.
+    private func freeResizeRect(
+        for card: CanvasCardDto,
+        from initial: CGRect,
+        corner: CanvasResizeCorner,
+        dx: CGFloat,
+        dy: CGFloat
+    ) -> CGRect {
+        // Notes and websites have a minimum size in notes-core, which rejects smaller ones.
+        let contentScale = CGFloat(card.contentScale > 0 ? card.contentScale : 1)
+        let minimum: CGSize
+        switch card.kind {
+        case "markdown", "note": minimum = CGSize(width: 160 * contentScale, height: 120 * contentScale)
+        case "web": minimum = CGSize(width: 200 * contentScale, height: 150 * contentScale)
+        default: minimum = CGSize(width: 120, height: 80)
+        }
+        // A card already smaller than the minimum can grow without first jumping to it.
+        let minW = min(initial.width, minimum.width)
+        let minH = min(initial.height, minimum.height)
+
+        let w = max(minW, initial.width + CGFloat(corner.edgeX) * dx)
+        let h = max(minH, initial.height + CGFloat(corner.edgeY) * dy)
+        let x = corner.edgeX < 0 ? initial.maxX - w : initial.minX
+        let y = corner.edgeY < 0 ? initial.maxY - h : initial.minY
+
+        guard guidesActive, let session, let snapped = try? session.snapFreeResize(
+            rect: GuideRectDto(x: Double(x), y: Double(y), width: Double(w), height: Double(h)),
+            edgeX: corner.edgeX,
+            edgeY: corner.edgeY,
+            minWidth: Double(minW),
+            minHeight: Double(minH),
+            threshold: snapThreshold
+        ) else {
+            return CGRect(x: x, y: y, width: w, height: h)
+        }
+        applySnapFeedback(snapped)
+        return CGRect(x: snapped.x, y: snapped.y, width: snapped.width, height: snapped.height)
+    }
+
+    /// Scales `initial` about the corner opposite `corner`, keeping its aspect ratio. The scale
+    /// follows the drag projected onto the card's diagonal, like desktop.
+    private func proportionalResizeRect(
+        from initial: CGRect,
+        corner: CanvasResizeCorner,
+        dx: CGFloat,
+        dy: CGFloat
+    ) -> CGRect {
+        guard initial.width > 0, initial.height > 0 else { return initial }
+        let axisX = CGFloat(corner.edgeX) * initial.width
+        let axisY = CGFloat(corner.edgeY) * initial.height
+        let outward = (dx * axisX + dy * axisY) / (axisX * axisX + axisY * axisY)
+        // Desktop's smallest object is 48 × 36; one already smaller can still grow.
+        let minScale = min(1, max(48 / initial.width, 36 / initial.height))
+        var scale = max(minScale, 1 + outward)
+
+        if guidesActive, let session, let snapped = try? session.snapUniformResize(
+            rect: GuideRectDto(
+                x: Double(initial.minX),
+                y: Double(initial.minY),
+                width: Double(initial.width),
+                height: Double(initial.height)
+            ),
+            rawScale: Double(scale),
+            minScale: Double(minScale),
+            edgeX: corner.edgeX,
+            edgeY: corner.edgeY,
+            fromCenter: false,
+            threshold: snapThreshold
+        ), snapped.scale.isFinite, snapped.scale > 0 {
+            applySnapFeedback(snapped)
+            scale = max(minScale, CGFloat(snapped.scale))
+        }
+
+        let w = initial.width * scale
+        let h = initial.height * scale
+        return CGRect(
+            x: corner.edgeX < 0 ? initial.maxX - w : initial.minX,
+            y: corner.edgeY < 0 ? initial.maxY - h : initial.minY,
+            width: w,
+            height: h
+        )
+    }
+
     func canvasCardView(_ cardView: CanvasCardView, didDragResizeHandle corner: CanvasResizeCorner, gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: viewportContainer)
         let cardID = cardView.card.id
@@ -1820,50 +1962,9 @@ extension CanvasViewController: CanvasCardViewDelegate {
             guard case .resizingCard(_, _, let initial) = dragMode else { return }
             let dx = translation.x / zoomScale
             let dy = translation.y / zoomScale
-            let minW: CGFloat = 120
-            let minH: CGFloat = 80
-
-            var x = initial.minX
-            var y = initial.minY
-            var w = initial.width
-            var h = initial.height
-
-            if corner.edgeX < 0 {
-                let newW = max(minW, initial.width - dx)
-                x = initial.maxX - newW
-                w = newW
-            } else {
-                w = max(minW, initial.width + dx)
-            }
-            if corner.edgeY < 0 {
-                let newH = max(minH, initial.height - dy)
-                y = initial.maxY - newH
-                h = newH
-            } else {
-                h = max(minH, initial.height + dy)
-            }
-
-            let candidate = GuideRectDto(x: Double(x), y: Double(y), width: Double(w), height: Double(h))
-            let threshold = 6.0 / Double(max(zoomScale, 0.25))
-            if let session, let snapped = try? session.snapFreeResize(
-                rect: candidate,
-                edgeX: corner.edgeX,
-                edgeY: corner.edgeY,
-                minWidth: Double(minW),
-                minHeight: Double(minH),
-                threshold: threshold
-            ) {
-                if (snapped.snappedX && !lastSnappedX) || (snapped.snappedY && !lastSnappedY) {
-                    snapHaptic.impactOccurred()
-                }
-                lastSnappedX = snapped.snappedX
-                lastSnappedY = snapped.snappedY
-                guideOverlay.alignmentGuides = snapped.alignmentGuides
-                guideOverlay.spacingGuides = snapped.spacingGuides
-                cardView.frame = CGRect(x: snapped.x, y: snapped.y, width: snapped.width, height: snapped.height)
-            } else {
-                cardView.frame = CGRect(x: x, y: y, width: w, height: h)
-            }
+            cardView.frame = Self.resizesFreely(cardView.card.kind)
+                ? freeResizeRect(for: cardView.card, from: initial, corner: corner, dx: dx, dy: dy)
+                : proportionalResizeRect(from: initial, corner: corner, dx: dx, dy: dy)
 
         case .ended, .cancelled, .failed:
             endGuides()

@@ -64,6 +64,26 @@ final class CanvasCardView: UIView {
         }
     }
 
+    /// The canvas zoom. Cards are drawn in canvas units and scaled by the zoom, so the
+    /// selection border, resting border and resize handles divide by it to keep the same
+    /// on-screen size at any zoom, like desktop.
+    var canvasZoom: CGFloat = 1 {
+        didSet {
+            guard oldValue != canvasZoom else { return }
+            surfaceView.layer.borderWidth = Self.restingBorderWidth / chromeZoom
+            setNeedsLayout()
+        }
+    }
+
+    private var chromeZoom: CGFloat { max(canvasZoom, 0.01) }
+
+    /// On-screen sizes, in points, of the chrome that ignores zoom.
+    private static let restingBorderWidth: CGFloat = 1
+    private static let selectionBorderWidth: CGFloat = 2
+    private static let handleDotSize: CGFloat = 12
+    /// The touch area of a resize handle, centred on its corner.
+    private static let handleTouchSize: CGFloat = 44
+
     private(set) var isEditingText = false
     private(set) var isWebActive = false
 
@@ -129,7 +149,7 @@ final class CanvasCardView: UIView {
         surfaceView.translatesAutoresizingMaskIntoConstraints = false
         surfaceView.layer.cornerRadius = 12
         surfaceView.layer.cornerCurve = .continuous
-        surfaceView.layer.borderWidth = 1.0
+        surfaceView.layer.borderWidth = Self.restingBorderWidth
         surfaceView.clipsToBounds = true
         addSubview(surfaceView)
 
@@ -154,19 +174,31 @@ final class CanvasCardView: UIView {
         layer.shadowOpacity = 0.08
 
         selectionBorder.fillColor = UIColor.clear.cgColor
-        selectionBorder.lineWidth = 2.0
+        selectionBorder.lineWidth = Self.selectionBorderWidth
         selectionBorder.isHidden = true
         layer.addSublayer(selectionBorder)
 
         for corner in CanvasResizeCorner.allCases {
-            let handle = UIView(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
+            // Sized in screen points; `layoutSubviews` scales it by 1 / zoom.
+            let touch = Self.handleTouchSize
+            let handle = UIView(frame: CGRect(x: 0, y: 0, width: touch, height: touch))
             handle.backgroundColor = .clear
             handle.isHidden = true
 
-            let dot = UIView(frame: CGRect(x: 5, y: 5, width: 12, height: 12))
+            let dotSize = Self.handleDotSize
+            let dot = UIView(frame: CGRect(
+                x: (touch - dotSize) / 2,
+                y: (touch - dotSize) / 2,
+                width: dotSize,
+                height: dotSize
+            ))
             dot.backgroundColor = .systemBackground
-            dot.layer.cornerRadius = 6
+            dot.layer.cornerRadius = dotSize / 2
             dot.layer.borderWidth = 2
+            dot.layer.shadowColor = UIColor.black.cgColor
+            dot.layer.shadowOpacity = 0.2
+            dot.layer.shadowRadius = 2
+            dot.layer.shadowOffset = CGSize(width: 0, height: 1)
             dot.layer.borderColor = tintColor.cgColor
             dot.isUserInteractionEnabled = false
             dot.tag = 99
@@ -189,37 +221,69 @@ final class CanvasCardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let borderPath = UIBezierPath(roundedRect: bounds.insetBy(dx: -1, dy: -1), cornerRadius: 13)
+        // Sublayer changes would otherwise animate implicitly, lagging behind a resize or zoom.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // The selection border sits just outside the card, a constant 2 points on screen.
+        let borderWidth = Self.selectionBorderWidth / chromeZoom
+        let borderPath = UIBezierPath(
+            roundedRect: bounds.insetBy(dx: -borderWidth / 2, dy: -borderWidth / 2),
+            cornerRadius: 12 + borderWidth / 2
+        )
         selectionBorder.path = borderPath.cgPath
+        selectionBorder.lineWidth = borderWidth
         selectionBorder.frame = bounds
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 12).cgPath
+        CATransaction.commit()
 
-        let size: CGFloat = 22
-        let half = size / 2
-        resizeHandles[.topLeft]?.frame = CGRect(x: -half, y: -half, width: size, height: size)
-        resizeHandles[.topRight]?.frame = CGRect(x: bounds.width - half, y: -half, width: size, height: size)
-        resizeHandles[.bottomLeft]?.frame = CGRect(x: -half, y: bounds.height - half, width: size, height: size)
-        resizeHandles[.bottomRight]?.frame = CGRect(x: bounds.width - half, y: bounds.height - half, width: size, height: size)
+        let handleScale = CGAffineTransform(scaleX: 1 / chromeZoom, y: 1 / chromeZoom)
+        for (corner, handle) in resizeHandles {
+            handle.transform = handleScale
+            handle.center = cornerPoint(corner)
+        }
+    }
+
+    private func cornerPoint(_ corner: CanvasResizeCorner) -> CGPoint {
+        CGPoint(
+            x: corner.edgeX < 0 ? 0 : bounds.width,
+            y: corner.edgeY < 0 ? 0 : bounds.height
+        )
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let handle = resizeHandle(at: point) {
             return handle
         }
-        return super.hitTest(point, with: event)
+        // A handle view's frame can reach further than `resizeHandle(at:)` allows on a card
+        // that is small on screen. There, the touch belongs to the card rather than the handle.
+        let hit = super.hitTest(point, with: event)
+        if let hit, resizeHandles.values.contains(where: { hit.isDescendant(of: $0) }) {
+            return bounds.contains(point) ? self : nil
+        }
+        return hit
     }
 
-    /// The selected card's resize handle under `point` (in this view's coordinates). Handles
-    /// reach past the card's edges, so their touch area is slightly larger than they look.
+    /// The selected card's resize handle under `point` (in this view's coordinates). Each
+    /// handle's touch area is a square around its corner, measured in screen points so it is
+    /// as easy to hit at any zoom. On a card that is small on screen the areas shrink, so the
+    /// middle of the card can still be grabbed to move it.
     func resizeHandle(at point: CGPoint) -> UIView? {
         guard isSelectedCard else { return nil }
-        for handle in resizeHandles.values where !handle.isHidden {
-            let local = handle.convert(point, from: self)
-            if handle.bounds.insetBy(dx: -6, dy: -6).contains(local) {
-                return handle
+        let zoom = chromeZoom
+        let shortSide = min(bounds.width, bounds.height) * zoom
+        let reach = min(Self.handleTouchSize / 2, max(Self.handleDotSize, shortSide / 3))
+        var best: (handle: UIView, distance: CGFloat)?
+        for (corner, handle) in resizeHandles where !handle.isHidden {
+            let corner = cornerPoint(corner)
+            let dx = abs(point.x - corner.x) * zoom
+            let dy = abs(point.y - corner.y) * zoom
+            guard dx <= reach, dy <= reach else { continue }
+            let distance = max(dx, dy)
+            if best == nil || distance < best!.distance {
+                best = (handle, distance)
             }
         }
-        return nil
+        return best?.handle
     }
 
     /// Classifies a touch whose hit-test view is `view`, a descendant of this card.
