@@ -4469,6 +4469,15 @@ AppearanceWindow {
             acceptedButtons: Qt.AllButtons
             onWheel: wheel => wheel.accepted = true
         }
+
+        // Sits behind the panels: wheel events they leave unhandled (empty areas, lists and
+        // scrollers at their bounds) stop here instead of falling through to the canvas below.
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            acceptedButtons: Qt.NoButton
+            onWheel: wheel => wheel.accepted = true
+        }
     }
 
     Item {
@@ -5263,6 +5272,15 @@ AppearanceWindow {
             z: 1
             visible: !window.rightSidebarOpen
             acceptedButtons: Qt.AllButtons
+            onWheel: wheel => wheel.accepted = true
+        }
+
+        // Sits behind the panels: wheel events they leave unhandled (empty areas, lists and
+        // scrollers at their bounds) stop here instead of falling through to the canvas below.
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            acceptedButtons: Qt.NoButton
             onWheel: wheel => wheel.accepted = true
         }
     }

@@ -4991,6 +4991,16 @@ FocusScope {
             }
         }
 
+        // Shows the grab cursor over everything (cards included) while space-to-pan is armed or a
+        // pan is in progress. It accepts no buttons, so presses still reach panArea underneath.
+        MouseArea {
+            anchors.fill: parent
+            z: 6
+            visible: root.spaceHeld || panArea.panning
+            acceptedButtons: Qt.NoButton
+            cursorShape: panArea.panning ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+        }
+
         HoverHandler {
             id: viewportPointerHover
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
