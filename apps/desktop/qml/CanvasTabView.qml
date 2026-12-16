@@ -79,6 +79,24 @@ FocusScope {
     property var documentAttachments: []
     readonly property int missingAttachmentCount: documentAttachments.filter(item => item.isMissing).length
     property var selectedIds: new Set()
+    // Shift-click or Command-click (Ctrl-click off macOS) adds an object to the selection or takes it out.
+    function isSelectionToggle(modifiers) {
+        return !!(modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
+    }
+    function addToSelection(id) {
+        if (selectedIds.has(id))
+            return
+        const next = new Set(selectedIds)
+        next.add(id)
+        selectedIds = next
+    }
+    function removeFromSelection(id) {
+        if (!selectedIds.has(id))
+            return
+        const next = new Set(selectedIds)
+        next.delete(id)
+        selectedIds = next
+    }
     // A folder stays open while it is selected.
     onSelectedIdsChanged: {
         if (openFolderId && !selectedIds.has(openFolderId))
@@ -2725,6 +2743,8 @@ FocusScope {
             property point marqueeAnchor
             property point previousPoint
             property var selectionBeforeDrag: new Set()
+            // Shift or Command held at the press: the marquee adds to the selection instead of replacing it.
+            property bool additiveSelection: false
             cursorShape: panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
 
             onMarqueeActiveChanged: {
@@ -2761,6 +2781,8 @@ FocusScope {
                             && rectsOverlap(bounds, area.mapFromItem(viewport, selection)))
                         hits.add(card.modelData.id)
                 }
+                if (additiveSelection)
+                    selectionBeforeDrag.forEach(id => hits.add(id))
                 root.selectedIds = hits
             }
 
@@ -2768,6 +2790,7 @@ FocusScope {
                 gestureButton = Qt.NoButton
                 panning = false
                 marqueeActive = false
+                additiveSelection = false
                 selectionBeforeDrag = new Set()
             }
 
@@ -2787,6 +2810,7 @@ FocusScope {
                     (mouse.y - root.offsetY) / root.zoom)
                 previousPoint = pressPoint
                 selectionBeforeDrag = root.selectedIds
+                additiveSelection = mouse.button === Qt.LeftButton && root.isSelectionToggle(mouse.modifiers)
             }
             onPositionChanged: mouse => {
                 if (panning) {
@@ -2804,7 +2828,7 @@ FocusScope {
                     return
                 if (marqueeActive)
                     updateMarquee(mouse.x, mouse.y)
-                else if (selecting)
+                else if (selecting && !additiveSelection)
                     root.selectedIds = new Set()
                 endGesture()
             }
@@ -3405,6 +3429,9 @@ FocusScope {
                                 property point dragPoint
                                 readonly property bool dragging: viewport.cardMoveArea === labelArea
                                 property bool pressedTwice: false
+                                // A Shift- or Command-press toggles the object's selection rather than replacing it.
+                                property bool togglePress: false
+                                property bool selectedAtPress: false
 
                                 function updateDrag(point) {
                                     dragPoint = point
@@ -3439,7 +3466,11 @@ FocusScope {
                                         zoomAnimation.stop()
                                         root.editingPointer = true
                                     }
-                                    if (!wasSelected)
+                                    togglePress = mouse.button === Qt.LeftButton && root.isSelectionToggle(mouse.modifiers)
+                                    selectedAtPress = wasSelected
+                                    if (togglePress)
+                                        root.addToSelection(cardItem.modelData.id)
+                                    else if (!wasSelected)
                                         root.selectedIds = new Set([cardItem.modelData.id])
                                     pressPoint = mapToItem(viewport, mouse.x, mouse.y)
                                     pressOffset = Qt.point(root.offsetX, root.offsetY)
@@ -3476,8 +3507,13 @@ FocusScope {
                                         return
                                     }
                                     root.editingPointer = false
-                                    if (!pressedTwice)
+                                    if (togglePress) {
+                                        // A click on an object that was already selected takes it out.
+                                        if (selectedAtPress)
+                                            root.removeFromSelection(cardItem.modelData.id)
+                                    } else if (!pressedTwice) {
                                         root.selectedIds = new Set([cardItem.modelData.id])
+                                    }
                                 }
                                 onEnabledChanged: if (!enabled && dragging) cancelGesture()
                                 onCanceled: cancelGesture()
@@ -3486,6 +3522,9 @@ FocusScope {
                                         mouse.accepted = false
                                         return
                                     }
+                                    // Toggling twice quickly is two toggles, never a rename.
+                                    if (root.isSelectionToggle(mouse.modifiers))
+                                        return
                                     pressedTwice = true
                                     root.editingPointer = false
                                     root.renameCard(cardItem.modelData.id)
@@ -4050,6 +4089,10 @@ FocusScope {
                     // When the play button last started playback, so its double click opens nothing.
                     property real playClickedAt: 0
                     property bool pressedTwice: false
+                    // A Shift- or Command-press toggles the card's selection rather than replacing it.
+                    // An unselected card joins on the press, so dragging it moves it with the rest.
+                    property bool togglePress: false
+                    property bool selectedAtPress: false
                     readonly property bool resizing: root.resizeTarget === moveArea
                     property point resizeEdge
                     property size resizeStartSize
@@ -4231,12 +4274,17 @@ FocusScope {
                             zoomAnimation.stop()
                             root.editingPointer = true
                         }
-                        if (!wasSelected)
+                        togglePress = mouse.button === Qt.LeftButton && root.isSelectionToggle(mouse.modifiers)
+                        selectedAtPress = wasSelected
+                        if (togglePress)
+                            root.addToSelection(cardItem.modelData.id)
+                        else if (!wasSelected)
                             root.selectedIds = new Set([cardItem.modelData.id])
                         pressPoint = mapToItem(viewport, mouse.x, mouse.y)
                         pressOffset = Qt.point(root.offsetX, root.offsetY)
-                        pressedPlay = mouse.button === Qt.LeftButton && isPlayButtonAt(mouse.x, mouse.y)
-                        if (mouse.button !== Qt.LeftButton || pressedPlay || !wasSelected)
+                        pressedPlay = mouse.button === Qt.LeftButton && !togglePress && isPlayButtonAt(mouse.x, mouse.y)
+                        // A toggling press never resizes: it only selects, or drags the selection.
+                        if (mouse.button !== Qt.LeftButton || pressedPlay || !wasSelected || togglePress)
                             return
 
                         resizeEdge = edgeAt(mouse.x, mouse.y)
@@ -4300,7 +4348,11 @@ FocusScope {
                             return
                         }
                         root.editingPointer = false
-                        if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
+                        if (togglePress) {
+                            // A click on a card that was already selected takes it out.
+                            if (selectedAtPress)
+                                root.removeFromSelection(cardItem.modelData.id)
+                        } else if (pressedPlay && isPlayButtonAt(mouse.x, mouse.y)) {
                             playClickedAt = Date.now()
                             root.playInlineVideo(cardItem)
                         } else if (cardItem.folderCard && mouse.y < folder.item.labelTop) {
@@ -4319,6 +4371,9 @@ FocusScope {
                     onCanceled: cancelGesture()
                     onDoubleClicked: mouse => {
                         const edge = edgeAt(mouse.x, mouse.y)
+                        // Toggling twice quickly is two toggles, never an open.
+                        if (root.isSelectionToggle(mouse.modifiers))
+                            return
                         if (mouse.button !== Qt.LeftButton || edge.x || edge.y) {
                             mouse.accepted = false
                         } else if (cardItem.folderCard) {
