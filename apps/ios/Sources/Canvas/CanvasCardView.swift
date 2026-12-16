@@ -353,21 +353,32 @@ final class CanvasCardView: UIView {
                 imageView = iv
 
                 if card.kind == "video" {
-                    let badge = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+                    let badge = VideoPlayBadgeView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
                     badge.translatesAutoresizingMaskIntoConstraints = false
-                    badge.layer.cornerRadius = 22
                     badge.clipsToBounds = true
                     let play = UIImageView(image: UIImage(systemName: "play.fill"))
                     play.translatesAutoresizingMaskIntoConstraints = false
+                    play.contentMode = .scaleAspectFit
                     play.tintColor = .white
                     badge.contentView.addSubview(play)
                     contentContainer.addSubview(badge)
+                    // Sized in canvas units, so it zooms with the card: a quarter of the card's
+                    // shorter side, at most 120. Larger than desktop's glyph, to suit a touch screen.
+                    let preferredSize = badge.widthAnchor.constraint(equalToConstant: 120)
+                    preferredSize.priority = .defaultHigh
                     NSLayoutConstraint.activate([
-                        badge.widthAnchor.constraint(equalToConstant: 44),
-                        badge.heightAnchor.constraint(equalToConstant: 44),
+                        preferredSize,
+                        badge.widthAnchor.constraint(lessThanOrEqualToConstant: 120),
+                        badge.widthAnchor.constraint(lessThanOrEqualTo: contentContainer.widthAnchor, multiplier: 0.25),
+                        badge.widthAnchor.constraint(lessThanOrEqualTo: contentContainer.heightAnchor, multiplier: 0.25),
+                        badge.heightAnchor.constraint(equalTo: badge.widthAnchor),
                         badge.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
                         badge.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor),
-                        play.centerXAnchor.constraint(equalTo: badge.contentView.centerXAnchor, constant: 2),
+                        play.widthAnchor.constraint(equalTo: badge.widthAnchor, multiplier: 0.4),
+                        play.heightAnchor.constraint(equalTo: play.widthAnchor),
+                        // Nudged right so the triangle looks centred in the circle.
+                        NSLayoutConstraint(item: play, attribute: .centerX, relatedBy: .equal,
+                                           toItem: badge.contentView, attribute: .centerX, multiplier: 1.08, constant: 0),
                         play.centerYAnchor.constraint(equalTo: badge.contentView.centerYAnchor),
                     ])
                     videoBadgeView = badge
@@ -868,5 +879,13 @@ extension CanvasCardView: UIContextMenuInteractionDelegate {
 extension CanvasCardView: UIPointerInteractionDelegate {
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
         UIPointerStyle(effect: .highlight(UITargetedPreview(view: surfaceView)))
+    }
+}
+
+/// The round blurred badge behind a video card's play symbol. It keeps itself a circle at any size.
+private final class VideoPlayBadgeView: UIVisualEffectView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = min(bounds.width, bounds.height) / 2
     }
 }
