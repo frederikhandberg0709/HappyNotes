@@ -3692,10 +3692,12 @@ FocusScope {
 
                     sourceComponent: Item {
                         id: missingFile
-                        readonly property real zoom: cardItem.contentZoom
-                        readonly property real shortSide: Math.min(width, height)
-                        readonly property bool showsText: width >= 60 * Math.max(0.5, Math.min(1, zoom))
-                            && height >= 56 * Math.max(0.5, Math.min(1, zoom))
+                        // The sign and labels are sized from the object's on-screen size, so they keep
+                        // the same proportions whether the object is small or large, or zoomed in or out.
+                        readonly property real unit: Math.min(width, height) / 100
+                        readonly property real nameSize: 7 * unit
+                        // Too small to read: only the sign shows.
+                        readonly property bool showsText: nameSize >= 7
 
                         Rectangle {
                             anchors.fill: parent
@@ -3710,15 +3712,15 @@ FocusScope {
                         ColumnLayout {
                             id: missingContent
                             anchors.centerIn: parent
-                            width: Math.max(0, parent.width - 2 * Math.max(8, 16 * Math.min(1, missingFile.zoom)))
-                            spacing: 4 * missingFile.zoom
+                            width: Math.max(0, parent.width * 0.84)
+                            spacing: 1.6 * missingFile.unit
 
                             Canvas {
                                 id: warningSign
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.bottomMargin: missingFile.showsText ? 6 * missingFile.zoom : 0
-                                readonly property real size: Math.round(Math.max(14, Math.min(
-                                    missingFile.shortSide * (missingFile.showsText ? 0.22 : 0.5), 44 * missingFile.zoom)))
+                                Layout.bottomMargin: missingFile.showsText ? 2.4 * missingFile.unit : 0
+                                readonly property real size: Math.max(8, Math.round(
+                                    (missingFile.showsText ? 18 : 40) * missingFile.unit))
                                 Layout.preferredWidth: size
                                 Layout.preferredHeight: size
                                 antialiasing: true
@@ -3762,7 +3764,7 @@ FocusScope {
                                 visibleExtension: cardItem.nameLabelExtension
                                 horizontalAlignment: Text.AlignHCenter
                                 font.bold: true
-                                font.pixelSize: Math.max(1, 14 * missingFile.zoom)
+                                font.pixelSize: Math.max(1, missingFile.nameSize)
                             }
 
                             Label {
@@ -3773,7 +3775,7 @@ FocusScope {
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                                 color: root.warningColor
-                                font.pixelSize: Math.max(1, 12 * missingFile.zoom)
+                                font.pixelSize: Math.max(1, 5.8 * missingFile.unit)
                                 font.weight: Font.Medium
                             }
                         }
