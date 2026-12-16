@@ -242,6 +242,59 @@ final class TabsTests: XCTestCase {
         XCTAssertEqual(files.documentStack.map { normalized($0.documentPath) }, [normalized(b.path)])
     }
 
+    func testBackButtonGoesBackOneFileOnIPhone() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let note = try entry(for: writeNote("A.md", in: space), store: store)
+        let canvasPath = try await store.createCanvasFile(in: space.path).path
+        let canvas = try XCTUnwrap(try notesListDirectory(space.path).first {
+            normalized($0.path) == normalized(canvasPath)
+        })
+
+        let root = RootTabBarController(store: store)
+        host(root)
+        let files = root.filesController
+        try XCTSkipUnless(files.isCollapsed, "The document column sits inside the Files stack only on iPhone")
+        let titles = { files.documentStack.map { URL(fileURLWithPath: $0.documentPath ?? "").lastPathComponent } }
+
+        // A note opened from a canvas object stacks on the canvas.
+        files.openFile(canvas, inSpace: space, placement: .selectedTab)
+        try await settle(files)
+        let canvasScreen = try XCTUnwrap(files.documentContainer?.content as? CanvasViewController)
+        files.canvasViewController(canvasScreen, didRequestOpenFileAt: note.path, kind: .markdown)
+        try await settle(files)
+        XCTAssertEqual(titles(), [canvas.name, "A.md"])
+
+        // The Back button returns to the canvas, not to the Files list.
+        try tapBackButton(in: files)
+        try await settle(files)
+        XCTAssertNotNil(files.documentNavigation.view.window)
+        XCTAssertEqual(titles(), [canvas.name])
+        try await waitUntil { store.tabsState().tabs.first?.title == canvas.name }
+
+        // From the tab's first file, Back returns to the Files list.
+        try tapBackButton(in: files)
+        try await settle(files)
+        XCTAssertNil(files.documentNavigation.view.window)
+        try await waitUntil { store.tabsState().tabs.first?.kind == .empty }
+    }
+
+    /// Taps the Back button UIKit shows in the Files navigation bar, which holds
+    /// the document column's items on iPhone.
+    private func tapBackButton(in files: MainSplitViewController) throws {
+        func find(_ view: UIView) -> UIControl? {
+            if let control = view as? UIControl,
+               view.subviews.contains(where: { String(describing: type(of: $0)) == "BackButtonMaskView" })
+            {
+                return control
+            }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        let navigationBar = files.filesNavigation.navigationBar
+        navigationBar.layoutIfNeeded()
+        let button = try XCTUnwrap(find(navigationBar), "No Back button in the navigation bar")
+        button.sendActions(for: .touchUpInside)
+    }
+
     func testNewTabOpensEmptyTabAndOpenQuicklyFillsIt() async throws {
         let (store, space) = try await makeStoreWithSpace()
         let ideas = try entry(for: writeNote("Ideas.md", in: space), store: store)

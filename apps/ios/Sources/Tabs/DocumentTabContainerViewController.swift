@@ -53,6 +53,7 @@ final class DocumentTabContainerViewController: UIViewController {
         self.actions = actions
         self.tabsButton = tabsButton
         super.init(nibName: nil, bundle: nil)
+        configureBackAction()
     }
 
     @available(*, unavailable)
@@ -107,6 +108,21 @@ final class DocumentTabContainerViewController: UIViewController {
     /// navigation bars.
     var showsTabStrip: Bool {
         traitCollection.horizontalSizeClass == .regular
+    }
+
+    /// Back goes to the previous file in the tab. On iPhone the document column
+    /// sits inside the Files stack, and its Back button would otherwise pop the
+    /// whole column back to the Files list (the back swipe already goes back
+    /// one file). From the column's first file, Back still returns to the list.
+    private func configureBackAction() {
+        navigationItem.backAction = UIAction { [weak self] _ in
+            guard let self, let column = self.navigationController else { return }
+            if column.viewControllers.first !== self {
+                column.popViewController(animated: true)
+            } else {
+                column.navigationController?.popViewController(animated: true)
+            }
+        }
     }
 
     private func updateTabStripVisibility() {
