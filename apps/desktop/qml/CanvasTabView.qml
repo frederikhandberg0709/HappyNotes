@@ -5216,7 +5216,8 @@ FocusScope {
             readonly property real cardTop: card ? card.y - card.height * (card.presentationScale - 1) / 2 : 0
             readonly property real cardBottom: card ? card.y + card.height * (1 + card.presentationScale) / 2 : 0
 
-            visible: !!card && (root.inputEnabled || colorDialogOpen)
+            // A missing Markdown file has no text to size, so hide the toolbar.
+            visible: !!card && !card.fileMissing && (root.inputEnabled || colorDialogOpen)
                 && (!root.markdownEditingId || card.editingMarkdown)
                 && !root.editingPointer && !panArea.selecting && !panArea.panning
                 && cardBottom > (card.markdownCard ? height + 16 : 0) && cardTop < viewport.height
