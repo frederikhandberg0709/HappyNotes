@@ -2586,11 +2586,26 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     func renameItem(currentPath: String, newName: String) throws  -> String
     
     /**
+     * The file URL to download for a pasted media link (see [`pasted_media_links`]).
+     * An X post link is looked up through the platform HTTP fetcher, so this blocks:
+     * call it off the main thread.
+     */
+    func resolveMediaDownloadUrl(url: String) throws  -> String
+    
+    /**
      * Monotonic revision counters for each state slice (for frontend cache invalidation).
      */
     func revisions()  -> ControllerRevisionsDto
     
     func rewriteClosedCanvases(relocations: [ReferenceRelocationDto])  -> ClosedCanvasRewriteReportDto
+    
+    /**
+     * Validates a media file the platform downloaded to `temp_path` and saves it into
+     * the configured media folder, as desktop does for pasted and dropped web media.
+     * `final_url`, `content_disposition` and `content_type` come from the HTTP
+     * response and name the file. The temporary file is left for the caller to delete.
+     */
+    func saveDownloadedMedia(tempPath: String, finalUrl: String, contentDisposition: String, contentType: String, targetDocumentPath: String?, alt: String) throws  -> ImportedMediaDto
     
     /**
      * Searches files, folders, and full-text note/canvas contents across all
@@ -3129,6 +3144,21 @@ open func renameItem(currentPath: String, newName: String)throws  -> String  {
 }
     
     /**
+     * The file URL to download for a pasted media link (see [`pasted_media_links`]).
+     * An X post link is looked up through the platform HTTP fetcher, so this blocks:
+     * call it off the main thread.
+     */
+open func resolveMediaDownloadUrl(url: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_resolve_media_download_url(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(url),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Monotonic revision counters for each state slice (for frontend cache invalidation).
      */
 open func revisions() -> ControllerRevisionsDto  {
@@ -3146,6 +3176,27 @@ open func rewriteClosedCanvases(relocations: [ReferenceRelocationDto]) -> Closed
     uniffi_notes_ffi_fn_method_notescontroller_rewrite_closed_canvases(
             self.uniffiCloneHandle(),
         FfiConverterSequenceTypeReferenceRelocationDto.lower(relocations),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Validates a media file the platform downloaded to `temp_path` and saves it into
+     * the configured media folder, as desktop does for pasted and dropped web media.
+     * `final_url`, `content_disposition` and `content_type` come from the HTTP
+     * response and name the file. The temporary file is left for the caller to delete.
+     */
+open func saveDownloadedMedia(tempPath: String, finalUrl: String, contentDisposition: String, contentType: String, targetDocumentPath: String?, alt: String)throws  -> ImportedMediaDto  {
+    return try  FfiConverterTypeImportedMediaDto_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_save_downloaded_media(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(tempPath),
+        FfiConverterString.lower(finalUrl),
+        FfiConverterString.lower(contentDisposition),
+        FfiConverterString.lower(contentType),
+        FfiConverterOptionString.lower(targetDocumentPath),
+        FfiConverterString.lower(alt),uniffiCallStatus
     )
 })
 }
@@ -7026,6 +7077,109 @@ public func FfiConverterTypeOutlineEntryDto_lift(_ buf: RustBuffer) throws -> Ou
 #endif
 @Sendable public func FfiConverterTypeOutlineEntryDto_lower(_ value: OutlineEntryDto) -> RustBuffer {
     return FfiConverterTypeOutlineEntryDto.lower(value)
+}
+
+
+/**
+ * A pasted image or video link the app can download (see `pasted_media_links`).
+ */
+public struct PastedMediaLinkDto: Equatable, Hashable {
+    /**
+     * The pasted URL; resolve it with `resolve_media_download_url` before downloading.
+     */
+    public var url: String
+    /**
+     * File-like name for progress text, e.g. `x-1876543210987654321.mp4`.
+     */
+    public var label: String
+    /**
+     * Where it came from, for the download prompt, e.g. `x.com/user`.
+     */
+    public var source: String
+    /**
+     * `Referer` to retry with when the server refuses a plain request (HTTP 401/403).
+     */
+    public var referer: String
+    public var isVideo: Bool
+    /**
+     * Largest download accepted for this link.
+     */
+    public var maxBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The pasted URL; resolve it with `resolve_media_download_url` before downloading.
+         */url: String, 
+        /**
+         * File-like name for progress text, e.g. `x-1876543210987654321.mp4`.
+         */label: String, 
+        /**
+         * Where it came from, for the download prompt, e.g. `x.com/user`.
+         */source: String, 
+        /**
+         * `Referer` to retry with when the server refuses a plain request (HTTP 401/403).
+         */referer: String, isVideo: Bool, 
+        /**
+         * Largest download accepted for this link.
+         */maxBytes: UInt64) {
+        self.url = url
+        self.label = label
+        self.source = source
+        self.referer = referer
+        self.isVideo = isVideo
+        self.maxBytes = maxBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PastedMediaLinkDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePastedMediaLinkDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PastedMediaLinkDto {
+        return
+            try PastedMediaLinkDto(
+                url: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                source: FfiConverterString.read(from: &buf), 
+                referer: FfiConverterString.read(from: &buf), 
+                isVideo: FfiConverterBool.read(from: &buf), 
+                maxBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PastedMediaLinkDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.source, into: &buf)
+        FfiConverterString.write(value.referer, into: &buf)
+        FfiConverterBool.write(value.isVideo, into: &buf)
+        FfiConverterUInt64.write(value.maxBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePastedMediaLinkDto_lift(_ buf: RustBuffer) throws -> PastedMediaLinkDto {
+    return try FfiConverterTypePastedMediaLinkDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePastedMediaLinkDto_lower(_ value: PastedMediaLinkDto) -> RustBuffer {
+    return FfiConverterTypePastedMediaLinkDto.lower(value)
 }
 
 
@@ -12660,6 +12814,31 @@ fileprivate struct FfiConverterSequenceTypeOutlineEntryDto: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePastedMediaLinkDto: FfiConverterRustBuffer {
+    typealias SwiftType = [PastedMediaLinkDto]
+
+    public static func write(_ value: [PastedMediaLinkDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePastedMediaLinkDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PastedMediaLinkDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PastedMediaLinkDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePastedMediaLinkDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypePathSearchMatchDto: FfiConverterRustBuffer {
     typealias SwiftType = [PathSearchMatchDto]
 
@@ -13300,6 +13479,18 @@ public func computeMediaLayout(naturalWidth: Double, naturalHeight: Double, avai
 })
 }
 /**
+ * Image and video links in pasted plain text, which the app offers to download
+ * instead of pasting the URL. Empty unless every non-empty line is such a link.
+ */
+public func pastedMediaLinks(text: String) -> [PastedMediaLinkDto]  {
+    return try!  FfiConverterSequenceTypePastedMediaLinkDto.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_func_pasted_media_links(
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
+/**
  * Canonical accent-color presets shared across desktop and mobile.
  */
 public func primaryColorPresets() -> [PrimaryColorPresetDto]  {
@@ -13360,6 +13551,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_notes_ffi_checksum_func_compute_media_layout() != 40331) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_func_pasted_media_links() != 35507) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_func_primary_color_presets() != 45109) {
@@ -13479,10 +13673,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_notes_ffi_checksum_method_notescontroller_rename_item() != 40182) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_resolve_media_download_url() != 54054) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_notes_ffi_checksum_method_notescontroller_revisions() != 17092) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases() != 47562) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_save_downloaded_media() != 16219) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces() != 33103) {

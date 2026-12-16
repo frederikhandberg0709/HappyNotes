@@ -398,6 +398,183 @@ pub fn parse_x_media_link(url: &str) -> Option<(String, bool, usize)> {
     Some((id.to_string(), is_video, index))
 }
 
+/// Largest image download accepted from a remote URL.
+pub const MAX_REMOTE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+/// Largest video download accepted from a remote URL.
+pub const MAX_REMOTE_VIDEO_BYTES: u64 = 250 * 1024 * 1024;
+/// Largest X syndication API response read while resolving a post's media.
+pub const MAX_X_SYNDICATION_BYTES: usize = 4 * 1024 * 1024;
+
+/// Public syndication endpoint (the one X's embed widget uses) that describes a post's
+/// media without a login.
+pub fn x_syndication_api_url(status_id: &str) -> String {
+    format!(
+        "https://cdn.syndication.twimg.com/tweet-result?id={status_id}&lang=en&token={}",
+        x_syndication_token(status_id)
+    )
+}
+
+/// The `token` query value the syndication endpoint expects, matching widgets.js:
+/// `(id / 1e15 * π)` in base 36 with every `0` removed.
+fn x_syndication_token(status_id: &str) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let Ok(id) = status_id.parse::<f64>() else {
+        return "4".into();
+    };
+    if id <= 0.0 {
+        return "4".into();
+    }
+    let scaled = (id / 1e15) * std::f64::consts::PI;
+    let mut whole = scaled.floor() as u64;
+    let mut frac = scaled - scaled.floor();
+    let mut integer_digits = Vec::new();
+    while whole > 0 {
+        integer_digits.push(DIGITS[(whole % 36) as usize]);
+        whole /= 36;
+    }
+    integer_digits.reverse();
+    let mut out = String::from_utf8(integer_digits).unwrap_or_default();
+    for _ in 0..10 {
+        if frac <= 1e-12 {
+            break;
+        }
+        frac *= 36.0;
+        let digit = (frac.floor() as usize).min(35);
+        out.push(DIGITS[digit] as char);
+        frac -= digit as f64;
+    }
+    out.retain(|c| c != '0');
+    if out.is_empty() {
+        "4".into()
+    } else {
+        out
+    }
+}
+
+/// Picks the media URL to download from an X syndication API response: the highest-bitrate
+/// MP4/WebM variant for a video, or the full-size image for a photo.
+pub fn pick_x_media_url(
+    syndication_json: &[u8],
+    want_video: bool,
+    one_based_index: usize,
+) -> Result<String, String> {
+    let root: serde_json::Value = serde_json::from_slice(syndication_json).map_err(|_| {
+        "Could not extract media from this X post (the post may be private or restricted)."
+            .to_string()
+    })?;
+
+    fn best_video_variant(variants: Option<&serde_json::Value>) -> Option<String> {
+        let mut best: Option<(i64, String)> = None;
+        for variant in variants?.as_array()? {
+            let content_type = variant
+                .get("content_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if content_type != "video/mp4" && content_type != "video/webm" {
+                continue;
+            }
+            let Some(url) = variant.get("url").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if !starts_with_http_scheme(url) {
+                continue;
+            }
+            let bitrate = variant.get("bitrate").and_then(|v| v.as_i64()).unwrap_or(0);
+            if best.as_ref().is_none_or(|(b, _)| bitrate >= *b) {
+                best = Some((bitrate, url.to_string()));
+            }
+        }
+        best.map(|(_, url)| url)
+    }
+
+    let mut resolved = None;
+    if let Some(details) = root.get("mediaDetails").and_then(|v| v.as_array()) {
+        if !details.is_empty() {
+            let index = one_based_index.saturating_sub(1).min(details.len() - 1);
+            let item = &details[index];
+            resolved = if want_video {
+                best_video_variant(item.get("video_info").and_then(|v| v.get("variants")))
+            } else {
+                item.get("media_url_https")
+                    .and_then(|v| v.as_str())
+                    .filter(|url| starts_with_http_scheme(url))
+                    .map(ToOwned::to_owned)
+            };
+        }
+    }
+    if resolved.is_none() && want_video {
+        resolved = best_video_variant(root.get("video").and_then(|v| v.get("variants")));
+    }
+    resolved.ok_or_else(|| {
+        format!(
+            "No downloadable {} was found on this X post.",
+            if want_video { "video" } else { "image" }
+        )
+    })
+}
+
+/// The URL to download for a pasted or dropped media link: an X post link is resolved to its
+/// video/image file through `fetcher` (blocking); any other link is returned as is.
+pub fn resolve_media_download_url(
+    fetcher: &dyn crate::platform::HttpFetcher,
+    url: &str,
+) -> Result<String, String> {
+    let trimmed = url.trim();
+    let Some((status_id, want_video, index)) = parse_x_media_link(trimmed) else {
+        if !starts_with_http_scheme(trimmed) {
+            return Err("Only HTTP and HTTPS media URLs can be downloaded.".into());
+        }
+        return Ok(trimmed.to_string());
+    };
+    let restricted =
+        "Could not extract media from this X post (the post may be private or restricted).";
+    let response = fetcher
+        .get(&x_syndication_api_url(&status_id), MAX_X_SYNDICATION_BYTES)
+        .map_err(|_| restricted.to_string())?;
+    if !(200..300).contains(&response.status) || response.body.is_empty() {
+        return Err(restricted.into());
+    }
+    pick_x_media_url(&response.body, want_video, index)
+}
+
+/// Short "where it came from" text for a media link, as the desktop download prompt shows
+/// it: the URL without scheme, `www.`, query or trailing slash, and `x.com/<user>` for posts.
+pub fn media_link_source_label(url: &str) -> String {
+    let trimmed = url.trim();
+    let mut rest = strip_prefix_ignore_ascii_case(trimmed, "https://")
+        .or_else(|| strip_prefix_ignore_ascii_case(trimmed, "http://"))
+        .unwrap_or(trimmed);
+    if let Some(stripped) = strip_prefix_ignore_ascii_case(rest, "www.") {
+        rest = stripped;
+    }
+    let cleaned = strip_query_and_fragment(rest).trim_end_matches('/');
+    if parse_x_media_link(trimmed).is_some() {
+        let mut segments = cleaned.split('/');
+        if let (Some(host), Some(user)) = (segments.next(), segments.next()) {
+            return format!("{host}/{user}");
+        }
+    }
+    if cleaned.is_empty() {
+        trimmed.to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+/// Remote image/video links in pasted plain text. Empty unless every non-empty line is one,
+/// so pasting prose that merely contains a link keeps its normal paste.
+pub fn pasted_text_media_links(text: &str) -> Vec<DropCandidate> {
+    let candidates = extract_drop_candidates("", &[], text, false, "");
+    if candidates
+        .iter()
+        .any(|candidate| candidate.kind != DropCandidateKind::Remote)
+    {
+        return Vec::new();
+    }
+    candidates
+}
+
 /// Check if an HTTP(S) URL looks like a direct image or video asset URL (either by file
 /// extension, common image/video CDN query parameters, or an X/Twitter media link).
 pub fn url_looks_like_media(url: &str) -> bool {
@@ -2120,6 +2297,112 @@ mod tests {
         assert_eq!(
             parse_x_media_link(x_photo),
             Some(("1876543210987654321".into(), false, 2))
+        );
+    }
+
+    #[test]
+    fn builds_x_syndication_token_like_widgets_js() {
+        // Accepted by cdn.syndication.twimg.com for this post.
+        assert_eq!(x_syndication_token("2133150408675598827"), "565hml8u9o73w");
+        assert_eq!(x_syndication_token("not-a-number"), "4");
+        assert!(x_syndication_api_url("2133150408675598827")
+            .ends_with("tweet-result?id=2133150408675598827&lang=en&token=565hml8u9o73w"));
+    }
+
+    #[test]
+    fn picks_highest_bitrate_x_video_and_full_photo() {
+        let json = br#"{
+            "mediaDetails": [
+                {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/a.jpg"},
+                {"type": "video", "video_info": {"variants": [
+                    {"content_type": "application/x-mpegURL", "url": "https://video.twimg.com/pl/x.m3u8"},
+                    {"content_type": "video/mp4", "bitrate": 256000, "url": "https://video.twimg.com/vid/low.mp4"},
+                    {"content_type": "video/mp4", "bitrate": 2176000, "url": "https://video.twimg.com/vid/high.mp4"},
+                    {"content_type": "video/mp4", "bitrate": 832000, "url": "https://video.twimg.com/vid/mid.mp4"}
+                ]}}
+            ]
+        }"#;
+        assert_eq!(
+            pick_x_media_url(json, true, 2).unwrap(),
+            "https://video.twimg.com/vid/high.mp4"
+        );
+        assert_eq!(
+            pick_x_media_url(json, false, 1).unwrap(),
+            "https://pbs.twimg.com/media/a.jpg"
+        );
+        // An index past the end falls back to the last item.
+        assert_eq!(
+            pick_x_media_url(json, true, 9).unwrap(),
+            "https://video.twimg.com/vid/high.mp4"
+        );
+        assert!(pick_x_media_url(br#"{"mediaDetails": []}"#, true, 1).is_err());
+        assert!(pick_x_media_url(b"<html>", true, 1).is_err());
+    }
+
+    #[test]
+    fn resolves_x_links_through_the_fetcher_and_passes_other_links_through() {
+        use crate::platform::{HttpFetcher, HttpResponse};
+        use std::sync::Mutex;
+
+        struct Fake(Mutex<Vec<String>>);
+        impl HttpFetcher for Fake {
+            fn get(&self, url: &str, _max_bytes: usize) -> Result<HttpResponse, String> {
+                self.0.lock().unwrap().push(url.to_string());
+                Ok(HttpResponse {
+                    status: 200,
+                    content_type: Some("application/json".into()),
+                    final_url: None,
+                    body: br#"{"mediaDetails":[{"video_info":{"variants":[
+                        {"content_type":"video/mp4","bitrate":1,"url":"https://video.twimg.com/v.mp4"}
+                    ]}}]}"#
+                        .to_vec(),
+                })
+            }
+        }
+
+        let fetcher = Fake(Mutex::new(Vec::new()));
+        assert_eq!(
+            resolve_media_download_url(
+                &fetcher,
+                "https://x.com/pavel_macek/status/2133150408675598827/video/1"
+            )
+            .unwrap(),
+            "https://video.twimg.com/v.mp4"
+        );
+        assert_eq!(
+            fetcher.0.lock().unwrap().as_slice(),
+            [x_syndication_api_url("2133150408675598827")]
+        );
+        assert_eq!(
+            resolve_media_download_url(&fetcher, " https://example.com/clip.mp4 ").unwrap(),
+            "https://example.com/clip.mp4"
+        );
+        assert!(resolve_media_download_url(&fetcher, "ftp://example.com/a.png").is_err());
+        assert_eq!(fetcher.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn finds_media_links_only_in_link_only_pasted_text() {
+        let links = pasted_text_media_links(
+            "https://x.com/pavel_macek/status/2133150408675598827/video/1\n",
+        );
+        assert_eq!(links.len(), 1);
+        assert!(links[0].is_video);
+        assert_eq!(media_link_source_label(&links[0].url), "x.com/pavel_macek");
+
+        let two = pasted_text_media_links(
+            "https://example.com/a.png\n\nhttps://cdn.example.com/b.mp4?x=1",
+        );
+        assert_eq!(two.len(), 2);
+        assert!(!two[0].is_video && two[1].is_video);
+
+        assert!(pasted_text_media_links("look at https://example.com/a.png").is_empty());
+        assert!(pasted_text_media_links("https://example.com/a.png\nhello").is_empty());
+        assert!(pasted_text_media_links("https://example.com/page").is_empty());
+        assert!(pasted_text_media_links("data:image/png;base64,iVBORw0KGgo=").is_empty());
+        assert_eq!(
+            media_link_source_label("https://www.example.com/img/a.png?w=2#top"),
+            "example.com/img/a.png"
         );
     }
 

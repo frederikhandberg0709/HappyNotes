@@ -1310,6 +1310,16 @@ extension MainSplitViewController: CanvasViewControllerDelegate {
         openFile(entry, inSpace: activeSpace, placement: .selectedTab)
     }
 
+    func canvasViewController(
+        _ controller: CanvasViewController,
+        didRequestOpenFileInNewTabAt path: String,
+        kind: EntryKindDto
+    ) {
+        var entry = Self.fileEntry(forPath: path)
+        entry.kind = kind
+        openFile(entry, inSpace: activeSpace, placement: .newTab)
+    }
+
     func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
         store.notificationCenter.post(
             name: NotesStore.externalDirectoryChangeNotification,

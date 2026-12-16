@@ -49,6 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.happynotes.data.NotesViewModel
@@ -97,11 +99,40 @@ import org.happynotes.ffi.ListToggleKindDto
 import org.happynotes.ffi.MarkdownFormattingDto
 import org.happynotes.ffi.NoteSession
 import org.happynotes.ffi.OutlineEntryDto
+import org.happynotes.ffi.PastedMediaLinkDto
 import org.happynotes.ffi.PresentationRequestDto
 import org.happynotes.ffi.SearchOptionsDto
 import org.happynotes.ffi.SettingsDto
 import org.happynotes.ffi.Utf16TextEditDto
+import org.happynotes.ffi.pastedMediaLinks
 import java.io.File
+
+/** Image/video links just pasted at [start] as [text], awaiting the download offer. */
+private data class PendingMediaPaste(
+    val links: List<PastedMediaLinkDto>,
+    val start: Int,
+    val text: String
+)
+
+/**
+ * The image/video links a text field change pasted, if that's what it was: the
+ * old selection was replaced by text the caret now ends, and that text is only
+ * media links. Typing never inserts a whole link at once.
+ */
+private fun pastedMediaLinksIn(old: TextFieldValue, next: TextFieldValue): PendingMediaPaste? {
+    if (!next.selection.collapsed) return null
+    val start = old.selection.min
+    val replacedEnd = old.selection.max
+    val end = next.selection.start
+    if (end - start < 12) return null
+    if (next.text.length != old.text.length - (replacedEnd - start) + (end - start)) return null
+    if (!next.text.regionMatches(0, old.text, 0, start)) return null
+    if (!next.text.regionMatches(end, old.text, replacedEnd, old.text.length - replacedEnd)) return null
+    val inserted = next.text.substring(start, end)
+    if (!inserted.contains("://")) return null
+    val links = pastedMediaLinks(inserted)
+    return if (links.isEmpty()) null else PendingMediaPaste(links, start, inserted)
+}
 
 data class MarkdownPalette(
     val textColor: Color,
@@ -321,6 +352,9 @@ fun NoteEditorScreen(
     var replaceQuery by remember { mutableStateOf("") }
     var findStatus by remember { mutableStateOf("") }
     var showConflictDialog by remember { mutableStateOf(false) }
+    var pendingMediaPaste by remember(notePath) { mutableStateOf<PendingMediaPaste?>(null) }
+    var mediaDownloads by remember(notePath) { mutableIntStateOf(0) }
+    var mediaDownloadProgress by remember(notePath) { mutableStateOf<Float?>(null) }
 
     val undoStack = remember(notePath) { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember(notePath) { mutableStateListOf<TextFieldValue>() }
@@ -374,6 +408,54 @@ fun NoteEditorScreen(
             refreshPresentation(active, next)
             autosaveNonce++
         }.onFailure { viewModel.reportError(it) }
+    }
+
+    /** Removes the pasted link text if it's still where it was pasted. */
+    fun removePastedText(pending: PendingMediaPaste) {
+        val text = textFieldValue.text
+        val end = pending.start + pending.text.length
+        if (end > text.length || !text.regionMatches(pending.start, pending.text, 0, pending.text.length)) return
+        applyRustEdit(Utf16TextEditDto(pending.start, end, "", pending.start, pending.start))
+    }
+
+    /** Inserts a media embed on its own line (outside Source mode, as desktop does); returns the position after it. */
+    fun insertMediaEmbed(embed: String, position: Int): Int {
+        val text = textFieldValue.text
+        val at = position.coerceIn(0, text.length)
+        val insertion = if (sourceMode) {
+            embed
+        } else {
+            val leading = if (at > 0 && text[at - 1] != '\n') "\n" else ""
+            val trailing = if (at < text.length && text[at] != '\n') "\n" else ""
+            leading + embed + trailing
+        }
+        val end = at + insertion.length
+        applyRustEdit(Utf16TextEditDto(at, at, insertion, end, end))
+        return end
+    }
+
+    /** Like desktop's media paste: downloads the links into the media folder and embeds them where they were pasted. */
+    fun downloadPastedMedia(pending: PendingMediaPaste) {
+        removePastedText(pending)
+        scope.launch {
+            var position = pending.start
+            mediaDownloads++
+            mediaDownloadProgress = null
+            try {
+                for (link in pending.links) {
+                    val imported = viewModel.downloadPastedMedia(link, notePath) { fraction ->
+                        scope.launch { mediaDownloadProgress = fraction }
+                    }
+                    position = insertMediaEmbed(imported.markdownEmbed, position)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                viewModel.reportError(t)
+            } finally {
+                mediaDownloads--
+            }
+        }
     }
 
     suspend fun saveNow(active: NoteSession) {
@@ -543,6 +625,14 @@ fun NoteEditorScreen(
                 .padding(padding)
                 .imePadding()
         ) {
+            if (mediaDownloads > 0) {
+                val fraction = mediaDownloadProgress
+                if (fraction != null) {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
             if (showFindBar) {
                 Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -685,6 +775,9 @@ fun NoteEditorScreen(
                             undoStack.add(textFieldValue)
                             if (undoStack.size > 100) undoStack.removeAt(0)
                             redoStack.clear()
+                        }
+                        if (textChanged && next.composition == null && !readingMode && active != null) {
+                            pastedMediaLinksIn(textFieldValue, next)?.let { pendingMediaPaste = it }
                         }
                         textFieldValue = next
                         if (active != null && next.composition == null) {
@@ -832,6 +925,47 @@ fun NoteEditorScreen(
                 }
             }
         }
+    }
+
+    pendingMediaPaste?.let { pending ->
+        val first = pending.links.first()
+        AlertDialog(
+            // Dismissing keeps the pasted link.
+            onDismissRequest = { pendingMediaPaste = null },
+            title = {
+                Text(
+                    when {
+                        pending.links.size > 1 -> "Download ${pending.links.size} media items?"
+                        first.isVideo -> "Download video?"
+                        else -> "Download image?"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    if (pending.links.size > 1) {
+                        pending.links.take(3).joinToString(", ") { it.label }
+                    } else {
+                        first.source
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingMediaPaste = null
+                    downloadPastedMedia(pending)
+                }) { Text("Download") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        pendingMediaPaste = null
+                        removePastedText(pending)
+                    }) { Text("Cancel") }
+                    TextButton(onClick = { pendingMediaPaste = null }) { Text("Paste Link") }
+                }
+            }
+        )
     }
 
     if (showConflictDialog) {

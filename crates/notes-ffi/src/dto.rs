@@ -1384,6 +1384,22 @@ pub struct ImportedMediaDto {
     pub copied: bool,
 }
 
+/// A pasted image or video link the app can download (see `pasted_media_links`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PastedMediaLinkDto {
+    /// The pasted URL; resolve it with `resolve_media_download_url` before downloading.
+    pub url: String,
+    /// File-like name for progress text, e.g. `x-1876543210987654321.mp4`.
+    pub label: String,
+    /// Where it came from, for the download prompt, e.g. `x.com/user`.
+    pub source: String,
+    /// `Referer` to retry with when the server refuses a plain request (HTTP 401/403).
+    pub referer: String,
+    pub is_video: bool,
+    /// Largest download accepted for this link.
+    pub max_bytes: u64,
+}
+
 impl From<SavedMediaResult> for ImportedMediaDto {
     fn from(value: SavedMediaResult) -> Self {
         Self {

@@ -55,6 +55,10 @@ final class NoteEditorViewController: UIViewController {
     private var settingsObserver: NSObjectProtocol?
     private var lastLayoutWidth: CGFloat = 0
     private var pendingHighlightRange: NSRange?
+    /// Pasted media links being downloaded, and the progress of the latest one
+    /// (`nil` while its size is unknown), shown in the status button.
+    private var mediaDownloadTasks: [UUID: Task<Void, Never>] = [:]
+    private var mediaDownloadFraction: Double?
 
     private let statusBarButton = UIBarButtonItem()
     private let moreBarButton = UIBarButtonItem()
@@ -123,6 +127,7 @@ final class NoteEditorViewController: UIViewController {
 
     deinit {
         autosaveWorkItem?.cancel()
+        mediaDownloadTasks.values.forEach { $0.cancel() }
         spaceAccessToken?.invalidate()
         if let externalChangeObserver {
             store.notificationCenter.removeObserver(externalChangeObserver)
@@ -610,6 +615,9 @@ final class NoteEditorViewController: UIViewController {
         }
         textView.readingCopyHandler = { [weak self] in
             self?.copyReadingSelection() ?? false
+        }
+        textView.mediaPasteHandler = { [weak self] in
+            self?.offerPastedMediaDownload() ?? false
         }
     }
 
@@ -1379,6 +1387,14 @@ final class NoteEditorViewController: UIViewController {
             return
         }
 
+        if !mediaDownloadTasks.isEmpty {
+            statusBarButton.tintColor = nil
+            statusBarButton.title = mediaDownloadFraction.map { "Downloading \(Int(($0 * 100).rounded()))%" }
+                ?? "Downloading…"
+            statusBarButton.isEnabled = false
+            return
+        }
+
         let modified = (try? session?.isModified()) ?? false
         statusBarButton.tintColor = nil
         statusBarButton.title = modified ? "Save" : "Saved"
@@ -1592,6 +1608,8 @@ final class MarkdownTextView: UITextView {
     var isSuggestionActive: (() -> Bool)?
     /// Copies Reading-mode selections as rendered text; returns true when handled.
     var readingCopyHandler: (() -> Bool)?
+    /// Offers to download pasted image/video links; returns true when handled.
+    var mediaPasteHandler: (() -> Bool)?
 
     override var keyCommands: [UIKeyCommand]? {
         var commands = super.keyCommands ?? []
@@ -1643,6 +1661,18 @@ final class MarkdownTextView: UITextView {
             return
         }
         super.copy(sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        if mediaPasteHandler?() == true {
+            return
+        }
+        super.paste(sender)
+    }
+
+    /// Pastes the clipboard as text, skipping the media download offer.
+    func pasteAsText() {
+        super.paste(nil)
     }
 
     override func find(_ sender: Any?) {
@@ -1765,6 +1795,116 @@ extension NoteEditorViewController {
         }
         UIPasteboard.general.string = text
         return true
+    }
+
+    // MARK: - Pasted Media Links
+
+    /// Like desktop, pasting only image/video links (e.g. an X post's video)
+    /// offers to download them into the media folder and embed them where the
+    /// text would have gone. Returns false to paste the text normally.
+    fileprivate func offerPastedMediaDownload() -> Bool {
+        guard !isReadingMode, session != nil, textView.markedTextRange == nil,
+              UIPasteboard.general.hasStrings,
+              let text = UIPasteboard.general.string
+        else {
+            return false
+        }
+        let links = pastedMediaLinks(text: text)
+        guard let first = links.first else { return false }
+
+        let title = links.count > 1
+            ? "Download \(links.count) media items?"
+            : (first.isVideo ? "Download video?" : "Download image?")
+        let message = links.count > 1
+            ? links.prefix(3).map(\.label).joined(separator: ", ")
+            : first.source
+        let selection = textView.selectedRange
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Paste Link", style: .default) { [weak self] _ in
+            self?.textView.pasteAsText()
+        })
+        let download = UIAlertAction(title: "Download", style: .default) { [weak self] _ in
+            self?.startPastedMediaDownloads(links, replacing: selection)
+        }
+        alert.addAction(download)
+        alert.preferredAction = download
+        present(alert, animated: true)
+        return true
+    }
+
+    private func startPastedMediaDownloads(_ links: [PastedMediaLinkDto], replacing selection: NSRange) {
+        if selection.length > 0, NSMaxRange(selection) <= textStorage.length {
+            applyProgrammaticEdit(
+                Utf16TextEditDto(
+                    start: Int32(selection.location),
+                    end: Int32(NSMaxRange(selection)),
+                    replacement: "",
+                    selectionStart: Int32(selection.location),
+                    selectionEnd: Int32(selection.location)
+                ),
+                actionName: "Paste"
+            )
+        }
+        let start = selection.location
+
+        let id = UUID()
+        let store = self.store
+        let notePath = self.notePath
+        mediaDownloadFraction = nil
+        mediaDownloadTasks[id] = Task { @MainActor [weak self] in
+            var position = start
+            defer {
+                self?.mediaDownloadTasks[id] = nil
+                self?.updateStatusIndicator()
+            }
+            for link in links {
+                do {
+                    let imported = try await store.downloadPastedMedia(link, targetDocumentPath: notePath) { fraction in
+                        self?.mediaDownloadFraction = fraction
+                        self?.updateStatusIndicator()
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    position = self.insertMediaEmbed(imported.markdownEmbed, at: position)
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    let alert = UIAlertController(
+                        title: "Could not import media",
+                        message: error.localizedDescription,
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "OK", style: .default))
+                    self.present(alert, animated: true)
+                    return
+                }
+            }
+        }
+        updateStatusIndicator()
+    }
+
+    /// Inserts a media embed at `position`, on its own line outside Source mode
+    /// (as desktop does), and returns the position after it.
+    private func insertMediaEmbed(_ embed: String, at position: Int) -> Int {
+        let source = textStorage.string as NSString
+        let location = max(0, min(source.length, position))
+        var insertion = embed
+        if !isSourceMode {
+            let needsLeadingBreak = location > 0 && source.character(at: location - 1) != 0x0A
+            let needsTrailingBreak = location < source.length && source.character(at: location) != 0x0A
+            insertion = (needsLeadingBreak ? "\n" : "") + embed + (needsTrailingBreak ? "\n" : "")
+        }
+        let end = location + (insertion as NSString).length
+        applyProgrammaticEdit(
+            Utf16TextEditDto(
+                start: Int32(location),
+                end: Int32(location),
+                replacement: insertion,
+                selectionStart: Int32(end),
+                selectionEnd: Int32(end)
+            ),
+            actionName: "Insert Media"
+        )
+        return end
     }
 
     func presentFind(showingReplace: Bool) {

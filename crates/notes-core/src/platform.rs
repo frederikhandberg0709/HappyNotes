@@ -22,6 +22,12 @@ pub trait HttpFetcher: Send + Sync {
     fn get(&self, url: &str, max_bytes: usize) -> Result<HttpResponse, String>;
 }
 
+impl<T: HttpFetcher + ?Sized> HttpFetcher for std::sync::Arc<T> {
+    fn get(&self, url: &str, max_bytes: usize) -> Result<HttpResponse, String> {
+        (**self).get(url, max_bytes)
+    }
+}
+
 /// Offline / headless [`HttpFetcher`] that always reports network fetching unavailable.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopHttpFetcher;

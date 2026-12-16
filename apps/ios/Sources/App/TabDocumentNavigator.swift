@@ -17,6 +17,10 @@ final class TabDocumentNavigator: NSObject {
     /// Called with a note's path just before this stack opens an editor for it.
     var onWillOpenNote: ((String) -> Void)?
 
+    /// Opens a file in a new Files tab, with the Space it belongs to. Set by the tab bar
+    /// controller, since tabs live in the Files section rather than in this stack.
+    var onOpenInNewTab: ((FileEntryDto, String) -> Void)?
+
     /// `host` is the tab's root screen; documents are pushed onto its navigation controller.
     init(store: NotesStore, host: UIViewController) {
         self.store = store
@@ -164,8 +168,28 @@ extension TabDocumentNavigator: CanvasViewControllerDelegate {
         didRequestOpenFileAt path: String,
         kind: EntryKindDto
     ) {
+        open(Self.fileEntry(forPath: path, kind: kind), inSpacePath: controller.spaceRootPath)
+    }
+
+    func canvasViewController(
+        _ controller: CanvasViewController,
+        didRequestOpenFileInNewTabAt path: String,
+        kind: EntryKindDto
+    ) {
+        guard let spacePath = controller.spaceRootPath else {
+            canvasViewController(controller, didRequestOpenFileAt: path, kind: kind)
+            return
+        }
+        onOpenInNewTab?(Self.fileEntry(forPath: path, kind: kind), spacePath)
+    }
+
+    func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
+        postDirectoryChange(forFileAt: path)
+    }
+
+    private static func fileEntry(forPath path: String, kind: EntryKindDto) -> FileEntryDto {
         let url = URL(fileURLWithPath: path)
-        let entry = FileEntryDto(
+        return FileEntryDto(
             name: url.lastPathComponent,
             baseName: url.deletingPathExtension().lastPathComponent,
             visibleExtension: url.pathExtension.isEmpty ? "" : "." + url.pathExtension,
@@ -174,10 +198,5 @@ extension TabDocumentNavigator: CanvasViewControllerDelegate {
             isDir: false,
             kind: kind
         )
-        open(entry, inSpacePath: controller.spaceRootPath)
-    }
-
-    func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
-        postDirectoryChange(forFileAt: path)
     }
 }

@@ -5,7 +5,31 @@ import UniformTypeIdentifiers
 @MainActor
 protocol CanvasViewControllerDelegate: AnyObject {
     func canvasViewController(_ controller: CanvasViewController, didRequestOpenFileAt path: String, kind: EntryKindDto)
+    func canvasViewController(_ controller: CanvasViewController, didRequestOpenFileInNewTabAt path: String, kind: EntryKindDto)
     func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String)
+}
+
+/// Holds the card views in world coordinates. It is 1×1 and transformed, so UIKit's default
+/// hit-testing would drop every touch outside that single point; this one tests the cards
+/// themselves, so their buttons, text editing, web views and resize handles get touches.
+/// Touches on empty canvas fall through (`nil`) to the viewport and its gestures.
+final class CanvasWorldView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01 else { return nil }
+        let cards = subviews.reversed().compactMap { $0 as? CanvasCardView }
+        // A selected card's resize handles sit on top, even where another card overlaps them.
+        for card in cards {
+            if let handle = card.resizeHandle(at: card.convert(point, from: self)) {
+                return handle
+            }
+        }
+        for card in cards where card.isUserInteractionEnabled && !card.isHidden {
+            if let hit = card.hitTest(card.convert(point, from: self), with: event) {
+                return hit
+            }
+        }
+        return nil
+    }
 }
 
 /// Subtle adaptive dot-grid backdrop for the infinite canvas viewport.
@@ -133,7 +157,7 @@ final class CanvasViewController: UIViewController {
     /// `topEdgeEffect` (`.soft`) renders the system progressive header blur
     /// automatically behind the navigation bar title and controls.
     private let viewportContainer = UIScrollView()
-    private let worldView = UIView()
+    private let worldView = CanvasWorldView()
     private let guideOverlay = CanvasGuideOverlayView()
 
     // Floating glass zoom pill
@@ -179,6 +203,17 @@ final class CanvasViewController: UIViewController {
     // Pending pickers
     private var relinkingCardID: String?
     private var pendingInsertWorldPoint: CGPoint?
+    private weak var canvasPanGesture: UIPanGestureRecognizer?
+    /// The selection when the current pan's first finger landed. Only objects selected
+    /// before the touch began can be dragged, so holding an unselected object (which
+    /// selects it for its menu) and then dragging pans the canvas instead.
+    private var selectionAtTouchDown: Set<String> = []
+    /// Where the current pan's first finger landed, in viewport coordinates. The object to
+    /// drag is the one under this point, not under the point where the drag is recognised.
+    private var panTouchDownLocation: CGPoint?
+    /// The on-screen-size stand-in lifted for an object's menu, kept so dismissal
+    /// shrinks the same view back into place.
+    private var cardMenuPreview: (cardID: String, view: UIView)?
 
     // Autosave & observers
     private var autosaveTimer: Timer?
@@ -403,6 +438,8 @@ final class CanvasViewController: UIViewController {
         viewportContainer.showsHorizontalScrollIndicator = false
         viewportContainer.contentInsetAdjustmentBehavior = .always
         viewportContainer.clipsToBounds = true
+        // Scrolling is ours, so don't hold touches back from text and buttons inside cards.
+        viewportContainer.delaysContentTouches = false
         viewportContainer.backgroundColor = .systemBackground
         view.addSubview(viewportContainer)
 
@@ -466,6 +503,7 @@ final class CanvasViewController: UIViewController {
 
     private func configureGestures() {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCanvasPan(_:)))
+        canvasPanGesture = pan
         pan.minimumNumberOfTouches = 1
         pan.maximumNumberOfTouches = 2
         pan.allowedScrollTypesMask = .continuous
@@ -766,6 +804,18 @@ final class CanvasViewController: UIViewController {
 
     // MARK: - Gestures
 
+    /// The card view that `view` belongs to, if it is part of one.
+    private func cardView(containing view: UIView) -> CanvasCardView? {
+        var current: UIView? = view
+        while let candidate = current, candidate !== worldView {
+            if let card = candidate as? CanvasCardView {
+                return card
+            }
+            current = candidate.superview
+        }
+        return nil
+    }
+
     private func hitCardView(at screenPoint: CGPoint) -> CanvasCardView? {
         let worldPoint = screenToWorld(screenPoint)
         guard let state = canvasState else { return nil }
@@ -838,9 +888,10 @@ final class CanvasViewController: UIViewController {
             if gesture.numberOfTouches == 1,
                !gesture.modifierFlags.contains(.alternate),
                !didPinchDuringPanGesture,
-               let hit = hitCardView(at: loc),
+               let hit = hitCardView(at: panTouchDownLocation ?? loc),
                !hit.isWebActive,
-               selectedCardIDs.contains(hit.card.id)
+               selectedCardIDs.contains(hit.card.id),
+               selectionAtTouchDown.contains(hit.card.id)
             {
                 var frames: [String: CGRect] = [:]
                 for id in selectedCardIDs {
@@ -1201,22 +1252,32 @@ final class CanvasViewController: UIViewController {
         }
     }
 
+    /// Groups the selection into a new folder, then asks for the folder's name,
+    /// like desktop's Group into Folder. A single card can be grouped on its own.
     private func groupSelectedCards() {
-        guard let session, selectedCardIDs.count >= 2 else { return }
+        guard let session, !selectedCardIDs.isEmpty else { return }
         if let folderID = try? session.groupCards(cardIds: Array(selectedCardIDs), minimumWidth: 260) {
             selectedCardIDs = [folderID]
             refreshStateFromSession()
             scheduleAutosave()
+            if let folder = canvasState?.cards.first(where: { $0.id == folderID }) {
+                promptRenameCard(folder)
+            }
         }
     }
 
+    /// Ungroups the folders among `ids`; the other cards stay selected next to the released ones.
     private func ungroupCards(_ ids: [String]) {
-        guard let session else { return }
-        if let released = try? session.ungroupCards(cardIds: ids), !released.isEmpty {
-            selectedCardIDs = Set(released)
-            refreshStateFromSession()
-            scheduleAutosave()
+        guard let session, let state = canvasState else { return }
+        let folderIDs = Set(state.cards.filter { $0.kind == "folder" && ids.contains($0.id) }.map(\.id))
+        guard !folderIDs.isEmpty,
+              let released = try? session.ungroupCards(cardIds: Array(folderIDs))
+        else {
+            return
         }
+        selectedCardIDs = selectedCardIDs.subtracting(folderIDs).union(released)
+        refreshStateFromSession()
+        scheduleAutosave()
     }
 
     private func reorderCard(_ id: String, toFront: Bool) {
@@ -1227,11 +1288,26 @@ final class CanvasViewController: UIViewController {
         }
     }
 
-    private func copyCardsToClipboard(_ ids: [String]) {
+    /// Moves a card one layer up (`forward`) or down.
+    private func reorderCardStep(_ id: String, forward: Bool) {
+        guard let session else { return }
+        if (try? session.reorderCardStep(cardId: id, forward: forward)) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    private func cutCardsToClipboard(_ ids: [String]) {
+        guard copyCardsToClipboard(ids) else { return }
+        removeSelectedCards(ids)
+    }
+
+    @discardableResult
+    private func copyCardsToClipboard(_ ids: [String]) -> Bool {
         guard let session, !ids.isEmpty,
               let payload = try? session.buildCopyPayload(cardIds: ids)
         else {
-            return
+            return false
         }
         var item: [String: Any] = [
             Self.pasteboardType: Data(payload.serializedCards.utf8),
@@ -1240,6 +1316,14 @@ final class CanvasViewController: UIViewController {
             item[UTType.utf8PlainText.identifier] = payload.plainText
         }
         UIPasteboard.general.setItems([item])
+        return true
+    }
+
+    /// Whether Paste has something to insert: copied cards, or text / a URL to turn into a card.
+    /// Checks types only, so it never triggers the system paste prompt.
+    private var canPasteFromClipboard: Bool {
+        let pasteboard = UIPasteboard.general
+        return pasteboard.contains(pasteboardTypes: [Self.pasteboardType]) || pasteboard.hasStrings || pasteboard.hasURLs
     }
 
     func pasteFromClipboard(at worldPoint: CGPoint?) {
@@ -1268,10 +1352,59 @@ final class CanvasViewController: UIViewController {
         }
 
         if let str = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
+            let mediaLinks = pastedMediaLinks(text: str)
+            if !mediaLinks.isEmpty {
+                offerPastedMediaDownload(mediaLinks, at: target, linkText: str)
+                return
+            }
             if let url = URL(string: str), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                 insertCard(.link(url: str), at: target)
             } else {
                 insertCard(.text(text: str), at: target)
+            }
+        }
+    }
+
+    /// Like desktop, pasting only image/video links (e.g. an X post's video)
+    /// offers to download them into the media folder as file cards.
+    private func offerPastedMediaDownload(_ links: [PastedMediaLinkDto], at target: CGPoint, linkText: String) {
+        guard let first = links.first else { return }
+        let title = links.count > 1
+            ? "Download \(links.count) media items?"
+            : (first.isVideo ? "Download video?" : "Download image?")
+        let message = links.count > 1
+            ? links.prefix(3).map(\.label).joined(separator: ", ")
+            : first.source
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if links.count == 1 {
+            alert.addAction(UIAlertAction(title: "Paste Link", style: .default) { [weak self] _ in
+                self?.insertCard(.link(url: linkText), at: target)
+            })
+        }
+        let download = UIAlertAction(title: "Download", style: .default) { [weak self] _ in
+            self?.downloadPastedMedia(links, at: target)
+        }
+        alert.addAction(download)
+        alert.preferredAction = download
+        present(alert, animated: true)
+    }
+
+    private func downloadPastedMedia(_ links: [PastedMediaLinkDto], at target: CGPoint) {
+        let store = self.store
+        let canvasPath = self.canvasPath
+        Task { @MainActor [weak self] in
+            for (index, link) in links.enumerated() {
+                do {
+                    let imported = try await store.downloadPastedMedia(link, targetDocumentPath: canvasPath)
+                    guard let self else { return }
+                    // Cascade several items, as desktop does.
+                    let offset = CGFloat(index * 20) / max(self.zoomScale, 0.01)
+                    self.insertCard(.file(path: imported.path), at: CGPoint(x: target.x + offset, y: target.y + offset))
+                } catch {
+                    self?.showErrorAlert(title: "Could not import media", message: error.localizedDescription)
+                    return
+                }
             }
         }
     }
@@ -1430,20 +1563,27 @@ final class CanvasViewController: UIViewController {
         present(sheet, animated: true)
     }
 
-    private func openCardTarget(_ card: CanvasCardDto) {
+    private func openCardTarget(_ card: CanvasCardDto, inNewTab: Bool = false) {
         guard let resolved = card.resolvedPath else {
             relinkingCardID = card.id
             presentDocumentPicker(forRelink: true)
             return
         }
-        let kind: EntryKindDto
-        switch card.kind {
-        case "markdown", "note": kind = .markdown
-        case "image": kind = .image
-        case "video": kind = .video
-        default: kind = .file
+        let kind = Self.entryKind(forCardKind: card.kind)
+        if inNewTab {
+            delegate?.canvasViewController(self, didRequestOpenFileInNewTabAt: resolved, kind: kind)
+        } else {
+            delegate?.canvasViewController(self, didRequestOpenFileAt: resolved, kind: kind)
         }
-        delegate?.canvasViewController(self, didRequestOpenFileAt: resolved, kind: kind)
+    }
+
+    private static func entryKind(forCardKind kind: String) -> EntryKindDto {
+        switch kind {
+        case "markdown", "note": return .markdown
+        case "image": return .image
+        case "video": return .video
+        default: return .file
+        }
     }
 
     private func endAnyActiveTextEditing() {
@@ -1560,6 +1700,27 @@ extension CanvasViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if let touched = touch.view, touched.isDescendant(of: toolbarBlur) {
             return false
+        }
+        if let touched = touch.view, let card = cardView(containing: touched) {
+            switch card.touchRegion(for: touched) {
+            case .resizeHandle, .liveContent:
+                // The handle's own pan, the text view or the web view takes the touch.
+                return false
+            case .control:
+                // Taps press the button; a drag that starts on it still pans the canvas.
+                if gestureRecognizer is UITapGestureRecognizer {
+                    return false
+                }
+            case .body:
+                break
+            }
+        }
+        if gestureRecognizer === canvasPanGesture,
+           gestureRecognizer.state == .possible,
+           gestureRecognizer.numberOfTouches == 0
+        {
+            selectionAtTouchDown = selectedCardIDs
+            panTouchDownLocation = touch.location(in: viewportContainer)
         }
         stopPanDeceleration()
         return true
@@ -1713,36 +1874,43 @@ extension CanvasViewController: CanvasCardViewDelegate {
             break
         }
     }
+}
 
-    func canvasCardViewContextMenu(_ cardView: CanvasCardView) -> UIMenu? {
+// MARK: - Object Context Menu
+
+extension CanvasViewController {
+    /// The menu for a long-pressed (force-pressed) object, modeled on desktop's object menu.
+    /// Cut, Copy, Group, Ungroup and Delete act on `selection`, the selection the menu will
+    /// apply once it shows; the rest act on `card`. `worldPoint` is where the press landed,
+    /// used as the Paste position.
+    fileprivate func makeCardMenu(
+        for cardView: CanvasCardView,
+        selection: Set<String>,
+        pasteAt worldPoint: CGPoint
+    ) -> UIMenu {
         let card = cardView.card
-        if !selectedCardIDs.contains(card.id) {
-            selectedCardIDs = [card.id]
-            updateVisibleCardViews()
-        }
-        let ids = Array(selectedCardIDs)
-        var primary: [UIMenuElement] = []
+        let ids = Array(selection)
+        let isMissingFile = card.relativePath != nil && card.resolvedPath == nil
 
+        // Open / Edit / Locate, plus kind-specific actions.
+        var primary: [UIMenuElement] = []
         switch card.kind {
         case "text":
-            primary.append(UIAction(title: "Edit Text", image: UIImage(systemName: "pencil")) { [weak cardView] _ in
+            primary.append(UIAction(title: "Edit text", image: UIImage(systemName: "pencil")) { [weak cardView] _ in
                 cardView?.beginInlineTextEditing()
             })
-        case "markdown", "note", "image", "video":
-            if card.resolvedPath != nil {
-                primary.append(UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
-                    self?.openCardTarget(card)
-                })
-            } else {
-                primary.append(UIAction(title: "Relink File…", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
-                    self?.relinkingCardID = card.id
-                    self?.presentDocumentPicker(forRelink: true)
-                })
-            }
+        case "folder":
+            primary.append(UIAction(title: "Open", image: UIImage(systemName: "folder")) { [weak self] _ in
+                self?.presentFolderSheet(for: card)
+            })
         case "web":
+            primary.append(UIAction(title: "Open in Browser", image: UIImage(systemName: "safari")) { _ in
+                guard let raw = card.url, let url = URL(string: raw) else { return }
+                UIApplication.shared.open(url)
+            })
             primary.append(UIAction(
-                title: cardView.isWebActive ? "Pause Web View" : "Load Web Page",
-                image: UIImage(systemName: "globe")
+                title: cardView.isWebActive ? "Unload Website" : "Load Website",
+                image: UIImage(systemName: cardView.isWebActive ? "stop.circle" : "globe")
             ) { [weak cardView] _ in
                 if cardView?.isWebActive == true {
                     cardView?.deactivateWebView()
@@ -1751,56 +1919,150 @@ extension CanvasViewController: CanvasCardViewDelegate {
                 }
             })
         case "link":
-            primary.append(UIAction(title: "Fetch Preview", image: UIImage(systemName: "sparkles")) { [weak self] _ in
-                self?.canvasCardViewDidRequestFetchLinkPreview(cardView)
+            primary.append(UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right.square")) { _ in
+                guard let raw = card.url, let url = URL(string: raw) else { return }
+                UIApplication.shared.open(url)
             })
-        case "folder":
-            primary.append(UIAction(title: "Inspect Folder", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
-                self?.presentFolderSheet(for: card)
-            })
+            if linkPreviewCache[card.id] == nil {
+                primary.append(UIAction(title: "Load Link Preview", image: UIImage(systemName: "photo")) { [weak self, weak cardView] _ in
+                    guard let self, let cardView else { return }
+                    self.canvasCardViewDidRequestFetchLinkPreview(cardView)
+                })
+            }
         default:
-            break
+            if isMissingFile {
+                primary.append(UIAction(title: "Locate File…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                    self?.relinkingCardID = card.id
+                    self?.presentDocumentPicker(forRelink: true)
+                })
+            } else if let resolved = card.resolvedPath {
+                primary.append(UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
+                    self?.openCardTarget(card)
+                })
+                if store.canOpenInTab(path: resolved) {
+                    primary.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                        self?.openCardTarget(card, inNewTab: true)
+                    })
+                }
+            }
+        }
+        // Folders rename their title; file-backed objects rename the file they show.
+        if card.kind == "folder" || card.resolvedPath != nil {
+            primary.append(UIAction(title: "Rename", image: UIImage(systemName: "pencil.line")) { [weak self] _ in
+                self?.promptRenameCard(card)
+            })
         }
 
-        primary.append(UIAction(title: "Rename…", image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in
-            self?.promptRenameCard(card)
-        })
-
-        var arrange: [UIMenuElement] = [
-            UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                self?.duplicateCard(card.id)
+        // Clipboard row, shown as icons across the top of the section.
+        let clipboard = UIMenu(options: .displayInline, preferredElementSize: .medium, children: [
+            UIAction(title: "Cut", image: UIImage(systemName: "scissors")) { [weak self] _ in
+                self?.cutCardsToClipboard(ids)
             },
             UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 self?.copyCardsToClipboard(ids)
             },
-            UIAction(title: "Bring to Front", image: UIImage(systemName: "square.3.layers.3d.top.filled")) { [weak self] _ in
-                self?.reorderCard(card.id, toFront: true)
+            UIAction(
+                title: "Paste",
+                image: UIImage(systemName: "doc.on.clipboard"),
+                attributes: canPasteFromClipboard ? [] : .disabled
+            ) { [weak self] _ in
+                self?.pasteFromClipboard(at: worldPoint)
             },
-            UIAction(title: "Send to Back", image: UIImage(systemName: "square.3.layers.3d.bottom.filled")) { [weak self] _ in
-                self?.reorderCard(card.id, toFront: false)
+        ])
+
+        var organize: [UIMenuElement] = [
+            UIAction(title: "Duplicate", image: UIImage(systemName: "square.on.square")) { [weak self] _ in
+                self?.duplicateCard(card.id)
             },
         ]
-
-        if selectedCardIDs.count >= 2 {
-            arrange.append(UIAction(title: "Group into Folder", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+        let selectedCards = canvasState?.cards.filter { selection.contains($0.id) } ?? []
+        if !(selectedCards.count == 1 && selectedCards[0].kind == "folder") {
+            organize.append(UIAction(title: "Group into Folder", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
                 self?.groupSelectedCards()
             })
         }
-        if card.kind == "folder" {
-            arrange.append(UIAction(title: "Ungroup Folder", image: UIImage(systemName: "rectangle.stack.badge.minus")) { [weak self] _ in
-                self?.ungroupCards([card.id])
+        if selectedCards.contains(where: { $0.kind == "folder" }) {
+            organize.append(UIAction(title: "Ungroup", image: UIImage(systemName: "folder.badge.minus")) { [weak self] _ in
+                self?.ungroupCards(ids)
             })
         }
+
+        let arrange = UIMenu(title: "Arrange", image: UIImage(systemName: "square.3.layers.3d"), children: [
+            UIAction(title: "Bring to front", image: UIImage(systemName: "square.3.layers.3d.top.filled")) { [weak self] _ in
+                self?.reorderCard(card.id, toFront: true)
+            },
+            UIAction(title: "Bring forward", image: UIImage(systemName: "square.2.layers.3d.top.filled")) { [weak self] _ in
+                self?.reorderCardStep(card.id, forward: true)
+            },
+            UIAction(title: "Send backward", image: UIImage(systemName: "square.2.layers.3d.bottom.filled")) { [weak self] _ in
+                self?.reorderCardStep(card.id, forward: false)
+            },
+            UIAction(title: "Send to back", image: UIImage(systemName: "square.3.layers.3d.bottom.filled")) { [weak self] _ in
+                self?.reorderCard(card.id, toFront: false)
+            },
+        ])
+        organize.append(arrange)
 
         let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
             self?.removeSelectedCards(ids)
         }
 
-        return UIMenu(children: [
+        let title = ids.count > 1 ? "\(ids.count) objects" : ""
+        return UIMenu(title: title, children: [
+            clipboard,
             UIMenu(options: .displayInline, children: primary),
-            UIMenu(options: .displayInline, children: arrange),
+            UIMenu(options: .displayInline, children: organize),
             UIMenu(options: .displayInline, children: [delete]),
         ])
+    }
+
+    /// The view UIKit lifts while a menu is open and shrinks back into on dismissal.
+    ///
+    /// An object's menu lifts a snapshot of the object at its on-screen size. Lifting the
+    /// object's own view doesn't work: it lives in the zoomed `worldView`, and UIKit grows
+    /// and shrinks a view from its unzoomed size, so the object balloons to 100% as the menu
+    /// opens and closes. The real object is hidden while the snapshot stands in for it.
+    /// The canvas menu lifts nothing: it is anchored to an invisible point where the press
+    /// landed, instead of UIKit's default of lifting the whole canvas.
+    fileprivate func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        if let id = configuration.identifier as? String {
+            guard let cardView = cardViews[id], cardView.window != nil else { return nil }
+            let previewView: UIView
+            if let cached = cardMenuPreview, cached.cardID == id {
+                previewView = cached.view
+            } else {
+                // A static image, so hiding the real object afterwards can't blank it.
+                let scale = zoomScale
+                let size = CGSize(width: cardView.bounds.width * scale, height: cardView.bounds.height * scale)
+                guard size.width >= 1, size.height >= 1 else { return nil }
+                let image = UIGraphicsImageRenderer(size: size).image { context in
+                    context.cgContext.scaleBy(x: scale, y: scale)
+                    cardView.drawHierarchy(in: cardView.bounds, afterScreenUpdates: false)
+                }
+                previewView = UIImageView(image: image)
+                cardMenuPreview = (id, previewView)
+            }
+            let parameters = UIPreviewParameters()
+            parameters.visiblePath = UIBezierPath(roundedRect: previewView.bounds, cornerRadius: 12 * zoomScale)
+            parameters.backgroundColor = .clear
+            let target = UIPreviewTarget(
+                container: viewportContainer,
+                center: worldView.convert(cardView.center, to: viewportContainer)
+            )
+            return UITargetedPreview(view: previewView, parameters: parameters, target: target)
+        }
+        if let anchor = (configuration.identifier as? NSValue)?.cgPointValue {
+            let parameters = UIPreviewParameters()
+            parameters.visiblePath = UIBezierPath(rect: .zero)
+            parameters.backgroundColor = .clear
+            let target = UIPreviewTarget(container: viewportContainer, center: anchor)
+            return UITargetedPreview(
+                view: UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1)),
+                parameters: parameters,
+                target: target
+            )
+        }
+        return nil
     }
 }
 
@@ -1811,9 +2073,33 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard hitCardView(at: location) == nil else { return nil }
         let worldPt = screenToWorld(location)
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        cardMenuPreview = nil
+        // Leave long presses on text being edited (selection, loupe), a loaded website
+        // (link menus) and resize handles (dragging) to those views.
+        if let touched = viewportContainer.hitTest(location, with: nil),
+           let card = cardView(containing: touched)
+        {
+            switch card.touchRegion(for: touched) {
+            case .liveContent, .resizeHandle:
+                return nil
+            case .body, .control:
+                break
+            }
+        }
+        // The canvas's interaction serves the object menu too, so one press shows one menu.
+        // Pressing an unselected object selects only it, but not until the menu actually
+        // shows (`willDisplayMenuFor`): a press that turns into a drag must not select.
+        if let hit = hitCardView(at: location) {
+            let cardID = hit.card.id
+            let selection = selectedCardIDs.contains(cardID) ? selectedCardIDs : [cardID]
+            return UIContextMenuConfiguration(identifier: cardID as NSString, previewProvider: nil) { [weak self, weak hit] _ in
+                guard let self, let hit else { return nil }
+                return self.makeCardMenu(for: hit, selection: selection, pasteAt: worldPt)
+            }
+        }
+        // The press location doubles as the identifier, so the preview can anchor the menu there.
+        return UIContextMenuConfiguration(identifier: NSValue(cgPoint: location), previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
             let paste = UIAction(title: "Paste Here", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
                 self?.pasteFromClipboard(at: worldPt)
@@ -1826,6 +2112,57 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
                 ]),
                 UIMenu(options: .displayInline, children: self.makeUndoRedoActions()),
             ])
+        }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: NSCopying
+    ) -> UITargetedPreview? {
+        targetedPreview(for: configuration)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: NSCopying
+    ) -> UITargetedPreview? {
+        targetedPreview(for: configuration)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: UIContextMenuInteractionAnimating?
+    ) {
+        guard let id = configuration.identifier as? String else { return }
+        if !selectedCardIDs.contains(id) {
+            selectedCardIDs = [id]
+            updateVisibleCardViews()
+        }
+        // The lifted snapshot stands in for the object, so don't show it twice.
+        cardViews[id]?.alpha = 0
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willEndFor configuration: UIContextMenuConfiguration,
+        animator: UIContextMenuInteractionAnimating?
+    ) {
+        guard let id = configuration.identifier as? String else { return }
+        // Bring the object back once the snapshot has settled into its place.
+        let restore = { [weak self] in
+            guard let self else { return }
+            self.cardViews[id]?.alpha = 1
+            if self.cardMenuPreview?.cardID == id {
+                self.cardMenuPreview = nil
+            }
+        }
+        if let animator {
+            animator.addCompletion(restore)
+        } else {
+            restore()
         }
     }
 }

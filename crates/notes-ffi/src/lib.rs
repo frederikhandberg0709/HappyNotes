@@ -47,6 +47,7 @@ pub use dto::{
     ControllerRevisionsDto, EntryKindDto, FileEntryDto, FileSearchGroupDto, FolderStatsDto,
     GeneralSettingsDto, GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto,
     ImportedMediaDto, MarkdownEditorSettingsDto, MediaAlignmentDto, MediaFolderModeDto,
+    PastedMediaLinkDto,
     MoveItemsOutcomeDto,
     MovedItemDto, MultiSpaceSearchResponseDto, OpenTabSearchInputDto, PathSearchMatchDto,
     PlatformHttpFetcher, PlatformTrashProvider, PrimaryColorPresetDto, QuickOpenHitDto,
@@ -150,6 +151,9 @@ pub struct NotesController {
     /// Monotonic token incremented whenever a new search starts or `cancel_search`
     /// is called so any in-flight scan aborts cooperatively and releases its lock.
     search_generation: AtomicU64,
+    /// Shared with the core controller so slow media-link lookups run without
+    /// holding `inner`'s lock.
+    http_fetcher: Arc<dyn HttpFetcher>,
 }
 
 #[uniffi::export]
@@ -162,6 +166,7 @@ impl NotesController {
             inner: Arc::new(Mutex::new(CoreNotesController::new(storage))),
             search_service: Mutex::new(SearchService::new()),
             search_generation: AtomicU64::new(0),
+            http_fetcher: Arc::new(NoopHttpFetcher),
         })
     }
 
@@ -173,9 +178,9 @@ impl NotesController {
         trash_provider: Option<Box<dyn PlatformTrashProvider>>,
     ) -> Arc<Self> {
         let storage = StoragePaths::in_dir(Path::new(&data_dir));
-        let fetcher: Box<dyn HttpFetcher> = match http_fetcher {
-            Some(f) => Box::new(HttpFetcherBridge(f)),
-            None => Box::new(NoopHttpFetcher),
+        let fetcher: Arc<dyn HttpFetcher> = match http_fetcher {
+            Some(f) => Arc::new(HttpFetcherBridge(f)),
+            None => Arc::new(NoopHttpFetcher),
         };
         let trash: Box<dyn TrashProvider> = match trash_provider {
             Some(t) => Box::new(TrashProviderBridge(t)),
@@ -183,10 +188,13 @@ impl NotesController {
         };
         Arc::new(Self {
             inner: Arc::new(Mutex::new(CoreNotesController::with_platform_hooks(
-                storage, fetcher, trash,
+                storage,
+                Box::new(Arc::clone(&fetcher)),
+                trash,
             ))),
             search_service: Mutex::new(SearchService::new()),
             search_generation: AtomicU64::new(0),
+            http_fetcher: fetcher,
         })
     }
 
@@ -632,32 +640,51 @@ impl NotesController {
         target_document_path: Option<String>,
         alt: String,
     ) -> Result<ImportedMediaDto, NotesError> {
-        let (workspace_dir, destination) = {
-            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                guard
-                    .active_workspace()
-                    .map(|p| p.to_string_lossy().into_owned()),
-                guard.media_destination(),
-            )
-        };
-        let note_dir = target_document_path
-            .as_deref()
-            .and_then(|p| Path::new(p).parent())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let target_root = workspace_dir
-            .clone()
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| note_dir.clone());
-        let workspace_str = workspace_dir.unwrap_or_default();
+        let target = self.media_import_target(target_document_path.as_deref());
         let saved = web_media::import_local_file(
             &source_path,
-            &target_root,
+            &target.root,
             &alt,
-            &note_dir,
-            &workspace_str,
-            &destination,
+            &target.note_dir,
+            &target.workspace_dir,
+            &target.destination,
+        )
+        .map_err(NotesError::from)?;
+        Ok(saved.into())
+    }
+
+    /// The file URL to download for a pasted media link (see [`pasted_media_links`]).
+    /// An X post link is looked up through the platform HTTP fetcher, so this blocks:
+    /// call it off the main thread.
+    pub fn resolve_media_download_url(&self, url: String) -> Result<String, NotesError> {
+        web_media::resolve_media_download_url(self.http_fetcher.as_ref(), &url)
+            .map_err(NotesError::from)
+    }
+
+    /// Validates a media file the platform downloaded to `temp_path` and saves it into
+    /// the configured media folder, as desktop does for pasted and dropped web media.
+    /// `final_url`, `content_disposition` and `content_type` come from the HTTP
+    /// response and name the file. The temporary file is left for the caller to delete.
+    pub fn save_downloaded_media(
+        &self,
+        temp_path: String,
+        final_url: String,
+        content_disposition: String,
+        content_type: String,
+        target_document_path: Option<String>,
+        alt: String,
+    ) -> Result<ImportedMediaDto, NotesError> {
+        let target = self.media_import_target(target_document_path.as_deref());
+        let saved = web_media::finalize_downloaded_file(
+            Path::new(&temp_path),
+            &target.root,
+            &final_url,
+            &content_disposition,
+            &content_type,
+            &alt,
+            &target.note_dir,
+            &target.workspace_dir,
+            &target.destination,
         )
         .map_err(NotesError::from)?;
         Ok(saved.into())
@@ -698,4 +725,62 @@ impl NotesController {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.close_canvas_session(session_id)
     }
+}
+
+/// Where imported media for a document goes: the active Space (or the document's
+/// folder when there is none) and the configured media folder inside it.
+struct MediaImportTarget {
+    root: String,
+    note_dir: String,
+    workspace_dir: String,
+    destination: web_media::MediaDestination,
+}
+
+impl NotesController {
+    fn media_import_target(&self, target_document_path: Option<&str>) -> MediaImportTarget {
+        let (workspace_dir, destination) = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard
+                    .active_workspace()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                guard.media_destination(),
+            )
+        };
+        let note_dir = target_document_path
+            .and_then(|p| Path::new(p).parent())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let root = workspace_dir
+            .clone()
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| note_dir.clone());
+        MediaImportTarget {
+            root,
+            note_dir,
+            workspace_dir: workspace_dir.unwrap_or_default(),
+            destination,
+        }
+    }
+}
+
+/// Image and video links in pasted plain text, which the app offers to download
+/// instead of pasting the URL. Empty unless every non-empty line is such a link.
+#[uniffi::export]
+pub fn pasted_media_links(text: String) -> Vec<PastedMediaLinkDto> {
+    web_media::pasted_text_media_links(&text)
+        .into_iter()
+        .map(|candidate| PastedMediaLinkDto {
+            source: web_media::media_link_source_label(&candidate.url),
+            max_bytes: if candidate.is_video {
+                web_media::MAX_REMOTE_VIDEO_BYTES
+            } else {
+                web_media::MAX_REMOTE_IMAGE_BYTES
+            },
+            url: candidate.url,
+            label: candidate.label,
+            referer: candidate.referer,
+            is_video: candidate.is_video,
+        })
+        .collect()
 }

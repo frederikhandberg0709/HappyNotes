@@ -34,7 +34,19 @@ protocol CanvasCardViewDelegate: AnyObject {
     func canvasCardView(_ cardView: CanvasCardView, didUpdateWebURL url: String)
     func canvasCardView(_ cardView: CanvasCardView, didCaptureWebSnapshot pngData: Data)
     func canvasCardView(_ cardView: CanvasCardView, didDragResizeHandle corner: CanvasResizeCorner, gesture: UIPanGestureRecognizer)
-    func canvasCardViewContextMenu(_ cardView: CanvasCardView) -> UIMenu?
+}
+
+/// Which part of a card a touch landed on. The canvas uses it to decide which of its own
+/// gestures (pan, tap, pinch) may take the touch.
+enum CanvasCardTouchRegion {
+    /// The card itself: the canvas selects, moves and opens it.
+    case body
+    /// A resize handle of the selected card, which runs its own pan.
+    case resizeHandle
+    /// A button in the card. Taps go to the button; a drag still pans the canvas.
+    case control
+    /// Text being edited or a loaded website, which takes every touch itself.
+    case liveContent
 }
 
 /// CoreAnimation-backed UIKit view representing a single `CanvasCardDto` in world coordinates.
@@ -166,9 +178,6 @@ final class CanvasCardView: UIView {
             resizeHandles[corner] = handle
         }
 
-        let contextMenu = UIContextMenuInteraction(delegate: self)
-        surfaceView.addInteraction(contextMenu)
-
         let pointer = UIPointerInteraction(delegate: self)
         surfaceView.addInteraction(pointer)
 
@@ -194,15 +203,44 @@ final class CanvasCardView: UIView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if isSelectedCard {
-            for handle in resizeHandles.values where !handle.isHidden {
-                let local = handle.convert(point, from: self)
-                if handle.bounds.insetBy(dx: -6, dy: -6).contains(local) {
-                    return handle
-                }
-            }
+        if let handle = resizeHandle(at: point) {
+            return handle
         }
         return super.hitTest(point, with: event)
+    }
+
+    /// The selected card's resize handle under `point` (in this view's coordinates). Handles
+    /// reach past the card's edges, so their touch area is slightly larger than they look.
+    func resizeHandle(at point: CGPoint) -> UIView? {
+        guard isSelectedCard else { return nil }
+        for handle in resizeHandles.values where !handle.isHidden {
+            let local = handle.convert(point, from: self)
+            if handle.bounds.insetBy(dx: -6, dy: -6).contains(local) {
+                return handle
+            }
+        }
+        return nil
+    }
+
+    /// Classifies a touch whose hit-test view is `view`, a descendant of this card.
+    func touchRegion(for view: UIView) -> CanvasCardTouchRegion {
+        if resizeHandles.values.contains(where: { view.isDescendant(of: $0) }) {
+            return .resizeHandle
+        }
+        if isEditingText, let textView, view.isDescendant(of: textView) {
+            return .liveContent
+        }
+        if isWebActive, let webView, view.isDescendant(of: webView) {
+            return .liveContent
+        }
+        var current: UIView? = view
+        while let candidate = current, candidate !== self {
+            if candidate is UIControl {
+                return .control
+            }
+            current = candidate.superview
+        }
+        return .body
     }
 
     // MARK: - Updating State
@@ -468,7 +506,7 @@ final class CanvasCardView: UIView {
             footerLabel = host
 
             var btnConfig = UIButton.Configuration.tinted()
-            btnConfig.title = "Fetch Preview"
+            btnConfig.title = "Load Link Preview"
             btnConfig.buttonSize = .mini
             btnConfig.cornerStyle = .capsule
             let btn = UIButton(configuration: btnConfig, primaryAction: UIAction { [weak self] _ in
@@ -590,7 +628,7 @@ final class CanvasCardView: UIView {
                 headerLabel = host
 
                 var btnConfig = UIButton.Configuration.filled()
-                btnConfig.title = "Load Web Page"
+                btnConfig.title = "Load Website"
                 btnConfig.buttonSize = .small
                 btnConfig.cornerStyle = .capsule
                 let loadBtn = UIButton(configuration: btnConfig, primaryAction: UIAction { [weak self] _ in
@@ -690,11 +728,11 @@ final class CanvasCardView: UIView {
         subtitle.font = .systemFont(ofSize: 11)
         subtitle.textColor = .systemOrange
         subtitle.textAlignment = .center
-        subtitle.text = "File not found"
+        subtitle.text = "Missing file"
         footerLabel = subtitle
 
         var btnConfig = UIButton.Configuration.tinted()
-        btnConfig.title = "Relink File…"
+        btnConfig.title = "Locate File…"
         btnConfig.buttonSize = .mini
         btnConfig.cornerStyle = .capsule
         let btn = UIButton(configuration: btnConfig, primaryAction: UIAction { [weak self] _ in
@@ -860,18 +898,6 @@ extension CanvasCardView: WKNavigationDelegate {
         webURLLabel?.text = urlString
         if urlString != card.url {
             delegate?.canvasCardView(self, didUpdateWebURL: urlString)
-        }
-    }
-}
-
-extension CanvasCardView: UIContextMenuInteractionDelegate {
-    func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        configurationForMenuAtLocation location: CGPoint
-    ) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            guard let self else { return nil }
-            return self.delegate?.canvasCardViewContextMenu(self)
         }
     }
 }

@@ -23,6 +23,7 @@ import org.happynotes.ffi.ImportedMediaDto
 import org.happynotes.ffi.MultiSpaceSearchResponseDto
 import org.happynotes.ffi.NoteSession
 import org.happynotes.ffi.NotesController
+import org.happynotes.ffi.PastedMediaLinkDto
 import org.happynotes.ffi.PrimaryColorPresetDto
 import org.happynotes.ffi.QuickOpenHitDto
 import org.happynotes.ffi.ReferenceRelocationDto
@@ -675,6 +676,39 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 staged.delete()
             }
         }
+
+    /**
+     * Downloads a pasted image/video link (an X post link is resolved to its video
+     * or photo first) and saves it into the media folder next to [targetDocumentPath],
+     * as desktop does for pasted media links.
+     */
+    suspend fun downloadPastedMedia(
+        link: PastedMediaLinkDto,
+        targetDocumentPath: String?,
+        onProgress: (Float?) -> Unit
+    ): ImportedMediaDto = withContext(Dispatchers.IO) {
+        val mediaUrl = controller.resolveMediaDownloadUrl(link.url)
+        val download = WebMediaDownloader.download(
+            url = mediaUrl,
+            referer = link.referer,
+            isVideo = link.isVideo,
+            maxBytes = link.maxBytes.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+            tempDir = File(getApplication<Application>().cacheDir, "web_media"),
+            onProgress = onProgress
+        )
+        try {
+            controller.saveDownloadedMedia(
+                tempPath = download.file.absolutePath,
+                finalUrl = download.finalUrl,
+                contentDisposition = download.contentDisposition,
+                contentType = download.contentType,
+                targetDocumentPath = targetDocumentPath,
+                alt = ""
+            )
+        } finally {
+            download.file.delete()
+        }
+    }
 
     fun reportError(error: Throwable) {
         _uiState.update { it.copy(errorMessage = error.message ?: "Unexpected error") }

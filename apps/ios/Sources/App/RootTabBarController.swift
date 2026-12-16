@@ -155,6 +155,14 @@ final class RootTabBarController: UITabBarController {
             files?.releaseNote(atPath: path)
             bookmarks?.releaseNote(atPath: path)
         }
+        // "Open in New Tab" from a canvas opened in Bookmarks or Search opens a Files tab.
+        let openInNewTab: (FileEntryDto, String) -> Void = { [weak self] entry, spacePath in
+            guard let self else { return }
+            self.switchToFilesTab()
+            self.filesController.openSearchResultFile(entry, inSpacePath: spacePath, highlightRange: nil, placement: .newTab)
+        }
+        bookmarks.onOpenInNewTab = openInNewTab
+        search.onOpenInNewTab = openInNewTab
     }
 
     private static func makeNavigation(root: UIViewController) -> UINavigationController {

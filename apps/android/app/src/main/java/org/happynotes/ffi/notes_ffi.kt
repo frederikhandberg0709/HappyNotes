@@ -779,6 +779,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_notes_ffi_checksum_func_compute_media_layout(
     ): Int
+    external fun uniffi_notes_ffi_checksum_func_pasted_media_links(
+    ): Int
     external fun uniffi_notes_ffi_checksum_func_primary_color_presets(
     ): Int
     external fun uniffi_notes_ffi_checksum_func_resolve_chosen_media_folder(
@@ -857,9 +859,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_rename_item(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_resolve_media_download_url(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_revisions(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_save_downloaded_media(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces(
     ): Int
@@ -1250,9 +1256,13 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_notes_ffi_fn_method_notescontroller_rename_item(`ptr`: Long,`currentPath`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_resolve_media_download_url(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_revisions(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_rewrite_closed_canvases(`ptr`: Long,`relocations`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_save_downloaded_media(`ptr`: Long,`tempPath`: RustBuffer.ByValue,`finalUrl`: RustBuffer.ByValue,`contentDisposition`: RustBuffer.ByValue,`contentType`: RustBuffer.ByValue,`targetDocumentPath`: RustBuffer.ByValue,`alt`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_search_all_spaces(`ptr`: Long,`openTabs`: RustBuffer.ByValue,`activeFile`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,`currentSpaceOnly`: Byte,`fileKinds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1548,6 +1558,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_notes_ffi_fn_func_compute_media_layout(`naturalWidth`: Double,`naturalHeight`: Double,`availableWidth`: Double,`requestedWidth`: Double,`isWiki`: Byte,`hasCaption`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_func_pasted_media_links(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_func_primary_color_presets(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_func_resolve_chosen_media_folder(`workspaceDir`: RustBuffer.ByValue,`chosenDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1678,6 +1690,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_func_compute_media_layout() and 0xFFFF) != 40331) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_func_pasted_media_links() and 0xFFFF) != 35507) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_func_primary_color_presets() and 0xFFFF) != 45109) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1795,10 +1810,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_rename_item() and 0xFFFF) != 40182) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_resolve_media_download_url() and 0xFFFF) != 54054) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_revisions() and 0xFFFF) != 17092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_rewrite_closed_canvases() and 0xFFFF) != 47562) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_save_downloaded_media() and 0xFFFF) != 16219) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_search_all_spaces() and 0xFFFF) != 33103) {
@@ -5557,11 +5578,26 @@ public interface NotesControllerInterface {
     fun `renameItem`(`currentPath`: kotlin.String, `newName`: kotlin.String): kotlin.String
     
     /**
+     * The file URL to download for a pasted media link (see [`pasted_media_links`]).
+     * An X post link is looked up through the platform HTTP fetcher, so this blocks:
+     * call it off the main thread.
+     */
+    fun `resolveMediaDownloadUrl`(`url`: kotlin.String): kotlin.String
+    
+    /**
      * Monotonic revision counters for each state slice (for frontend cache invalidation).
      */
     fun `revisions`(): ControllerRevisionsDto
     
     fun `rewriteClosedCanvases`(`relocations`: List<ReferenceRelocationDto>): ClosedCanvasRewriteReportDto
+    
+    /**
+     * Validates a media file the platform downloaded to `temp_path` and saves it into
+     * the configured media folder, as desktop does for pasted and dropped web media.
+     * `final_url`, `content_disposition` and `content_type` come from the HTTP
+     * response and name the file. The temporary file is left for the caller to delete.
+     */
+    fun `saveDownloadedMedia`(`tempPath`: kotlin.String, `finalUrl`: kotlin.String, `contentDisposition`: kotlin.String, `contentType`: kotlin.String, `targetDocumentPath`: kotlin.String?, `alt`: kotlin.String): ImportedMediaDto
     
     /**
      * Searches files, folders, and full-text note/canvas contents across all
@@ -6299,6 +6335,26 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
 
     
     /**
+     * The file URL to download for a pasted media link (see [`pasted_media_links`]).
+     * An X post link is looked up through the platform HTTP fetcher, so this blocks:
+     * call it off the main thread.
+     */
+    @Throws(NotesException::class)override fun `resolveMediaDownloadUrl`(`url`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_resolve_media_download_url(
+        it,
+        
+        FfiConverterString.lower(`url`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Monotonic revision counters for each state slice (for frontend cache invalidation).
      */override fun `revisions`(): ControllerRevisionsDto {
             return FfiConverterTypeControllerRevisionsDto.lift(
@@ -6321,6 +6377,32 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         it,
         
         FfiConverterSequenceTypeReferenceRelocationDto.lower(`relocations`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Validates a media file the platform downloaded to `temp_path` and saves it into
+     * the configured media folder, as desktop does for pasted and dropped web media.
+     * `final_url`, `content_disposition` and `content_type` come from the HTTP
+     * response and name the file. The temporary file is left for the caller to delete.
+     */
+    @Throws(NotesException::class)override fun `saveDownloadedMedia`(`tempPath`: kotlin.String, `finalUrl`: kotlin.String, `contentDisposition`: kotlin.String, `contentType`: kotlin.String, `targetDocumentPath`: kotlin.String?, `alt`: kotlin.String): ImportedMediaDto {
+            return FfiConverterTypeImportedMediaDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_save_downloaded_media(
+        it,
+        
+        FfiConverterString.lower(`tempPath`),
+        FfiConverterString.lower(`finalUrl`),
+        FfiConverterString.lower(`contentDisposition`),
+        FfiConverterString.lower(`contentType`),
+        FfiConverterOptionalString.lower(`targetDocumentPath`),
+        FfiConverterString.lower(`alt`),_status)
 }
     }
     )
@@ -9744,6 +9826,82 @@ public object FfiConverterTypeOutlineEntryDto: FfiConverterRustBuffer<OutlineEnt
             FfiConverterInt.write(value.`lineNumber`, buf)
             FfiConverterBoolean.write(value.`collapsible`, buf)
             FfiConverterBoolean.write(value.`sectionCollapsed`, buf)
+    }
+}
+
+
+
+/**
+ * A pasted image or video link the app can download (see `pasted_media_links`).
+ */
+data class PastedMediaLinkDto (
+    /**
+     * The pasted URL; resolve it with `resolve_media_download_url` before downloading.
+     */
+    var `url`: kotlin.String
+    , 
+    /**
+     * File-like name for progress text, e.g. `x-1876543210987654321.mp4`.
+     */
+    var `label`: kotlin.String
+    , 
+    /**
+     * Where it came from, for the download prompt, e.g. `x.com/user`.
+     */
+    var `source`: kotlin.String
+    , 
+    /**
+     * `Referer` to retry with when the server refuses a plain request (HTTP 401/403).
+     */
+    var `referer`: kotlin.String
+    , 
+    var `isVideo`: kotlin.Boolean
+    , 
+    /**
+     * Largest download accepted for this link.
+     */
+    var `maxBytes`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePastedMediaLinkDto: FfiConverterRustBuffer<PastedMediaLinkDto> {
+    override fun read(buf: ByteBuffer): PastedMediaLinkDto {
+        return PastedMediaLinkDto(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PastedMediaLinkDto) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`source`) +
+            FfiConverterString.allocationSize(value.`referer`) +
+            FfiConverterBoolean.allocationSize(value.`isVideo`) +
+            FfiConverterULong.allocationSize(value.`maxBytes`)
+    )
+
+    override fun write(value: PastedMediaLinkDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`source`, buf)
+            FfiConverterString.write(value.`referer`, buf)
+            FfiConverterBoolean.write(value.`isVideo`, buf)
+            FfiConverterULong.write(value.`maxBytes`, buf)
     }
 }
 
@@ -14649,6 +14807,34 @@ public object FfiConverterSequenceTypeOutlineEntryDto: FfiConverterRustBuffer<Li
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypePastedMediaLinkDto: FfiConverterRustBuffer<List<PastedMediaLinkDto>> {
+    override fun read(buf: ByteBuffer): List<PastedMediaLinkDto> {
+        val len = buf.getInt()
+        return List<PastedMediaLinkDto>(len) {
+            FfiConverterTypePastedMediaLinkDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PastedMediaLinkDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePastedMediaLinkDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PastedMediaLinkDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePastedMediaLinkDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypePathSearchMatchDto: FfiConverterRustBuffer<List<PathSearchMatchDto>> {
     override fun read(buf: ByteBuffer): List<PathSearchMatchDto> {
         val len = buf.getInt()
@@ -15368,6 +15554,21 @@ public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String
         FfiConverterDouble.lower(`requestedWidth`),
         FfiConverterBoolean.lower(`isWiki`),
         FfiConverterBoolean.lower(`hasCaption`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Image and video links in pasted plain text, which the app offers to download
+         * instead of pasting the URL. Empty unless every non-empty line is such a link.
+         */ fun `pastedMediaLinks`(`text`: kotlin.String): List<PastedMediaLinkDto> {
+            return FfiConverterSequenceTypePastedMediaLinkDto.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_func_pasted_media_links(
+    
+        
+        FfiConverterString.lower(`text`),_status)
 }
     )
     }
