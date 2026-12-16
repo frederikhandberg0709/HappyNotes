@@ -2480,6 +2480,13 @@ FocusScope {
         onActivated: root.ungroupSelected()
     }
 
+    // Selects every object on the canvas. While text is being edited, the editor has focus and selects its text instead.
+    Shortcut {
+        sequences: [StandardKey.SelectAll]
+        enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.cards.length > 0
+        onActivated: root.selectedIds = new Set(root.cards.map(card => card.id))
+    }
+
     Shortcut {
         sequences: [StandardKey.Cut]
         enabled: root.commandEnabled && !panArea.selecting && root.activeFocus && root.selectedIds.size > 0
