@@ -224,6 +224,8 @@ FocusScope {
     property int nextWebMediaJobSeq: 1
     Component.onDestruction: canvasWebMediaDropArea.cancelAll()
     SystemPalette { id: colors }
+    // Matches the Attachments panel, so a missing file reads the same in both places.
+    readonly property color warningColor: colors.base.hslLightness < 0.5 ? "#fbbf24" : "#d97706"
     CanvasFile { id: file }
     Connections {
         target: GeneralSettings
@@ -2935,9 +2937,9 @@ FocusScope {
                 onShowsNameLabelChanged: root.scheduleCoveredLabelsUpdate()
                 readonly property bool labelCovered: !!root.coveredLabelIds[modelData.id]
                 readonly property Item nameLabelItem: nameLabel.item?.labelItem ?? null
-                // Missing media shows its name inside the card instead.
+                // Missing files show their name inside the card instead.
                 readonly property bool hasRenderedNameLabel: showsNameLabel && !mediaFlight
-                    && (renamingLabel || !mediaCard || mediaImage.cacheKey.length > 0)
+                    && (renamingLabel || (!fileMissing && (!mediaCard || mediaImage.cacheKey.length > 0)))
                 readonly property bool hasRenderedFolderLabel: folderCard && !folderOpen && !folder.item?.renaming
                 readonly property bool inlineLabelHiddenByCover: labelCovered
                     && (hasRenderedNameLabel || hasRenderedFolderLabel)
@@ -3004,6 +3006,8 @@ FocusScope {
                     ? (modelData.referenceUrl || "")
                     : (reference ? file.referenceUrl(reference) : "")
                 readonly property string referenceName: reference.split("/").pop() || ""
+                // The card points at a file that is no longer there.
+                readonly property bool fileMissing: !!reference && !referenceUrl && !folderCard
                 readonly property string heading: linkCard
                     ? (((modelData.title && modelData.title !== modelData.url) ? modelData.title : "")
                         || linkThumbnail?.title || qsTr("Link"))
@@ -3631,6 +3635,105 @@ FocusScope {
                     }
                 }
 
+                // Stands in for a card whose file is gone: an amber-tinted panel with a warning sign,
+                // the file's name and "Missing file", so it stands out on the canvas.
+                Loader {
+                    id: missingFilePlaceholder
+                    z: -1
+                    anchors.fill: moveArea
+                    active: cardItem.fileMissing
+                    visible: !cardItem.mediaFlight && !cardItem.inMediaViewer
+
+                    sourceComponent: Item {
+                        id: missingFile
+                        readonly property real zoom: cardItem.contentZoom
+                        readonly property real shortSide: Math.min(width, height)
+                        readonly property bool showsText: width >= 60 * Math.max(0.5, Math.min(1, zoom))
+                            && height >= 56 * Math.max(0.5, Math.min(1, zoom))
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: cardItem.contentInset
+                            radius: Math.max(0, cardItem.cornerRadius - cardItem.contentInset)
+                            color: Qt.tint(colors.base, Qt.alpha(root.warningColor,
+                                colors.base.hslLightness < 0.5 ? 0.09 : 0.07))
+                            border.width: 1.5
+                            border.color: Qt.alpha(root.warningColor, 0.6)
+                        }
+
+                        ColumnLayout {
+                            id: missingContent
+                            anchors.centerIn: parent
+                            width: Math.max(0, parent.width - 2 * Math.max(8, 16 * Math.min(1, missingFile.zoom)))
+                            spacing: 4 * missingFile.zoom
+
+                            Canvas {
+                                id: warningSign
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.bottomMargin: missingFile.showsText ? 6 * missingFile.zoom : 0
+                                readonly property real size: Math.round(Math.max(14, Math.min(
+                                    missingFile.shortSide * (missingFile.showsText ? 0.22 : 0.5), 44 * missingFile.zoom)))
+                                Layout.preferredWidth: size
+                                Layout.preferredHeight: size
+                                antialiasing: true
+                                readonly property color tint: root.warningColor
+                                onTintChanged: requestPaint()
+                                onSizeChanged: requestPaint()
+                                onAvailableChanged: if (available) requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    const k = size / 18
+                                    ctx.reset()
+                                    ctx.scale(k, k)
+                                    ctx.lineJoin = "round"
+                                    ctx.lineCap = "round"
+                                    // Soft filled triangle under the outline.
+                                    ctx.beginPath()
+                                    ctx.moveTo(9, 2.2)
+                                    ctx.lineTo(16.2, 14.8)
+                                    ctx.lineTo(1.8, 14.8)
+                                    ctx.closePath()
+                                    ctx.fillStyle = Qt.alpha(tint, 0.18)
+                                    ctx.fill()
+                                    ctx.strokeStyle = tint
+                                    ctx.lineWidth = 1.5
+                                    ctx.stroke()
+                                    ctx.fillStyle = tint
+                                    ctx.beginPath()
+                                    ctx.moveTo(9, 6.8)
+                                    ctx.lineTo(9, 10.6)
+                                    ctx.stroke()
+                                    ctx.beginPath()
+                                    ctx.arc(9, 12.7, 0.9, 0, Math.PI * 2)
+                                    ctx.fill()
+                                }
+                            }
+
+                            FileDisplayNameLabel {
+                                Layout.fillWidth: true
+                                visible: missingFile.showsText && fullText.length > 0
+                                baseName: cardItem.nameLabelName
+                                visibleExtension: cardItem.nameLabelExtension
+                                horizontalAlignment: Text.AlignHCenter
+                                font.bold: true
+                                font.pixelSize: Math.max(1, 14 * missingFile.zoom)
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                visible: missingFile.showsText
+                                text: qsTr("Missing file")
+                                textFormat: Text.PlainText
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                color: root.warningColor
+                                font.pixelSize: Math.max(1, 12 * missingFile.zoom)
+                                font.weight: Font.Medium
+                            }
+                        }
+                    }
+                }
+
                 Loader {
                     id: cloudSpinner
                     anchors.centerIn: parent
@@ -3658,10 +3761,10 @@ FocusScope {
                     clip: true
                     scale: cardItem.contentZoom
                     transformOrigin: Item.TopLeft
-                    visible: cardItem.markdownCard && (markdownCapture.usedByCard
+                    visible: cardItem.markdownCard && !cardItem.fileMissing && (markdownCapture.usedByCard
                         ? markdownCapture.missingKey === markdownCapture.key
                         : inlineMarkdown.visible && !inlineMarkdown.noteLoaded && !inlineMarkdown.noteDownloading)
-                    text: cardItem.referenceUrl ? qsTr("Unable to load Markdown") : qsTr("Missing file")
+                    text: qsTr("Unable to load Markdown")
                     color: colors.text
                     font.pointSize: cardItem.fontSizePoints
                     elide: Text.ElideRight
@@ -3769,6 +3872,7 @@ FocusScope {
                     scale: cardItem.linkCard ? cardItem.contentZoom : 1
                     transformOrigin: Item.TopLeft
                     visible: !cardItem.textCard && !cardItem.markdownCard && !cardItem.folderCard
+                        && !cardItem.fileMissing
                         && (!cardItem.webCard || (!inlineWeb.active && !webPreviewImage.visible))
                     clip: true
 
@@ -3821,8 +3925,7 @@ FocusScope {
                                     ? (root.snapshotMode
                                         ? (cardItem.modelData.title ? cardItem.modelData.url : "")
                                         : qsTr("Double-click to load"))
-                                : cardItem.reference && !cardItem.referenceUrl ? qsTr("Missing file")
-                                    : cardItem.mediaCard ? qsTr("Media unavailable")
+                                : cardItem.mediaCard ? qsTr("Media unavailable")
                                     : cardItem.modelData.title ? cardItem.modelData.url : ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
@@ -3841,7 +3944,8 @@ FocusScope {
                     radius: cardBackground.radius
                     color: "transparent"
                     border.width: 1
-                    border.color: cardItem.textCard && cardItem.appearance.borderColor !== null
+                    border.color: cardItem.fileMissing ? Qt.alpha(root.warningColor, 0.6)
+                        : cardItem.textCard && cardItem.appearance.borderColor !== null
                         ? cardItem.appearance.borderColor
                         : Qt.tint(cardBackground.fillColor, Qt.alpha(colors.windowText, 0.2))
 
