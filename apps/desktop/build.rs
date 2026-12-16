@@ -282,6 +282,7 @@ fn main() {
         "assets/lucide/text-align-start.svg",
         "assets/lucide/text-quote.svg",
         "assets/lucide/trash-2.svg",
+        "assets/lucide/triangle-alert.svg",
         "assets/lucide/video.svg",
         "assets/lucide/x.svg",
         "assets/play-circle.svg",

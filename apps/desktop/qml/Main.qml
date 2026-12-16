@@ -107,6 +107,8 @@ QtObject {
             onMetadataChanged: (id, title, url, modified) =>
                 tabHost.tabRegistry.updateTab(id, title, url, modified)
             onFileError: (heading, message) => tabHost.showFileError(heading, message)
+            onMissingFileError: (heading, message, fileName, fileExtension) =>
+                tabHost.showFileError(heading, message, fileName, fileExtension)
             onToastRequested: (heading, message, isError) => tabHost.showToast(heading, message, isError)
             onActionToastRequested: (heading, message, actionLabel, onConfirm, onDismiss, iconName) =>
                 tabHost.showActionToast(heading, message, actionLabel, onConfirm, onDismiss, iconName)

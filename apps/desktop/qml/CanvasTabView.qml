@@ -45,6 +45,15 @@ FocusScope {
 
     signal metadataChanged(int tabId, string title, string fileUrl, bool modified)
     signal fileError(string heading, string message)
+    // An object's file is gone. The dialog names the file.
+    signal missingFileError(string heading, string message, string fileName, string fileExtension)
+    function reportMissingFile(heading, card) {
+        // The extension is shown faded only when the name was split from it.
+        const baseName = card?.referenceBaseName || ""
+        const name = baseName || (card?.reference || "").split("/").pop() || ""
+        missingFileError(heading, qsTr("This file could not be found in this workspace."),
+            name, baseName ? (card.referenceExtension || "") : "")
+    }
     // Space taken by the zoom controls above the bottom edge; toasts stay above it.
     readonly property real bottomControlsHeight: zoomControls.height + zoomControls.bottomMargin
     property bool bottomControlsSuppressed: false
@@ -1240,8 +1249,7 @@ FocusScope {
             return
         if (!item.canRename) {
             if (item.reference)
-                fileError(qsTr("Could not rename file"),
-                    qsTr("The referenced file could not be found in this workspace."))
+                reportMissingFile(qsTr("Could not rename file"), item.modelData)
             return
         }
         finishTextEditing()
@@ -1860,7 +1868,7 @@ FocusScope {
         stopInlineVideo()
         const url = file.referenceUrl(card.reference)
         if (!url) {
-            fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
+            reportMissingFile(qsTr("Could not open card"), card)
         } else if (!openCanvasMedia(item => item.occurrences.some(occurrence => occurrence.cardId === card.id), card.id)) {
             const viewerCard = mediaViewerCard(card.id)
             viewer.ensureLoaded()?.openMediaSequence([{ fileUrl: url, alt: "", fileName: card.reference.split("/").pop(),
@@ -1925,7 +1933,7 @@ FocusScope {
         if (url)
             fileRequested(url)
         else
-            fileError(qsTr("Could not open card"), qsTr("The referenced file could not be found in this workspace."))
+            reportMissingFile(qsTr("Could not open card"), card)
     }
 
     readonly property string revealMenuLabel: Qt.platform.os === "osx"
@@ -1937,7 +1945,7 @@ FocusScope {
         if (url)
             revealRequested(url)
         else
-            fileError(qsTr("Could not reveal item"), qsTr("The referenced file could not be found in this workspace."))
+            reportMissingFile(qsTr("Could not reveal item"), card)
     }
 
     function setGeometry(id, x, y, width, height) {
@@ -3135,7 +3143,7 @@ FocusScope {
                     if (editingMarkdown || !root.finishMarkdownEditing())
                         return
                     if (!referenceUrl) {
-                        root.fileError(qsTr("Could not open Markdown"), qsTr("The referenced file could not be found in this workspace."))
+                        root.reportMissingFile(qsTr("Could not open Markdown file"), modelData)
                         return
                     }
                     if (root.snapshotMode || contentZoom >= root.markdownEditZoom) {

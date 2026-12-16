@@ -2305,9 +2305,11 @@ AppearanceWindow {
         unsavedDialog.open();
     }
 
-    function showFileError(heading, message) {
+    function showFileError(heading, message, fileName = "", fileExtension = "") {
         errorDialog.title = heading;
-        errorDialog.text = message;
+        errorDialog.fileName = fileName || "";
+        errorDialog.fileExtension = fileExtension || "";
+        errorDialog.message = message;
         errorDialog.open();
     }
 
@@ -4175,9 +4177,12 @@ AppearanceWindow {
         }
     }
 
-    NativeDialogs.MessageDialog {
+    ModalDialog {
         id: errorDialog
-        buttons: NativeDialogs.MessageDialog.Ok
+        backdropSource: windowBackdropTarget
+        iconName: "triangle-alert"
+        warning: true
+        rejectText: ""
     }
 
     component SidebarPagerHost: Item {

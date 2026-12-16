@@ -27,10 +27,16 @@ T.Dialog {
     id: dialog
 
     property string message: ""
+    // A file the dialog is about, shown on its own line under the title with a faded extension,
+    // truncated in the middle when it is too long.
+    property string fileName: ""
+    property string fileExtension: ""
     // Lucide icon name from assets/lucide, shown in a tinted badge beside the title.
     property string iconName: ""
     // Paints the accept button and icon badge red for irreversible or data-losing actions.
     property bool destructive: false
+    // Shows the icon badge in amber, for errors and warnings, while the buttons keep their usual colours.
+    property bool warning: false
     property string acceptText: qsTr("OK")
     property string rejectText: qsTr("Cancel")
     // Optional third button on the leading edge, such as “Don't Save”. It emits discarded().
@@ -52,6 +58,15 @@ T.Dialog {
     readonly property color accentColor: destructive
         ? (darkMode ? "#e5484d" : "#dc3e42")
         : palette.highlight
+    // Matches the warning amber of the canvas and the Attachments panel.
+    readonly property color iconColor: warning && !destructive
+        ? (darkMode ? "#fbbf24" : "#d97706")
+        : accentColor
+    // The card's outline brightens under the pointer, like the floating sidebar cards and toasts.
+    readonly property real baseBorderOpacity: GeneralSettings.sidebarBorderOpacity * (darkMode ? 1.0 : 0.72)
+    readonly property real hoverBorderBoost: darkMode ? 0.10 : 0.08
+    // The buttons take hover from the background beside them, so the content tracks the pointer too.
+    readonly property bool cardHovered: cardHover.hovered || contentHover.hovered
 
     parent: T.Overlay.overlay
     anchors.centerIn: T.Overlay.overlay
@@ -91,6 +106,10 @@ T.Dialog {
 
     background: Item {
         id: backgroundRoot
+
+        HoverHandler {
+            id: cardHover
+        }
 
         Rectangle {
             id: shadowEmitter
@@ -176,7 +195,15 @@ T.Dialog {
                 ? Qt.alpha(Qt.tint(dialog.palette.window, Qt.alpha("#ffffff", 0.06)), dialog.useGlassBlur ? 0.78 : 0.97)
                 : Qt.alpha(dialog.palette.base, dialog.useGlassBlur ? 0.84 : 0.98)
             border.width: 1
-            border.color: Qt.alpha(dialog.palette.windowText, dialog.darkMode ? 0.16 : 0.12)
+            // Warnings outline the card in amber, as error toasts do in red.
+            border.color: dialog.warning && !dialog.destructive
+                ? Qt.alpha(dialog.iconColor, dialog.cardHovered ? 0.55 : 0.36)
+                : Qt.alpha(dialog.palette.windowText, Math.min(1.0,
+                    dialog.baseBorderOpacity + (dialog.cardHovered ? dialog.hoverBorderBoost : 0)))
+
+            Behavior on border.color {
+                ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
+            }
 
             // Specular rim along the top edge.
             Rectangle {
@@ -197,9 +224,15 @@ T.Dialog {
         implicitWidth: layout.implicitWidth
         implicitHeight: layout.implicitHeight
 
+        HoverHandler {
+            id: contentHover
+        }
+
         Accessible.role: Accessible.Dialog
         Accessible.name: dialog.title
-        Accessible.description: dialog.message
+        Accessible.description: dialog.fileName.length > 0
+            ? dialog.fileName + dialog.fileExtension + ". " + dialog.message
+            : dialog.message
 
         // A focused button handles Return itself; anywhere else Return accepts.
         Keys.onPressed: function(event) {
@@ -226,9 +259,9 @@ T.Dialog {
                     Layout.preferredHeight: 36
                     radius: 10
                     antialiasing: true
-                    color: Qt.alpha(dialog.accentColor, dialog.darkMode ? 0.18 : 0.12)
+                    color: Qt.alpha(dialog.iconColor, dialog.darkMode ? 0.18 : 0.12)
                     border.width: 1
-                    border.color: Qt.alpha(dialog.accentColor, dialog.darkMode ? 0.26 : 0.18)
+                    border.color: Qt.alpha(dialog.iconColor, dialog.darkMode ? 0.26 : 0.18)
 
                     ControlsImpl.ColorImage {
                         anchors.centerIn: parent
@@ -238,7 +271,7 @@ T.Dialog {
                         source: dialog.iconName.length > 0
                             ? "qrc:/qt/qml/Notes/Editor/assets/lucide/" + dialog.iconName + ".svg"
                             : ""
-                        color: dialog.accentColor
+                        color: dialog.iconColor
                     }
                 }
 
@@ -250,7 +283,8 @@ T.Dialog {
                     Label {
                         Layout.fillWidth: true
                         // Centre a single-line title on the icon badge.
-                        Layout.topMargin: dialog.iconName.length > 0 && dialog.message.length === 0 ? 8 : 0
+                        Layout.topMargin: dialog.iconName.length > 0 && dialog.message.length === 0
+                            && dialog.fileName.length === 0 ? 8 : 0
                         visible: text.length > 0
                         text: dialog.title
                         textFormat: Text.PlainText
@@ -258,6 +292,18 @@ T.Dialog {
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
                         color: dialog.palette.windowText
+                    }
+
+                    FileDisplayNameLabel {
+                        Layout.fillWidth: true
+                        visible: dialog.fileName.length > 0
+                        baseName: dialog.fileName
+                        visibleExtension: dialog.fileExtension
+                        elideMode: Text.ElideMiddle
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        baseColor: Qt.alpha(dialog.palette.windowText, 0.92)
+                        extensionColor: Qt.alpha(dialog.palette.windowText, 0.42)
                     }
 
                     Label {
@@ -310,7 +356,7 @@ T.Dialog {
                 ActionButton {
                     text: dialog.acceptText
                     primary: true
-                    glow: dialog.destructive
+                    glow: true
                     accentColor: dialog.accentColor
                     darkMode: dialog.darkMode
                     enabled: dialog.acceptEnabled

@@ -74,7 +74,7 @@ AppearanceWindow {
 
     function showError(heading, message) {
         errorDialog.title = heading
-        errorDialog.text = message
+        errorDialog.message = message
         errorDialog.open()
     }
 
@@ -302,9 +302,11 @@ AppearanceWindow {
         onAccepted: newSpaceDialog.parentUrl = selectedFolder.toString()
     }
 
-    NativeDialogs.MessageDialog {
+    ModalDialog {
         id: errorDialog
-        buttons: NativeDialogs.MessageDialog.Ok
+        iconName: "triangle-alert"
+        warning: true
+        rejectText: ""
     }
 
     Menu {
