@@ -198,7 +198,7 @@ Pane {
     signal copyFileRequested(var entry)
     signal duplicateItemRequested(var entry)
     signal revealItemRequested(string url)
-    signal trashItemRequested(var entry)
+    signal trashItemsRequested(var entries)
     signal bookmarkRequested(var entry)
     signal removeBookmarkRequested(var entry)
     signal createMarkdownFileRequested(string folderUrl)
@@ -749,6 +749,31 @@ Pane {
         return topLeft.y + rowItem.height > 0 && topLeft.y < fileList.height
     }
 
+    function selectionTargets() {
+        // Items inside a selected folder go with the folder.
+        return effectiveDragItemsFrom(selectedEntriesInOrder())
+    }
+
+    // A row that is part of the multi-selection acts for the whole selection.
+    function requestTrash(entry) {
+        if (!entry || !entry.url)
+            return
+        trashItemsRequested(isUrlSelected(entry.url) ? selectionTargets() : [entry])
+    }
+
+    // Keyboard trash: the selection if there is one, else the focused row.
+    function requestTrashFromKeyboard() {
+        if (dragActive)
+            return false
+        const idx = fileList.currentIndex
+        const targets = selectedCount > 0 ? selectionTargets()
+            : idx >= 0 && idx < visibleItems.length ? [visibleItems[idx]] : []
+        if (!targets.length)
+            return false
+        trashItemsRequested(targets)
+        return true
+    }
+
     function openItemContextMenu(anchorItem, entry, position) {
         if (!entry)
             return
@@ -864,7 +889,7 @@ Pane {
 
         MenuItem {
             text: qsTr("Move to Trash")
-            onTriggered: if (sidebar.contextMenuItem) sidebar.trashItemRequested(sidebar.contextMenuItem)
+            onTriggered: sidebar.requestTrash(sidebar.contextMenuItem)
         }
     }
 
@@ -923,7 +948,7 @@ Pane {
 
         MenuItem {
             text: qsTr("Move to Trash")
-            onTriggered: if (sidebar.contextMenuItem) sidebar.trashItemRequested(sidebar.contextMenuItem)
+            onTriggered: sidebar.requestTrash(sidebar.contextMenuItem)
         }
     }
 
@@ -2146,11 +2171,19 @@ Pane {
                         event.accepted = true
                         return
                     }
+                    // Cmd+Backspace moves to Trash, as in Finder.
+                    if (event.key === Qt.Key_Backspace && (event.modifiers & Qt.ControlModifier)) {
+                        event.accepted = sidebar.requestTrashFromKeyboard()
+                        return
+                    }
                     if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
                             || event.key === Qt.Key_Home || event.key === Qt.Key_End
                             || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
                         keyboardNavigationActive = true
                     }
+                }
+                Keys.onDeletePressed: function(event) {
+                    event.accepted = sidebar.requestTrashFromKeyboard()
                 }
                 Keys.onEscapePressed: function(event) {
                     if (sidebar.dragActive) {

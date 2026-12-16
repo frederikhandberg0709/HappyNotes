@@ -2005,27 +2005,47 @@ AppearanceWindow {
         renameDialog.openForItem(entry);
     }
 
-    function openTrashConfirmDialog(entry) {
-        if (!entry || !entry.url)
+    // Takes one entry or a list of entries (a sidebar multi-selection). A list that
+    // crossed a `var` signal is a sequence, not a JS array, so Array.isArray() is false.
+    function openTrashConfirmDialog(entries) {
+        if (!entries)
             return;
-        trashConfirmDialog.targetUrl = entry.url;
-        trashConfirmDialog.targetName = entry.name || "";
-        trashConfirmDialog.isDir = !!entry.isDir;
+        const list = entries.url !== undefined ? [entries] : entries;
+        const targets = [];
+        for (let i = 0; i < list.length; ++i) {
+            const entry = list[i];
+            if (entry && entry.url)
+                targets.push({ url: entry.url, name: entry.name || "", isDir: !!entry.isDir });
+        }
+        if (!targets.length)
+            return;
+        trashConfirmDialog.targets = targets;
         trashConfirmDialog.open();
     }
 
-    function performTrashItem(targetUrl, isDir) {
-        if (!targetUrl)
+    function performTrashItems(targets) {
+        if (!targets || !targets.length)
             return;
-        const result = workspaceNote.trashItem(targetUrl);
-        if (!result || result.error) {
-            showFileError(qsTr("Could not move to Trash"), (result && result.error) || qsTr("An error occurred."));
-            return;
+        const errors = [];
+        let trashedAny = false;
+        for (const target of targets) {
+            const result = workspaceNote.trashItem(target.url);
+            if (!result || result.error) {
+                const reason = (result && result.error) || qsTr("An error occurred.");
+                errors.push(targets.length > 1 ? qsTr("“%1”: %2").arg(target.name).arg(reason) : reason);
+                continue;
+            }
+            const resolvedUrl = result.url || target.url;
+            const resolvedIsDir = result.isDir !== undefined ? !!result.isDir : target.isDir;
+            applyItemTrashed(resolvedUrl, resolvedIsDir, true);
+            itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir);
+            trashedAny = true;
         }
-        const resolvedUrl = result.url || targetUrl;
-        const resolvedIsDir = result.isDir !== undefined ? !!result.isDir : !!isDir;
-        applyItemTrashed(resolvedUrl, resolvedIsDir);
-        itemTrashedGlobally(window.windowId, resolvedUrl, resolvedIsDir);
+        // The refresh drops trashed rows from the sidebar selection; failed ones stay selected.
+        if (trashedAny && workspace !== null && workspaceFolder.toString().length > 0)
+            refreshFolder(workspaceFolder, false, true);
+        if (errors.length)
+            showFileError(qsTr("Could not move to Trash"), errors.join("\n"));
     }
 
     function openCanvasFileUrls() {
@@ -2143,7 +2163,7 @@ AppearanceWindow {
             showFileError(qsTr("Could not move items"), result.error);
     }
 
-    function applyItemTrashed(targetUrl, isDir) {
+    function applyItemTrashed(targetUrl, isDir, skipRefresh) {
         if (!targetUrl)
             return;
         bookmarkStore.removeTrashed(targetUrl, !!isDir);
@@ -2152,7 +2172,7 @@ AppearanceWindow {
             destroyTabView(tabId);
         if (affectedTabIds.length > 0 && activeDocumentView)
             Qt.callLater(activeDocumentView.focusEditor);
-        if (workspace !== null && workspaceFolder.toString().length > 0)
+        if (!skipRefresh && workspace !== null && workspaceFolder.toString().length > 0)
             refreshFolder(workspaceFolder, false, true);
     }
 
@@ -4135,23 +4155,23 @@ AppearanceWindow {
 
     ModalDialog {
         id: trashConfirmDialog
-        property string targetUrl: ""
-        property string targetName: ""
-        property bool isDir: false
+        property var targets: []
+        readonly property var firstTarget: targets.length ? targets[0] : null
 
         backdropSource: windowBackdropTarget
         title: qsTr("Move to Trash")
-        message: isDir
-            ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(targetName)
-            : qsTr("Are you sure you want to move “%1” to the Trash?").arg(targetName)
+        message: targets.length > 1
+            ? qsTr("Are you sure you want to move %1 items to the Trash?").arg(targets.length)
+            : firstTarget && firstTarget.isDir
+                ? qsTr("Are you sure you want to move “%1” and all its contents to the Trash?").arg(firstTarget.name)
+                : qsTr("Are you sure you want to move “%1” to the Trash?").arg(firstTarget ? firstTarget.name : "")
         iconName: "trash-2"
         destructive: true
         acceptText: qsTr("Move to Trash")
 
         onAccepted: {
-            const url = targetUrl;
-            const dir = isDir;
-            Qt.callLater(window.performTrashItem, url, dir);
+            const pending = targets;
+            Qt.callLater(window.performTrashItems, pending);
         }
     }
 
@@ -4686,7 +4706,7 @@ AppearanceWindow {
         onCopyFileRequested: entry => window.copyFileToClipboard(entry)
         onDuplicateItemRequested: entry => window.duplicateSidebarItem(entry)
         onRevealItemRequested: url => window.revealUrlInFileManager(url)
-        onTrashItemRequested: entry => window.openTrashConfirmDialog(entry)
+        onTrashItemsRequested: entries => window.openTrashConfirmDialog(entries)
         bookmarkStore: bookmarkStore
         onBookmarkRequested: entry => window.addBookmark(entry)
         onRemoveBookmarkRequested: entry => window.removeBookmark(entry)
