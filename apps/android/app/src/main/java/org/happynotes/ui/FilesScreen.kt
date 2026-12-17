@@ -207,7 +207,7 @@ fun FilesScreen(
                     ) {
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                            text = { Text("New Markdown Note") },
+                            text = { Text("New Markdown") },
                             onClick = {
                                 showCreateMenu = false
                                 onCreateNote(null)
@@ -491,7 +491,7 @@ private fun FileEntryRow(
                         HorizontalDivider()
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                            text = { Text("Markdown file") },
+                            text = { Text("Markdown") },
                             onClick = {
                                 dismissMenu()
                                 onCreateNote()
@@ -499,7 +499,7 @@ private fun FileEntryRow(
                         )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                            text = { Text("Canvas file") },
+                            text = { Text("Canvas") },
                             onClick = {
                                 dismissMenu()
                                 onCreateCanvas()

@@ -901,11 +901,11 @@ Pane {
             title: qsTr("New")
 
             MenuItem {
-                text: qsTr("Markdown file")
+                text: qsTr("Markdown")
                 onTriggered: if (sidebar.contextMenuItem) sidebar.createMarkdownFileRequested(sidebar.contextMenuItem.url)
             }
             MenuItem {
-                text: qsTr("Canvas file")
+                text: qsTr("Canvas")
                 onTriggered: if (sidebar.contextMenuItem) sidebar.createCanvasFileRequested(sidebar.contextMenuItem.url)
             }
             MenuItem {
@@ -960,11 +960,11 @@ Pane {
             title: qsTr("New")
 
             MenuItem {
-                text: qsTr("Markdown file")
+                text: qsTr("Markdown")
                 onTriggered: if (sidebar.folderUrl) sidebar.createMarkdownFileRequested(sidebar.folderUrl)
             }
             MenuItem {
-                text: qsTr("Canvas file")
+                text: qsTr("Canvas")
                 onTriggered: if (sidebar.folderUrl) sidebar.createCanvasFileRequested(sidebar.folderUrl)
             }
             MenuItem {
@@ -1559,7 +1559,7 @@ Pane {
         }
         MenuSeparator {}
         MenuItem {
-            text: qsTr("New Markdown Note")
+            text: qsTr("New Markdown")
             enabled: sidebar.folderUrl.length > 0
             onTriggered: sidebar.createMarkdownFileRequested(sidebar.folderUrl)
         }

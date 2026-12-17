@@ -273,7 +273,7 @@ final class FileBrowserViewController: UIViewController {
     private func configureNavigationBar() {
         let newMenu = UIMenu(children: [
             UIAction(
-                title: "New Note",
+                title: "New Markdown",
                 image: UIImage(systemName: "doc.badge.plus")
             ) { [weak self] _ in
                 self?.createNote()
@@ -1033,7 +1033,7 @@ final class FileBrowserViewController: UIViewController {
             empty.secondaryText = "Create a note, canvas, or folder to get started."
 
             var primaryButton = UIButton.Configuration.filled()
-            primaryButton.title = "New Note"
+            primaryButton.title = "New Markdown"
             empty.button = primaryButton
             empty.buttonProperties.primaryAction = UIAction { [weak self] _ in
                 self?.createNote()
@@ -1658,13 +1658,13 @@ final class FileBrowserViewController: UIViewController {
             sections.append(UIMenu(options: .displayInline, children: [
                 UIMenu(title: "New", image: UIImage(systemName: "plus"), children: [
                     UIAction(
-                        title: "Markdown file",
+                        title: "Markdown",
                         image: UIImage(systemName: "doc.badge.plus")
                     ) { [weak self] _ in
                         self?.createNote(in: entry.path)
                     },
                     UIAction(
-                        title: "Canvas file",
+                        title: "Canvas",
                         image: UIImage(systemName: "square.grid.2x2")
                     ) { [weak self] _ in
                         self?.createCanvas(in: entry.path)
