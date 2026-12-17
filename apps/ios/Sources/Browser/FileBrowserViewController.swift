@@ -1462,16 +1462,66 @@ final class FileBrowserViewController: UIViewController {
         }
     }
 
-    /// Creates a folder in `folderPath` (defaults to the current directory).
+    /// Asks for a name, then creates a folder with it in `folderPath` (defaults to the current
+    /// directory). Nothing is created if the dialog is cancelled.
     private func createFolder(in folderPath: String? = nil) {
         guard let dir = folderPath ?? currentDirectoryPath else { return }
+
+        let alert = UIAlertController(title: "New Folder", message: nil, preferredStyle: .alert)
+        let createAction = UIAlertAction(title: "Create", style: .default) { [weak self, weak alert] _ in
+            let name = (alert?.textFields?.first?.text ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self?.createFolder(named: name, in: dir)
+        }
+        alert.addTextField { textField in
+            textField.text = "New Folder"
+            textField.placeholder = "Folder name"
+            textField.clearButtonMode = .whileEditing
+            textField.autocapitalizationType = .sentences
+            textField.returnKeyType = .done
+            textField.addAction(UIAction { [weak createAction, weak textField] _ in
+                let text = textField?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                createAction?.isEnabled = !text.isEmpty
+            }, for: .editingChanged)
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(createAction)
+        alert.preferredAction = createAction
+        present(alert, animated: true) {
+            // Pre-select the suggested name so typing replaces it.
+            alert.textFields?.first?.selectAll(nil)
+        }
+    }
+
+    private func createFolder(named name: String, in dir: String) {
+        guard !name.isEmpty else { return }
+        if name.contains("/") || name == "." || name == ".." {
+            presentError(NotesError.Message(detail: "“\(name)” can’t be used as a folder name."))
+            return
+        }
+        let targetPath = URL(fileURLWithPath: dir).appendingPathComponent(name).path
+        let alreadyExists = (try? store.bookmarkManager.withAccess(toPath: dir) {
+            FileManager.default.fileExists(atPath: targetPath)
+        }) ?? false
+        if alreadyExists {
+            presentError(NotesError.Message(detail: "An item named “\(name)” already exists in this folder."))
+            return
+        }
+
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                _ = try await self.store.createFolder(in: dir)
+                // The core only creates placeholder-named folders ("New Folder", "New Folder 2", …),
+                // so create one and give it the chosen name.
+                let placeholder = try await self.store.createFolder(in: dir)
+                if placeholder.name != name {
+                    try await self.store.renameItem(entry: placeholder, newName: name)
+                }
                 self.revealCreatedItem(inFolder: dir)
                 self.loadCurrentDirectory(animated: true)
             } catch {
+                self.revealCreatedItem(inFolder: dir)
+                self.loadCurrentDirectory(animated: true)
                 self.presentError(error)
             }
         }
