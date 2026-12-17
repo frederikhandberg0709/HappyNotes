@@ -26,7 +26,8 @@ use crate::{
     is_range_hidden_by_collapse, list_backspace, list_enter, list_line_content_start,
     list_shift_enter, list_tab,
     math::{MathRenderCache, RenderedMathOverlay},
-    move_paragraph, position_after_table, position_before_table, reading_selected_text,
+    move_paragraph, position_after_table, position_before_table, range_is_active,
+    reading_selected_text,
     reading_spans, reconcile_collapsed_on_edit, render_cell_html_with_search,
     render_cell_plain_text, repair_collapsed_caret, replace_all_matches, replace_match,
     set_block_type, set_code_block_language, source_context_menu_selection,
@@ -2687,6 +2688,33 @@ pub fn markdown_formatting_with_collapse(
         }
     }
 
+    // Inline code: monospace body with hidden backticks, or the whole span with its
+    // backticks shown as syntax while the caret is in it. Reading mode adds its own.
+    if reading.is_none() {
+        for code in &spans.inline_code {
+            if is_range_hidden_by_collapse(code, &collapsed_byte_ranges) {
+                continue;
+            }
+            let markup = &source[code.clone()];
+            let opening = markup.bytes().take_while(|&b| b == b'`').count();
+            let closing = markup.bytes().rev().take_while(|&b| b == b'`').count();
+            let markers = [
+                utf16_range(code.start..code.start + opening),
+                utf16_range(code.end - closing..code.end),
+            ];
+            let visible = selection
+                .as_ref()
+                .is_some_and(|selection| range_is_active(code, selection));
+            let styled = if visible {
+                utf16_range(code.clone())
+            } else {
+                utf16_range(code.start + opening..code.end - closing)
+            };
+            ranges.inline_code.extend([styled.start, styled.end]);
+            ranges.add_markers(visible, markers);
+        }
+    }
+
     for span in &spans.inlines {
         let visible = selection
             .as_ref()
@@ -3732,6 +3760,20 @@ mod tests {
                 ("https://youtube.com", "https://youtube.com"),
             ]
         );
+    }
+
+    #[test]
+    fn live_preview_styles_inline_code_and_reveals_backticks_at_the_caret() {
+        let source = "Use `code` and ``a ` b`` here.";
+        let inactive = markdown_formatting(source, 0, 0);
+        assert_eq!(inactive.inline_code, [5, 9, 17, 22]);
+        assert_eq!(inactive.hidden, [4, 5, 9, 10, 15, 17, 22, 24]);
+        assert!(inactive.revealed.is_empty());
+
+        let active = markdown_formatting(source, 6, 6);
+        assert_eq!(active.inline_code, [4, 10, 17, 22]);
+        assert_eq!(active.revealed, [4, 5, 9, 10]);
+        assert_eq!(active.hidden, [15, 17, 22, 24]);
     }
 
     #[test]

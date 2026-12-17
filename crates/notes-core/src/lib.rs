@@ -228,7 +228,7 @@ impl LinkSpan {
     }
 }
 
-fn range_is_active(source: &Range<usize>, selection: &Range<usize>) -> bool {
+pub(crate) fn range_is_active(source: &Range<usize>, selection: &Range<usize>) -> bool {
     if selection.is_empty() {
         (source.start..=source.end).contains(&selection.start)
     } else {
