@@ -289,6 +289,11 @@ final class CanvasViewController: UIViewController {
         updateRootTabBarVisibility(documentVisible: true, animated: animated)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reopenMediaPickerIfLeftOpen()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopPanDeceleration()
@@ -1509,9 +1514,10 @@ final class CanvasViewController: UIViewController {
         let folder = UIAction(title: "Folder", image: UIImage(systemName: "folder")) { [weak self] _ in
             self?.insertCard(.folder, at: worldPoint)
         }
-        let photo = UIAction(title: "Import Photo or Video…", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
-            self?.pendingInsertWorldPoint = worldPoint
-            self?.presentPhotoPicker()
+        // Same name as desktop's canvas "Insert ▸ Image/Video". Picks one already in the
+        // Space; the picker's "Import from Photos…" brings one in from the photo library.
+        let media = UIAction(title: "Image/Video…", image: UIImage(systemName: "photo")) { [weak self] _ in
+            self?.presentMediaPicker(at: worldPoint)
         }
         let file = UIAction(title: "Insert File…", image: UIImage(systemName: "doc.badge.plus")) { [weak self] _ in
             self?.pendingInsertWorldPoint = worldPoint
@@ -1520,7 +1526,7 @@ final class CanvasViewController: UIViewController {
         }
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [text, link, web, folder]),
-            UIMenu(options: .displayInline, children: [photo, file]),
+            UIMenu(options: .displayInline, children: [media, file]),
         ])
     }
 
@@ -1584,13 +1590,82 @@ final class CanvasViewController: UIViewController {
         present(alert, animated: true)
     }
 
-    private func presentPhotoPicker() {
+    /// A media picker sheet to reopen when the user comes back to a canvas tab
+    /// they left with "Open in New Tab", keyed by `mediaPickerRestorationKey`.
+    private struct MediaPickerToRestore {
+        let worldPoint: CGPoint?
+        let state: SpaceMediaPickerViewController.RestorableState
+    }
+
+    private static var mediaPickersToRestore: [String: MediaPickerToRestore] = [:]
+
+    /// This canvas's tab and file. Switching tabs replaces the canvas screen, so the
+    /// sheet can't stay up; it is reopened by the next screen for the same tab.
+    private var mediaPickerRestorationKey: String {
+        let tab = (parent as? DocumentTabContainerViewController)?.tabID.map(String.init) ?? "-"
+        return tab + "|" + BookmarkManager.normalizePath(canvasPath)
+    }
+
+    private func reopenMediaPickerIfLeftOpen() {
+        guard presentedViewController == nil,
+              let pending = Self.mediaPickersToRestore.removeValue(forKey: mediaPickerRestorationKey)
+        else {
+            return
+        }
+        presentMediaPicker(at: pending.worldPoint, restoring: pending.state)
+    }
+
+    /// Lets the user pick an image or video that is already in the Space (inserted
+    /// as a card at `worldPoint`, without copying it) or import one from Photos.
+    /// Outside a Space, goes straight to the photo library.
+    private func presentMediaPicker(
+        at worldPoint: CGPoint?,
+        restoring state: SpaceMediaPickerViewController.RestorableState? = nil
+    ) {
+        guard let spaceRootPath else {
+            pendingInsertWorldPoint = worldPoint
+            presentPhotoPicker(from: self)
+            return
+        }
+        let spaceName = store.spaces().first {
+            BookmarkManager.normalizePath($0.path) == BookmarkManager.normalizePath(spaceRootPath)
+        }?.name ?? URL(fileURLWithPath: spaceRootPath).lastPathComponent
+        let picker = SpaceMediaPickerViewController.makePresentation(
+            store: store,
+            spaceRootPath: spaceRootPath,
+            spaceName: spaceName,
+            onPick: { [weak self] entry in
+                self?.insertCard(.file(path: entry.path), at: worldPoint)
+            },
+            onImportFromPhotos: { [weak self] presenter in
+                self?.pendingInsertWorldPoint = worldPoint
+                self?.presentPhotoPicker(from: presenter)
+            },
+            onOpenInNewTab: { [weak self] entry, state in
+                guard let self else { return }
+                // Keep the sheet with this tab: close it while the new tab opens and
+                // reopen it, as it was, when the user comes back here.
+                Self.mediaPickersToRestore[self.mediaPickerRestorationKey] = MediaPickerToRestore(
+                    worldPoint: worldPoint,
+                    state: state
+                )
+                self.dismiss(animated: false)
+                self.delegate?.canvasViewController(self, didRequestOpenFileInNewTabAt: entry.path, kind: entry.kind)
+            },
+            restoring: state
+        )
+        present(picker, animated: true)
+    }
+
+    /// Presents the photo library from `presenter`: the canvas, or the media picker
+    /// sheet, which cancelling goes back to.
+    private func presentPhotoPicker(from presenter: UIViewController) {
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .any(of: [.images, .videos])
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
-        present(picker, animated: true)
+        presenter.present(picker, animated: true)
     }
 
     private func presentDocumentPicker(forRelink: Bool) {
@@ -2320,8 +2395,13 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
 
 extension CanvasViewController: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
-        guard let provider = results.first?.itemProvider else { return }
+        guard let provider = results.first?.itemProvider else {
+            // Cancelled: back to whatever it was presented from (the media picker sheet).
+            picker.dismiss(animated: true)
+            return
+        }
+        // Picked: close the photo library and the media picker sheet under it.
+        dismiss(animated: true)
         let targetPoint = pendingInsertWorldPoint
         pendingInsertWorldPoint = nil
 

@@ -36,6 +36,7 @@
 		A0000009000000000000000E /* WorkspaceMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000013 /* WorkspaceMonitor.swift */; };
 		A0000009000000000000000F /* FileDisplayFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000014 /* FileDisplayFormatting.swift */; };
 		A00000090000000000000011 /* FolderDestinationPickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000016 /* FolderDestinationPickerViewController.swift */; };
+		A00000090000000000000058 /* SpaceMediaPickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000058 /* SpaceMediaPickerViewController.swift */; };
 		A00000090000000000000012 /* SpacesSidebarViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000017 /* SpacesSidebarViewController.swift */; };
 		A00000090000000000000013 /* FileBrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000018 /* FileBrowserViewController.swift */; };
 		A00000090000000000000014 /* DocumentDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000019 /* DocumentDetailViewController.swift */; };
@@ -126,6 +127,7 @@
 		A00000080000000000000013 /* WorkspaceMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceMonitor.swift; sourceTree = "<group>"; };
 		A00000080000000000000014 /* FileDisplayFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDisplayFormatting.swift; sourceTree = "<group>"; };
 		A00000080000000000000016 /* FolderDestinationPickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderDestinationPickerViewController.swift; sourceTree = "<group>"; };
+		A00000080000000000000058 /* SpaceMediaPickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceMediaPickerViewController.swift; sourceTree = "<group>"; };
 		A00000080000000000000017 /* SpacesSidebarViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesSidebarViewController.swift; sourceTree = "<group>"; };
 		A00000080000000000000018 /* FileBrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowserViewController.swift; sourceTree = "<group>"; };
 		A00000080000000000000019 /* DocumentDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentDetailViewController.swift; sourceTree = "<group>"; };
@@ -313,6 +315,7 @@
 			children = (
 				A00000080000000000000014 /* FileDisplayFormatting.swift */,
 				A00000080000000000000016 /* FolderDestinationPickerViewController.swift */,
+				A00000080000000000000058 /* SpaceMediaPickerViewController.swift */,
 				A00000080000000000000017 /* SpacesSidebarViewController.swift */,
 				A00000080000000000000018 /* FileBrowserViewController.swift */,
 				A00000080000000000000019 /* DocumentDetailViewController.swift */,
@@ -575,6 +578,7 @@
 				A0000009000000000000000E /* WorkspaceMonitor.swift in Sources */,
 				A0000009000000000000000F /* FileDisplayFormatting.swift in Sources */,
 				A00000090000000000000011 /* FolderDestinationPickerViewController.swift in Sources */,
+				A00000090000000000000058 /* SpaceMediaPickerViewController.swift in Sources */,
 				A00000090000000000000012 /* SpacesSidebarViewController.swift in Sources */,
 				A00000090000000000000013 /* FileBrowserViewController.swift in Sources */,
 				A00000090000000000000014 /* DocumentDetailViewController.swift in Sources */,
