@@ -173,6 +173,9 @@ final class CanvasViewController: UIViewController {
 
     // Mounted card views (viewport-culled)
     private var cardViews: [String: CanvasCardView] = [:]
+    /// Each image or video card's media aspect, kept after its view is unmounted so cards
+    /// off screen still count by their visible size (zoom to fit, marquee, guides).
+    private var mediaAspects: [String: CGFloat] = [:]
     private(set) var selectedCardIDs: Set<String> = []
     private var excerptCache: [String: String] = [:]
     private var linkPreviewCache: [String: CachedLinkPreviewDto] = [:]
@@ -737,6 +740,7 @@ final class CanvasViewController: UIViewController {
             } else {
                 let view = CanvasCardView(card: card)
                 view.delegate = self
+                mediaAspects[card.id] = view.mediaAspect ?? mediaAspects[card.id]
                 view.update(
                     card: card,
                     excerpt: excerpt,
@@ -850,8 +854,7 @@ final class CanvasViewController: UIViewController {
         } else {
             var union = CGRect.null
             for card in topLevel {
-                let r = CGRect(x: card.position.x, y: card.position.y, width: card.size.width, height: card.size.height)
-                union = union.union(r)
+                union = union.union(cardVisibleRect(card))
             }
             let insetBounds = bounds.inset(by: UIEdgeInsets(
                 top: view.safeAreaInsets.top + 36,
@@ -916,8 +919,7 @@ final class CanvasViewController: UIViewController {
             .filter { $0.folderId == nil }
             .sorted { $0.zIndex > $1.zIndex }
         for card in topLevel {
-            let r = CGRect(x: card.position.x, y: card.position.y, width: card.size.width, height: card.size.height)
-            if r.contains(worldPoint) {
+            if cardVisibleRect(card).contains(worldPoint) {
                 return cardViews[card.id]
             }
         }
@@ -1056,20 +1058,22 @@ final class CanvasViewController: UIViewController {
                 lastPanSampleTime = now
                 applyWorldTransform()
 
-            case .movingCards(let startFrames, _, let initialRect):
+            case .movingCards(let startFrames, let anchorID, let initialRect):
                 let rawDx = translation.x / zoomScale
                 let rawDy = translation.y / zoomScale
+                // Snap what shows of the card, not its stored frame.
+                let initialVisible = cardViews[anchorID]?.visibleFrame(for: initialRect) ?? initialRect
                 let candidate = GuideRectDto(
-                    x: Double(initialRect.minX + rawDx),
-                    y: Double(initialRect.minY + rawDy),
-                    width: Double(initialRect.width),
-                    height: Double(initialRect.height)
+                    x: Double(initialVisible.minX + rawDx),
+                    y: Double(initialVisible.minY + rawDy),
+                    width: Double(initialVisible.width),
+                    height: Double(initialVisible.height)
                 )
                 if guidesActive, let session, let snapped = try? session.snapMove(rect: candidate, threshold: snapThreshold) {
                     applySnapFeedback(snapped)
 
-                    let dx = CGFloat(snapped.x) - initialRect.minX
-                    let dy = CGFloat(snapped.y) - initialRect.minY
+                    let dx = CGFloat(snapped.x) - initialVisible.minX
+                    let dy = CGFloat(snapped.y) - initialVisible.minY
                     for (id, frame) in startFrames {
                         cardViews[id]?.frame = frame.offsetBy(dx: dx, dy: dy)
                     }
@@ -1223,10 +1227,7 @@ final class CanvasViewController: UIViewController {
                 selectedCardIDs = Set(
                     state.cards
                         .filter { $0.folderId == nil }
-                        .filter {
-                            CGRect(x: $0.position.x, y: $0.position.y, width: $0.size.width, height: $0.size.height)
-                                .intersects(worldRect)
-                        }
+                        .filter { cardVisibleRect($0).intersects(worldRect) }
                         .map(\.id)
                 )
                 updateVisibleCardViews()
@@ -1247,11 +1248,12 @@ final class CanvasViewController: UIViewController {
         let refs: [GuideRectDto] = state.cards
             .filter { $0.folderId == nil && !excludedIDs.contains($0.id) }
             .map {
-                GuideRectDto(
-                    x: $0.position.x,
-                    y: $0.position.y,
-                    width: $0.size.width,
-                    height: $0.size.height
+                let rect = cardVisibleRect($0)
+                return GuideRectDto(
+                    x: Double(rect.minX),
+                    y: Double(rect.minY),
+                    width: Double(rect.width),
+                    height: Double(rect.height)
                 )
             }
         try? session.beginGuideSession(references: refs)
@@ -1262,6 +1264,14 @@ final class CanvasViewController: UIViewController {
             width: Double(vis.width),
             height: Double(vis.height)
         ))
+    }
+
+    /// The part of `card` that shows: for an image or video, its media at its own aspect,
+    /// centred in the stored frame, like desktop. Every other card fills its frame.
+    private func cardVisibleRect(_ card: CanvasCardDto) -> CGRect {
+        let rect = CGRect(x: card.position.x, y: card.position.y, width: card.size.width, height: card.size.height)
+        let aspect = cardViews[card.id].map(\.mediaAspect) ?? mediaAspects[card.id]
+        return CanvasCardView.visibleRect(of: rect, aspect: aspect)
     }
 
     private func endGuides() {
@@ -1913,6 +1923,10 @@ extension CanvasViewController: CanvasCardViewDelegate {
         presentDocumentPicker(forRelink: true)
     }
 
+    func canvasCardViewDidUpdateMediaAspect(_ cardView: CanvasCardView) {
+        mediaAspects[cardView.card.id] = cardView.mediaAspect
+    }
+
     func canvasCardViewDidRequestFetchLinkPreview(_ cardView: CanvasCardView) {
         guard let url = cardView.card.url else { return }
         let cardID = cardView.card.id
@@ -2085,9 +2099,23 @@ extension CanvasViewController: CanvasCardViewDelegate {
             guard case .resizingCard(_, _, let initial) = dragMode else { return }
             let dx = translation.x / zoomScale
             let dy = translation.y / zoomScale
-            cardView.frame = Self.resizesFreely(cardView.card.kind)
-                ? freeResizeRect(for: cardView.card, from: initial, corner: corner, dx: dx, dy: dy)
-                : proportionalResizeRect(from: initial, corner: corner, dx: dx, dy: dy)
+            if Self.resizesFreely(cardView.card.kind) {
+                cardView.frame = freeResizeRect(for: cardView.card, from: initial, corner: corner, dx: dx, dy: dy)
+            } else {
+                // The handles sit on the visible part of a media card, so scale that about its
+                // opposite corner, then scale the stored frame by as much around its centre.
+                let initialVisible = cardView.visibleFrame(for: initial)
+                let resized = proportionalResizeRect(from: initialVisible, corner: corner, dx: dx, dy: dy)
+                let scale = initialVisible.width > 0 ? resized.width / initialVisible.width : 1
+                let width = initial.width * scale
+                let height = initial.height * scale
+                cardView.frame = CGRect(
+                    x: resized.midX - width / 2,
+                    y: resized.midY - height / 2,
+                    width: width,
+                    height: height
+                )
+            }
 
         case .ended, .cancelled, .failed:
             endGuides()
@@ -2267,7 +2295,16 @@ extension CanvasViewController {
                 cardMenuPreview = (id, previewView)
             }
             let parameters = UIPreviewParameters()
-            parameters.visiblePath = UIBezierPath(roundedRect: previewView.bounds, cornerRadius: 12 * zoomScale)
+            let visible = cardView.visibleBounds
+            parameters.visiblePath = UIBezierPath(
+                roundedRect: CGRect(
+                    x: visible.minX * zoomScale,
+                    y: visible.minY * zoomScale,
+                    width: visible.width * zoomScale,
+                    height: visible.height * zoomScale
+                ),
+                cornerRadius: 12 * zoomScale
+            )
             parameters.backgroundColor = .clear
             let target = UIPreviewTarget(
                 container: viewportContainer,

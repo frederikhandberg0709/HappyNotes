@@ -34,6 +34,7 @@ protocol CanvasCardViewDelegate: AnyObject {
     func canvasCardView(_ cardView: CanvasCardView, didUpdateWebURL url: String)
     func canvasCardView(_ cardView: CanvasCardView, didCaptureWebSnapshot pngData: Data)
     func canvasCardView(_ cardView: CanvasCardView, didDragResizeHandle corner: CanvasResizeCorner, gesture: UIPanGestureRecognizer)
+    func canvasCardViewDidUpdateMediaAspect(_ cardView: CanvasCardView)
 }
 
 /// Which part of a card a touch landed on. The canvas uses it to decide which of its own
@@ -104,6 +105,31 @@ final class CanvasCardView: UIView {
     private var mediaLoadTask: Task<Void, Never>?
     private var loadedMediaKey: String?
 
+    /// Width over height of an image or video card's media, once known. Like desktop, the
+    /// card shows its media whole: everything visible (surface, border, selection, handles,
+    /// touch area) is the largest rect of this aspect centred in the card's stored frame.
+    private(set) var mediaAspect: CGFloat? {
+        didSet {
+            guard oldValue != mediaAspect else { return }
+            setNeedsLayout()
+            delegate?.canvasCardViewDidUpdateMediaAspect(self)
+        }
+    }
+
+    /// The part of `bounds` the card draws in. See `mediaAspect`.
+    var visibleBounds: CGRect { Self.visibleRect(of: bounds, aspect: mediaAspect) }
+
+    /// The visible part of a card whose frame (in its superview) is `frame`.
+    func visibleFrame(for frame: CGRect) -> CGRect { Self.visibleRect(of: frame, aspect: mediaAspect) }
+
+    /// The largest rect of `aspect` centred in `rect`, or `rect` itself when there is none.
+    static func visibleRect(of rect: CGRect, aspect: CGFloat?) -> CGRect {
+        guard let aspect, aspect > 0, aspect.isFinite, rect.width > 0, rect.height > 0 else { return rect }
+        let width = min(rect.width, rect.height * aspect)
+        let height = min(rect.height, rect.width / aspect)
+        return CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+    }
+
     // Stands in for a card whose file is gone.
     private var missingFileView: CanvasMissingFileView?
 
@@ -152,7 +178,7 @@ final class CanvasCardView: UIView {
         clipsToBounds = false
         backgroundColor = .clear
 
-        surfaceView.translatesAutoresizingMaskIntoConstraints = false
+        // Framed in `layoutSubviews`, to the visible part of the card.
         surfaceView.layer.cornerRadius = 12
         surfaceView.layer.cornerCurve = .continuous
         surfaceView.layer.borderWidth = restingBorderWidth
@@ -163,11 +189,6 @@ final class CanvasCardView: UIView {
         surfaceView.addSubview(contentContainer)
 
         NSLayoutConstraint.activate([
-            surfaceView.topAnchor.constraint(equalTo: topAnchor),
-            surfaceView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surfaceView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            surfaceView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
             contentContainer.topAnchor.constraint(equalTo: surfaceView.topAnchor),
             contentContainer.leadingAnchor.constraint(equalTo: surfaceView.leadingAnchor),
             contentContainer.trailingAnchor.constraint(equalTo: surfaceView.trailingAnchor),
@@ -227,19 +248,21 @@ final class CanvasCardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let visible = visibleBounds
+        surfaceView.frame = visible
         // Sublayer changes would otherwise animate implicitly, lagging behind a resize or zoom.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // The selection border sits just outside the card, a constant 2 points on screen.
         let borderWidth = Self.selectionBorderWidth / chromeZoom
         let borderPath = UIBezierPath(
-            roundedRect: bounds.insetBy(dx: -borderWidth / 2, dy: -borderWidth / 2),
+            roundedRect: visible.insetBy(dx: -borderWidth / 2, dy: -borderWidth / 2),
             cornerRadius: 12 + borderWidth / 2
         )
         selectionBorder.path = borderPath.cgPath
         selectionBorder.lineWidth = borderWidth
         selectionBorder.frame = bounds
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 12).cgPath
+        layer.shadowPath = UIBezierPath(roundedRect: visible, cornerRadius: 12).cgPath
         CATransaction.commit()
 
         let handleScale = CGAffineTransform(scaleX: 1 / chromeZoom, y: 1 / chromeZoom)
@@ -250,10 +273,17 @@ final class CanvasCardView: UIView {
     }
 
     private func cornerPoint(_ corner: CanvasResizeCorner) -> CGPoint {
-        CGPoint(
-            x: corner.edgeX < 0 ? 0 : bounds.width,
-            y: corner.edgeY < 0 ? 0 : bounds.height
+        let visible = visibleBounds
+        return CGPoint(
+            x: corner.edgeX < 0 ? visible.minX : visible.maxX,
+            y: corner.edgeY < 0 ? visible.minY : visible.maxY
         )
+    }
+
+    /// Only the visible part of the card takes touches; around a media card's letterboxed
+    /// media they go to whatever is underneath, like desktop.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        visibleBounds.contains(point)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -264,7 +294,7 @@ final class CanvasCardView: UIView {
         // that is small on screen. There, the touch belongs to the card rather than the handle.
         let hit = super.hitTest(point, with: event)
         if let hit, resizeHandles.values.contains(where: { hit.isDescendant(of: $0) }) {
-            return bounds.contains(point) ? self : nil
+            return visibleBounds.contains(point) ? self : nil
         }
         return hit
     }
@@ -276,7 +306,8 @@ final class CanvasCardView: UIView {
     func resizeHandle(at point: CGPoint) -> UIView? {
         guard isSelectedCard else { return nil }
         let zoom = chromeZoom
-        let shortSide = min(bounds.width, bounds.height) * zoom
+        let visible = visibleBounds
+        let shortSide = min(visible.width, visible.height) * zoom
         let reach = min(Self.handleTouchSize / 2, max(Self.handleDotSize, shortSide / 3))
         var best: (handle: UIView, distance: CGFloat)?
         for (corner, handle) in resizeHandles where !handle.isHidden {
@@ -423,6 +454,7 @@ final class CanvasCardView: UIView {
 
     private func rebuildContentForKind() {
         clearContent()
+        mediaAspect = initialMediaAspect()
 
         switch card.kind {
         case "text":
@@ -776,6 +808,28 @@ final class CanvasCardView: UIView {
 
     private var isFileMissing: Bool { missingFileView != nil }
 
+    /// The media's aspect before its preview loads: from the preview cache if it is there,
+    /// else 16:9 for a video, like desktop's poster placeholder. None for an image yet, nor
+    /// for a missing file, whose placeholder fills the whole card.
+    private func initialMediaAspect() -> CGFloat? {
+        guard card.kind == "image" || card.kind == "video", let path = card.resolvedPath else { return nil }
+        let isVideo = card.kind == "video"
+        if let cached = MediaFileLoader.cachedPreview(forKey: Self.mediaKey(path: path, isVideo: isVideo)),
+           let aspect = Self.aspect(of: cached.naturalSize)
+        {
+            return aspect
+        }
+        return isVideo ? 16.0 / 9.0 : nil
+    }
+
+    private static func mediaKey(path: String, isVideo: Bool) -> String { "\(path)#\(isVideo)" }
+
+    private static func aspect(of size: CGSize) -> CGFloat? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let aspect = abs(size.width) / abs(size.height)
+        return aspect.isFinite ? aspect : nil
+    }
+
     private var restingBorderWidth: CGFloat {
         isFileMissing ? Self.missingBorderWidth : Self.restingBorderWidth
     }
@@ -894,7 +948,7 @@ final class CanvasCardView: UIView {
     }
 
     private func loadMediaPreviewIfNeeded(path: String, isVideo: Bool) {
-        let key = "\(path)#\(isVideo)"
+        let key = Self.mediaKey(path: path, isVideo: isVideo)
         guard loadedMediaKey != key else { return }
         loadedMediaKey = key
         mediaLoadTask?.cancel()
@@ -908,6 +962,11 @@ final class CanvasCardView: UIView {
             ) {
                 if !Task.isCancelled {
                     self.imageView?.image = preview.image
+                    if self.card.kind == "image" || self.card.kind == "video",
+                       let aspect = Self.aspect(of: preview.naturalSize) ?? Self.aspect(of: preview.image.size)
+                    {
+                        self.mediaAspect = aspect
+                    }
                 }
             }
         }
