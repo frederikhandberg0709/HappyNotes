@@ -7,6 +7,8 @@ protocol CanvasViewControllerDelegate: AnyObject {
     func canvasViewController(_ controller: CanvasViewController, didRequestOpenFileAt path: String, kind: EntryKindDto)
     func canvasViewController(_ controller: CanvasViewController, didRequestOpenFileInNewTabAt path: String, kind: EntryKindDto)
     func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String)
+    /// The canvas file went to the Trash; the host should close the canvas.
+    func canvasViewControllerDidMoveToTrash(_ controller: CanvasViewController)
 }
 
 /// Holds the card views in world coordinates. It is 1×1 and transformed, so UIKit's default
@@ -220,6 +222,8 @@ final class CanvasViewController: UIViewController {
     // Autosave & observers
     private var autosaveTimer: Timer?
     private var isSaving = false
+    /// Set once the canvas is in the Trash, so leaving it doesn't save it back.
+    private var isTrashed = false
     private var backgroundObserver: NSObjectProtocol?
     private var bookmarksObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
@@ -437,12 +441,56 @@ final class CanvasViewController: UIViewController {
             self?.triggerAutosaveImmediately()
         }
 
+        let trashAction = UIAction(
+            title: "Move to Trash",
+            image: UIImage(systemName: "trash"),
+            attributes: .destructive
+        ) { [weak self] _ in
+            self?.promptMoveToTrash()
+        }
+
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [insertMenu, pasteAction]),
             UIMenu(options: .displayInline, children: makeUndoRedoActions()),
             UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction, guidelinesAction]),
             UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
+            UIMenu(options: .displayInline, children: [trashAction]),
         ])
+    }
+
+    /// Moves the canvas file to the Trash after confirming (desktop's "Move to Trash").
+    /// Pending changes are saved first so the trashed file holds them.
+    func promptMoveToTrash() {
+        MoveToTrashConfirmation.present(
+            fileName: URL(fileURLWithPath: canvasPath).lastPathComponent,
+            from: self
+        ) { [weak self] in
+            self?.moveToTrash()
+        }
+    }
+
+    private func moveToTrash() {
+        Task { @MainActor [weak self] in
+            guard let self, !self.isTrashed else { return }
+            self.endAnyActiveTextEditing()
+            self.autosaveTimer?.invalidate()
+            self.autosaveTimer = nil
+            // Skip the save when the file changed on disk: its conflict prompt
+            // would outlive the canvas.
+            if let session = self.session,
+               (try? self.store.canvasSessionDiskChanged(session, path: self.canvasPath)) != true
+            {
+                await self.saveIfNeeded()
+            }
+            self.isTrashed = true
+            do {
+                try await self.store.trashItem(path: self.canvasPath)
+                self.delegate?.canvasViewControllerDidMoveToTrash(self)
+            } catch {
+                self.isTrashed = false
+                self.showErrorAlert(title: "Unable to Move to Trash", message: error.localizedDescription)
+            }
+        }
     }
 
     /// Same setting as desktop's View ▸ Show Object Guidelines: snapping and alignment and
@@ -1649,7 +1697,7 @@ final class CanvasViewController: UIViewController {
     }
 
     private func saveIfNeeded() async {
-        guard let session, !isSaving else { return }
+        guard let session, !isSaving, !isTrashed else { return }
         guard (try? session.isModified()) == true else { return }
         isSaving = true
         defer { isSaving = false }

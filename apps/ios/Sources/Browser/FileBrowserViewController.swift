@@ -2577,3 +2577,21 @@ private final class FolderTreeCollectionViewLayout: UICollectionViewCompositiona
         super.finalizeCollectionViewUpdates()
     }
 }
+
+// MARK: - Move to Trash Confirmation
+
+/// Desktop's "Move to Trash" confirmation, for a single file.
+enum MoveToTrashConfirmation {
+    static func present(fileName: String, from presenter: UIViewController, onConfirm: @escaping () -> Void) {
+        let alert = UIAlertController(
+            title: "Move to Trash",
+            message: "Are you sure you want to move “\(fileName)” to the Trash?",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Move to Trash", style: .destructive) { _ in
+            onConfirm()
+        })
+        presenter.present(alert, animated: true)
+    }
+}

@@ -116,6 +116,17 @@ final class TabDocumentNavigator: NSObject {
         return store.spaces().first { BookmarkManager.normalizePath($0.path) == target }
     }
 
+    /// Pops a document whose file went to the Trash, with anything opened from it.
+    private func closeTrashedDocument(_ controller: UIViewController, path: String) {
+        if let navigationController,
+           let index = navigationController.viewControllers.firstIndex(of: controller),
+           index > 0
+        {
+            navigationController.popToViewController(navigationController.viewControllers[index - 1], animated: true)
+        }
+        postDirectoryChange(forFileAt: path)
+    }
+
     private func postDirectoryChange(forFileAt path: String) {
         store.notificationCenter.post(
             name: NotesStore.externalDirectoryChangeNotification,
@@ -160,6 +171,10 @@ extension TabDocumentNavigator: NoteEditorDelegate {
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String) {
         postDirectoryChange(forFileAt: path)
     }
+
+    func noteEditorDidMoveToTrash(_ controller: NoteEditorViewController) {
+        closeTrashedDocument(controller, path: controller.notePath)
+    }
 }
 
 extension TabDocumentNavigator: CanvasViewControllerDelegate {
@@ -185,6 +200,10 @@ extension TabDocumentNavigator: CanvasViewControllerDelegate {
 
     func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
         postDirectoryChange(forFileAt: path)
+    }
+
+    func canvasViewControllerDidMoveToTrash(_ controller: CanvasViewController) {
+        closeTrashedDocument(controller, path: controller.canvasPath)
     }
 
     private static func fileEntry(forPath path: String, kind: EntryKindDto) -> FileEntryDto {

@@ -6,6 +6,8 @@ protocol NoteEditorDelegate: AnyObject {
     func noteEditor(_ controller: NoteEditorViewController, didRequestOpenLinkedNoteAt path: String)
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String)
     func noteEditor(_ controller: NoteEditorViewController, didRenameTo path: String)
+    /// The note's file went to the Trash; the host should close the editor.
+    func noteEditorDidMoveToTrash(_ controller: NoteEditorViewController)
 }
 
 /// Pure-UIKit live Markdown editor backed by TextKit 1 (`MarkdownTextStorage` +
@@ -50,6 +52,8 @@ final class NoteEditorViewController: UIViewController {
     private var isApplyingProgrammaticEdit = false
     private var isSaving = false
     private var conflictPromptSuppressed = false
+    /// Set once the note is in the Trash, so leaving the editor doesn't save it back.
+    private var isTrashed = false
     private var autosaveWorkItem: DispatchWorkItem?
     private var externalChangeObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
@@ -279,7 +283,7 @@ final class NoteEditorViewController: UIViewController {
         autosaveWorkItem?.cancel()
         autosaveWorkItem = nil
 
-        guard !isSaving, let session else { return }
+        guard !isSaving, !isTrashed, let session else { return }
         guard textView.markedTextRange == nil else { return }
 
         let modified = (try? session.isModified()) ?? false
@@ -587,7 +591,16 @@ final class NoteEditorViewController: UIViewController {
                 self?.presentAttachments()
             },
         ])
-        moreBarButton.menu = UIMenu(children: [displayModeMenu, panels, file])
+        let trash = UIMenu(title: "", options: .displayInline, children: [
+            UIAction(
+                title: "Move to Trash",
+                image: UIImage(systemName: "trash"),
+                attributes: .destructive
+            ) { [weak self] _ in
+                self?.promptMoveToTrash()
+            },
+        ])
+        moreBarButton.menu = UIMenu(children: [displayModeMenu, panels, file, trash])
     }
 
     private func configureRichBlocks() {
@@ -1289,7 +1302,7 @@ final class NoteEditorViewController: UIViewController {
     }
 
     private func handleExternalDiskNotification() async {
-        guard let session else { return }
+        guard !isTrashed, let session else { return }
         let currentPath = (try? session.path()) ?? notePath
         let diskChanged = (try? store.noteSessionDiskChanged(session, path: currentPath)) ?? false
         guard diskChanged else { return }
@@ -1783,6 +1796,47 @@ extension NoteEditorViewController {
             }
         })
         present(alert, animated: true)
+    }
+
+    /// Moves the note's file to the Trash after confirming (desktop's "Move to Trash").
+    /// Pending edits are saved first so the trashed file holds them.
+    func promptMoveToTrash() {
+        let currentPath = ((try? session?.path()) ?? nil) ?? notePath
+        MoveToTrashConfirmation.present(
+            fileName: URL(fileURLWithPath: currentPath).lastPathComponent,
+            from: self
+        ) { [weak self] in
+            self?.moveToTrash(path: currentPath)
+        }
+    }
+
+    private func moveToTrash(path: String) {
+        Task { @MainActor [weak self] in
+            guard let self, !self.isTrashed else { return }
+            // Skip the save when the file changed on disk: its conflict prompt
+            // would outlive the editor.
+            if let session = self.session,
+               (try? self.store.noteSessionDiskChanged(session, path: path)) != true
+            {
+                await self.saveIfNeeded(forcePromptOnConflict: false)
+            }
+            self.isTrashed = true
+            self.autosaveWorkItem?.cancel()
+            self.autosaveWorkItem = nil
+            do {
+                try await self.store.trashItem(path: path)
+                self.delegate?.noteEditorDidMoveToTrash(self)
+            } catch {
+                self.isTrashed = false
+                let alert = UIAlertController(
+                    title: "Unable to Move to Trash",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                self.present(alert, animated: true)
+            }
+        }
     }
 
     fileprivate func copyReadingSelection() -> Bool {

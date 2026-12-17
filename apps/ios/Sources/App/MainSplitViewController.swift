@@ -1287,6 +1287,12 @@ extension MainSplitViewController: NoteEditorDelegate {
         )
     }
 
+    func noteEditorDidMoveToTrash(_ controller: NoteEditorViewController) {
+        // Rust already closed the file's tabs (and dropped it from their history);
+        // the tabs observer updates the document column. Refresh the Files list.
+        postDirectoryChange(forFileAt: controller.notePath)
+    }
+
     func noteEditor(_ controller: NoteEditorViewController, didSaveAsNewPath path: String) {
         // Trigger a workspace refresh so the newly saved copy appears in the browser.
         store.notificationCenter.post(
@@ -1320,7 +1326,24 @@ extension MainSplitViewController: CanvasViewControllerDelegate {
         openFile(entry, inSpace: activeSpace, placement: .newTab)
     }
 
+    func canvasViewControllerDidMoveToTrash(_ controller: CanvasViewController) {
+        // Rust already closed the file's tabs; the tabs observer updates the document column.
+        postDirectoryChange(forFileAt: controller.canvasPath)
+    }
+
     func canvasViewController(_ controller: CanvasViewController, didSaveAsNewPath path: String) {
+        store.notificationCenter.post(
+            name: NotesStore.externalDirectoryChangeNotification,
+            object: store,
+            userInfo: [
+                NotesStore.changedDirectoryPathKey: URL(fileURLWithPath: path).deletingLastPathComponent().path,
+            ]
+        )
+    }
+}
+
+private extension MainSplitViewController {
+    func postDirectoryChange(forFileAt path: String) {
         store.notificationCenter.post(
             name: NotesStore.externalDirectoryChangeNotification,
             object: store,
