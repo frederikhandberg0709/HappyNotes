@@ -7259,6 +7259,16 @@ data class CanvasCardDto (
     , 
     var `relativePath`: kotlin.String?
     , 
+    /**
+     * The referenced file's name without its folder or visible extension, empty without a file.
+     */
+    var `referenceBaseName`: kotlin.String
+    , 
+    /**
+     * The extension shown faded after `reference_base_name`, such as `.md`.
+     */
+    var `referenceExtension`: kotlin.String
+    , 
     var `resolvedPath`: kotlin.String?
     , 
     var `fileUrl`: kotlin.String?
@@ -7303,6 +7313,8 @@ public object FfiConverterTypeCanvasCardDto: FfiConverterRustBuffer<CanvasCardDt
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -7326,6 +7338,8 @@ public object FfiConverterTypeCanvasCardDto: FfiConverterRustBuffer<CanvasCardDt
             FfiConverterOptionalString.allocationSize(value.`title`) +
             FfiConverterOptionalString.allocationSize(value.`markdownSource`) +
             FfiConverterOptionalString.allocationSize(value.`relativePath`) +
+            FfiConverterString.allocationSize(value.`referenceBaseName`) +
+            FfiConverterString.allocationSize(value.`referenceExtension`) +
             FfiConverterOptionalString.allocationSize(value.`resolvedPath`) +
             FfiConverterOptionalString.allocationSize(value.`fileUrl`) +
             FfiConverterOptionalString.allocationSize(value.`url`) +
@@ -7348,6 +7362,8 @@ public object FfiConverterTypeCanvasCardDto: FfiConverterRustBuffer<CanvasCardDt
             FfiConverterOptionalString.write(value.`title`, buf)
             FfiConverterOptionalString.write(value.`markdownSource`, buf)
             FfiConverterOptionalString.write(value.`relativePath`, buf)
+            FfiConverterString.write(value.`referenceBaseName`, buf)
+            FfiConverterString.write(value.`referenceExtension`, buf)
             FfiConverterOptionalString.write(value.`resolvedPath`, buf)
             FfiConverterOptionalString.write(value.`fileUrl`, buf)
             FfiConverterOptionalString.write(value.`url`, buf)

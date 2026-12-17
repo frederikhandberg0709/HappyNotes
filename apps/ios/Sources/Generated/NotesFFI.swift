@@ -4026,6 +4026,14 @@ public struct CanvasCardDto: Equatable, Hashable {
     public var title: String?
     public var markdownSource: String?
     public var relativePath: String?
+    /**
+     * The referenced file's name without its folder or visible extension, empty without a file.
+     */
+    public var referenceBaseName: String
+    /**
+     * The extension shown faded after `reference_base_name`, such as `.md`.
+     */
+    public var referenceExtension: String
     public var resolvedPath: String?
     public var fileUrl: String?
     public var url: String?
@@ -4039,7 +4047,13 @@ public struct CanvasCardDto: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, kind: String, position: CanvasPositionDto, size: CanvasSizeDto, zIndex: Int64, folderId: String?, title: String?, markdownSource: String?, relativePath: String?, resolvedPath: String?, fileUrl: String?, url: String?, backgroundColor: String?, borderColor: String?, fontSizePoints: Double?, contentScale: Double, scrollOffset: CanvasPositionDto?, magnification: Double?, fieldsJson: String) {
+    public init(id: String, kind: String, position: CanvasPositionDto, size: CanvasSizeDto, zIndex: Int64, folderId: String?, title: String?, markdownSource: String?, relativePath: String?, 
+        /**
+         * The referenced file's name without its folder or visible extension, empty without a file.
+         */referenceBaseName: String, 
+        /**
+         * The extension shown faded after `reference_base_name`, such as `.md`.
+         */referenceExtension: String, resolvedPath: String?, fileUrl: String?, url: String?, backgroundColor: String?, borderColor: String?, fontSizePoints: Double?, contentScale: Double, scrollOffset: CanvasPositionDto?, magnification: Double?, fieldsJson: String) {
         self.id = id
         self.kind = kind
         self.position = position
@@ -4049,6 +4063,8 @@ public struct CanvasCardDto: Equatable, Hashable {
         self.title = title
         self.markdownSource = markdownSource
         self.relativePath = relativePath
+        self.referenceBaseName = referenceBaseName
+        self.referenceExtension = referenceExtension
         self.resolvedPath = resolvedPath
         self.fileUrl = fileUrl
         self.url = url
@@ -4086,6 +4102,8 @@ public struct FfiConverterTypeCanvasCardDto: FfiConverterRustBuffer {
                 title: FfiConverterOptionString.read(from: &buf), 
                 markdownSource: FfiConverterOptionString.read(from: &buf), 
                 relativePath: FfiConverterOptionString.read(from: &buf), 
+                referenceBaseName: FfiConverterString.read(from: &buf), 
+                referenceExtension: FfiConverterString.read(from: &buf), 
                 resolvedPath: FfiConverterOptionString.read(from: &buf), 
                 fileUrl: FfiConverterOptionString.read(from: &buf), 
                 url: FfiConverterOptionString.read(from: &buf), 
@@ -4109,6 +4127,8 @@ public struct FfiConverterTypeCanvasCardDto: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.title, into: &buf)
         FfiConverterOptionString.write(value.markdownSource, into: &buf)
         FfiConverterOptionString.write(value.relativePath, into: &buf)
+        FfiConverterString.write(value.referenceBaseName, into: &buf)
+        FfiConverterString.write(value.referenceExtension, into: &buf)
         FfiConverterOptionString.write(value.resolvedPath, into: &buf)
         FfiConverterOptionString.write(value.fileUrl, into: &buf)
         FfiConverterOptionString.write(value.url, into: &buf)

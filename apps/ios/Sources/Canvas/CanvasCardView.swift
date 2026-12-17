@@ -70,7 +70,8 @@ final class CanvasCardView: UIView {
     var canvasZoom: CGFloat = 1 {
         didSet {
             guard oldValue != canvasZoom else { return }
-            surfaceView.layer.borderWidth = Self.restingBorderWidth / chromeZoom
+            surfaceView.layer.borderWidth = restingBorderWidth / chromeZoom
+            missingFileView?.zoom = chromeZoom
             setNeedsLayout()
         }
     }
@@ -79,6 +80,8 @@ final class CanvasCardView: UIView {
 
     /// On-screen sizes, in points, of the chrome that ignores zoom.
     private static let restingBorderWidth: CGFloat = 1
+    /// A missing file's amber border is a little heavier, like desktop's, so it stands out.
+    private static let missingBorderWidth: CGFloat = 1.5
     private static let selectionBorderWidth: CGFloat = 2
     private static let handleDotSize: CGFloat = 12
     /// The touch area of a resize handle, centred on its corner.
@@ -101,7 +104,10 @@ final class CanvasCardView: UIView {
     private var mediaLoadTask: Task<Void, Never>?
     private var loadedMediaKey: String?
 
-    // Markdown / link / folder / missing views
+    // Stands in for a card whose file is gone.
+    private var missingFileView: CanvasMissingFileView?
+
+    // Markdown / link / folder views
     private var headerLabel: UILabel?
     private var bodyLabel: UILabel?
     private var footerLabel: UILabel?
@@ -149,7 +155,7 @@ final class CanvasCardView: UIView {
         surfaceView.translatesAutoresizingMaskIntoConstraints = false
         surfaceView.layer.cornerRadius = 12
         surfaceView.layer.cornerCurve = .continuous
-        surfaceView.layer.borderWidth = Self.restingBorderWidth
+        surfaceView.layer.borderWidth = restingBorderWidth
         surfaceView.clipsToBounds = true
         addSubview(surfaceView)
 
@@ -412,6 +418,7 @@ final class CanvasCardView: UIView {
         webView = nil
         webBar = nil
         webURLLabel = nil
+        missingFileView = nil
     }
 
     private func rebuildContentForKind() {
@@ -438,7 +445,7 @@ final class CanvasCardView: UIView {
 
         case "image", "video":
             if card.resolvedPath == nil {
-                buildMissingFileContent(symbol: card.kind == "video" ? "video.slash" : "photo")
+                buildMissingFileContent()
             } else {
                 let iv = UIImageView()
                 iv.translatesAutoresizingMaskIntoConstraints = false
@@ -489,7 +496,7 @@ final class CanvasCardView: UIView {
 
         case "markdown", "note":
             if card.resolvedPath == nil {
-                buildMissingFileContent(symbol: "doc.questionmark")
+                buildMissingFileContent()
             } else {
                 let stack = UIStackView()
                 stack.translatesAutoresizingMaskIntoConstraints = false
@@ -763,61 +770,28 @@ final class CanvasCardView: UIView {
             ])
 
         default:
-            buildMissingFileContent(symbol: "doc")
+            buildMissingFileContent()
         }
     }
 
-    private func buildMissingFileContent(symbol: String) {
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 8
-        stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
+    private var isFileMissing: Bool { missingFileView != nil }
 
-        let icon = UIImageView(image: UIImage(systemName: symbol))
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)
-        icon.tintColor = .systemOrange
-        iconView = icon
+    private var restingBorderWidth: CGFloat {
+        isFileMissing ? Self.missingBorderWidth : Self.restingBorderWidth
+    }
 
-        let title = UILabel()
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = .label
-        title.textAlignment = .center
-        title.numberOfLines = 2
-        headerLabel = title
-
-        let subtitle = UILabel()
-        subtitle.font = .systemFont(ofSize: 11)
-        subtitle.textColor = .systemOrange
-        subtitle.textAlignment = .center
-        subtitle.text = "Missing file"
-        footerLabel = subtitle
-
-        var btnConfig = UIButton.Configuration.tinted()
-        btnConfig.title = "Locate File…"
-        btnConfig.buttonSize = .mini
-        btnConfig.cornerStyle = .capsule
-        let btn = UIButton(configuration: btnConfig, primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }
-            self.delegate?.canvasCardViewDidRequestRelink(self)
-        })
-        actionButton = btn
-
-        stack.addArrangedSubview(UIView())
-        stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(title)
-        stack.addArrangedSubview(subtitle)
-        stack.addArrangedSubview(btn)
-        stack.addArrangedSubview(UIView())
-        contentContainer.addSubview(stack)
+    private func buildMissingFileContent() {
+        let view = CanvasMissingFileView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.zoom = chromeZoom
+        contentContainer.addSubview(view)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentContainer.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+            view.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            view.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
         ])
+        missingFileView = view
     }
 
     // MARK: - Visual Styling
@@ -833,6 +807,21 @@ final class CanvasCardView: UIView {
         }
         let defaultBorder = UIColor.separator.resolvedColor(with: traitCollection)
         surfaceView.layer.borderColor = (customBorder ?? defaultBorder).cgColor
+        surfaceView.layer.borderWidth = restingBorderWidth / chromeZoom
+
+        if let missingFileView {
+            // Like desktop, a missing file ignores the card's own colours so it always reads as missing.
+            let base = UIColor.secondarySystemGroupedBackground.resolvedColor(with: traitCollection)
+            let warning = CanvasMissingFileView.warningColor.resolvedColor(with: traitCollection)
+            let isDark = traitCollection.userInterfaceStyle == .dark
+            surfaceView.backgroundColor = base.blended(with: warning, fraction: isDark ? 0.09 : 0.07)
+            surfaceView.layer.borderColor = warning.withAlphaComponent(0.6).cgColor
+            let baseName = card.referenceBaseName.isEmpty
+                ? (card.title?.isEmpty == false ? card.title! : "")
+                : card.referenceBaseName
+            missingFileView.setName(baseName: baseName, visibleExtension: card.referenceExtension)
+            return
+        }
 
         switch card.kind {
         case "text":
@@ -850,8 +839,6 @@ final class CanvasCardView: UIView {
         case "image", "video":
             if let path = card.resolvedPath {
                 loadMediaPreviewIfNeeded(path: path, isVideo: card.kind == "video")
-            } else {
-                headerLabel?.text = card.title ?? card.relativePath ?? "Missing Media"
             }
 
         case "markdown", "note":
@@ -861,8 +848,6 @@ final class CanvasCardView: UIView {
                 bodyLabel?.text = cachedExcerpt?.isEmpty == false ? cachedExcerpt : "Double-tap to open note"
                 let fontSize = CGFloat(card.fontSizePoints ?? 13.0)
                 bodyLabel?.font = .systemFont(ofSize: max(10, min(28, fontSize)))
-            } else {
-                headerLabel?.text = card.title ?? card.relativePath ?? "Missing Note"
             }
 
         case "link":
@@ -904,7 +889,7 @@ final class CanvasCardView: UIView {
             iconView?.tintColor = tintColor
 
         default:
-            headerLabel?.text = card.title ?? card.relativePath ?? card.kind
+            break
         }
     }
 
@@ -977,5 +962,184 @@ private final class VideoPlayBadgeView: UIVisualEffectView {
     override func layoutSubviews() {
         super.layoutSubviews()
         layer.cornerRadius = min(bounds.width, bounds.height) / 2
+    }
+}
+
+/// Stands in for a card whose file is gone, like desktop: a warning sign, the file's name and
+/// "Missing file". Everything is sized from the card, so it keeps the same proportions whether
+/// the card is small or large, and zooms with it.
+private final class CanvasMissingFileView: UIView {
+    /// Matches desktop's warning amber, which is also what the Attachments panel uses.
+    static let warningColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0xfb / 255, green: 0xbf / 255, blue: 0x24 / 255, alpha: 1)
+            : UIColor(red: 0xd9 / 255, green: 0x77 / 255, blue: 0x06 / 255, alpha: 1)
+    }
+
+    /// The canvas zoom, used to hide the text once it is too small to read on screen.
+    var zoom: CGFloat = 1 {
+        didSet {
+            guard oldValue != zoom else { return }
+            setNeedsLayout()
+        }
+    }
+
+    private let sign = WarningSignView()
+    private let nameLabel = UILabel()
+    private let statusLabel = UILabel()
+    private var baseName = ""
+    private var visibleExtension = ""
+    private var nameFontSize: CGFloat = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+
+        sign.tintColor = Self.warningColor
+        addSubview(sign)
+
+        nameLabel.textAlignment = .center
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.numberOfLines = 1
+        addSubview(nameLabel)
+
+        statusLabel.text = "Missing file"
+        statusLabel.textAlignment = .center
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.numberOfLines = 1
+        statusLabel.textColor = Self.warningColor
+        addSubview(statusLabel)
+
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func setName(baseName: String, visibleExtension: String) {
+        guard baseName != self.baseName || visibleExtension != self.visibleExtension else { return }
+        self.baseName = baseName
+        self.visibleExtension = visibleExtension
+        nameFontSize = 0
+        accessibilityLabel = [baseName + visibleExtension, "Missing file"]
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Desktop's proportions: one unit is a hundredth of the card's shorter side.
+        let unit = min(bounds.width, bounds.height) / 100
+        let nameSize = 7 * unit
+        // Too small to read on screen: only the sign shows, larger.
+        let showsText = nameSize * zoom >= 7
+        let showsName = showsText && !(baseName + visibleExtension).isEmpty
+        let spacing = 1.6 * unit
+        let signGap = showsText ? 2.4 * unit : 0
+        let signSize = max(8 / zoom, (showsText ? 18 : 40) * unit)
+        let columnWidth = max(0, bounds.width * 0.84)
+
+        if showsName, nameSize != nameFontSize {
+            nameFontSize = nameSize
+            nameLabel.attributedText = FileDisplayFormatting.attributedFileName(
+                baseName: baseName,
+                visibleExtension: visibleExtension,
+                font: .boldSystemFont(ofSize: nameSize)
+            )
+        }
+        statusLabel.font = .systemFont(ofSize: max(0.1, 5.8 * unit), weight: .medium)
+
+        nameLabel.isHidden = !showsName
+        statusLabel.isHidden = !showsText
+
+        let nameHeight = showsName ? ceil(nameLabel.font.lineHeight) : 0
+        let statusHeight = showsText ? ceil(statusLabel.font.lineHeight) : 0
+        var height = signSize
+        if showsName { height += signGap + spacing + nameHeight }
+        if showsText { height += (showsName ? spacing : signGap + spacing) + statusHeight }
+
+        var y = (bounds.height - height) / 2
+        sign.frame = CGRect(x: (bounds.width - signSize) / 2, y: y, width: signSize, height: signSize)
+        y += signSize + signGap
+        let columnX = (bounds.width - columnWidth) / 2
+        if showsName {
+            y += spacing
+            nameLabel.frame = CGRect(x: columnX, y: y, width: columnWidth, height: nameHeight)
+            y += nameHeight
+        }
+        if showsText {
+            y += spacing
+            statusLabel.frame = CGRect(x: columnX, y: y, width: columnWidth, height: statusHeight)
+        }
+    }
+}
+
+/// Desktop's warning sign: a softly filled triangle with an exclamation mark, drawn on an 18 × 18 grid.
+private final class WarningSignView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let k = min(bounds.width, bounds.height) / 18
+        context.scaleBy(x: k, y: k)
+        let tint = tintColor ?? .systemOrange
+
+        let triangle = UIBezierPath()
+        triangle.move(to: CGPoint(x: 9, y: 2.2))
+        triangle.addLine(to: CGPoint(x: 16.2, y: 14.8))
+        triangle.addLine(to: CGPoint(x: 1.8, y: 14.8))
+        triangle.close()
+        triangle.lineJoinStyle = .round
+        triangle.lineWidth = 1.5
+        tint.withAlphaComponent(0.18).setFill()
+        triangle.fill()
+        tint.setStroke()
+        triangle.stroke()
+
+        let bar = UIBezierPath()
+        bar.move(to: CGPoint(x: 9, y: 6.8))
+        bar.addLine(to: CGPoint(x: 9, y: 10.6))
+        bar.lineCapStyle = .round
+        bar.lineWidth = 1.5
+        bar.stroke()
+
+        tint.setFill()
+        UIBezierPath(arcCenter: CGPoint(x: 9, y: 12.7), radius: 0.9, startAngle: 0, endAngle: .pi * 2, clockwise: true).fill()
+    }
+}
+
+private extension UIColor {
+    /// This colour with `other` laid over it at `fraction` opacity, like Qt's `tint`.
+    func blended(with other: UIColor, fraction: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(
+            red: r1 + (r2 - r1) * fraction,
+            green: g1 + (g2 - g1) * fraction,
+            blue: b1 + (b2 - b1) * fraction,
+            alpha: a1
+        )
     }
 }

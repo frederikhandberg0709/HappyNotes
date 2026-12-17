@@ -7,7 +7,7 @@ use notes_core::{
     canvas_store::{
         CanvasStore, CopyPayload, PasteOutcome, RelinkOutcome, RenameCardOutcome,
     },
-    workspace::path_to_file_url,
+    workspace::{parse_file_display_name, path_to_file_url},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
@@ -63,6 +63,10 @@ pub struct CanvasCardDto {
     pub title: Option<String>,
     pub markdown_source: Option<String>,
     pub relative_path: Option<String>,
+    /// The referenced file's name without its folder or visible extension, empty without a file.
+    pub reference_base_name: String,
+    /// The extension shown faded after `reference_base_name`, such as `.md`.
+    pub reference_extension: String,
     pub resolved_path: Option<String>,
     pub file_url: Option<String>,
     pub url: Option<String>,
@@ -83,6 +87,13 @@ impl CanvasCardDto {
             .and_then(|rel| store.resolve_reference(rel));
         let file_url = resolved.as_deref().and_then(path_to_file_url);
         let resolved_path = resolved.map(|p| p.to_string_lossy().into_owned());
+        let file_name = relative_path
+            .as_deref()
+            .map(|rel| rel.rsplit_once('/').map_or(rel, |(_, name)| name))
+            .unwrap_or_default();
+        let display_name = parse_file_display_name(file_name);
+        let reference_base_name = display_name.base_name.to_owned();
+        let reference_extension = display_name.visible_extension.to_owned();
         Self {
             id: card.id.to_string(),
             kind: card.kind.clone(),
@@ -93,6 +104,8 @@ impl CanvasCardDto {
             title: card.field("title").map(str::to_owned),
             markdown_source: card.markdown_source(),
             relative_path,
+            reference_base_name,
+            reference_extension,
             resolved_path,
             file_url,
             url: card.field("url").map(str::to_owned),
