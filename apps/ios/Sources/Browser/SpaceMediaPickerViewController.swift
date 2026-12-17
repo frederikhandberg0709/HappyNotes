@@ -7,7 +7,12 @@ import UIKit
 /// Shows the Space's images and videos as a folder tree like the Files list:
 /// folders expand and collapse in place, and folders without any images or videos
 /// are left out. Picking a file references it where it already is. The toolbar's
-/// "Import from Photos…" brings a new one in from the photo library instead.
+/// "Import from Photos…" brings new ones in from the photo library instead.
+///
+/// "Select" (or a two-finger swipe down the list, as in Files) picks several at
+/// once: tapping toggles a file, folders still expand and collapse, and "Insert"
+/// adds them in the order they were chosen. The selection survives searching and
+/// collapsing folders.
 ///
 /// Touching and holding an image or video peeks at it (videos play muted) with a
 /// menu: Insert, Preview (a full screen with zoom or playback controls, pushed in
@@ -21,6 +26,9 @@ final class SpaceMediaPickerViewController: UIViewController {
         var query: String
         var contentOffset: CGPoint
         var isFullHeight: Bool
+        var isSelecting = false
+        /// Chosen files, in the order they were chosen.
+        var selectedPaths: [String] = []
     }
 
     private struct Node {
@@ -35,7 +43,7 @@ final class SpaceMediaPickerViewController: UIViewController {
     private let store: NotesStore
     private let spaceRootPath: String
     private let spaceName: String
-    private let onPick: (FileEntryDto) -> Void
+    private let onPick: ([FileEntryDto]) -> Void
     private let onImportFromPhotos: (UIViewController) -> Void
     private let onOpenInNewTab: (FileEntryDto, RestorableState) -> Void
     private var stateToRestore: RestorableState?
@@ -50,6 +58,31 @@ final class SpaceMediaPickerViewController: UIViewController {
     /// Top-level paths, in listing order.
     private var rootChildren: [String] = []
     private var isLoading = true
+
+    /// Whether taps choose files for "Insert" instead of inserting one right away.
+    private var isSelecting = false
+    /// Chosen files, in the order they were chosen, including ones hidden by the
+    /// search or a collapsed folder.
+    private var selectedPaths: [String] = []
+    /// A two-finger swipe is choosing rows; folders it passes over stay as they are.
+    private var isSwipeSelecting = false
+    private lazy var selectButton = UIBarButtonItem(title: "Select", primaryAction: UIAction { [weak self] _ in
+        self?.setSelecting(true)
+    })
+    private lazy var doneSelectingButton = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+        self?.setSelecting(false)
+    })
+    private lazy var importButton = UIBarButtonItem(title: "Import from Photos…", primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        self.onImportFromPhotos(self)
+    })
+    private lazy var insertSelectedButton: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: "Insert", primaryAction: UIAction { [weak self] _ in
+            self?.insertSelected()
+        })
+        item.style = .done
+        return item
+    }()
 
     /// Folders the user has expanded (not counting the search, which shows
     /// everything expanded).
@@ -69,7 +102,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         store: NotesStore,
         spaceRootPath: String,
         spaceName: String,
-        onPick: @escaping (FileEntryDto) -> Void,
+        onPick: @escaping ([FileEntryDto]) -> Void,
         onImportFromPhotos: @escaping (UIViewController) -> Void,
         onOpenInNewTab: @escaping (FileEntryDto, RestorableState) -> Void,
         restoring stateToRestore: RestorableState? = nil
@@ -90,7 +123,8 @@ final class SpaceMediaPickerViewController: UIViewController {
     }
 
     /// Wraps the picker for presentation: a resizable sheet on iPhone, a form
-    /// sheet on iPad. `onPick` runs after the sheet has been dismissed;
+    /// sheet on iPad. `onPick` gets the chosen files, in order, after the sheet
+    /// has been dismissed;
     /// `onImportFromPhotos` gets the controller to present the photo picker from.
     /// `onOpenInNewTab` gets the sheet's state and leaves closing it to the
     /// caller. `restoring` reopens a sheet as it was.
@@ -98,7 +132,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         store: NotesStore,
         spaceRootPath: String,
         spaceName: String,
-        onPick: @escaping (FileEntryDto) -> Void,
+        onPick: @escaping ([FileEntryDto]) -> Void,
         onImportFromPhotos: @escaping (UIViewController) -> Void,
         onOpenInNewTab: @escaping (FileEntryDto, RestorableState) -> Void,
         restoring state: RestorableState? = nil
@@ -137,20 +171,11 @@ final class SpaceMediaPickerViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-        // Same wording as desktop's file dialog for this action.
-        navigationItem.title = "Choose an image or video"
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
-        toolbarItems = [
-            .flexibleSpace(),
-            UIBarButtonItem(title: "Import from Photos…", primaryAction: UIAction { [weak self] _ in
-                guard let self else { return }
-                self.onImportFromPhotos(self)
-            }),
-            .flexibleSpace(),
-        ]
+        updateSelectionUI()
 
         searchController.obscuresBackgroundDuringPresentation = false
         searchController.hidesNavigationBarDuringPresentation = false
@@ -177,6 +202,10 @@ final class SpaceMediaPickerViewController: UIViewController {
             // Drop remembered folders that no longer hold media.
             self.expandedFolders = self.expandedFolders.filter { found[$0]?.entry.isDir == true }
             self.isLoading = false
+            if let state = self.stateToRestore, state.isSelecting {
+                self.selectedPaths = state.selectedPaths.filter { found[$0]?.entry.isDir == false }
+                self.setSelecting(true)
+            }
             self.applySnapshot()
             self.restoreScrollPosition()
         }
@@ -196,7 +225,9 @@ final class SpaceMediaPickerViewController: UIViewController {
         return RestorableState(
             query: query,
             contentOffset: collectionView.contentOffset,
-            isFullHeight: sheet?.selectedDetentIdentifier == .large
+            isFullHeight: sheet?.selectedDetentIdentifier == .large,
+            isSelecting: isSelecting,
+            selectedPaths: selectedPaths
         )
     }
 
@@ -204,8 +235,67 @@ final class SpaceMediaPickerViewController: UIViewController {
         [UIKeyCommand(action: #selector(cancel), input: UIKeyCommand.inputEscape)]
     }
 
+    /// Escape leaves selecting first, then closes the sheet.
     @objc private func cancel() {
-        dismiss(animated: true)
+        if isSelecting {
+            setSelecting(false)
+        } else {
+            dismiss(animated: true)
+        }
+    }
+
+    // MARK: - Selecting
+
+    private func setSelecting(_ selecting: Bool) {
+        guard selecting != isSelecting else { return }
+        isSelecting = selecting
+        if !selecting {
+            selectedPaths.removeAll()
+            for indexPath in collectionView.indexPathsForSelectedItems ?? [] {
+                collectionView.deselectItem(at: indexPath, animated: false)
+            }
+        }
+        collectionView.isEditing = selecting
+        updateSelectionUI()
+    }
+
+    /// The title counts what is chosen; the toolbar swaps "Import from Photos…" for
+    /// "Insert" while selecting.
+    private func updateSelectionUI() {
+        let count = selectedPaths.count
+        if isSelecting {
+            navigationItem.title = switch count {
+            case 0: "Select Items"
+            case 1: "1 Item Selected"
+            default: "\(count) Items Selected"
+            }
+            navigationItem.rightBarButtonItem = doneSelectingButton
+            insertSelectedButton.isEnabled = count > 0
+            toolbarItems = [.flexibleSpace(), insertSelectedButton, .flexibleSpace()]
+        } else {
+            // Same wording as desktop's file dialog for this action.
+            navigationItem.title = "Choose an image or video"
+            navigationItem.rightBarButtonItem = selectButton
+            toolbarItems = [.flexibleSpace(), importButton, .flexibleSpace()]
+        }
+        // Swiping the sheet away would lose the chosen files.
+        isModalInPresentation = count > 0
+    }
+
+    /// Selects the rows of chosen files that are showing, after the list changed.
+    private func restoreSelection() {
+        guard isSelecting else { return }
+        let showing = Set(collectionView.indexPathsForSelectedItems ?? [])
+        for path in selectedPaths {
+            guard let indexPath = dataSource.indexPath(for: path), !showing.contains(indexPath) else { continue }
+            collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+        }
+    }
+
+    private func insertSelected() {
+        let entries = selectedPaths.compactMap { nodes[$0]?.entry }
+        guard !entries.isEmpty else { return }
+        pick(entries)
     }
 
     // MARK: - Loading
@@ -244,6 +334,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = .clear
         collectionView.keyboardDismissMode = .onDrag
+        collectionView.allowsMultipleSelectionDuringEditing = true
         collectionView.delegate = self
         collectionView.accessibilityIdentifier = "SpaceMediaPickerResults"
         view.addSubview(collectionView)
@@ -338,6 +429,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         snapshot.appendSections([0])
         dataSource.apply(snapshot, animatingDifferences: false)
         dataSource.apply(section, to: 0, animatingDifferences: false)
+        restoreSelection()
         updateEmptyState(isEmpty: !hasAny, query: query)
     }
 
@@ -362,6 +454,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         }
         let animate = !UIAccessibility.isReduceMotionEnabled
         dataSource.apply(section, to: 0, animatingDifferences: animate)
+        restoreSelection()
     }
 
     private func updateEmptyState(isEmpty: Bool, query: String) {
@@ -393,14 +486,56 @@ extension SpaceMediaPickerViewController: UISearchResultsUpdating {
 }
 
 extension SpaceMediaPickerViewController: UICollectionViewDelegate {
+    /// While selecting, folders are never chosen: tapping one still expands or
+    /// collapses it, and a two-finger swipe passes over it.
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        guard isSelecting,
+              let path = dataSource.itemIdentifier(for: indexPath),
+              let node = nodes[path],
+              node.entry.isDir
+        else {
+            return true
+        }
+        if !isSwipeSelecting {
+            toggleFolder(path)
+        }
+        return false
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
         guard let path = dataSource.itemIdentifier(for: indexPath), let node = nodes[path] else { return }
+        if isSelecting {
+            if !selectedPaths.contains(path) {
+                selectedPaths.append(path)
+            }
+            updateSelectionUI()
+            return
+        }
+        collectionView.deselectItem(at: indexPath, animated: true)
         if node.entry.isDir {
             toggleFolder(path)
         } else {
-            pick(node.entry)
+            pick([node.entry])
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+        guard isSelecting, let path = dataSource.itemIdentifier(for: indexPath) else { return }
+        selectedPaths.removeAll { $0 == path }
+        updateSelectionUI()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath) -> Bool {
+        true
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didBeginMultipleSelectionInteractionAt indexPath: IndexPath) {
+        isSwipeSelecting = true
+        setSelecting(true)
+    }
+
+    func collectionViewDidEndMultipleSelectionInteraction(_ collectionView: UICollectionView) {
+        isSwipeSelecting = false
     }
 
     func collectionView(
@@ -448,10 +583,10 @@ extension SpaceMediaPickerViewController {
         "\(path)#space-picker-thumb"
     }
 
-    private func pick(_ entry: FileEntryDto) {
+    private func pick(_ entries: [FileEntryDto]) {
         let onPick = self.onPick
         navigationController?.dismiss(animated: true) {
-            onPick(entry)
+            onPick(entries)
         }
     }
 
@@ -459,7 +594,7 @@ extension SpaceMediaPickerViewController {
         var sections: [UIMenuElement] = [
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "Insert", image: UIImage(systemName: "plus")) { [weak self] _ in
-                    self?.pick(entry)
+                    self?.pick([entry])
                 },
                 UIAction(title: "Preview", image: UIImage(systemName: "eye")) { [weak self] _ in
                     self?.showPreview(of: entry)
@@ -488,7 +623,7 @@ extension SpaceMediaPickerViewController {
         guard let navigationController else { return }
         let viewer = MediaViewerViewController(store: store, entry: entry)
         let insert = UIBarButtonItem(primaryAction: UIAction(title: "Insert") { [weak self] _ in
-            self?.pick(entry)
+            self?.pick([entry])
         })
         insert.style = .done
         viewer.toolbarItems = [.flexibleSpace(), insert, .flexibleSpace()]
@@ -510,6 +645,8 @@ extension SpaceMediaPickerViewController {
                 do {
                     try await self.store.trashItem(path: entry.path)
                     self.removeNode(entry.path)
+                    self.selectedPaths.removeAll { $0 == entry.path }
+                    self.updateSelectionUI()
                     self.applySnapshot()
                 } catch {
                     let alert = UIAlertController(
@@ -633,7 +770,8 @@ private final class MediaPeekViewController: UIViewController {
 /// that turns to point down when expanded; images and videos show a thumbnail.
 private final class SpaceMediaPickerCell: UICollectionViewListCell {
     private let chevronView = UIImageView()
-    private var isShowingChevron = false
+    /// nil until first configured, so a fresh cell gets its accessories.
+    private var isShowingChevron: Bool?
 
     private lazy var chevronAccessory = UICellAccessory.customView(
         configuration: UICellAccessory.CustomViewConfiguration(
@@ -677,7 +815,7 @@ private final class SpaceMediaPickerCell: UICollectionViewListCell {
         content.imageProperties.reservedLayoutSize = CGSize(width: 28, height: 28)
         contentConfiguration = content
 
-        if !isShowingChevron {
+        if isShowingChevron != true {
             accessories = [chevronAccessory]
             isShowingChevron = true
         }
@@ -705,8 +843,9 @@ private final class SpaceMediaPickerCell: UICollectionViewListCell {
         content.imageProperties.reservedLayoutSize = thumbnailSize
         contentConfiguration = content
 
-        if isShowingChevron {
-            accessories = []
+        if isShowingChevron != false {
+            // The checkmark circle shows while the picker is selecting.
+            accessories = [.multiselect(displayed: .whenEditing)]
             isShowingChevron = false
         }
         accessibilityLabel = FileDisplayFormatting.plainDisplayName(for: entry)

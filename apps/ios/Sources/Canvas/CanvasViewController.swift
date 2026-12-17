@@ -1304,6 +1304,33 @@ final class CanvasViewController: UIViewController {
         }
     }
 
+    /// Inserts a file card for each of `paths`, in order, at `worldPoint` (the
+    /// middle of the view when nil), each cascaded 20 points from the one before
+    /// as desktop does, and selects them all.
+    private func insertFileCards(_ paths: [String], at worldPoint: CGPoint?) {
+        guard let session, !paths.isEmpty else { return }
+        let target = worldPoint ?? screenToWorld(CGPoint(x: viewportContainer.bounds.midX, y: viewportContainer.bounds.midY))
+        let step = 20 / max(zoomScale, 0.01)
+        var insertedIDs: [String] = []
+        for (index, path) in paths.enumerated() {
+            let offset = CGFloat(index) * step
+            do {
+                insertedIDs.append(try session.insertCard(
+                    card: .file(path: path),
+                    position: CanvasPositionDto(x: Double(target.x + offset), y: Double(target.y + offset)),
+                    scale: 1.0
+                ))
+            } catch {
+                showErrorAlert(title: "Could Not Insert Card", message: error.localizedDescription)
+                break
+            }
+        }
+        guard !insertedIDs.isEmpty else { return }
+        selectedCardIDs = Set(insertedIDs)
+        refreshStateFromSession()
+        scheduleAutosave()
+    }
+
     private func commitMove(cardIDs: [String], delta: CanvasPositionDto) {
         guard let session else { return }
         if (try? session.moveCards(cardIds: cardIDs, delta: delta)) == true {
@@ -1524,8 +1551,8 @@ final class CanvasViewController: UIViewController {
         let folder = UIAction(title: "Folder", image: UIImage(systemName: "folder")) { [weak self] _ in
             self?.insertCard(.folder, at: worldPoint)
         }
-        // Same name as desktop's canvas "Insert ▸ Image/Video". Picks one already in the
-        // Space; the picker's "Import from Photos…" brings one in from the photo library.
+        // Same name as desktop's canvas "Insert ▸ Image/Video". Picks ones already in the
+        // Space; the picker's "Import from Photos…" brings new ones in from the photo library.
         let media = UIAction(title: "Image/Video…", image: UIImage(systemName: "photo")) { [weak self] _ in
             self?.presentMediaPicker(at: worldPoint)
         }
@@ -1625,8 +1652,8 @@ final class CanvasViewController: UIViewController {
         presentMediaPicker(at: pending.worldPoint, restoring: pending.state)
     }
 
-    /// Lets the user pick an image or video that is already in the Space (inserted
-    /// as a card at `worldPoint`, without copying it) or import one from Photos.
+    /// Lets the user pick images and videos that are already in the Space (inserted
+    /// as cards at `worldPoint`, without copying them) or import some from Photos.
     /// Outside a Space, goes straight to the photo library.
     private func presentMediaPicker(
         at worldPoint: CGPoint?,
@@ -1644,8 +1671,8 @@ final class CanvasViewController: UIViewController {
             store: store,
             spaceRootPath: spaceRootPath,
             spaceName: spaceName,
-            onPick: { [weak self] entry in
-                self?.insertCard(.file(path: entry.path), at: worldPoint)
+            onPick: { [weak self] entries in
+                self?.insertFileCards(entries.map(\.path), at: worldPoint)
             },
             onImportFromPhotos: { [weak self] presenter in
                 self?.pendingInsertWorldPoint = worldPoint
@@ -1671,7 +1698,8 @@ final class CanvasViewController: UIViewController {
     /// sheet, which cancelling goes back to.
     private func presentPhotoPicker(from presenter: UIViewController) {
         var config = PHPickerConfiguration()
-        config.selectionLimit = 1
+        config.selectionLimit = 0
+        config.selection = .ordered
         config.filter = .any(of: [.images, .videos])
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
@@ -2432,7 +2460,7 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
 
 extension CanvasViewController: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        guard let provider = results.first?.itemProvider else {
+        guard !results.isEmpty else {
             // Cancelled: back to whatever it was presented from (the media picker sheet).
             picker.dismiss(animated: true)
             return
@@ -2441,33 +2469,72 @@ extension CanvasViewController: PHPickerViewControllerDelegate {
         dismiss(animated: true)
         let targetPoint = pendingInsertWorldPoint
         pendingInsertWorldPoint = nil
+        let providers = results.map(\.itemProvider)
 
+        Task { @MainActor [weak self] in
+            // Load them all at once (some may still be downloading from iCloud),
+            // then import and insert them in the order they were picked.
+            let staged = await withTaskGroup(of: (Int, URL?).self) { group in
+                for (index, provider) in providers.enumerated() {
+                    group.addTask { (index, await Self.stagePickedMedia(provider)) }
+                }
+                var staged = [URL?](repeating: nil, count: providers.count)
+                for await (index, url) in group {
+                    staged[index] = url
+                }
+                return staged.compactMap { $0 }
+            }
+            defer {
+                for url in staged {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+            guard let self else { return }
+            var paths: [String] = []
+            var failure: Error?
+            for url in staged {
+                do {
+                    let imported = try await self.store.importLocalMedia(
+                        sourcePath: url.path,
+                        targetDocumentPath: self.canvasPath
+                    )
+                    paths.append(imported.path)
+                } catch {
+                    failure = error
+                }
+            }
+            self.insertFileCards(paths, at: targetPoint)
+            if let failure {
+                self.showErrorAlert(title: "Media Import Failed", message: failure.localizedDescription)
+            }
+        }
+    }
+
+    /// Copies a picked photo or video out of the photo library into a temporary
+    /// file (the provider's own copy is deleted when its callback returns).
+    private nonisolated static func stagePickedMedia(_ provider: NSItemProvider) async -> URL? {
         let typeID: String
         if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
             typeID = UTType.movie.identifier
         } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             typeID = UTType.image.identifier
         } else {
-            return
+            return nil
         }
-
-        provider.loadFileRepresentation(forTypeIdentifier: typeID) { [weak self] tempURL, _ in
-            guard let self, let tempURL else { return }
-            let ext = tempURL.pathExtension.isEmpty ? "png" : tempURL.pathExtension
-            let staged = FileManager.default.temporaryDirectory
-                .appendingPathComponent("canvas_import_\(UUID().uuidString).\(ext)")
-            try? FileManager.default.copyItem(at: tempURL, to: staged)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer { try? FileManager.default.removeItem(at: staged) }
+        return await withCheckedContinuation { continuation in
+            provider.loadFileRepresentation(forTypeIdentifier: typeID) { tempURL, _ in
+                guard let tempURL else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let ext = tempURL.pathExtension.isEmpty ? "png" : tempURL.pathExtension
+                let staged = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("canvas_import_\(UUID().uuidString).\(ext)")
                 do {
-                    let imported = try await self.store.importLocalMedia(
-                        sourcePath: staged.path,
-                        targetDocumentPath: self.canvasPath
-                    )
-                    self.insertCard(.file(path: imported.path), at: targetPoint)
+                    try FileManager.default.copyItem(at: tempURL, to: staged)
+                    continuation.resume(returning: staged)
                 } catch {
-                    self.showErrorAlert(title: "Media Import Failed", message: error.localizedDescription)
+                    continuation.resume(returning: nil)
                 }
             }
         }
