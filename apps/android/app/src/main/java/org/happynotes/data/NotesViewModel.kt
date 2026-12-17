@@ -356,8 +356,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createMarkdownNote() {
-        val folder = _uiState.value.currentFolder ?: return
+    /** Creates the file in [targetFolder], or in the current folder when null, and opens it. */
+    fun createMarkdownNote(targetFolder: String? = null) {
+        val folder = targetFolder ?: _uiState.value.currentFolder ?: return
         viewModelScope.launch {
             runCatching {
                 val entry = withContext(Dispatchers.IO) {
@@ -369,8 +370,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createCanvasBoard() {
-        val folder = _uiState.value.currentFolder ?: return
+    /** Creates the file in [targetFolder], or in the current folder when null, and opens it. */
+    fun createCanvasBoard(targetFolder: String? = null) {
+        val folder = targetFolder ?: _uiState.value.currentFolder ?: return
         viewModelScope.launch {
             runCatching {
                 val entry = withContext(Dispatchers.IO) {
@@ -382,14 +384,22 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createSubfolder() {
-        val folder = _uiState.value.currentFolder ?: return
+    /**
+     * Creates a folder in [targetFolder], or in the current folder when null. A folder created
+     * inside a listed subfolder would be invisible from here, so we navigate into that subfolder.
+     */
+    fun createSubfolder(targetFolder: String? = null) {
+        val folder = targetFolder ?: _uiState.value.currentFolder ?: return
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
                     controller.createFolder(folder)
                 }
-                syncFromController(forceAll = true)
+                if (folder != _uiState.value.currentFolder) {
+                    navigateToFolder(folder)
+                } else {
+                    syncFromController(forceAll = true)
+                }
             }.onFailure { reportError(it) }
         }
     }

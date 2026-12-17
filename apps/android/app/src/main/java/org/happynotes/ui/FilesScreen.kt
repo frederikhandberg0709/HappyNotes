@@ -85,9 +85,10 @@ fun FilesScreen(
     onNavigateToFolder: (String) -> Unit,
     onNavigateUp: () -> Unit,
     onOpenEntry: (FileEntryDto) -> Unit,
-    onCreateNote: () -> Unit,
-    onCreateCanvas: () -> Unit,
-    onCreateFolder: () -> Unit,
+    // Each takes the folder to create in; null means the current folder.
+    onCreateNote: (String?) -> Unit,
+    onCreateCanvas: (String?) -> Unit,
+    onCreateFolder: (String?) -> Unit,
     onRenameEntry: (FileEntryDto, String) -> Unit,
     onDuplicateEntry: (FileEntryDto) -> Unit,
     onTrashEntry: (FileEntryDto) -> Unit,
@@ -209,15 +210,15 @@ fun FilesScreen(
                             text = { Text("New Markdown Note") },
                             onClick = {
                                 showCreateMenu = false
-                                onCreateNote()
+                                onCreateNote(null)
                             }
                         )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                            text = { Text("New Infinite Canvas") },
+                            text = { Text("New Canvas") },
                             onClick = {
                                 showCreateMenu = false
-                                onCreateCanvas()
+                                onCreateCanvas(null)
                             }
                         )
                         DropdownMenuItem(
@@ -225,7 +226,7 @@ fun FilesScreen(
                             text = { Text("New Folder") },
                             onClick = {
                                 showCreateMenu = false
-                                onCreateFolder()
+                                onCreateFolder(null)
                             }
                         )
                     }
@@ -292,7 +293,7 @@ fun FilesScreen(
                         )
                         Text("Empty Folder", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Tap + to create a Markdown note, infinite canvas, or subfolder.",
+                            "Tap + to create a Markdown note, canvas, or subfolder.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -309,6 +310,9 @@ fun FilesScreen(
                             bookmarked = !entry.isDir && isBookmarked(entry.path),
                             onClick = { onOpenEntry(entry) },
                             onRename = { renamingEntry = entry },
+                            onCreateNote = { onCreateNote(entry.path) },
+                            onCreateCanvas = { onCreateCanvas(entry.path) },
+                            onCreateFolder = { onCreateFolder(entry.path) },
                             onDuplicate = { onDuplicateEntry(entry) },
                             onTrash = { onTrashEntry(entry) },
                             onToggleBookmark = { onToggleBookmark(entry.path) }
@@ -419,11 +423,20 @@ private fun FileEntryRow(
     bookmarked: Boolean,
     onClick: () -> Unit,
     onRename: () -> Unit,
+    onCreateNote: () -> Unit,
+    onCreateCanvas: () -> Unit,
+    onCreateFolder: () -> Unit,
     onDuplicate: () -> Unit,
     onTrash: () -> Unit,
     onToggleBookmark: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    // DropdownMenu has no cascading submenus, so "New" swaps the menu's content in place.
+    var showNewSubmenu by remember { mutableStateOf(false) }
+    val dismissMenu = {
+        menuExpanded = false
+        showNewSubmenu = false
+    }
     val primaryColor = MaterialTheme.colorScheme.onSurface
     val fadedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
 
@@ -467,47 +480,89 @@ private fun FileEntryRow(
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
+                    onDismissRequest = dismissMenu
                 ) {
-                    if (!entry.isDir) {
+                    if (showNewSubmenu) {
                         DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    if (bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                    contentDescription = null
-                                )
-                            },
-                            text = { Text(if (bookmarked) "Remove Bookmark" else "Bookmark") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) },
+                            text = { Text("New", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = { showNewSubmenu = false }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                            text = { Text("Markdown file") },
                             onClick = {
-                                menuExpanded = false
-                                onToggleBookmark()
+                                dismissMenu()
+                                onCreateNote()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                            text = { Text("Canvas file") },
+                            onClick = {
+                                dismissMenu()
+                                onCreateCanvas()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                            text = { Text("Folder") },
+                            onClick = {
+                                dismissMenu()
+                                onCreateFolder()
+                            }
+                        )
+                    } else {
+                        if (entry.isDir) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                                trailingIcon = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                                text = { Text("New") },
+                                onClick = { showNewSubmenu = true }
+                            )
+                            HorizontalDivider()
+                        }
+                        if (!entry.isDir) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        if (bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = null
+                                    )
+                                },
+                                text = { Text(if (bookmarked) "Remove Bookmark" else "Bookmark") },
+                                onClick = {
+                                    dismissMenu()
+                                    onToggleBookmark()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
+                            text = { Text("Rename") },
+                            onClick = {
+                                dismissMenu()
+                                onRename()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            text = { Text("Duplicate") },
+                            onClick = {
+                                dismissMenu()
+                                onDuplicate()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                            text = { Text("Delete") },
+                            onClick = {
+                                dismissMenu()
+                                onTrash()
                             }
                         )
                     }
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
-                        text = { Text("Rename") },
-                        onClick = {
-                            menuExpanded = false
-                            onRename()
-                        }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
-                        text = { Text("Duplicate") },
-                        onClick = {
-                            menuExpanded = false
-                            onDuplicate()
-                        }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                        text = { Text("Delete") },
-                        onClick = {
-                            menuExpanded = false
-                            onTrash()
-                        }
-                    )
                 }
             }
         }

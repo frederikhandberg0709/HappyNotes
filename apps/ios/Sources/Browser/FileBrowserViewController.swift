@@ -1428,12 +1428,14 @@ final class FileBrowserViewController: UIViewController {
 
     // MARK: - CRUD Operations
 
-    private func createNote() {
-        guard let dir = currentDirectoryPath, let space = currentSpace else { return }
+    /// Creates a Markdown note in `folderPath` (defaults to the current directory) and opens it.
+    private func createNote(in folderPath: String? = nil) {
+        guard let dir = folderPath ?? currentDirectoryPath, let space = currentSpace else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let entry = try await self.store.createMarkdownFile(in: dir)
+                self.revealCreatedItem(inFolder: dir)
                 self.selectedFilePath = entry.path
                 self.loadCurrentDirectory(animated: true)
                 self.delegate?.fileBrowser(self, didSelectFile: entry, inSpace: space)
@@ -1443,12 +1445,14 @@ final class FileBrowserViewController: UIViewController {
         }
     }
 
-    private func createCanvas() {
-        guard let dir = currentDirectoryPath, let space = currentSpace else { return }
+    /// Creates a canvas in `folderPath` (defaults to the current directory) and opens it.
+    private func createCanvas(in folderPath: String? = nil) {
+        guard let dir = folderPath ?? currentDirectoryPath, let space = currentSpace else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let entry = try await self.store.createCanvasFile(in: dir)
+                self.revealCreatedItem(inFolder: dir)
                 self.selectedFilePath = entry.path
                 self.loadCurrentDirectory(animated: true)
                 self.delegate?.fileBrowser(self, didSelectFile: entry, inSpace: space)
@@ -1458,17 +1462,30 @@ final class FileBrowserViewController: UIViewController {
         }
     }
 
-    private func createFolder() {
-        guard let dir = currentDirectoryPath else { return }
+    /// Creates a folder in `folderPath` (defaults to the current directory).
+    private func createFolder(in folderPath: String? = nil) {
+        guard let dir = folderPath ?? currentDirectoryPath else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 _ = try await self.store.createFolder(in: dir)
+                self.revealCreatedItem(inFolder: dir)
                 self.loadCurrentDirectory(animated: true)
             } catch {
                 self.presentError(error)
             }
         }
+    }
+
+    /// Marks a subfolder of the listing as expanded so an item just created inside it shows up
+    /// in the reload that follows. A no-op for the current directory itself.
+    private func revealCreatedItem(inFolder folderPath: String) {
+        let key = BookmarkManager.normalizePath(folderPath)
+        if let currentDirectoryPath, key == BookmarkManager.normalizePath(currentDirectoryPath) {
+            return
+        }
+        folderToggleTasks.removeValue(forKey: key)?.cancel()
+        expandedFolders.insert(key)
     }
 
     private func promptRename(entry: FileEntryDto) {
@@ -1634,6 +1651,31 @@ final class FileBrowserViewController: UIViewController {
                     guard let self, let space = self.currentSpace else { return }
                     self.delegate?.fileBrowser(self, didRequestOpenInNewTab: entry, inSpace: space)
                 },
+            ]))
+        }
+        if entry.isDir {
+            // Mirrors the desktop folder context menu's "New" submenu.
+            sections.append(UIMenu(options: .displayInline, children: [
+                UIMenu(title: "New", image: UIImage(systemName: "plus"), children: [
+                    UIAction(
+                        title: "Markdown file",
+                        image: UIImage(systemName: "doc.badge.plus")
+                    ) { [weak self] _ in
+                        self?.createNote(in: entry.path)
+                    },
+                    UIAction(
+                        title: "Canvas file",
+                        image: UIImage(systemName: "square.grid.2x2")
+                    ) { [weak self] _ in
+                        self?.createCanvas(in: entry.path)
+                    },
+                    UIAction(
+                        title: "Folder",
+                        image: UIImage(systemName: "folder.badge.plus")
+                    ) { [weak self] _ in
+                        self?.createFolder(in: entry.path)
+                    },
+                ]),
             ]))
         }
         sections.append(fileActions)
