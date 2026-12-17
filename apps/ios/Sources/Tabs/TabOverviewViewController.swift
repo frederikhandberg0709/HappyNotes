@@ -69,7 +69,7 @@ final class TabOverviewViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        scrollSelectedTabIntoView(animated: false)
+        _ = revealTab(selectedTabID)
     }
 
     func reload(animated: Bool) {
@@ -250,9 +250,39 @@ final class TabOverviewViewController: UIViewController {
         navigationItem.rightBarButtonItem?.accessibilityLabel = "Tab Options"
     }
 
-    private func scrollSelectedTabIntoView(animated: Bool) {
-        guard let index = orderedIDs.firstIndex(of: selectedTabID) else { return }
-        collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredVertically, animated: animated)
+    /// Scrolls tab `id`'s card onto the screen, unless it's already fully there.
+    private func revealTab(_ id: Int32) -> IndexPath? {
+        guard let index = orderedIDs.firstIndex(of: id) else { return nil }
+        let indexPath = IndexPath(item: index, section: 0)
+        collectionView.layoutIfNeeded()
+        let visible = collectionView.bounds.inset(by: collectionView.adjustedContentInset)
+        if let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame, !visible.contains(frame) {
+            collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+            collectionView.layoutIfNeeded()
+        }
+        return indexPath
+    }
+
+    // MARK: - Open and Close Animation
+
+    /// Tab `id`'s card, scrolled into view, for the open and close zoom
+    /// (`TabOverviewTransition`).
+    func zoomCell(forTab id: Int32) -> TabOverviewCell? {
+        loadViewIfNeeded()
+        view.layoutIfNeeded()
+        guard let indexPath = revealTab(id),
+              let cell = collectionView.cellForItem(at: indexPath) as? TabOverviewCell
+        else {
+            return nil
+        }
+        cell.layoutIfNeeded()
+        return cell
+    }
+
+    /// The cards, faded in and out around the zooming one.
+    var gridView: UIView {
+        loadViewIfNeeded()
+        return collectionView
     }
 }
 
@@ -342,6 +372,35 @@ final class TabOverviewCell: UICollectionViewCell {
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
     private var swipeStartCenter: CGPoint = .zero
+
+    /// The card itself (preview and close button), without the title below.
+    var cardView: UIView {
+        card
+    }
+
+    /// Images of the card for the zoom animation: as shown, and its preview
+    /// alone (no border or close button), sharp enough to fill the screen.
+    func zoomImages() -> (card: UIImage, content: UIImage) {
+        card.layoutIfNeeded()
+        let displayScale = max(1, traitCollection.displayScale)
+        let screenWidth = window?.bounds.width ?? card.bounds.width
+        let format = UIGraphicsImageRendererFormat(for: traitCollection)
+        let shown = UIGraphicsImageRenderer(bounds: card.bounds, format: format).image { context in
+            card.layer.render(in: context.cgContext)
+        }
+
+        // About the resolution of the snapshot the preview was made from.
+        format.scale = max(displayScale, 2 * screenWidth / max(1, card.bounds.width))
+        let borderWidth = card.layer.borderWidth
+        card.layer.borderWidth = 0
+        closeButton.isHidden = true
+        let content = UIGraphicsImageRenderer(bounds: card.bounds, format: format).image { context in
+            card.layer.render(in: context.cgContext)
+        }
+        closeButton.isHidden = false
+        card.layer.borderWidth = borderWidth
+        return (shown, content)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -442,6 +501,7 @@ final class TabOverviewCell: UICollectionViewCell {
         super.prepareForReuse()
         swipeView.transform = .identity
         swipeView.alpha = 1
+        card.alpha = 1
         previewView.setImage(nil, mode: .snapshot)
     }
 

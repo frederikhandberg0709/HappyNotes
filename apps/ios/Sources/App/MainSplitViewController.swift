@@ -43,6 +43,9 @@ final class MainSplitViewController: UISplitViewController {
     /// to sync (the document column already followed the change).
     private var appliedTabsRevision: UInt64?
     private(set) weak var tabOverview: TabOverviewViewController?
+    /// Zooms the screen into its tab's card when the overview opens, and the
+    /// chosen card back out when it closes.
+    private let overviewTransition = TabOverviewTransition()
     /// The latest document-column change requested while a transition was
     /// running (see `updateDocumentColumn`).
     private var pendingColumnUpdate: (() -> Void)?
@@ -107,6 +110,13 @@ final class MainSplitViewController: UISplitViewController {
 
         fileBrowser.delegate = self
         fileBrowser.makeTabsButton = { [weak self] in self?.makeTabsButton() }
+
+        overviewTransition.selectedTabID = { [weak self] in
+            self?.store.tabsState().selectedTabId ?? 0
+        }
+        overviewTransition.previewFrame = { [weak self] in
+            self?.selectedTabPreviewFrame()
+        }
 
         spaceActionCoordinator.onSelectSpace = { [weak self] space in
             self?.selectSpace(space)
@@ -615,6 +625,34 @@ final class MainSplitViewController: UISplitViewController {
         )
     }
 
+    /// Where the selected tab's preview comes from on screen, in window
+    /// coordinates: the part of the screen `captureTabPreview` snapshots. Nil
+    /// when that screen isn't showing.
+    private func selectedTabPreviewFrame() -> CGRect? {
+        let state = store.tabsState()
+        guard let tab = state.tabs.first(where: { $0.id == state.selectedTabId }) else { return nil }
+        if tab.kind != .empty {
+            guard let container = documentContainer,
+                  container.documentPath != nil,
+                  let view = container.content.viewIfLoaded,
+                  view.window != nil
+            else {
+                return nil
+            }
+            return Self.previewFrame(of: view, topInset: nil, bottomInset: nil)
+        }
+        guard let target = emptyTabPreviewTarget() else { return nil }
+        return Self.previewFrame(of: target.view, topInset: target.topInset, bottomInset: target.bottomInset)
+    }
+
+    /// The part of `view` that `TabThumbnailStore` snapshots, in window coordinates.
+    private static func previewFrame(of view: UIView, topInset: CGFloat?, bottomInset: CGFloat?) -> CGRect {
+        let top = topInset ?? view.safeAreaInsets.top
+        let bottom = bottomInset ?? view.safeAreaInsets.bottom
+        let rect = CGRect(x: 0, y: top, width: view.bounds.width, height: max(1, view.bounds.height - top - bottom))
+        return view.convert(rect, to: nil)
+    }
+
     private func pruneEmptyTabSections() {
         let emptyIDs = Set(store.tabsState().tabs.filter { $0.kind == .empty }.map(\.id))
         emptyTabSections = emptyTabSections.filter { emptyIDs.contains($0.key) }
@@ -732,7 +770,7 @@ final class MainSplitViewController: UISplitViewController {
         let navigation = UINavigationController(rootViewController: overview)
         navigation.isToolbarHidden = false
         navigation.modalPresentationStyle = .fullScreen
-        navigation.modalTransitionStyle = .crossDissolve
+        navigation.transitioningDelegate = overviewTransition
         tabOverview = overview
         topPresenter.present(navigation, animated: true)
     }
