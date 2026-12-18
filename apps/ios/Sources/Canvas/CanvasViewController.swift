@@ -181,6 +181,8 @@ final class CanvasViewController: UIViewController {
 
     // Mounted card views (viewport-culled)
     private var cardViews: [String: CanvasCardView] = [:]
+    /// Settings ▸ Canvas ▸ Corner Radius, kept in sync by the settings observer.
+    private var cardCornerRadiusPercent: CGFloat = 5
     /// Each image or video card's media aspect, kept after its view is unmounted so cards
     /// off screen still count by their visible size (zoom to fit, marquee, guides).
     private var mediaAspects: [String: CGFloat] = [:]
@@ -532,6 +534,14 @@ final class CanvasViewController: UIViewController {
         refreshNavigationMenu()
     }
 
+    private func applyCornerRadiusPercent(_ percent: CGFloat) {
+        guard percent != cardCornerRadiusPercent else { return }
+        cardCornerRadiusPercent = percent
+        for view in cardViews.values {
+            view.cornerRadiusPercent = percent
+        }
+    }
+
     /// Same setting as desktop's Canvas ▸ Show Grid Dots: the dot grid behind the objects.
     private func setGridDotsShown(_ shown: Bool) {
         do {
@@ -558,6 +568,7 @@ final class CanvasViewController: UIViewController {
 
         gridView.frame = viewportContainer.bounds
         gridView.showsDots = store.settings().appearance.canvasGridDots
+        cardCornerRadiusPercent = CGFloat(store.settings().appearance.canvasCornerRadius)
         viewportContainer.addSubview(gridView)
 
         worldView.layer.anchorPoint = .zero
@@ -671,7 +682,9 @@ final class CanvasViewController: UIViewController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.gridView.showsDots = self.store.settings().appearance.canvasGridDots
+                let appearance = self.store.settings().appearance
+                self.gridView.showsDots = appearance.canvasGridDots
+                self.applyCornerRadiusPercent(CGFloat(appearance.canvasCornerRadius))
                 self.refreshNavigationMenu()
             }
         }
@@ -767,6 +780,7 @@ final class CanvasViewController: UIViewController {
                 )
                 existing.isSelectedCard = isSelected
                 existing.canvasZoom = zoomScale
+                existing.cornerRadiusPercent = cardCornerRadiusPercent
                 worldView.bringSubviewToFront(existing)
             } else {
                 let view = CanvasCardView(card: card)
@@ -781,6 +795,7 @@ final class CanvasViewController: UIViewController {
                 )
                 view.isSelectedCard = isSelected
                 view.canvasZoom = zoomScale
+                view.cornerRadiusPercent = cardCornerRadiusPercent
                 worldView.addSubview(view)
                 cardViews[card.id] = view
             }
@@ -2362,7 +2377,7 @@ extension CanvasViewController {
                     width: visible.width * zoomScale,
                     height: visible.height * zoomScale
                 ),
-                cornerRadius: 12 * zoomScale
+                cornerRadius: cardView.cornerRadius * zoomScale
             )
             parameters.backgroundColor = .clear
             let target = UIPreviewTarget(

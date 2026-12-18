@@ -716,6 +716,9 @@ pub struct SettingsConstantsDto {
     pub min_text_scale: f64,
     pub max_text_scale: f64,
     pub text_scale_step: f64,
+    pub default_canvas_corner_radius: i32,
+    pub min_canvas_corner_radius: i32,
+    pub max_canvas_corner_radius: i32,
 }
 
 // -----------------------------------------------------------------------------

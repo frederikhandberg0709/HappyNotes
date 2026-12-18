@@ -31,7 +31,7 @@ final class SettingsViewController: UIViewController {
             case .markdownEditor:
                 return "Font size scales on top of your system text size. Default editing mode chooses how Markdown files open."
             case .canvas:
-                return "Draw a grid of dots behind the objects on the canvas. The grid moves and zooms with the canvas."
+                return "Grid dots move and zoom with the canvas. Object guidelines show alignment and equal-spacing guides and snap objects while you move or resize them. Corner radius is a percentage of each object's shorter side, so corners look the same at any size."
             case .media:
                 return "Choose where dropped, pasted, and imported images and videos are saved."
             case .about:
@@ -47,6 +47,8 @@ final class SettingsViewController: UIViewController {
         case defaultEditingMode
         case mediaAlignment
         case canvasGridDots
+        case canvasObjectGuidelines
+        case canvasCornerRadius
         case mediaLocation
         case mediaFolder
         case about
@@ -134,6 +136,7 @@ final class SettingsViewController: UIViewController {
         tableView.register(TextScaleSliderCell.self, forCellReuseIdentifier: TextScaleSliderCell.reuseID)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ValueDisclosureCell")
         tableView.register(SwitchSettingCell.self, forCellReuseIdentifier: SwitchSettingCell.reuseID)
+        tableView.register(PercentSliderCell.self, forCellReuseIdentifier: PercentSliderCell.reuseID)
 
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -212,7 +215,7 @@ final class SettingsViewController: UIViewController {
         case .markdownEditor:
             return [.textScale, .defaultEditingMode, .mediaAlignment]
         case .canvas:
-            return [.canvasGridDots]
+            return [.canvasGridDots, .canvasObjectGuidelines, .canvasCornerRadius]
         case .media:
             if Self.showsMediaFolderRow(for: currentSettings.general.mediaFolderMode) {
                 return [.mediaLocation, .mediaFolder]
@@ -239,6 +242,10 @@ final class SettingsViewController: UIViewController {
             extra = "media alignment image video photo picture left center"
         case .canvasGridDots:
             extra = "show grid dots dotted background pattern"
+        case .canvasObjectGuidelines:
+            extra = "object guidelines smart guides snap snapping align alignment spacing"
+        case .canvasCornerRadius:
+            extra = "object card corner radius rounded round square border reset default"
         case .mediaLocation:
             extra = "save media to location attachments images videos subfolder space folder current file"
         case .mediaFolder:
@@ -305,9 +312,22 @@ final class SettingsViewController: UIViewController {
     }
 
     func updateCanvasGridDots(_ shown: Bool) {
-        // Skip the table reload so the switch keeps its own animation.
+        mutateWithoutReload { $0.appearance.canvasGridDots = shown }
+    }
+
+    func updateCanvasObjectGuidelines(_ shown: Bool) {
+        mutateWithoutReload { $0.appearance.canvasObjectGuidelines = shown }
+    }
+
+    func updateCanvasCornerRadius(_ percent: Int32) {
+        mutateWithoutReload { $0.appearance.canvasCornerRadius = percent }
+    }
+
+    /// For switches and sliders, which show their new value themselves: skips the table
+    /// reload so the control keeps its own animation or drag.
+    private func mutateWithoutReload(_ transform: (inout SettingsDto) -> Void) {
         do {
-            currentSettings = try store.mutateSettings { $0.appearance.canvasGridDots = shown }
+            currentSettings = try store.mutateSettings(transform)
         } catch {
             presentSaveError(error)
             rebuildModel(reloadTable: true)
@@ -498,6 +518,25 @@ extension SettingsViewController: UITableViewDataSource {
             }
             return cell
 
+        case .canvasObjectGuidelines:
+            let cell = tableView.dequeueReusableCell(withIdentifier: SwitchSettingCell.reuseID, for: indexPath) as! SwitchSettingCell
+            cell.configure(title: "Object Guidelines", isOn: currentSettings.appearance.canvasObjectGuidelines) { [weak self] isOn in
+                self?.updateCanvasObjectGuidelines(isOn)
+            }
+            return cell
+
+        case .canvasCornerRadius:
+            let cell = tableView.dequeueReusableCell(withIdentifier: PercentSliderCell.reuseID, for: indexPath) as! PercentSliderCell
+            cell.configure(
+                title: "Corner Radius",
+                value: Int(currentSettings.appearance.canvasCornerRadius),
+                range: Int(defaults.minCanvasCornerRadius)...Int(defaults.maxCanvasCornerRadius),
+                defaultValue: Int(defaults.defaultCanvasCornerRadius)
+            ) { [weak self] percent in
+                self?.updateCanvasCornerRadius(Int32(percent))
+            }
+            return cell
+
         case .mediaLocation:
             let cell = tableView.dequeueReusableCell(withIdentifier: "ValueDisclosureCell", for: indexPath)
             var content = cell.defaultContentConfiguration()
@@ -546,7 +585,8 @@ extension SettingsViewController: UITableViewDelegate {
         switch visibleSections[indexPath.section].rows[indexPath.row] {
         case .mediaLocation, .mediaFolder, .about:
             return true
-        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment, .canvasGridDots:
+        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment,
+             .canvasGridDots, .canvasObjectGuidelines, .canvasCornerRadius:
             return false
         }
     }
@@ -563,7 +603,8 @@ extension SettingsViewController: UITableViewDelegate {
         case .about:
             let about = AboutViewController(store: store)
             navigationController?.pushViewController(about, animated: true)
-        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment, .canvasGridDots:
+        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment,
+             .canvasGridDots, .canvasObjectGuidelines, .canvasCornerRadius:
             break
         }
     }
@@ -581,6 +622,116 @@ extension SettingsViewController: UISearchResultsUpdating {
 }
 
 // MARK: - Custom Settings Cells
+
+/// Settings row with a whole-percent slider, a value readout and a Default button.
+private final class PercentSliderCell: UITableViewCell {
+    static let reuseID = "PercentSliderCell"
+
+    private let titleLabel = UILabel()
+    private let valueLabel = UILabel()
+    private let resetButton = UIButton(type: .system)
+    private let slider = UISlider()
+
+    private var range = 0...100
+    private var defaultValue = 0
+    private var committedValue = 0
+    private var onChange: ((Int) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+
+        titleLabel.font = .preferredFont(forTextStyle: .body)
+        titleLabel.textColor = .label
+        titleLabel.adjustsFontForContentSizeCategory = true
+
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
+        valueLabel.textColor = .secondaryLabel
+        valueLabel.textAlignment = .right
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        var resetConfig = UIButton.Configuration.tinted()
+        resetConfig.title = "Default"
+        resetConfig.cornerStyle = .capsule
+        resetConfig.buttonSize = .mini
+        resetConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+        resetButton.configuration = resetConfig
+        resetButton.addTarget(self, action: #selector(handleReset), for: .touchUpInside)
+        resetButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let headerRow = UIStackView(arrangedSubviews: [titleLabel, valueLabel, resetButton])
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.spacing = 10
+
+        slider.isContinuous = true
+        slider.addTarget(self, action: #selector(handleSliderChanged), for: .valueChanged)
+
+        let stack = UIStackView(arrangedSubviews: [headerRow, slider])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 10
+        contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func configure(
+        title: String,
+        value: Int,
+        range: ClosedRange<Int>,
+        defaultValue: Int,
+        onChange: @escaping (Int) -> Void
+    ) {
+        titleLabel.text = title
+        slider.accessibilityLabel = title
+        resetButton.accessibilityLabel = "Reset \(title) to Default"
+        self.range = range
+        self.defaultValue = defaultValue
+        self.onChange = onChange
+        committedValue = min(max(value, range.lowerBound), range.upperBound)
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        slider.value = Float(committedValue)
+        updateReadout(committedValue)
+    }
+
+    private func updateReadout(_ value: Int) {
+        valueLabel.text = "\(value)%"
+        slider.accessibilityValue = "\(value) percent"
+        let isModified = value != defaultValue
+        resetButton.isEnabled = isModified
+        resetButton.alpha = isModified ? 1.0 : 0.45
+    }
+
+    private func commit(_ value: Int) {
+        updateReadout(value)
+        guard value != committedValue else { return }
+        committedValue = value
+        onChange?(value)
+    }
+
+    @objc private func handleSliderChanged() {
+        let value = min(max(Int(slider.value.rounded()), range.lowerBound), range.upperBound)
+        slider.value = Float(value)
+        commit(value)
+    }
+
+    @objc private func handleReset() {
+        slider.setValue(Float(defaultValue), animated: true)
+        commit(defaultValue)
+    }
+}
 
 /// Settings row with a leading label and a trailing `UISwitch`.
 private final class SwitchSettingCell: UITableViewCell {

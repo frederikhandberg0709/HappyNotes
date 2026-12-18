@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -228,6 +229,71 @@ fun SettingsScreen(
                             current.copy(appearance = current.appearance.copy(canvasGridDots = checked))
                         }
                     }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Object Guidelines", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Show alignment and equal-spacing guides and snap objects while moving or resizing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.appearance.canvasObjectGuidelines,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { current ->
+                            current.copy(appearance = current.appearance.copy(canvasObjectGuidelines = checked))
+                        }
+                    }
+                )
+            }
+
+            val minRadius = constants?.minCanvasCornerRadius ?: 0
+            val maxRadius = constants?.maxCanvasCornerRadius ?: 50
+            val defaultRadius = constants?.defaultCanvasCornerRadius ?: 5
+            val cornerRadius = settings.appearance.canvasCornerRadius.coerceIn(minRadius, maxRadius)
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Corner Radius ($cornerRadius%)", style = MaterialTheme.typography.titleSmall)
+                    TextButton(
+                        enabled = cornerRadius != defaultRadius,
+                        onClick = {
+                            onUpdateSettings { current ->
+                                current.copy(appearance = current.appearance.copy(canvasCornerRadius = defaultRadius))
+                            }
+                        }
+                    ) {
+                        Text("Default")
+                    }
+                }
+                Text(
+                    "Round the corners of objects on the canvas. The radius is a percentage of the object's shorter side, so corners look the same at any size.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = cornerRadius.toFloat(),
+                    onValueChange = { value ->
+                        val percent = value.roundToInt()
+                        if (percent != settings.appearance.canvasCornerRadius) {
+                            onUpdateSettings { current ->
+                                current.copy(appearance = current.appearance.copy(canvasCornerRadius = percent))
+                            }
+                        }
+                    },
+                    valueRange = minRadius.toFloat()..maxRadius.toFloat(),
+                    steps = (maxRadius - minRadius - 1).coerceAtLeast(0)
                 )
             }
 

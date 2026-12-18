@@ -25,8 +25,9 @@ use notes_core::{
     platform::{HttpFetcher, NoopHttpFetcher, TrashProvider, UnsupportedTrashProvider},
     search_service::SearchService,
     settings::{
-        self, DEFAULT_PRIMARY_COLOR_HEX, DEFAULT_TEXT_SCALE, GRAYSCALE_PRIMARY_COLOR_HEX,
-        MAX_TEXT_SCALE, MIN_TEXT_SCALE, PRIMARY_COLOR_PRESETS, TEXT_SCALE_STEP,
+        self, DEFAULT_CANVAS_CORNER_RADIUS, DEFAULT_PRIMARY_COLOR_HEX, DEFAULT_TEXT_SCALE,
+        GRAYSCALE_PRIMARY_COLOR_HEX, MAX_CANVAS_CORNER_RADIUS, MAX_TEXT_SCALE,
+        MIN_CANVAS_CORNER_RADIUS, MIN_TEXT_SCALE, PRIMARY_COLOR_PRESETS, TEXT_SCALE_STEP,
     },
     storage::StoragePaths,
     web_media::{self, DEFAULT_MEDIA_FOLDER_NAME},
@@ -111,6 +112,9 @@ pub fn settings_constants() -> SettingsConstantsDto {
         min_text_scale: MIN_TEXT_SCALE,
         max_text_scale: MAX_TEXT_SCALE,
         text_scale_step: TEXT_SCALE_STEP,
+        default_canvas_corner_radius: DEFAULT_CANVAS_CORNER_RADIUS,
+        min_canvas_corner_radius: MIN_CANVAS_CORNER_RADIUS,
+        max_canvas_corner_radius: MAX_CANVAS_CORNER_RADIUS,
     }
 }
 

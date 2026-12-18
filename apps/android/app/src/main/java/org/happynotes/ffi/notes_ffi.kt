@@ -11209,6 +11209,12 @@ data class SettingsConstantsDto (
     var `maxTextScale`: kotlin.Double
     , 
     var `textScaleStep`: kotlin.Double
+    , 
+    var `defaultCanvasCornerRadius`: kotlin.Int
+    , 
+    var `minCanvasCornerRadius`: kotlin.Int
+    , 
+    var `maxCanvasCornerRadius`: kotlin.Int
     
 ){
     
@@ -11232,6 +11238,9 @@ public object FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer<Setti
             FfiConverterDouble.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterDouble.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
         )
     }
 
@@ -11242,7 +11251,10 @@ public object FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer<Setti
             FfiConverterDouble.allocationSize(value.`defaultTextScale`) +
             FfiConverterDouble.allocationSize(value.`minTextScale`) +
             FfiConverterDouble.allocationSize(value.`maxTextScale`) +
-            FfiConverterDouble.allocationSize(value.`textScaleStep`)
+            FfiConverterDouble.allocationSize(value.`textScaleStep`) +
+            FfiConverterInt.allocationSize(value.`defaultCanvasCornerRadius`) +
+            FfiConverterInt.allocationSize(value.`minCanvasCornerRadius`) +
+            FfiConverterInt.allocationSize(value.`maxCanvasCornerRadius`)
     )
 
     override fun write(value: SettingsConstantsDto, buf: ByteBuffer) {
@@ -11253,6 +11265,9 @@ public object FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer<Setti
             FfiConverterDouble.write(value.`minTextScale`, buf)
             FfiConverterDouble.write(value.`maxTextScale`, buf)
             FfiConverterDouble.write(value.`textScaleStep`, buf)
+            FfiConverterInt.write(value.`defaultCanvasCornerRadius`, buf)
+            FfiConverterInt.write(value.`minCanvasCornerRadius`, buf)
+            FfiConverterInt.write(value.`maxCanvasCornerRadius`, buf)
     }
 }
 

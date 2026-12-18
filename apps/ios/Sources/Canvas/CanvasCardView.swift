@@ -79,6 +79,24 @@ final class CanvasCardView: UIView {
 
     private var chromeZoom: CGFloat { max(canvasZoom, 0.01) }
 
+    /// Settings ▸ Canvas ▸ Corner Radius, as a percentage of the visible card's shorter
+    /// side, so corners look the same at any size (like desktop).
+    var cornerRadiusPercent: CGFloat = 5 {
+        didSet {
+            guard oldValue != cornerRadiusPercent else { return }
+            setNeedsLayout()
+        }
+    }
+
+    /// Corner radius of the visible card, in canvas units. Folders keep their own shape.
+    var cornerRadius: CGFloat {
+        if card.kind == "folder" { return Self.folderCornerRadius }
+        let visible = visibleBounds
+        return max(0, cornerRadiusPercent / 100 * min(visible.width, visible.height))
+    }
+
+    private static let folderCornerRadius: CGFloat = 12
+
     /// On-screen sizes, in points, of the chrome that ignores zoom.
     private static let restingBorderWidth: CGFloat = 1
     /// A missing file's amber border is a little heavier, like desktop's, so it stands out.
@@ -178,8 +196,7 @@ final class CanvasCardView: UIView {
         clipsToBounds = false
         backgroundColor = .clear
 
-        // Framed in `layoutSubviews`, to the visible part of the card.
-        surfaceView.layer.cornerRadius = 12
+        // Framed and rounded in `layoutSubviews`, to the visible part of the card.
         surfaceView.layer.cornerCurve = .continuous
         surfaceView.layer.borderWidth = restingBorderWidth
         surfaceView.clipsToBounds = true
@@ -249,7 +266,9 @@ final class CanvasCardView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let visible = visibleBounds
+        let radius = cornerRadius
         surfaceView.frame = visible
+        surfaceView.layer.cornerRadius = radius
         // Sublayer changes would otherwise animate implicitly, lagging behind a resize or zoom.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -257,12 +276,12 @@ final class CanvasCardView: UIView {
         let borderWidth = Self.selectionBorderWidth / chromeZoom
         let borderPath = UIBezierPath(
             roundedRect: visible.insetBy(dx: -borderWidth / 2, dy: -borderWidth / 2),
-            cornerRadius: 12 + borderWidth / 2
+            cornerRadius: radius + borderWidth / 2
         )
         selectionBorder.path = borderPath.cgPath
         selectionBorder.lineWidth = borderWidth
         selectionBorder.frame = bounds
-        layer.shadowPath = UIBezierPath(roundedRect: visible, cornerRadius: 12).cgPath
+        layer.shadowPath = UIBezierPath(roundedRect: visible, cornerRadius: radius).cgPath
         CATransaction.commit()
 
         let handleScale = CGAffineTransform(scaleX: 1 / chromeZoom, y: 1 / chromeZoom)

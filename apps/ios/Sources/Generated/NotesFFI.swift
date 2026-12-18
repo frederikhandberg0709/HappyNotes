@@ -8677,10 +8677,13 @@ public struct SettingsConstantsDto: Equatable, Hashable {
     public var minTextScale: Double
     public var maxTextScale: Double
     public var textScaleStep: Double
+    public var defaultCanvasCornerRadius: Int32
+    public var minCanvasCornerRadius: Int32
+    public var maxCanvasCornerRadius: Int32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(defaultMediaFolderPath: String, defaultPrimaryColorHex: String, grayscalePrimaryColorHex: String, defaultTextScale: Double, minTextScale: Double, maxTextScale: Double, textScaleStep: Double) {
+    public init(defaultMediaFolderPath: String, defaultPrimaryColorHex: String, grayscalePrimaryColorHex: String, defaultTextScale: Double, minTextScale: Double, maxTextScale: Double, textScaleStep: Double, defaultCanvasCornerRadius: Int32, minCanvasCornerRadius: Int32, maxCanvasCornerRadius: Int32) {
         self.defaultMediaFolderPath = defaultMediaFolderPath
         self.defaultPrimaryColorHex = defaultPrimaryColorHex
         self.grayscalePrimaryColorHex = grayscalePrimaryColorHex
@@ -8688,6 +8691,9 @@ public struct SettingsConstantsDto: Equatable, Hashable {
         self.minTextScale = minTextScale
         self.maxTextScale = maxTextScale
         self.textScaleStep = textScaleStep
+        self.defaultCanvasCornerRadius = defaultCanvasCornerRadius
+        self.minCanvasCornerRadius = minCanvasCornerRadius
+        self.maxCanvasCornerRadius = maxCanvasCornerRadius
     }
 
     
@@ -8712,7 +8718,10 @@ public struct FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer {
                 defaultTextScale: FfiConverterDouble.read(from: &buf), 
                 minTextScale: FfiConverterDouble.read(from: &buf), 
                 maxTextScale: FfiConverterDouble.read(from: &buf), 
-                textScaleStep: FfiConverterDouble.read(from: &buf)
+                textScaleStep: FfiConverterDouble.read(from: &buf), 
+                defaultCanvasCornerRadius: FfiConverterInt32.read(from: &buf), 
+                minCanvasCornerRadius: FfiConverterInt32.read(from: &buf), 
+                maxCanvasCornerRadius: FfiConverterInt32.read(from: &buf)
         )
     }
 
@@ -8724,6 +8733,9 @@ public struct FfiConverterTypeSettingsConstantsDto: FfiConverterRustBuffer {
         FfiConverterDouble.write(value.minTextScale, into: &buf)
         FfiConverterDouble.write(value.maxTextScale, into: &buf)
         FfiConverterDouble.write(value.textScaleStep, into: &buf)
+        FfiConverterInt32.write(value.defaultCanvasCornerRadius, into: &buf)
+        FfiConverterInt32.write(value.minCanvasCornerRadius, into: &buf)
+        FfiConverterInt32.write(value.maxCanvasCornerRadius, into: &buf)
     }
 }
 

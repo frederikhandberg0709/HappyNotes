@@ -338,6 +338,9 @@ fun CanvasScreen(
     val dotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
     val uiState by viewModel.uiState.collectAsState()
     val gridDotsShown = uiState.settings?.appearance?.canvasGridDots ?: true
+    val cornerRadiusPercent = uiState.settings?.appearance?.canvasCornerRadius
+        ?: uiState.settingsConstants?.defaultCanvasCornerRadius
+        ?: 5
 
     Scaffold(
         topBar = {
@@ -709,6 +712,7 @@ fun CanvasScreen(
                         linkPreview = linkPreviewCache[card.id],
                         webSnapshotPath = webSnapshotCache[card.id],
                         folderChildCount = folderCounts[card.id] ?: 0,
+                        cornerRadiusPercent = cornerRadiusPercent,
                         modifier = Modifier
                             .offset { IntOffset(sx.roundToInt(), sy.roundToInt()) }
                             .size(width = widthDp, height = heightDp),
@@ -734,7 +738,10 @@ fun CanvasScreen(
                                     val refs = topLevelCards.filter { it.id != card.id }.map {
                                         GuideRectDto(it.position.x, it.position.y, it.size.width, it.size.height)
                                     }
-                                    runCatching { active.beginGuideSession(refs) }
+                                    // Settings ▸ Canvas ▸ Object Guidelines.
+                                    if (uiState.settings?.appearance?.canvasObjectGuidelines != false) {
+                                        runCatching { active.beginGuideSession(refs) }
+                                    }
                                     dragOverrides[card.id] = card.position.x.toFloat() to card.position.y.toFloat()
                                 }
                                 DragPhase.MOVE -> {
@@ -743,7 +750,7 @@ fun CanvasScreen(
                                     val rawX = current.first + dragDeltaPx.x / zoom
                                     val rawY = current.second + dragDeltaPx.y / zoom
                                     val threshold = 6.0 / zoom.coerceAtLeast(0.25f)
-                                    val snapped = runCatching {
+                                    val snapped = if (uiState.settings?.appearance?.canvasObjectGuidelines == false) null else runCatching {
                                         active.snapMove(
                                             GuideRectDto(rawX.toDouble(), rawY.toDouble(), card.size.width, card.size.height),
                                             threshold
@@ -783,7 +790,9 @@ fun CanvasScreen(
                                     val refs = topLevelCards.filter { it.id != card.id }.map {
                                         GuideRectDto(it.position.x, it.position.y, it.size.width, it.size.height)
                                     }
-                                    runCatching { active.beginGuideSession(refs) }
+                                    if (uiState.settings?.appearance?.canvasObjectGuidelines != false) {
+                                        runCatching { active.beginGuideSession(refs) }
+                                    }
                                     sizeOverrides[card.id] = card.size.width.toFloat() to card.size.height.toFloat()
                                 }
                                 DragPhase.MOVE -> {
@@ -792,7 +801,7 @@ fun CanvasScreen(
                                     val rawW = (current.first + dragDeltaPx.x / zoom).coerceAtLeast(120f)
                                     val rawH = (current.second + dragDeltaPx.y / zoom).coerceAtLeast(80f)
                                     val threshold = 6.0 / zoom.coerceAtLeast(0.25f)
-                                    val snapped = runCatching {
+                                    val snapped = if (uiState.settings?.appearance?.canvasObjectGuidelines == false) null else runCatching {
                                         active.snapFreeResize(
                                             GuideRectDto(card.position.x, card.position.y, rawW.toDouble(), rawH.toDouble()),
                                             edgeX = 1,
@@ -1045,6 +1054,7 @@ private fun CanvasCardItem(
     linkPreview: CachedLinkPreviewDto?,
     webSnapshotPath: String?,
     folderChildCount: Int,
+    cornerRadiusPercent: Int,
     modifier: Modifier,
     onSelect: () -> Unit,
     onDoubleTap: () -> Unit,
@@ -1069,7 +1079,13 @@ private fun CanvasCardItem(
 
     Box(modifier = modifier) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            // Like desktop: a share of the shorter side, so corners look the same at any
+            // size and zoom. Folders keep their own shape.
+            shape = if (card.kind == "folder") {
+                RoundedCornerShape(12.dp)
+            } else {
+                RoundedCornerShape(percent = cornerRadiusPercent.coerceIn(0, 50))
+            },
             color = bgColor,
             border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
             shadowElevation = if (isSelected) 6.dp else 2.dp,
