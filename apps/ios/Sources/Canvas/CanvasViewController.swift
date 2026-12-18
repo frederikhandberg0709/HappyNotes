@@ -44,6 +44,13 @@ final class CanvasGridBackgroundView: UIView {
         didSet { setNeedsDisplay() }
     }
 
+    /// "Show Grid Dots" in Settings ▸ Canvas and the canvas menu.
+    var showsDots = true {
+        didSet {
+            if showsDots != oldValue { setNeedsDisplay() }
+        }
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .systemBackground
@@ -63,6 +70,7 @@ final class CanvasGridBackgroundView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         UIColor.systemBackground.setFill()
         ctx.fill(rect)
+        guard showsDots else { return }
 
         var step = 28.0 * zoomScale
         while step < 16 { step *= 2 }
@@ -442,6 +450,15 @@ final class CanvasViewController: UIViewController {
             self?.setObjectGuidelinesShown(!guidelinesShown)
         }
 
+        let gridDotsShown = store.settings().appearance.canvasGridDots
+        let gridDotsAction = UIAction(
+            title: "Show Grid Dots",
+            image: UIImage(systemName: "circle.grid.3x3"),
+            state: gridDotsShown ? .on : .off
+        ) { [weak self] _ in
+            self?.setGridDotsShown(!gridDotsShown)
+        }
+
         let saveAction = UIAction(
             title: "Save",
             image: UIImage(systemName: "square.and.arrow.down")
@@ -460,7 +477,7 @@ final class CanvasViewController: UIViewController {
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [insertMenu, pasteAction]),
             UIMenu(options: .displayInline, children: makeUndoRedoActions()),
-            UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction, guidelinesAction]),
+            UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction, guidelinesAction, gridDotsAction]),
             UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
             UIMenu(options: .displayInline, children: [trashAction]),
         ])
@@ -515,6 +532,17 @@ final class CanvasViewController: UIViewController {
         refreshNavigationMenu()
     }
 
+    /// Same setting as desktop's Canvas ▸ Show Grid Dots: the dot grid behind the objects.
+    private func setGridDotsShown(_ shown: Bool) {
+        do {
+            try store.mutateSettings { $0.appearance.canvasGridDots = shown }
+        } catch {
+            showErrorAlert(title: "Could Not Save Setting", message: error.localizedDescription)
+        }
+        gridView.showsDots = store.settings().appearance.canvasGridDots
+        refreshNavigationMenu()
+    }
+
     private func configureCanvasHierarchy() {
         viewportContainer.translatesAutoresizingMaskIntoConstraints = false
         viewportContainer.isScrollEnabled = false
@@ -529,6 +557,7 @@ final class CanvasViewController: UIViewController {
         view.addSubview(viewportContainer)
 
         gridView.frame = viewportContainer.bounds
+        gridView.showsDots = store.settings().appearance.canvasGridDots
         viewportContainer.addSubview(gridView)
 
         worldView.layer.anchorPoint = .zero
@@ -641,7 +670,9 @@ final class CanvasViewController: UIViewController {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.refreshNavigationMenu()
+                guard let self else { return }
+                self.gridView.showsDots = self.store.settings().appearance.canvasGridDots
+                self.refreshNavigationMenu()
             }
         }
     }

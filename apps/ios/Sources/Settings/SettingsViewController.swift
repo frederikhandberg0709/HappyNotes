@@ -2,14 +2,15 @@ import UIKit
 
 /// Root Settings screen for iOS & iPadOS, backed by Rust's `SettingsDto`.
 ///
-/// Only sections that apply on iOS are shown (Appearance, Markdown Editor, Media,
-/// About); desktop-only window chrome, backdrop, and layout options are hidden.
+/// Only sections that apply on iOS are shown (Appearance, Markdown Editor, Canvas,
+/// Media, About); desktop-only window chrome, backdrop, and layout options are hidden.
 /// Every change persists immediately through `NotesStore` and applies live across
 /// open windows and note editors.
 final class SettingsViewController: UIViewController {
     enum SectionID: Int, CaseIterable {
         case appearance
         case markdownEditor
+        case canvas
         case media
         case about
 
@@ -17,6 +18,7 @@ final class SettingsViewController: UIViewController {
             switch self {
             case .appearance: return "Appearance"
             case .markdownEditor: return "Markdown Editor"
+            case .canvas: return "Canvas"
             case .media: return "Media"
             case .about: return "About"
             }
@@ -28,6 +30,8 @@ final class SettingsViewController: UIViewController {
                 return "Follow your system or choose a light or dark theme and accent color."
             case .markdownEditor:
                 return "Font size scales on top of your system text size. Default editing mode chooses how Markdown files open."
+            case .canvas:
+                return "Draw a grid of dots behind the objects on the canvas. The grid moves and zooms with the canvas."
             case .media:
                 return "Choose where dropped, pasted, and imported images and videos are saved."
             case .about:
@@ -42,6 +46,7 @@ final class SettingsViewController: UIViewController {
         case textScale
         case defaultEditingMode
         case mediaAlignment
+        case canvasGridDots
         case mediaLocation
         case mediaFolder
         case about
@@ -128,6 +133,7 @@ final class SettingsViewController: UIViewController {
         tableView.register(AccentColorSwatchesCell.self, forCellReuseIdentifier: AccentColorSwatchesCell.reuseID)
         tableView.register(TextScaleSliderCell.self, forCellReuseIdentifier: TextScaleSliderCell.reuseID)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ValueDisclosureCell")
+        tableView.register(SwitchSettingCell.self, forCellReuseIdentifier: SwitchSettingCell.reuseID)
 
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -205,6 +211,8 @@ final class SettingsViewController: UIViewController {
             return [.theme, .accentColor]
         case .markdownEditor:
             return [.textScale, .defaultEditingMode, .mediaAlignment]
+        case .canvas:
+            return [.canvasGridDots]
         case .media:
             if Self.showsMediaFolderRow(for: currentSettings.general.mediaFolderMode) {
                 return [.mediaLocation, .mediaFolder]
@@ -229,6 +237,8 @@ final class SettingsViewController: UIViewController {
             extra = "default editing mode live preview source mode markdown open"
         case .mediaAlignment:
             extra = "media alignment image video photo picture left center"
+        case .canvasGridDots:
+            extra = "show grid dots dotted background pattern"
         case .mediaLocation:
             extra = "save media to location attachments images videos subfolder space folder current file"
         case .mediaFolder:
@@ -292,6 +302,16 @@ final class SettingsViewController: UIViewController {
 
     func updateMediaAlignment(_ alignment: MediaAlignmentDto) {
         mutate { $0.markdownEditor.mediaAlignment = alignment }
+    }
+
+    func updateCanvasGridDots(_ shown: Bool) {
+        // Skip the table reload so the switch keeps its own animation.
+        do {
+            currentSettings = try store.mutateSettings { $0.appearance.canvasGridDots = shown }
+        } catch {
+            presentSaveError(error)
+            rebuildModel(reloadTable: true)
+        }
     }
 
     private func mutate(_ transform: (inout SettingsDto) -> Void) {
@@ -471,6 +491,13 @@ extension SettingsViewController: UITableViewDataSource {
             )
             return cell
 
+        case .canvasGridDots:
+            let cell = tableView.dequeueReusableCell(withIdentifier: SwitchSettingCell.reuseID, for: indexPath) as! SwitchSettingCell
+            cell.configure(title: "Show Grid Dots", isOn: currentSettings.appearance.canvasGridDots) { [weak self] isOn in
+                self?.updateCanvasGridDots(isOn)
+            }
+            return cell
+
         case .mediaLocation:
             let cell = tableView.dequeueReusableCell(withIdentifier: "ValueDisclosureCell", for: indexPath)
             var content = cell.defaultContentConfiguration()
@@ -519,7 +546,7 @@ extension SettingsViewController: UITableViewDelegate {
         switch visibleSections[indexPath.section].rows[indexPath.row] {
         case .mediaLocation, .mediaFolder, .about:
             return true
-        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment:
+        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment, .canvasGridDots:
             return false
         }
     }
@@ -536,7 +563,7 @@ extension SettingsViewController: UITableViewDelegate {
         case .about:
             let about = AboutViewController(store: store)
             navigationController?.pushViewController(about, animated: true)
-        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment:
+        case .theme, .accentColor, .textScale, .defaultEditingMode, .mediaAlignment, .canvasGridDots:
             break
         }
     }
@@ -554,6 +581,40 @@ extension SettingsViewController: UISearchResultsUpdating {
 }
 
 // MARK: - Custom Settings Cells
+
+/// Settings row with a leading label and a trailing `UISwitch`.
+private final class SwitchSettingCell: UITableViewCell {
+    static let reuseID = "SwitchSettingCell"
+
+    private let toggle = UISwitch()
+    private var onChange: ((Bool) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        toggle.addTarget(self, action: #selector(handleToggle), for: .valueChanged)
+        accessoryView = toggle
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func configure(title: String, isOn: Bool, onChange: @escaping (Bool) -> Void) {
+        var content = defaultContentConfiguration()
+        content.text = title
+        content.textProperties.numberOfLines = 0
+        contentConfiguration = content
+        toggle.isOn = isOn
+        toggle.accessibilityLabel = title
+        self.onChange = onChange
+    }
+
+    @objc private func handleToggle() {
+        onChange?(toggle.isOn)
+    }
+}
 
 /// Settings row with a leading label and a native iOS pop-up `UIMenu` button.
 private final class PopupMenuSettingCell: UITableViewCell {

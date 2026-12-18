@@ -539,6 +539,7 @@ pub struct AppearanceSettingsDto {
     pub canvas_hover_labels: bool,
     pub canvas_hover_scale: bool,
     pub canvas_object_guidelines: bool,
+    pub canvas_grid_dots: bool,
     pub canvas_markdown_syntax: bool,
     pub canvas_corner_radius: i32,
 }
@@ -562,6 +563,7 @@ impl From<AppearanceSettings> for AppearanceSettingsDto {
             canvas_hover_labels: value.canvas_hover_labels,
             canvas_hover_scale: value.canvas_hover_scale,
             canvas_object_guidelines: value.canvas_object_guidelines,
+            canvas_grid_dots: value.canvas_grid_dots,
             canvas_markdown_syntax: value.canvas_markdown_syntax,
             canvas_corner_radius: value.canvas_corner_radius,
         }
@@ -587,8 +589,7 @@ impl From<AppearanceSettingsDto> for AppearanceSettings {
             canvas_hover_labels: value.canvas_hover_labels,
             canvas_hover_scale: value.canvas_hover_scale,
             canvas_object_guidelines: value.canvas_object_guidelines,
-            // Desktop only, so mobile settings leave it at its default.
-            canvas_grid_dots: AppearanceSettings::default().canvas_grid_dots,
+            canvas_grid_dots: value.canvas_grid_dots,
             canvas_markdown_syntax: value.canvas_markdown_syntax,
             canvas_corner_radius: value.canvas_corner_radius,
         }

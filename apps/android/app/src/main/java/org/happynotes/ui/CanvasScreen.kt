@@ -49,7 +49,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
@@ -77,6 +79,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -333,6 +336,8 @@ fun CanvasScreen(
         if (name.endsWith(".canvas.json")) name.removeSuffix(".canvas.json") else File(canvasPath).nameWithoutExtension
     }
     val dotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
+    val uiState by viewModel.uiState.collectAsState()
+    val gridDotsShown = uiState.settings?.appearance?.canvasGridDots ?: true
 
     Scaffold(
         topBar = {
@@ -430,6 +435,24 @@ fun CanvasScreen(
                                             refreshState(active)
                                             autosaveNonce++
                                         }
+                                    }
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.GridOn, contentDescription = null) },
+                                trailingIcon = if (gridDotsShown) {
+                                    { Icon(Icons.Default.Check, contentDescription = "On") }
+                                } else {
+                                    null
+                                },
+                                text = { Text("Show Grid Dots") },
+                                onClick = {
+                                    showAddMenu = false
+                                    viewModel.updateSettings { current ->
+                                        current.copy(
+                                            appearance = current.appearance.copy(canvasGridDots = !gridDotsShown)
+                                        )
                                     }
                                 }
                             )
@@ -596,8 +619,8 @@ fun CanvasScreen(
                     }
                 }
         ) {
-            // 1. Adaptive dot-grid background
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            // 1. Adaptive dot-grid background ("Show Grid Dots")
+            if (gridDotsShown) Canvas(modifier = Modifier.fillMaxSize()) {
                 var step = 28f * density.density * zoom
                 while (step < 32f) step *= 2f
                 while (step > 128f) step /= 2f

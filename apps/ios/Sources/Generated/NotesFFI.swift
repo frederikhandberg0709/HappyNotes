@@ -3643,12 +3643,13 @@ public struct AppearanceSettingsDto: Equatable, Hashable {
     public var canvasHoverLabels: Bool
     public var canvasHoverScale: Bool
     public var canvasObjectGuidelines: Bool
+    public var canvasGridDots: Bool
     public var canvasMarkdownSyntax: Bool
     public var canvasCornerRadius: Int32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(windowStyle: WindowStyleDto, theme: ThemeModeDto, lightBackgrounds: BackgroundShadesDto, darkBackgrounds: BackgroundShadesDto, panelBackgroundOpacity: Double, primaryColor: String, blurBackgroundOpacity: Double?, glassTint: Double, hoverBackgroundOpacity: Double, selectedBackgroundOpacity: Double, clickBackgroundOpacity: Double, preferredSidebarWidth: Int32, sidebarShown: Bool, canvasHoverLabels: Bool, canvasHoverScale: Bool, canvasObjectGuidelines: Bool, canvasMarkdownSyntax: Bool, canvasCornerRadius: Int32) {
+    public init(windowStyle: WindowStyleDto, theme: ThemeModeDto, lightBackgrounds: BackgroundShadesDto, darkBackgrounds: BackgroundShadesDto, panelBackgroundOpacity: Double, primaryColor: String, blurBackgroundOpacity: Double?, glassTint: Double, hoverBackgroundOpacity: Double, selectedBackgroundOpacity: Double, clickBackgroundOpacity: Double, preferredSidebarWidth: Int32, sidebarShown: Bool, canvasHoverLabels: Bool, canvasHoverScale: Bool, canvasObjectGuidelines: Bool, canvasGridDots: Bool, canvasMarkdownSyntax: Bool, canvasCornerRadius: Int32) {
         self.windowStyle = windowStyle
         self.theme = theme
         self.lightBackgrounds = lightBackgrounds
@@ -3665,6 +3666,7 @@ public struct AppearanceSettingsDto: Equatable, Hashable {
         self.canvasHoverLabels = canvasHoverLabels
         self.canvasHoverScale = canvasHoverScale
         self.canvasObjectGuidelines = canvasObjectGuidelines
+        self.canvasGridDots = canvasGridDots
         self.canvasMarkdownSyntax = canvasMarkdownSyntax
         self.canvasCornerRadius = canvasCornerRadius
     }
@@ -3701,6 +3703,7 @@ public struct FfiConverterTypeAppearanceSettingsDto: FfiConverterRustBuffer {
                 canvasHoverLabels: FfiConverterBool.read(from: &buf), 
                 canvasHoverScale: FfiConverterBool.read(from: &buf), 
                 canvasObjectGuidelines: FfiConverterBool.read(from: &buf), 
+                canvasGridDots: FfiConverterBool.read(from: &buf), 
                 canvasMarkdownSyntax: FfiConverterBool.read(from: &buf), 
                 canvasCornerRadius: FfiConverterInt32.read(from: &buf)
         )
@@ -3723,6 +3726,7 @@ public struct FfiConverterTypeAppearanceSettingsDto: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canvasHoverLabels, into: &buf)
         FfiConverterBool.write(value.canvasHoverScale, into: &buf)
         FfiConverterBool.write(value.canvasObjectGuidelines, into: &buf)
+        FfiConverterBool.write(value.canvasGridDots, into: &buf)
         FfiConverterBool.write(value.canvasMarkdownSyntax, into: &buf)
         FfiConverterInt32.write(value.canvasCornerRadius, into: &buf)
     }

@@ -6933,6 +6933,8 @@ data class AppearanceSettingsDto (
     , 
     var `canvasObjectGuidelines`: kotlin.Boolean
     , 
+    var `canvasGridDots`: kotlin.Boolean
+    , 
     var `canvasMarkdownSyntax`: kotlin.Boolean
     , 
     var `canvasCornerRadius`: kotlin.Int
@@ -6969,6 +6971,7 @@ public object FfiConverterTypeAppearanceSettingsDto: FfiConverterRustBuffer<Appe
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterInt.read(buf),
         )
     }
@@ -6990,6 +6993,7 @@ public object FfiConverterTypeAppearanceSettingsDto: FfiConverterRustBuffer<Appe
             FfiConverterBoolean.allocationSize(value.`canvasHoverLabels`) +
             FfiConverterBoolean.allocationSize(value.`canvasHoverScale`) +
             FfiConverterBoolean.allocationSize(value.`canvasObjectGuidelines`) +
+            FfiConverterBoolean.allocationSize(value.`canvasGridDots`) +
             FfiConverterBoolean.allocationSize(value.`canvasMarkdownSyntax`) +
             FfiConverterInt.allocationSize(value.`canvasCornerRadius`)
     )
@@ -7011,6 +7015,7 @@ public object FfiConverterTypeAppearanceSettingsDto: FfiConverterRustBuffer<Appe
             FfiConverterBoolean.write(value.`canvasHoverLabels`, buf)
             FfiConverterBoolean.write(value.`canvasHoverScale`, buf)
             FfiConverterBoolean.write(value.`canvasObjectGuidelines`, buf)
+            FfiConverterBoolean.write(value.`canvasGridDots`, buf)
             FfiConverterBoolean.write(value.`canvasMarkdownSyntax`, buf)
             FfiConverterInt.write(value.`canvasCornerRadius`, buf)
     }

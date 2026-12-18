@@ -205,6 +205,34 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            // Canvas
+            SectionHeader("Canvas")
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Show Grid Dots", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Draw a grid of dots behind the objects on the canvas. The grid moves and zooms with the canvas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.appearance.canvasGridDots,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { current ->
+                            current.copy(appearance = current.appearance.copy(canvasGridDots = checked))
+                        }
+                    }
+                )
+            }
+
+            HorizontalDivider()
+
             // Media
             SectionHeader("Media Storage")
             FlowRow(

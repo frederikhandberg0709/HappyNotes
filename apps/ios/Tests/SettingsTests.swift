@@ -111,7 +111,7 @@ final class SettingsTests: XCTestCase {
         let screen = SettingsViewController(store: store)
         host(screen)
 
-        XCTAssertEqual(screen.visibleRowIDsForTesting.count, 8)
+        XCTAssertEqual(screen.visibleRowIDsForTesting.count, 9)
 
         screen.setSearchQueryForTesting("theme")
         XCTAssertEqual(screen.visibleRowIDsForTesting, [.theme])
@@ -125,7 +125,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(screen.emptyStateTextForTesting, "No Matching Settings")
 
         screen.setSearchQueryForTesting("")
-        XCTAssertEqual(screen.visibleRowIDsForTesting.count, 8)
+        XCTAssertEqual(screen.visibleRowIDsForTesting.count, 9)
         XCTAssertNil(screen.emptyStateTextForTesting)
     }
 
