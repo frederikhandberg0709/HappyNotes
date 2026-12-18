@@ -47,6 +47,7 @@ fn compile_shaders(out_dir: &Path) -> PathBuf {
 
     let shaders = [
         "shaders/content_mask.frag",
+        "shaders/canvas_grid_dots.frag",
         "shaders/folder_glass.frag",
         "shaders/kawase_blur.frag",
         "shaders/progressive_blur.frag",

@@ -48,6 +48,8 @@ class AppearanceSettings : public QObject {
     Q_PROPERTY(bool canvasHoverScale READ canvasHoverScale WRITE setCanvasHoverScale NOTIFY canvasHoverScaleChanged)
     // Shows Figma-style alignment and spacing guidelines and snaps objects while moving or resizing.
     Q_PROPERTY(bool canvasObjectGuidelines READ canvasObjectGuidelines WRITE setCanvasObjectGuidelines NOTIFY canvasObjectGuidelinesChanged)
+    // Draws a dot grid behind the objects on the canvas.
+    Q_PROPERTY(bool canvasGridDots READ canvasGridDots WRITE setCanvasGridDots NOTIFY canvasGridDotsChanged)
     // When off, canvas text objects keep Markdown markers hidden even at the caret.
     Q_PROPERTY(bool canvasMarkdownSyntax READ canvasMarkdownSyntax WRITE setCanvasMarkdownSyntax NOTIFY canvasMarkdownSyntaxChanged)
     // Corner radius of canvas objects at 100% zoom, in pixels.
@@ -115,6 +117,8 @@ public:
     void setCanvasHoverScale(bool enabled);
     bool canvasObjectGuidelines() const { return canvasObjectGuidelines_; }
     void setCanvasObjectGuidelines(bool enabled);
+    bool canvasGridDots() const { return canvasGridDots_; }
+    void setCanvasGridDots(bool enabled);
     bool canvasMarkdownSyntax() const { return canvasMarkdownSyntax_; }
     void setCanvasMarkdownSyntax(bool enabled);
     int canvasCornerRadius() const { return canvasCornerRadius_; }
@@ -146,6 +150,7 @@ signals:
     void canvasHoverLabelsChanged();
     void canvasHoverScaleChanged();
     void canvasObjectGuidelinesChanged();
+    void canvasGridDotsChanged();
     void canvasMarkdownSyntaxChanged();
     void canvasCornerRadiusChanged();
     void backdropChanged();
@@ -188,6 +193,7 @@ private:
     bool canvasHoverLabels_;
     bool canvasHoverScale_;
     bool canvasObjectGuidelines_;
+    bool canvasGridDots_;
     bool canvasMarkdownSyntax_;
     int canvasCornerRadius_;
     bool nativeBlurAvailable_;

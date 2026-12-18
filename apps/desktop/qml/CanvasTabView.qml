@@ -2642,6 +2642,41 @@ FocusScope {
             visible: !root.snapshotMode && !AppearanceSettings.translucent
         }
 
+        ShaderEffect {
+            id: gridDots
+            anchors.fill: parent
+            anchors.topMargin: -root.topInset
+            visible: AppearanceSettings.canvasGridDots && !root.snapshotMode
+            // Dots sit 28 canvas units apart, doubled or halved as needed to stay 20–40 px
+            // apart on screen. Halving fades the in-between dots in, so zooming never pops.
+            readonly property real fineSpacing: {
+                let step = 28 * root.zoom
+                while (step < 20)
+                    step *= 2
+                while (step >= 40)
+                    step /= 2
+                return step
+            }
+            readonly property real coarseSpacing: fineSpacing * 2
+            function wrap(value) {
+                return ((value % coarseSpacing) + coarseSpacing) % coarseSpacing
+            }
+
+            property size itemSize: Qt.size(width, height)
+            // The canvas origin on screen, reduced to one coarse cell to keep the shader's
+            // numbers small however far the canvas is panned.
+            property point origin: Qt.point(wrap(root.offsetX), wrap(root.offsetY + root.topInset))
+            property real spacing: fineSpacing
+            property real fineOpacity: {
+                const t = Math.max(0, Math.min(1, (fineSpacing - 20) / 8))
+                return t * t * (3 - 2 * t)
+            }
+            property real dotRadius: Math.max(0.75, Math.min(1.5, 1.1 * Math.sqrt(root.zoom)))
+            property real dotOpacity: AppearanceSettings.darkTheme ? 0.16 : 0.14
+            property color dotColor: colors.windowText
+            fragmentShader: "qrc:/qt/qml/Notes/Editor/shaders/canvas_grid_dots.frag.qsb"
+        }
+
         WheelHandler {
             target: null
             orientation: Qt.Horizontal | Qt.Vertical

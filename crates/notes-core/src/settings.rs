@@ -271,6 +271,7 @@ pub struct AppearanceSettings {
     pub canvas_hover_labels: bool,
     pub canvas_hover_scale: bool,
     pub canvas_object_guidelines: bool,
+    pub canvas_grid_dots: bool,
     pub canvas_markdown_syntax: bool,
     pub canvas_corner_radius: i32,
 }
@@ -294,6 +295,7 @@ impl Default for AppearanceSettings {
             canvas_hover_labels: true,
             canvas_hover_scale: true,
             canvas_object_guidelines: true,
+            canvas_grid_dots: true,
             canvas_markdown_syntax: true,
             canvas_corner_radius: DEFAULT_CANVAS_CORNER_RADIUS,
         }

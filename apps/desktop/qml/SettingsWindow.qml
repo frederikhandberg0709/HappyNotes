@@ -1577,6 +1577,26 @@ AppearanceWindow {
 
                         SettingsGroup {
                             page: SettingsWindow.Canvas
+                            title: qsTr("Background")
+
+                            SettingRow {
+                                id: canvasGridDotsRow
+                                title: qsTr("Show grid dots")
+                                description: qsTr("Draw a grid of dots behind the objects on the canvas. The grid moves and zooms with the canvas.")
+                                searchKeywords: qsTr("canvas grid dots dotted background pattern")
+                                controlWidth: 72
+
+                                Switch {
+                                    Layout.alignment: Qt.AlignRight
+                                    checked: AppearanceSettings.canvasGridDots
+                                    onToggled: AppearanceSettings.canvasGridDots = checked
+                                    Accessible.name: canvasGridDotsRow.title
+                                }
+                            }
+                        }
+
+                        SettingsGroup {
+                            page: SettingsWindow.Canvas
                             title: qsTr("Objects")
 
                             SettingRow {

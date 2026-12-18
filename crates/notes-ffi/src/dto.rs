@@ -587,6 +587,8 @@ impl From<AppearanceSettingsDto> for AppearanceSettings {
             canvas_hover_labels: value.canvas_hover_labels,
             canvas_hover_scale: value.canvas_hover_scale,
             canvas_object_guidelines: value.canvas_object_guidelines,
+            // Desktop only, so mobile settings leave it at its default.
+            canvas_grid_dots: AppearanceSettings::default().canvas_grid_dots,
             canvas_markdown_syntax: value.canvas_markdown_syntax,
             canvas_corner_radius: value.canvas_corner_radius,
         }

@@ -161,6 +161,7 @@ AppearanceSettings::AppearanceSettings(QObject *parent)
     canvasHoverLabels_ = snapshot.canvas_hover_labels;
     canvasHoverScale_ = snapshot.canvas_hover_scale;
     canvasObjectGuidelines_ = snapshot.canvas_object_guidelines;
+    canvasGridDots_ = snapshot.canvas_grid_dots;
     canvasMarkdownSyntax_ = snapshot.canvas_markdown_syntax;
     canvasCornerRadius_ = snapshot.canvas_corner_radius;
 
@@ -199,6 +200,7 @@ void AppearanceSettings::persist()
     snapshot.canvas_hover_labels = canvasHoverLabels_;
     snapshot.canvas_hover_scale = canvasHoverScale_;
     snapshot.canvas_object_guidelines = canvasObjectGuidelines_;
+    snapshot.canvas_grid_dots = canvasGridDots_;
     snapshot.canvas_markdown_syntax = canvasMarkdownSyntax_;
     snapshot.canvas_corner_radius = canvasCornerRadius_;
 
@@ -223,6 +225,7 @@ void AppearanceSettings::persist()
     canvasHoverLabels_ = saved.canvas_hover_labels;
     canvasHoverScale_ = saved.canvas_hover_scale;
     canvasObjectGuidelines_ = saved.canvas_object_guidelines;
+    canvasGridDots_ = saved.canvas_grid_dots;
     canvasMarkdownSyntax_ = saved.canvas_markdown_syntax;
     canvasCornerRadius_ = saved.canvas_corner_radius;
 }
@@ -276,6 +279,16 @@ void AppearanceSettings::setCanvasObjectGuidelines(bool enabled)
     canvasObjectGuidelines_ = enabled;
     persist();
     emit canvasObjectGuidelinesChanged();
+}
+
+void AppearanceSettings::setCanvasGridDots(bool enabled)
+{
+    if (canvasGridDots_ == enabled)
+        return;
+
+    canvasGridDots_ = enabled;
+    persist();
+    emit canvasGridDotsChanged();
 }
 
 void AppearanceSettings::setCanvasCornerRadius(int radius)

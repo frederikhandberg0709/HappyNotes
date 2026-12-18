@@ -3745,6 +3745,13 @@ AppearanceWindow {
                 onTriggered: AppearanceSettings.canvasObjectGuidelines = checked
             }
             Action {
+                text: qsTr("Show Grid Dots")
+                enabled: window.active && !window.modalBlocked
+                checkable: true
+                checked: AppearanceSettings.canvasGridDots
+                onTriggered: AppearanceSettings.canvasGridDots = checked
+            }
+            Action {
                 text: qsTr("Show Minimap")
                 enabled: window.active && !window.modalBlocked
                 checkable: true

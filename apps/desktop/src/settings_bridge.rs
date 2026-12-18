@@ -84,6 +84,7 @@ mod ffi {
         canvas_hover_labels: bool,
         canvas_hover_scale: bool,
         canvas_object_guidelines: bool,
+        canvas_grid_dots: bool,
         canvas_markdown_syntax: bool,
         canvas_corner_radius: i32,
     }
@@ -298,6 +299,7 @@ fn appearance_to_snapshot(s: &AppearanceSettings) -> ffi::AppearanceSettingsSnap
         canvas_hover_labels: s.canvas_hover_labels,
         canvas_hover_scale: s.canvas_hover_scale,
         canvas_object_guidelines: s.canvas_object_guidelines,
+        canvas_grid_dots: s.canvas_grid_dots,
         canvas_markdown_syntax: s.canvas_markdown_syntax,
         canvas_corner_radius: s.canvas_corner_radius,
     }
@@ -329,6 +331,7 @@ fn appearance_from_snapshot(s: &ffi::AppearanceSettingsSnapshot) -> AppearanceSe
         canvas_hover_labels: s.canvas_hover_labels,
         canvas_hover_scale: s.canvas_hover_scale,
         canvas_object_guidelines: s.canvas_object_guidelines,
+        canvas_grid_dots: s.canvas_grid_dots,
         canvas_markdown_syntax: s.canvas_markdown_syntax,
         canvas_corner_radius: s.canvas_corner_radius,
     }
