@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -588,6 +589,7 @@ final class CanvasViewController: UIViewController {
 
         let bgContextMenu = UIContextMenuInteraction(delegate: self)
         viewportContainer.addInteraction(bgContextMenu)
+        viewportContainer.addInteraction(UIDropInteraction(delegate: self))
     }
 
     private func configureFloatingToolbar() {
@@ -1492,11 +1494,12 @@ final class CanvasViewController: UIViewController {
         return true
     }
 
-    /// Whether Paste has something to insert: copied cards, or text / a URL to turn into a card.
     /// Checks types only, so it never triggers the system paste prompt.
     private var canPasteFromClipboard: Bool {
         let pasteboard = UIPasteboard.general
-        return pasteboard.contains(pasteboardTypes: [Self.pasteboardType]) || pasteboard.hasStrings || pasteboard.hasURLs
+        return pasteboard.contains(pasteboardTypes: [Self.pasteboardType])
+            || pasteboard.hasStrings || pasteboard.hasURLs || pasteboard.hasImages
+            || pasteboard.types.contains { Self.mediaType($0) != nil }
     }
 
     func pasteFromClipboard(at worldPoint: CGPoint?) {
@@ -1522,6 +1525,12 @@ final class CanvasViewController: UIViewController {
                 showErrorAlert(title: "Could Not Paste", message: error.localizedDescription)
                 return
             }
+        }
+
+        let media = UIPasteboard.general.itemProviders.filter(Self.canImportMedia)
+        if !media.isEmpty {
+            importMedia(media, at: target)
+            return
         }
 
         if let str = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
@@ -2515,72 +2524,106 @@ extension CanvasViewController: PHPickerViewControllerDelegate {
         dismiss(animated: true)
         let targetPoint = pendingInsertWorldPoint
         pendingInsertWorldPoint = nil
-        let providers = results.map(\.itemProvider)
+        importMedia(results.map(\.itemProvider), at: targetPoint)
+    }
+}
 
-        Task { @MainActor [weak self] in
-            // Load them all at once (some may still be downloading from iCloud),
-            // then import and insert them in the order they were picked.
-            let staged = await withTaskGroup(of: (Int, URL?).self) { group in
-                for (index, provider) in providers.enumerated() {
-                    group.addTask { (index, await Self.stagePickedMedia(provider)) }
-                }
-                var staged = [URL?](repeating: nil, count: providers.count)
-                for await (index, url) in group {
-                    staged[index] = url
-                }
-                return staged.compactMap { $0 }
-            }
-            defer {
-                for url in staged {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-            guard let self else { return }
+extension CanvasViewController: UIDropInteractionDelegate {
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+        self.session != nil && session.items.contains { Self.canImportMedia($0.itemProvider) }
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: .copy)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+        let target = screenToWorld(session.location(in: viewportContainer))
+        importMedia(session.items.map(\.itemProvider).filter(Self.canImportMedia), at: target)
+    }
+
+    private nonisolated static func mediaType(_ identifier: String) -> UTType? {
+        guard let type = UTType(identifier),
+              type.conforms(to: .movie) || type.conforms(to: .video) || type.conforms(to: .image)
+        else { return nil }
+        return type
+    }
+
+    private static func canImportMedia(_ provider: NSItemProvider) -> Bool {
+        provider.registeredTypeIdentifiers.contains { mediaType($0) != nil || $0 == UTType.fileURL.identifier }
+    }
+
+    @discardableResult
+    func importMedia(_ providers: [NSItemProvider], at targetPoint: CGPoint?) -> Task<Void, Never> {
+        // Start every load before performDrop returns, while the drop grants access.
+        let loads = providers.map(Self.stageMedia)
+        return Task { @MainActor [weak self] in
             var paths: [String] = []
             var failure: Error?
-            for url in staged {
-                do {
-                    let imported = try await self.store.importLocalMedia(
-                        sourcePath: url.path,
-                        targetDocumentPath: self.canvasPath
-                    )
-                    paths.append(imported.path)
-                } catch {
-                    failure = error
+            // Consume in source order even when iCloud finishes downloads out of order.
+            for load in loads {
+                for await result in load {
+                    do {
+                        let url = try result.get()
+                        defer { try? FileManager.default.removeItem(at: url) }
+                        guard let self else { continue }
+                        let imported = try await store.importLocalMedia(
+                            sourcePath: url.path,
+                            targetDocumentPath: canvasPath
+                        )
+                        paths.append(imported.path)
+                    } catch {
+                        failure = error
+                    }
                 }
             }
-            self.insertFileCards(paths, at: targetPoint)
+            self?.insertFileCards(paths, at: targetPoint)
             if let failure {
-                self.showErrorAlert(title: "Media Import Failed", message: failure.localizedDescription)
+                self?.showErrorAlert(title: "Media Import Failed", message: failure.localizedDescription)
             }
         }
     }
 
-    /// Copies a picked photo or video out of the photo library into a temporary
-    /// file (the provider's own copy is deleted when its callback returns).
-    private nonisolated static func stagePickedMedia(_ provider: NSItemProvider) async -> URL? {
-        let typeID: String
-        if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-            typeID = UTType.movie.identifier
-        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            typeID = UTType.image.identifier
-        } else {
-            return nil
-        }
-        return await withCheckedContinuation { continuation in
-            provider.loadFileRepresentation(forTypeIdentifier: typeID) { tempURL, _ in
-                guard let tempURL else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let ext = tempURL.pathExtension.isEmpty ? "png" : tempURL.pathExtension
-                let staged = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("canvas_import_\(UUID().uuidString).\(ext)")
-                do {
-                    try FileManager.default.copyItem(at: tempURL, to: staged)
-                    continuation.resume(returning: staged)
-                } catch {
-                    continuation.resume(returning: nil)
+    private static func stageMedia(_ provider: NSItemProvider) -> AsyncStream<Result<URL, Error>> {
+        let types = provider.registeredTypeIdentifiers.compactMap(mediaType)
+        // Movies can also offer a still preview.
+        let type = types.first { !$0.conforms(to: .image) } ?? types.first
+        return AsyncStream { stream in
+            // The provider can delete its temporary file as soon as the callback returns.
+            let stage: @Sendable (URL?, Error?) -> Void = { url, error in
+                stream.yield(Result {
+                    guard let url, url.isFileURL else { throw error ?? CocoaError(.fileReadUnknown) }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let sourceType = UTType(filenameExtension: url.pathExtension).flatMap { Self.mediaType($0.identifier) }
+                    guard let format = type ?? sourceType else { throw CocoaError(.fileReadUnknown) }
+                    let base = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("canvas_import_\(UUID().uuidString)")
+                    // The shared importer doesn't accept HEIC or TIFF.
+                    if format.conforms(to: .image),
+                       let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                       let identifier = CGImageSourceGetType(source),
+                       let imageType = UTType(identifier as String),
+                       [.heic, .heif, .tiff, .bmp].contains(imageType) {
+                        guard let data = UIImage(contentsOfFile: url.path)?.pngData() else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        let staged = base.appendingPathExtension("png")
+                        try data.write(to: staged, options: .atomic)
+                        return staged
+                    }
+                    let staged = base.appendingPathExtension(format.preferredFilenameExtension ?? sourceType?.preferredFilenameExtension ?? "dat")
+                    try FileManager.default.copyItem(at: url, to: staged)
+                    return staged
+                })
+                stream.finish()
+            }
+            if let type {
+                provider.loadFileRepresentation(forTypeIdentifier: type.identifier, completionHandler: stage)
+            } else {
+                // Files may supply only a security-scoped file URL.
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                    stage(item as? URL ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }, error)
                 }
             }
         }

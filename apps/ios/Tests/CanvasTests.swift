@@ -1,3 +1,5 @@
+import UIKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import HappyNotes
 
@@ -109,6 +111,44 @@ final class CanvasTests: XCTestCase {
         let back = vc.screenToWorld(screenPt)
         XCTAssertEqual(back.x, worldPt.x, accuracy: 0.001)
         XCTAssertEqual(back.y, worldPt.y, accuracy: 0.001)
+    }
+
+    func testCanvasImportsClipboardImageAndFileVideoInOrder() async throws {
+        let entry = try await store.createCanvasFile(in: spacePath)
+        let vc = CanvasViewController(store: store, canvasPath: entry.path, spaceRootPath: spacePath)
+        vc.loadViewIfNeeded()
+        await vc.loadCanvasSession()
+
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        let image = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
+        // A QuickTime header is sufficient for the importer's format check.
+        let movie = Data([0, 0, 0, 20]) + Data("ftypqt  ".utf8) + Data(repeating: 0, count: 8)
+        let source = tempDir.appendingPathComponent("clip.mov")
+        try movie.write(to: source)
+        let video = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
+        video.registerFileRepresentation(forTypeIdentifier: UTType.quickTimeMovie.identifier,
+                                         fileOptions: [], visibility: .all) { completion in
+            completion(source, false, nil)
+            return nil
+        }
+
+        let file = tempDir.appendingPathComponent("photo.png")
+        try png.write(to: file)
+        let fileURL = NSItemProvider(item: file as NSURL, typeIdentifier: UTType.fileURL.identifier)
+        await vc.importMedia([image, video, fileURL], at: CGPoint(x: 85, y: -30)).value
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.removeItem(at: file)
+        let cards = try XCTUnwrap(vc.canvasState?.cards).sorted { $0.zIndex < $1.zIndex }
+        XCTAssertEqual(cards.map(\.kind), ["image", "video", "image"])
+        XCTAssertEqual(cards.first?.position, CanvasPositionDto(x: 85, y: -30))
+        for (card, expected) in zip(cards, [png, movie, png]) {
+            let path = try XCTUnwrap(card.resolvedPath)
+            XCTAssertTrue(path.hasPrefix(spacePath + "/"))
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), expected)
+        }
     }
 
     func testPanDecelerationCoastsProportionallyToSwipeForceAndStops() {
