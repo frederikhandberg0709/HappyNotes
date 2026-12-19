@@ -1953,6 +1953,35 @@ final class MediaUsagesViewController: UICollectionViewController {
 }
 
 private final class MediaUsageCell: UICollectionViewListCell {
+    private var gridCard: UIView?
+
+    override var isHighlighted: Bool {
+        didSet {
+            guard oldValue != isHighlighted, let gridCard else { return }
+            if UIAccessibility.isReduceMotionEnabled {
+                gridCard.transform = .identity
+                gridCard.alpha = isHighlighted ? 0.8 : 1
+                return
+            }
+            gridCard.alpha = 1
+            let target = isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
+            UIView.animate(
+                withDuration: isHighlighted ? 0.18 : 0.25,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]
+            ) {
+                gridCard.transform = target
+            }
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        gridCard?.layer.removeAllAnimations()
+        gridCard?.transform = .identity
+        gridCard?.alpha = 1
+    }
+
     private let preview = UIImageView()
     private let details = UIListContentView(configuration: .subtitleCell())
     private var path: String?
@@ -1972,9 +2001,13 @@ private final class MediaUsageCell: UICollectionViewListCell {
             ])
             if grid {
                 preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 0.55).isActive = true
-                contentView.layer.cornerRadius = 18
-                contentView.clipsToBounds = true
-                contentView.backgroundColor = .secondarySystemGroupedBackground
+                automaticallyUpdatesBackgroundConfiguration = false
+                backgroundConfiguration = .clear()
+                stack.layer.cornerRadius = 18
+                stack.layer.cornerCurve = .continuous
+                stack.clipsToBounds = true
+                stack.backgroundColor = .secondarySystemGroupedBackground
+                gridCard = stack
             } else {
                 preview.widthAnchor.constraint(equalToConstant: 54).isActive = true
                 preview.heightAnchor.constraint(equalToConstant: 54).isActive = true

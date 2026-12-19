@@ -495,6 +495,29 @@ final class TabsTests: XCTestCase {
         XCTAssertGreaterThan(card.size.height, 160)
         let gridCell = try XCTUnwrap(collection.cellForItem(at: first))
         let preview = try XCTUnwrap(gridCell.contentView.firstSubview(ofType: UIImageView.self))
+        let surface = try XCTUnwrap(preview.superview)
+        // Sample the rendered corner to catch a rectangular UIKit highlight behind the card.
+        func cornerAlpha() throws -> UInt8 {
+            let pixel = try XCTUnwrap(CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            gridCell.layer.render(in: pixel)
+            return try XCTUnwrap(pixel.data).load(fromByteOffset: 3, as: UInt8.self)
+        }
+        XCTAssertEqual(try cornerAlpha(), 0)
+        XCTAssertTrue(surface.clipsToBounds)
+        XCTAssertEqual(surface.layer.cornerRadius, 18)
+        gridCell.isHighlighted = true
+        gridCell.layoutIfNeeded()
+        XCTAssertEqual(try cornerAlpha(), 0)
+        XCTAssertEqual(surface.layer.cornerRadius, 18)
+        XCTAssertFalse(gridCell.automaticallyUpdatesBackgroundConfiguration)
+        if !UIAccessibility.isReduceMotionEnabled {
+            XCTAssertEqual(surface.transform, CGAffineTransform(scaleX: 0.96, y: 0.96))
+        }
+        gridCell.isHighlighted = false
+        XCTAssertEqual(surface.transform, .identity)
         XCTAssertTrue(preview.image === image)
         XCTAssertGreaterThan(preview.bounds.height, 100)
         if sheet.traitCollection.userInterfaceIdiom == .phone {
