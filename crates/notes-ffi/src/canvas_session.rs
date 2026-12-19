@@ -14,9 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     canvas_dto::{
-        CanvasCardDto, CanvasCopyPayloadDto, CanvasGuideResultDto, CanvasPasteResultDto,
-        CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto, CanvasSizeDto,
-        CanvasStateDto, GuideRectDto, NewCanvasCardDto, SpacingGuideDto,
+        CanvasCardDto, CanvasCopyPayloadDto, CanvasGeometryDto, CanvasGuideResultDto,
+        CanvasPasteResultDto, CanvasPositionDto, CanvasRelinkResultDto, CanvasRenameCardResultDto,
+        CanvasSizeDto, CanvasStateDto, GuideRectDto, NewCanvasCardDto, SpacingGuideDto,
     },
     dto::GroupedAttachmentDto,
     error::{parse_uuid, NotesError},
@@ -181,6 +181,28 @@ impl CanvasSession {
                 .store
                 .document
                 .set_geometry(uuid, position.into(), size.into());
+            if changed {
+                s.bump_revision();
+            }
+            changed
+        })
+    }
+
+    /// Sets the geometry of several cards as one undo step (resizing a selection together).
+    /// Nothing changes unless every card can take its new geometry.
+    pub fn set_geometries(&self, changes: Vec<CanvasGeometryDto>) -> Result<bool, NotesError> {
+        let changes = changes
+            .into_iter()
+            .map(|change| {
+                Ok((
+                    parse_uuid(&change.card_id)?,
+                    change.position.into(),
+                    change.size.into(),
+                ))
+            })
+            .collect::<Result<Vec<_>, NotesError>>()?;
+        self.with_session_mut(|s| {
+            let changed = s.store.document.set_geometries(&changes);
             if changed {
                 s.bump_revision();
             }

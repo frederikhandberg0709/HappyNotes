@@ -17,8 +17,16 @@ protocol CanvasViewControllerDelegate: AnyObject {
 /// themselves, so their buttons, text editing, web views and resize handles get touches.
 /// Touches on empty canvas fall through (`nil`) to the viewport and its gestures.
 final class CanvasWorldView: UIView {
+    /// The box around several selected objects, whose handles sit above every card.
+    weak var groupSelectionView: CanvasGroupSelectionView?
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01 else { return nil }
+        if let group = groupSelectionView,
+           let handle = group.resizeHandle(at: group.convert(point, from: self))
+        {
+            return handle
+        }
         let cards = subviews.reversed().compactMap { $0 as? CanvasCardView }
         // A selected card's resize handles sit on top, even where another card overlaps them.
         for card in cards {
@@ -169,6 +177,8 @@ final class CanvasViewController: UIViewController {
     /// automatically behind the navigation bar title and controls.
     private let viewportContainer = UIScrollView()
     private let worldView = CanvasWorldView()
+    /// The box and handles for resizing several selected objects together.
+    private let groupSelectionView = CanvasGroupSelectionView()
     private let guideOverlay = CanvasGuideOverlayView()
 
     // Floating glass zoom pill
@@ -202,6 +212,7 @@ final class CanvasViewController: UIViewController {
                 self.openFolderID = nil
             }
             updateSelectionBar()
+            updateGroupSelectionBox()
         }
     }
     /// The folder whose cards fan out above it.
@@ -228,7 +239,7 @@ final class CanvasViewController: UIViewController {
     /// Pans the canvas so an opened folder's cards show.
     private var folderRevealClock: CanvasFolderClock?
     /// Selection mode, entered with Select: tapping an object adds it to the selection or
-    /// removes it, and tapping empty canvas keeps the selection. The selection bar at the
+    /// removes it, and tapping empty canvas leaves the mode, like Done. The selection bar at the
     /// bottom shows the count, Select All, the selection's actions and Done.
     private(set) var isSelectionMode = false
     private var excerptCache: [String: String] = [:]
@@ -241,6 +252,7 @@ final class CanvasViewController: UIViewController {
         case panning
         case movingCards(startFrames: [String: CGRect], anchorID: String, initialRect: CGRect)
         case resizingCard(cardID: String, corner: CanvasResizeCorner, initialRect: CGRect)
+        case resizingGroup(corner: CanvasResizeCorner, start: [String: GroupResizeStart], groupRect: CGRect, minScale: CGFloat)
         case marquee(startPoint: CGPoint)
         case draggingFolderMember(folderID: String)
         case scrollingFolderFan(folderID: String)
@@ -647,6 +659,13 @@ final class CanvasViewController: UIViewController {
         worldView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         worldView.clipsToBounds = false
         viewportContainer.addSubview(worldView)
+
+        groupSelectionView.isHidden = true
+        groupSelectionView.onDragHandle = { [weak self] corner, gesture in
+            self?.handleGroupResize(corner: corner, gesture: gesture)
+        }
+        worldView.addSubview(groupSelectionView)
+        worldView.groupSelectionView = groupSelectionView
 
         flightLayerView.layer.anchorPoint = .zero
         flightLayerView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -1119,6 +1138,29 @@ final class CanvasViewController: UIViewController {
             view.folderView?.flights = flightPhases
             view.canvasZoom = zoomScale
         }
+        updateGroupSelectionBox()
+    }
+
+    /// Fits the group box around the selection when several objects are selected, above every
+    /// card. Hidden for a single object (which has its own handles), while an open folder's
+    /// cards fan out over the selection, or while a selected object flies to or from a folder.
+    private func updateGroupSelectionBox() {
+        guard isViewLoaded else { return }
+        let views = selectedCardIDs.compactMap { cardViews[$0] }
+        let shows = selectedCardIDs.count > 1
+            && views.count == selectedCardIDs.count
+            && !(openFolderID.map(selectedCardIDs.contains) ?? false)
+            && !selectedCardIDs.contains(where: { flightPhases[$0] != nil })
+        guard shows else {
+            groupSelectionView.isHidden = true
+            return
+        }
+        groupSelectionView.canvasZoom = zoomScale
+        groupSelectionView.selectionRect = views
+            .map { $0.visibleFrame(for: $0.frame) }
+            .reduce(CGRect.null) { $0.union($1) }
+        groupSelectionView.isHidden = false
+        worldView.bringSubviewToFront(groupSelectionView)
     }
 
     private func excerptForCard(_ card: CanvasCardDto) -> String? {
@@ -1291,7 +1333,8 @@ final class CanvasViewController: UIViewController {
         let loc = gesture.location(in: viewportContainer)
         endAnyActiveTextEditing()
         // In selection mode, or with Shift or Command held (iPad keyboard), a tap adds the
-        // object to the selection or removes it, and a tap on empty canvas keeps the selection.
+        // object to the selection or removes it. In selection mode, a tap on empty canvas acts
+        // like Done; outside it, a Shift- or Command-tap there keeps the selection.
         let toggles = isSelectionMode || !gesture.modifierFlags.isDisjoint(with: [.shift, .command])
         if !toggles, let member = folderMemberHit(at: loc) {
             activateFolderMember(member.card)
@@ -1316,6 +1359,8 @@ final class CanvasViewController: UIViewController {
             if toggles {
                 UISelectionFeedbackGenerator().selectionChanged()
             }
+        } else if isSelectionMode {
+            setSelectionMode(false)
         } else if !toggles {
             selectedCardIDs.removeAll()
         }
@@ -1490,6 +1535,7 @@ final class CanvasViewController: UIViewController {
                         cardViews[id]?.frame = frame.offsetBy(dx: rawDx, dy: rawDy)
                     }
                 }
+                updateGroupSelectionBox()
                 updateDropFolder(at: loc, movingIDs: Set(startFrames.keys))
 
             case .draggingFolderMember(let folderID):
@@ -2765,7 +2811,11 @@ extension CanvasViewController: UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if let touched = touch.view, touched.isDescendant(of: toolbarBlur) || touched.isDescendant(of: selectionBar) {
+        if let touched = touch.view,
+           touched.isDescendant(of: toolbarBlur)
+            || touched.isDescendant(of: selectionBar)
+            || touched.isDescendant(of: groupSelectionView)
+        {
             return false
         }
         if let touched = touch.view, let card = cardView(containing: touched) {
@@ -2822,6 +2872,9 @@ extension CanvasViewController: CanvasCardViewDelegate {
 
     func canvasCardViewDidUpdateMediaAspect(_ cardView: CanvasCardView) {
         mediaAspects[cardView.card.id] = cardView.mediaAspect
+        if selectedCardIDs.contains(cardView.card.id) {
+            updateGroupSelectionBox()
+        }
     }
 
     func canvasCardViewDidRequestFetchLinkPreview(_ cardView: CanvasCardView) {
@@ -2943,14 +2996,15 @@ extension CanvasViewController: CanvasCardViewDelegate {
         from initial: CGRect,
         corner: CanvasResizeCorner,
         dx: CGFloat,
-        dy: CGFloat
+        dy: CGFloat,
+        minimumScale: CGFloat? = nil
     ) -> CGRect {
         guard initial.width > 0, initial.height > 0 else { return initial }
         let axisX = CGFloat(corner.edgeX) * initial.width
         let axisY = CGFloat(corner.edgeY) * initial.height
         let outward = (dx * axisX + dy * axisY) / (axisX * axisX + axisY * axisY)
         // Desktop's smallest object is 48 × 36; one already smaller can still grow.
-        let minScale = min(1, max(48 / initial.width, 36 / initial.height))
+        let minScale = minimumScale ?? Self.minimumScale(for: initial.size, minimum: Self.smallestObjectSize)
         var scale = max(minScale, 1 + outward)
 
         if guidesActive, let session, let snapped = try? session.snapUniformResize(
@@ -3022,6 +3076,133 @@ extension CanvasViewController: CanvasCardViewDelegate {
         default:
             break
         }
+    }
+
+    // MARK: Group resize
+
+    /// Desktop's smallest object.
+    private static let smallestObjectSize = CGSize(width: 48, height: 36)
+
+    /// The smallest an object of `kind` may be scaled to. Notes and websites have a minimum
+    /// size in notes-core (scaled with their content), which rejects smaller ones.
+    private static func minimumSize(for card: CanvasCardDto) -> CGSize {
+        let contentScale = CGFloat(card.contentScale > 0 ? card.contentScale : 1)
+        switch card.kind {
+        case "markdown", "note": return CGSize(width: 160 * contentScale, height: 120 * contentScale)
+        case "web": return CGSize(width: 200 * contentScale, height: 150 * contentScale)
+        default: return smallestObjectSize
+        }
+    }
+
+    /// The smallest scale that keeps `size` at least `minimum`; 1 for a size already smaller,
+    /// which can still grow.
+    private static func minimumScale(for size: CGSize, minimum: CGSize) -> CGFloat {
+        guard size.width > 0, size.height > 0 else { return 1 }
+        return min(1, max(minimum.width / size.width, minimum.height / size.height))
+    }
+
+    /// An object's frame and visible part when a group resize began.
+    struct GroupResizeStart {
+        let frame: CGRect
+        let visible: CGRect
+        let minimum: CGSize
+    }
+
+    /// Scales the selection together by a corner of its box, about the opposite corner, like
+    /// a single object of media: every object keeps its proportions and its place in the group.
+    /// The box snaps to other objects' edges, and the whole resize is one undo step.
+    private func handleGroupResize(corner: CanvasResizeCorner, gesture: UIPanGestureRecognizer) {
+        let translation = gesture.translation(in: viewportContainer)
+
+        switch gesture.state {
+        case .began:
+            stopPanDeceleration()
+            endAnyActiveTextEditing()
+            var start: [String: GroupResizeStart] = [:]
+            var minScale: CGFloat = 0
+            for id in selectedCardIDs {
+                guard let view = cardViews[id] else { continue }
+                let minimum = Self.minimumSize(for: view.card)
+                start[id] = GroupResizeStart(
+                    frame: view.frame,
+                    visible: view.visibleFrame(for: view.frame),
+                    minimum: minimum
+                )
+                minScale = max(minScale, Self.minimumScale(for: view.frame.size, minimum: minimum))
+            }
+            let groupRect = start.values.reduce(CGRect.null) { $0.union($1.visible) }
+            guard start.count > 1, !groupRect.isNull, groupRect.width > 0, groupRect.height > 0 else {
+                dragMode = .none
+                return
+            }
+            beginGuides(excluding: Set(start.keys))
+            lastSnappedX = false
+            lastSnappedY = false
+            dragMode = .resizingGroup(corner: corner, start: start, groupRect: groupRect, minScale: minScale)
+
+        case .changed:
+            guard case .resizingGroup(let corner, let start, let groupRect, let minScale) = dragMode else { return }
+            let resized = proportionalResizeRect(
+                from: groupRect,
+                corner: corner,
+                dx: translation.x / zoomScale,
+                dy: translation.y / zoomScale,
+                minimumScale: minScale
+            )
+            let scale = resized.width / groupRect.width
+            // The corner opposite the dragged one stays put.
+            let anchor = CGPoint(
+                x: corner.edgeX < 0 ? groupRect.maxX : groupRect.minX,
+                y: corner.edgeY < 0 ? groupRect.maxY : groupRect.minY
+            )
+            for (id, item) in start {
+                cardViews[id]?.frame = Self.groupScaledFrame(item, scale: scale, anchor: anchor)
+            }
+            updateGroupSelectionBox()
+
+        case .ended, .cancelled, .failed:
+            guard case .resizingGroup(_, let start, _, _) = dragMode else { return }
+            endGuides()
+            dragMode = .none
+            commitGroupGeometry(start)
+
+        default:
+            break
+        }
+    }
+
+    /// Where an object goes when its group scales by `scale` about `anchor`: its visible part
+    /// moves and scales with the group, and its stored frame scales by as much around it.
+    private static func groupScaledFrame(_ item: GroupResizeStart, scale: CGFloat, anchor: CGPoint) -> CGRect {
+        let center = CGPoint(
+            x: anchor.x + (item.visible.midX - anchor.x) * scale,
+            y: anchor.y + (item.visible.midY - anchor.y) * scale
+        )
+        // At the smallest scale, rounding must not take an object below its minimum, which
+        // notes-core would reject. One already smaller doesn't shrink further.
+        let width = max(item.frame.width * scale, min(item.frame.width, item.minimum.width))
+        let height = max(item.frame.height * scale, min(item.frame.height, item.minimum.height))
+        return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+    }
+
+    private func commitGroupGeometry(_ start: [String: GroupResizeStart]) {
+        let changes: [CanvasGeometryDto] = start.compactMap { id, item in
+            guard let frame = cardViews[id]?.frame, frame != item.frame else { return nil }
+            return CanvasGeometryDto(
+                cardId: id,
+                position: CanvasPositionDto(x: Double(frame.minX), y: Double(frame.minY)),
+                size: CanvasSizeDto(width: Double(frame.width), height: Double(frame.height))
+            )
+        }
+        if !changes.isEmpty, let session, (try? session.setGeometries(changes: changes)) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+            return
+        }
+        for (id, item) in start {
+            cardViews[id]?.frame = item.frame
+        }
+        updateGroupSelectionBox()
     }
 }
 
@@ -3290,6 +3471,11 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         cardMenuPreview = nil
         // Leave long presses on text being edited (selection, loupe), a loaded website
         // (link menus) and resize handles (dragging) to those views.
+        if let touched = viewportContainer.hitTest(location, with: nil),
+           touched.isDescendant(of: groupSelectionView)
+        {
+            return nil
+        }
         if let touched = viewportContainer.hitTest(location, with: nil),
            let card = cardView(containing: touched)
         {

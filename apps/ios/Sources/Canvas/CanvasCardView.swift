@@ -112,10 +112,10 @@ final class CanvasCardView: UIView {
     private static let restingBorderWidth: CGFloat = 1
     /// A missing file's amber border is a little heavier, like desktop's, so it stands out.
     private static let missingBorderWidth: CGFloat = 1.5
-    private static let selectionBorderWidth: CGFloat = 2
-    private static let handleDotSize: CGFloat = 12
+    fileprivate static let selectionBorderWidth: CGFloat = 2
+    fileprivate static let handleDotSize: CGFloat = 12
     /// The touch area of a resize handle, centred on its corner.
-    private static let handleTouchSize: CGFloat = 44
+    fileprivate static let handleTouchSize: CGFloat = 44
 
     private(set) var isEditingText = false
     private(set) var isWebActive = false
@@ -236,31 +236,7 @@ final class CanvasCardView: UIView {
         layer.addSublayer(selectionBorder)
 
         for corner in CanvasResizeCorner.allCases {
-            // Sized in screen points; `layoutSubviews` scales it by 1 / zoom.
-            let touch = Self.handleTouchSize
-            let handle = UIView(frame: CGRect(x: 0, y: 0, width: touch, height: touch))
-            handle.backgroundColor = .clear
-            handle.isHidden = true
-
-            let dotSize = Self.handleDotSize
-            let dot = UIView(frame: CGRect(
-                x: (touch - dotSize) / 2,
-                y: (touch - dotSize) / 2,
-                width: dotSize,
-                height: dotSize
-            ))
-            dot.backgroundColor = .systemBackground
-            dot.layer.cornerRadius = dotSize / 2
-            dot.layer.borderWidth = 2
-            dot.layer.shadowColor = UIColor.black.cgColor
-            dot.layer.shadowOpacity = 0.2
-            dot.layer.shadowRadius = 2
-            dot.layer.shadowOffset = CGSize(width: 0, height: 1)
-            dot.layer.borderColor = tintColor.cgColor
-            dot.isUserInteractionEnabled = false
-            dot.tag = 99
-            handle.addSubview(dot)
-
+            let handle = Self.makeResizeHandle(accent: tintColor)
             let pan = UIPanGestureRecognizer(target: self, action: #selector(handleResizePan(_:)))
             handle.addGestureRecognizer(pan)
             addSubview(handle)
@@ -309,6 +285,62 @@ final class CanvasCardView: UIView {
         }
     }
 
+    /// A resize handle: a round dot in a square touch area, sized in screen points (the owner
+    /// scales it by 1 / zoom). The dot has tag 99, for recolouring its border.
+    fileprivate static func makeResizeHandle(accent: UIColor) -> UIView {
+        let touch = handleTouchSize
+        let handle = UIView(frame: CGRect(x: 0, y: 0, width: touch, height: touch))
+        handle.backgroundColor = .clear
+        handle.isHidden = true
+
+        let dotSize = handleDotSize
+        let dot = UIView(frame: CGRect(
+            x: (touch - dotSize) / 2,
+            y: (touch - dotSize) / 2,
+            width: dotSize,
+            height: dotSize
+        ))
+        dot.backgroundColor = .systemBackground
+        dot.layer.cornerRadius = dotSize / 2
+        dot.layer.borderWidth = 2
+        dot.layer.shadowColor = UIColor.black.cgColor
+        dot.layer.shadowOpacity = 0.2
+        dot.layer.shadowRadius = 2
+        dot.layer.shadowOffset = CGSize(width: 0, height: 1)
+        dot.layer.borderColor = accent.cgColor
+        dot.isUserInteractionEnabled = false
+        dot.tag = 99
+        handle.addSubview(dot)
+        return handle
+    }
+
+    /// The handle among `handles` (centred on `corners`, in canvas units) whose touch area,
+    /// a square measured in screen points around its corner, holds `point`; the nearest when
+    /// several do. The areas shrink on a box that is small on screen, so its middle can still
+    /// be grabbed.
+    fileprivate static func handle(
+        at point: CGPoint,
+        in handles: [CanvasResizeCorner: UIView],
+        corners: (CanvasResizeCorner) -> CGPoint,
+        box: CGRect,
+        zoom: CGFloat
+    ) -> UIView? {
+        let shortSide = min(box.width, box.height) * zoom
+        let reach = min(handleTouchSize / 2, max(handleDotSize, shortSide / 3))
+        var best: (handle: UIView, distance: CGFloat)?
+        for (corner, handle) in handles where !handle.isHidden {
+            let corner = corners(corner)
+            let dx = abs(point.x - corner.x) * zoom
+            let dy = abs(point.y - corner.y) * zoom
+            guard dx <= reach, dy <= reach else { continue }
+            let distance = max(dx, dy)
+            if best == nil || distance < best!.distance {
+                best = (handle, distance)
+            }
+        }
+        return best?.handle
+    }
+
     private func cornerPoint(_ corner: CanvasResizeCorner) -> CGPoint {
         let visible = visibleBounds
         return CGPoint(
@@ -345,22 +377,13 @@ final class CanvasCardView: UIView {
     /// middle of the card can still be grabbed to move it.
     func resizeHandle(at point: CGPoint) -> UIView? {
         guard isSelectedCard, showsResizeHandles else { return nil }
-        let zoom = chromeZoom
-        let visible = visibleBounds
-        let shortSide = min(visible.width, visible.height) * zoom
-        let reach = min(Self.handleTouchSize / 2, max(Self.handleDotSize, shortSide / 3))
-        var best: (handle: UIView, distance: CGFloat)?
-        for (corner, handle) in resizeHandles where !handle.isHidden {
-            let corner = cornerPoint(corner)
-            let dx = abs(point.x - corner.x) * zoom
-            let dy = abs(point.y - corner.y) * zoom
-            guard dx <= reach, dy <= reach else { continue }
-            let distance = max(dx, dy)
-            if best == nil || distance < best!.distance {
-                best = (handle, distance)
-            }
-        }
-        return best?.handle
+        return Self.handle(
+            at: point,
+            in: resizeHandles,
+            corners: cornerPoint,
+            box: visibleBounds,
+            zoom: chromeZoom
+        )
     }
 
     /// Classifies a touch whose hit-test view is `view`, a descendant of this card.
@@ -1019,6 +1042,134 @@ extension CanvasCardView: WKNavigationDelegate {
 extension CanvasCardView: UIPointerInteractionDelegate {
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
         UIPointerStyle(effect: .highlight(UITargetedPreview(view: surfaceView)))
+    }
+}
+
+/// The box around several selected objects, with a resize handle at each corner: dragging
+/// one scales the whole selection about the opposite corner. It sits in the canvas's world
+/// view like the cards, and divides its outline and handles by the zoom so they keep the
+/// same size on screen. Only the handles take touches; everything inside goes to the cards.
+final class CanvasGroupSelectionView: UIView {
+    /// Called for each step of a handle's drag.
+    var onDragHandle: ((CanvasResizeCorner, UIPanGestureRecognizer) -> Void)?
+
+    /// The canvas zoom, for the on-screen size of the outline and handles.
+    var canvasZoom: CGFloat = 1 {
+        didSet {
+            guard oldValue != canvasZoom else { return }
+            setNeedsLayout()
+        }
+    }
+
+    /// The selected objects' visible bounds, in canvas units. The box is drawn a little outside.
+    var selectionRect: CGRect = .zero {
+        didSet {
+            guard oldValue != selectionRect else { return }
+            frame = selectionRect
+            setNeedsLayout()
+        }
+    }
+
+    /// The gap between the objects and the box, in screen points, clear of their own borders.
+    private static let padding: CGFloat = 8
+    private static let outlineWidth: CGFloat = 1
+
+    private let outline = CAShapeLayer()
+    private var handles: [CanvasResizeCorner: UIView] = [:]
+    private var chromeZoom: CGFloat { max(canvasZoom, 0.01) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = false
+        outline.fillColor = UIColor.clear.cgColor
+        layer.addSublayer(outline)
+        for corner in CanvasResizeCorner.allCases {
+            let handle = CanvasCardView.makeResizeHandle(accent: tintColor)
+            handle.isHidden = false
+            handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:))))
+            handle.accessibilityLabel = "Resize selection"
+            addSubview(handle)
+            handles[corner] = handle
+        }
+        updateColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateColors()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateColors()
+    }
+
+    /// The box, in this view's coordinates: the selection plus the padding.
+    private var boxRect: CGRect {
+        let inset = Self.padding / chromeZoom
+        return bounds.insetBy(dx: -inset, dy: -inset)
+    }
+
+    private func cornerPoint(_ corner: CanvasResizeCorner) -> CGPoint {
+        let box = boxRect
+        return CGPoint(
+            x: corner.edgeX < 0 ? box.minX : box.maxX,
+            y: corner.edgeY < 0 ? box.minY : box.maxY
+        )
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let width = Self.outlineWidth / chromeZoom
+        outline.frame = bounds
+        outline.lineWidth = width
+        outline.path = UIBezierPath(rect: boxRect.insetBy(dx: width / 2, dy: width / 2)).cgPath
+        CATransaction.commit()
+
+        let scale = CGAffineTransform(scaleX: 1 / chromeZoom, y: 1 / chromeZoom)
+        for (corner, handle) in handles {
+            handle.transform = scale
+            handle.center = cornerPoint(corner)
+        }
+    }
+
+    /// The handle under `point` (in this view's coordinates), if any.
+    func resizeHandle(at point: CGPoint) -> UIView? {
+        guard !isHidden else { return nil }
+        return CanvasCardView.handle(
+            at: point,
+            in: handles,
+            corners: cornerPoint,
+            box: boxRect,
+            zoom: chromeZoom
+        )
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        resizeHandle(at: point)
+    }
+
+    private func updateColors() {
+        let accent = (tintColor ?? .systemBlue).resolvedColor(with: traitCollection)
+        outline.strokeColor = accent.withAlphaComponent(0.8).cgColor
+        for handle in handles.values {
+            handle.viewWithTag(99)?.layer.borderColor = accent.cgColor
+        }
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let handle = gesture.view,
+              let corner = handles.first(where: { $0.value === handle })?.key
+        else {
+            return
+        }
+        onDragHandle?(corner, gesture)
     }
 }
 

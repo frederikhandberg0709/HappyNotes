@@ -543,6 +543,77 @@ impl CanvasDocument {
             })
     }
 
+    /// Sets the geometry of several cards as one edit (one undo step), for resizing a
+    /// selection together. Nothing changes when any card is missing, a geometry is invalid
+    /// or a card would shrink below its minimum size. A folder's contents follow it by as
+    /// much as its middle moves, so they come out where it now is, as they do after a move.
+    pub fn set_geometries(&mut self, changes: &[(Uuid, Position, Size)]) -> bool {
+        let mut updates: HashMap<Uuid, (Position, Size)> = HashMap::new();
+        let mut folder_shifts: HashMap<Uuid, Position> = HashMap::new();
+        for &(id, position, size) in changes {
+            let Some(card) = self.cards().iter().find(|card| card.id == id) else {
+                return false;
+            };
+            if !valid_geometry(position, size) {
+                return false;
+            }
+            if let Some(minimum) = card.minimum_size() {
+                if size.width < card.size.width.min(minimum.width)
+                    || size.height < card.size.height.min(minimum.height)
+                {
+                    return false;
+                }
+            }
+            if card.is_folder() {
+                folder_shifts.insert(
+                    id,
+                    Position {
+                        x: position.x + size.width / 2.0
+                            - (card.position.x + card.size.width / 2.0),
+                        y: position.y + size.height / 2.0
+                            - (card.position.y + card.size.height / 2.0),
+                    },
+                );
+            }
+            updates.insert(id, (position, size));
+        }
+        if updates.is_empty() {
+            return false;
+        }
+        // Folder contents that the selection doesn't also place itself.
+        let mut member_moves: Vec<(usize, Position)> = Vec::new();
+        for (index, card) in self.cards().iter().enumerate() {
+            if updates.contains_key(&card.id) {
+                continue;
+            }
+            let Some(shift) = card
+                .folder_id()
+                .and_then(|folder| folder_shifts.get(&folder))
+            else {
+                continue;
+            };
+            let position = Position {
+                x: card.position.x + shift.x,
+                y: card.position.y + shift.y,
+            };
+            if !valid_geometry(position, card.size) {
+                return false;
+            }
+            member_moves.push((index, position));
+        }
+        self.edit(|cards| {
+            for card in cards.iter_mut() {
+                if let Some(&(position, size)) = updates.get(&card.id) {
+                    card.position = position;
+                    card.size = size;
+                }
+            }
+            for (index, position) in member_moves {
+                cards[index].position = position;
+            }
+        })
+    }
+
     pub fn update_web_card(&mut self, id: Uuid, changes: Map<String, Value>) -> bool {
         if !changes.iter().all(|(key, value)| match key.as_str() {
             "url" => value.as_str().is_some_and(|url| !url.is_empty()),
@@ -1190,6 +1261,106 @@ mod tests {
         ],
         "extra": ["keep"]
     }"##;
+
+    #[test]
+    fn set_geometries_is_one_undo_step_and_all_or_nothing() {
+        let mut document = CanvasDocument::default();
+        let text = document
+            .add(Position { x: 0.0, y: 0.0 }, NewCard::Text("Text"))
+            .unwrap();
+        let note = document
+            .add(
+                Position { x: 400.0, y: 0.0 },
+                NewCard::File {
+                    kind: "markdown",
+                    relative_path: "Note.md",
+                },
+            )
+            .unwrap();
+        let before = document.cards().to_vec();
+
+        // A note below its minimum size rejects the whole batch.
+        assert!(!document.set_geometries(&[
+            (
+                text,
+                Position { x: 10.0, y: 10.0 },
+                Size {
+                    width: 50.0,
+                    height: 50.0
+                }
+            ),
+            (
+                note,
+                Position { x: 200.0, y: 0.0 },
+                Size {
+                    width: 100.0,
+                    height: 100.0
+                }
+            ),
+        ]));
+        assert_eq!(document.cards(), before.as_slice());
+
+        assert!(document.set_geometries(&[
+            (
+                text,
+                Position { x: 0.0, y: 0.0 },
+                Size {
+                    width: 140.0,
+                    height: 60.0
+                }
+            ),
+            (note, Position { x: 200.0, y: 0.0 }, MIN_MARKDOWN_CARD_SIZE),
+        ]));
+        let card = |document: &CanvasDocument, id| {
+            document
+                .cards()
+                .iter()
+                .find(|card| card.id == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            card(&document, text).size,
+            Size {
+                width: 140.0,
+                height: 60.0
+            }
+        );
+        assert_eq!(
+            card(&document, note).position,
+            Position { x: 200.0, y: 0.0 }
+        );
+        assert!(document.undo());
+        assert_eq!(document.cards(), before.as_slice());
+    }
+
+    #[test]
+    fn set_geometries_moves_folder_contents_with_the_folder() {
+        let mut document = CanvasDocument::default();
+        let a = document
+            .add(Position { x: 0.0, y: 0.0 }, NewCard::Text("A"))
+            .unwrap();
+        let b = document
+            .add(Position { x: 300.0, y: 0.0 }, NewCard::Text("B"))
+            .unwrap();
+        let folder = document.group(&HashSet::from([a, b]), 100.0).unwrap();
+        let card = |document: &CanvasDocument, id| {
+            document
+                .cards()
+                .iter()
+                .find(|card| card.id == id)
+                .unwrap()
+                .clone()
+        };
+        let start = card(&document, folder);
+        let start_a = card(&document, a).position;
+        let size = start.size.scaled(2.0);
+        // Doubling about the top-left corner moves the middle by half the old size.
+        assert!(document.set_geometries(&[(folder, start.position, size)]));
+        let moved_a = card(&document, a).position;
+        assert_eq!(moved_a.x, start_a.x + start.size.width / 2.0);
+        assert_eq!(moved_a.y, start_a.y + start.size.height / 2.0);
+    }
 
     #[test]
     fn geometry_edits_preserve_appkit_payloads() {

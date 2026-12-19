@@ -762,6 +762,12 @@ public protocol CanvasSessionProtocol: AnyObject, Sendable {
      */
     func saveWebPreviewBytes(cardId: String, pngBytes: Data) throws  -> String?
     
+    /**
+     * Sets the geometry of several cards as one undo step (resizing a selection together).
+     * Nothing changes unless every card can take its new geometry.
+     */
+    func setGeometries(changes: [CanvasGeometryDto]) throws  -> Bool
+    
     func setGeometry(cardId: String, position: CanvasPositionDto, size: CanvasSizeDto) throws  -> Bool
     
     func setGuideViewport(rect: GuideRectDto) throws 
@@ -1148,6 +1154,20 @@ open func saveWebPreviewBytes(cardId: String, pngBytes: Data)throws  -> String? 
             self.uniffiCloneHandle(),
         FfiConverterString.lower(cardId),
         FfiConverterData.lower(pngBytes),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Sets the geometry of several cards as one undo step (resizing a selection together).
+     * Nothing changes unless every card can take its new geometry.
+     */
+open func setGeometries(changes: [CanvasGeometryDto])throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_canvassession_set_geometries(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeCanvasGeometryDto.lower(changes),uniffiCallStatus
     )
 })
 }
@@ -4217,6 +4237,67 @@ public func FfiConverterTypeCanvasCopyPayloadDto_lift(_ buf: RustBuffer) throws 
 #endif
 @Sendable public func FfiConverterTypeCanvasCopyPayloadDto_lower(_ value: CanvasCopyPayloadDto) -> RustBuffer {
     return FfiConverterTypeCanvasCopyPayloadDto.lower(value)
+}
+
+
+/**
+ * A card's new position and size, for `set_geometries`.
+ */
+public struct CanvasGeometryDto: Equatable, Hashable {
+    public var cardId: String
+    public var position: CanvasPositionDto
+    public var size: CanvasSizeDto
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(cardId: String, position: CanvasPositionDto, size: CanvasSizeDto) {
+        self.cardId = cardId
+        self.position = position
+        self.size = size
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CanvasGeometryDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCanvasGeometryDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CanvasGeometryDto {
+        return
+            try CanvasGeometryDto(
+                cardId: FfiConverterString.read(from: &buf), 
+                position: FfiConverterTypeCanvasPositionDto.read(from: &buf), 
+                size: FfiConverterTypeCanvasSizeDto.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CanvasGeometryDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.cardId, into: &buf)
+        FfiConverterTypeCanvasPositionDto.write(value.position, into: &buf)
+        FfiConverterTypeCanvasSizeDto.write(value.size, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCanvasGeometryDto_lift(_ buf: RustBuffer) throws -> CanvasGeometryDto {
+    return try FfiConverterTypeCanvasGeometryDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCanvasGeometryDto_lower(_ value: CanvasGeometryDto) -> RustBuffer {
+    return FfiConverterTypeCanvasGeometryDto.lower(value)
 }
 
 
@@ -12500,6 +12581,31 @@ fileprivate struct FfiConverterSequenceTypeCanvasCardDto: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCanvasGeometryDto: FfiConverterRustBuffer {
+    typealias SwiftType = [CanvasGeometryDto]
+
+    public static func write(_ value: [CanvasGeometryDto], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCanvasGeometryDto.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CanvasGeometryDto] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CanvasGeometryDto]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCanvasGeometryDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCodeBlockFormatDto: FfiConverterRustBuffer {
     typealias SwiftType = [CodeBlockFormatDto]
 
@@ -13866,6 +13972,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_canvassession_save_web_preview_bytes() != 17827) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_canvassession_set_geometries() != 12978) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_canvassession_set_geometry() != 48268) {

@@ -52,6 +52,14 @@ impl From<CanvasSizeDto> for Size {
     }
 }
 
+/// A card's new position and size, for `set_geometries`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CanvasGeometryDto {
+    pub card_id: String,
+    pub position: CanvasPositionDto,
+    pub size: CanvasSizeDto,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CanvasCardDto {
     pub id: String,
