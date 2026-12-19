@@ -3634,7 +3634,9 @@ FocusScope {
                                         renameStarted = false
                                 }
                                 onActiveFocusChanged: if (!activeFocus && visible) finish(text)
-                                onAccepted: leaveRename(text)
+                                // TextInput lets Return go on to the canvas after accepting, which would open the card.
+                                Keys.onReturnPressed: leaveRename(text)
+                                Keys.onEnterPressed: leaveRename(text)
                                 Keys.onEscapePressed: leaveRename("")
                             }
                         }

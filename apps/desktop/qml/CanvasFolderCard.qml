@@ -528,7 +528,9 @@ Item {
             forceActiveFocus()
         }
         onActiveFocusChanged: if (!activeFocus && visible) finish(text)
-        onAccepted: root.leaveRename(text)
+        // TextInput lets Return go on to the canvas after accepting, which would open the folder.
+        Keys.onReturnPressed: root.leaveRename(text)
+        Keys.onEnterPressed: root.leaveRename(text)
         Keys.onEscapePressed: root.leaveRename("")
     }
 
