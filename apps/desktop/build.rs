@@ -137,6 +137,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/macos_window_menu_stub.cpp");
     println!("cargo:rerun-if-changed=src/macos_video_thumbnail.h");
     println!("cargo:rerun-if-changed=src/macos_video_thumbnail.mm");
+    println!("cargo:rerun-if-changed=src/macos_image_io.h");
+    println!("cargo:rerun-if-changed=src/macos_image_io.json");
+    println!("cargo:rerun-if-changed=src/macos_image_io.mm");
     println!("cargo:rerun-if-changed=src/trackpad_feedback.h");
     println!("cargo:rerun-if-changed=src/trackpad_feedback.mm");
     println!("cargo:rerun-if-changed=src/window_backdrop.h");
@@ -351,10 +354,15 @@ fn main() {
             println!("cargo:rustc-link-lib=framework=AVFoundation");
             println!("cargo:rustc-link-lib=framework=CoreMedia");
             println!("cargo:rustc-link-lib=framework=CoreGraphics");
+            println!("cargo:rustc-link-lib=framework=ImageIO");
             println!("cargo:rustc-link-lib=framework=QuartzCore");
         }
         "windows" => println!("cargo:rustc-link-lib=dwmapi"),
         _ => {}
+    }
+    if target_os == "macos" {
+        // The AVIF image plugin; moc gives it the static plugin entry point media_image.cpp imports.
+        builder = builder.cpp_file("src/macos_image_io.h");
     }
     if kde_backdrop {
         builder = builder.qt_module("Widgets");
@@ -368,6 +376,7 @@ fn main() {
             if target_os == "macos" {
                 cc.file("src/macos_window_menu.mm");
                 cc.file("src/macos_video_thumbnail.mm");
+                cc.file("src/macos_image_io.mm");
                 cc.file("src/media_viewer_scroll.mm");
                 cc.file("src/trackpad_horizontal_swipe.mm");
                 cc.file("src/window_backdrop.mm");

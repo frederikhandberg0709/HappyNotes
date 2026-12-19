@@ -34,10 +34,16 @@
 #include <QUrl>
 #include <QVideoFrame>
 #include <QVideoSink>
+#include <QtPlugin>
 #include <QtQml/qqml.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+
+#ifdef Q_OS_MACOS
+// Lets every QImageReader decode AVIF through ImageIO (see macos_image_io.mm).
+Q_IMPORT_PLUGIN(MacImageIOPlugin)
+#endif
 
 void registerMediaQmlTypes()
 {

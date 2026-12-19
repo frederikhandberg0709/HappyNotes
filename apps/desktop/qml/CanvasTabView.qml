@@ -3117,6 +3117,8 @@ FocusScope {
                     return root.mediaStore.requestMedia(referenceUrl, mediaFreshnessKey, 0,
                         previewWidth, previewWidth, true, false, dpr, videoCard, false)
                 }
+                // The file is there but cannot be decoded, e.g. an unsupported or damaged image.
+                readonly property bool mediaFailed: mediaPreview?.status === "failed"
                 readonly property real mediaAspect: mediaPreview?.naturalHeight > 0
                     ? mediaPreview.naturalWidth / mediaPreview.naturalHeight
                     : videoCard && referenceUrl ? 16 / 9 : 0
@@ -3642,7 +3644,7 @@ FocusScope {
                 Loader {
                     id: playGlyph
                     anchors.centerIn: parent
-                    active: cardItem.videoCard && !!cardItem.referenceUrl
+                    active: cardItem.videoCard && !!cardItem.referenceUrl && !cardItem.mediaFailed
                     // Shown again when inline playback pauses or ends, to resume it.
                     visible: active && !cardItem.mediaFlight && !cardItem.inMediaViewer && !cardItem.inlineVideoPlaying
                         && !cloudSpinner.active
@@ -3724,13 +3726,13 @@ FocusScope {
                     }
                 }
 
-                // Stands in for a card whose file is gone: an amber-tinted panel with a warning sign,
-                // the file's name and "Missing file", so it stands out on the canvas.
+                // Stands in for a card whose file is gone or cannot be shown: an amber-tinted panel with
+                // a warning sign, the file's name and why it is unavailable, so it stands out on the canvas.
                 Loader {
                     id: missingFilePlaceholder
                     z: -1
                     anchors.fill: moveArea
-                    active: cardItem.fileMissing
+                    active: cardItem.fileMissing || cardItem.mediaFailed
                     visible: !cardItem.mediaFlight && !cardItem.inMediaViewer
 
                     sourceComponent: Item {
@@ -3813,7 +3815,7 @@ FocusScope {
                             Label {
                                 Layout.fillWidth: true
                                 visible: missingFile.showsText
-                                text: qsTr("Missing file")
+                                text: cardItem.fileMissing ? qsTr("Missing file") : qsTr("Media unavailable")
                                 textFormat: Text.PlainText
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
@@ -3963,7 +3965,7 @@ FocusScope {
                     scale: cardItem.linkCard ? cardItem.contentZoom : 1
                     transformOrigin: Item.TopLeft
                     visible: !cardItem.textCard && !cardItem.markdownCard && !cardItem.folderCard
-                        && !cardItem.fileMissing
+                        && !cardItem.fileMissing && !cardItem.mediaFailed
                         && (!cardItem.webCard || (!inlineWeb.active && !webPreviewImage.visible))
                     clip: true
 
@@ -3971,8 +3973,7 @@ FocusScope {
                         id: cardDetails
                         anchors.fill: parent
                         visible: cardDetailsArea.layoutWidth >= 42 && cardDetailsArea.layoutHeight >= 22
-                            && (!cardItem.mediaCard || !cardItem.referenceUrl
-                                || cardItem.mediaPreview?.status === "failed")
+                            && (!cardItem.mediaCard || !cardItem.referenceUrl)
                         spacing: (cardItem.linkCard ? 3 : 5) * cardDetailsArea.fontZoom
 
                         Label {
