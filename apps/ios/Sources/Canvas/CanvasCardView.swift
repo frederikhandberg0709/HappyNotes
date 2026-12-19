@@ -65,6 +65,15 @@ final class CanvasCardView: UIView {
         }
     }
 
+    /// Whether a selected card shows its resize handles. Off while several objects are
+    /// selected, so only the selection border marks each one.
+    var showsResizeHandles: Bool = true {
+        didSet {
+            guard oldValue != showsResizeHandles else { return }
+            updateSelectionAppearance()
+        }
+    }
+
     /// The canvas zoom. Cards are drawn in canvas units and scaled by the zoom, so the
     /// selection border, resting border and resize handles divide by it to keep the same
     /// on-screen size at any zoom, like desktop.
@@ -323,7 +332,7 @@ final class CanvasCardView: UIView {
     /// as easy to hit at any zoom. On a card that is small on screen the areas shrink, so the
     /// middle of the card can still be grabbed to move it.
     func resizeHandle(at point: CGPoint) -> UIView? {
-        guard isSelectedCard else { return nil }
+        guard isSelectedCard, showsResizeHandles else { return nil }
         let zoom = chromeZoom
         let visible = visibleBounds
         let shortSide = min(visible.width, visible.height) * zoom
@@ -996,7 +1005,7 @@ final class CanvasCardView: UIView {
         selectionBorder.strokeColor = accent.cgColor
         selectionBorder.isHidden = !isSelectedCard
         for handle in resizeHandles.values {
-            handle.isHidden = !isSelectedCard
+            handle.isHidden = !(isSelectedCard && showsResizeHandles)
             if let dot = handle.viewWithTag(99) {
                 dot.layer.borderColor = accent.cgColor
             }

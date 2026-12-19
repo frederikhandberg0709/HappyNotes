@@ -175,6 +175,13 @@ final class CanvasViewController: UIViewController {
     private let toolbarBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let zoomButton = UIButton(type: .system)
 
+    // Floating glass selection bar, shown in selection mode in place of the zoom pill
+    private let selectionBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private let selectAllButton = UIButton(type: .system)
+    private let selectionCountLabel = UILabel()
+    private let selectionActionsButton = UIButton(type: .system)
+    private let selectionDoneButton = UIButton(type: .system)
+
     // Viewport state
     private(set) var panOffset: CGPoint = CGPoint(x: 40, y: 80)
     private(set) var zoomScale: CGFloat = 1.0
@@ -187,7 +194,16 @@ final class CanvasViewController: UIViewController {
     /// Each image or video card's media aspect, kept after its view is unmounted so cards
     /// off screen still count by their visible size (zoom to fit, marquee, guides).
     private var mediaAspects: [String: CGFloat] = [:]
-    private(set) var selectedCardIDs: Set<String> = []
+    private(set) var selectedCardIDs: Set<String> = [] {
+        didSet {
+            guard oldValue != selectedCardIDs else { return }
+            updateSelectionBar()
+        }
+    }
+    /// Selection mode, entered with Select: tapping an object adds it to the selection or
+    /// removes it, and tapping empty canvas keeps the selection. The selection bar at the
+    /// bottom shows the count, Select All, the selection's actions and Done.
+    private(set) var isSelectionMode = false
     private var excerptCache: [String: String] = [:]
     private var linkPreviewCache: [String: CachedLinkPreviewDto] = [:]
     private var webPreviewPathCache: [String: String] = [:]
@@ -222,6 +238,7 @@ final class CanvasViewController: UIViewController {
     private var relinkingCardID: String?
     private var pendingInsertWorldPoint: CGPoint?
     private weak var canvasPanGesture: UIPanGestureRecognizer?
+    private weak var doubleTapGesture: UITapGestureRecognizer?
     /// The selection when the current pan's first finger landed. Only objects selected
     /// before the touch began can be dragged, so holding an unselected object (which
     /// selects it for its menu) and then dragging pans the canvas instead.
@@ -290,6 +307,7 @@ final class CanvasViewController: UIViewController {
         configureNavigationItems()
         configureCanvasHierarchy()
         configureFloatingToolbar()
+        configureSelectionBar()
         configureGestures()
         observeLifecycle()
 
@@ -404,6 +422,29 @@ final class CanvasViewController: UIViewController {
         return [undoAction, redoAction]
     }
 
+    /// Select (enter selection mode) and Select All, for the canvas and ⋯ menus.
+    private func makeSelectActions() -> [UIMenuElement] {
+        let hasObjects = !selectableCardIDs.isEmpty
+        var actions: [UIMenuElement] = []
+        if !isSelectionMode {
+            actions.append(UIAction(
+                title: "Select",
+                image: UIImage(systemName: "checkmark.circle"),
+                attributes: hasObjects ? [] : .disabled
+            ) { [weak self] _ in
+                self?.setSelectionMode(true)
+            })
+        }
+        actions.append(UIAction(
+            title: "Select All",
+            image: UIImage(systemName: "checklist"),
+            attributes: hasObjects ? [] : .disabled
+        ) { [weak self] _ in
+            self?.selectAllCards()
+        })
+        return actions
+    }
+
     private func makeNavigationMenu() -> UIMenu {
         let bookmarked = store.isBookmarked(path: canvasPath)
         let bookmarkAction = UIAction(
@@ -479,6 +520,7 @@ final class CanvasViewController: UIViewController {
 
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [insertMenu, pasteAction]),
+            UIMenu(options: .displayInline, children: makeSelectActions()),
             UIMenu(options: .displayInline, children: makeUndoRedoActions()),
             UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction, guidelinesAction, gridDotsAction]),
             UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
@@ -628,6 +670,187 @@ final class CanvasViewController: UIViewController {
         }
     }
 
+    private func configureSelectionBar() {
+        selectionBar.translatesAutoresizingMaskIntoConstraints = false
+        selectionBar.layer.cornerRadius = 22
+        selectionBar.layer.cornerCurve = .continuous
+        selectionBar.clipsToBounds = true
+        selectionBar.layer.borderWidth = 1.0 / UIScreen.main.scale
+        selectionBar.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+        selectionBar.isHidden = true
+        selectionBar.alpha = 0
+
+        var selectAllConfig = UIButton.Configuration.plain()
+        selectAllConfig.title = "Select All"
+        selectAllConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6)
+        selectAllButton.configuration = selectAllConfig
+        selectAllButton.addAction(UIAction { [weak self] _ in self?.toggleSelectAll() }, for: .touchUpInside)
+
+        selectionCountLabel.font = .preferredFont(forTextStyle: .subheadline)
+        selectionCountLabel.adjustsFontForContentSizeCategory = true
+        selectionCountLabel.textColor = .secondaryLabel
+        selectionCountLabel.textAlignment = .center
+        selectionCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        var actionsConfig = UIButton.Configuration.plain()
+        actionsConfig.image = UIImage(systemName: "ellipsis.circle")
+        actionsConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        selectionActionsButton.configuration = actionsConfig
+        selectionActionsButton.showsMenuAsPrimaryAction = true
+        selectionActionsButton.accessibilityLabel = "Selection actions"
+
+        var doneConfig = UIButton.Configuration.plain()
+        doneConfig.title = "Done"
+        doneConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .semibold)
+            return attributes
+        }
+        doneConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 14)
+        selectionDoneButton.configuration = doneConfig
+        selectionDoneButton.addAction(UIAction { [weak self] _ in self?.setSelectionMode(false) }, for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [
+            selectAllButton, selectionCountLabel, selectionActionsButton, selectionDoneButton,
+        ])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.setCustomSpacing(12, after: selectAllButton)
+        stack.setCustomSpacing(12, after: selectionCountLabel)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        selectionBar.contentView.addSubview(stack)
+        view.addSubview(selectionBar)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: selectionBar.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: selectionBar.contentView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: selectionBar.contentView.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: selectionBar.contentView.bottomAnchor),
+
+            selectionBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            selectionBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            selectionBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            selectionBar.heightAnchor.constraint(equalToConstant: 44),
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.selectionBar.layer.borderColor = UIColor.separator.resolvedColor(with: self.traitCollection).cgColor
+        }
+        updateSelectionBar()
+    }
+
+    // MARK: - Selection Mode
+
+    /// Enters or leaves selection mode. Entering keeps the current selection (the pressed
+    /// object, when entered from its menu); leaving with Done clears it, like Photos and Files.
+    func setSelectionMode(_ enabled: Bool) {
+        guard enabled != isSelectionMode else { return }
+        isSelectionMode = enabled
+        endAnyActiveTextEditing()
+        // Double-tapping opens or edits an object, and on empty canvas inserts a text card;
+        // in selection mode every tap only selects, and without waiting for a second tap.
+        doubleTapGesture?.isEnabled = !enabled
+        if !enabled {
+            selectedCardIDs.removeAll()
+            updateVisibleCardViews()
+        }
+        updateSelectionBar()
+        refreshNavigationMenu()
+
+        let showing = enabled ? selectionBar : toolbarBlur
+        let hiding = enabled ? toolbarBlur : selectionBar
+        showing.isHidden = false
+        showing.transform = CGAffineTransform(translationX: 0, y: 12).scaledBy(x: 0.96, y: 0.96)
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            showing.alpha = 1
+            showing.transform = .identity
+            hiding.alpha = 0
+            hiding.transform = CGAffineTransform(translationX: 0, y: 12).scaledBy(x: 0.96, y: 0.96)
+        } completion: { _ in
+            guard self.isSelectionMode == enabled else { return }
+            hiding.isHidden = true
+            hiding.transform = .identity
+        }
+        UIAccessibility.post(notification: .screenChanged, argument: enabled ? selectionBar : nil)
+    }
+
+    /// The top-level objects, the ones Select All selects.
+    private var selectableCardIDs: Set<String> {
+        Set(canvasState?.cards.filter { $0.folderId == nil }.map(\.id) ?? [])
+    }
+
+    private func toggleSelectAll() {
+        let all = selectableCardIDs
+        selectedCardIDs = (!all.isEmpty && all.isSubset(of: selectedCardIDs)) ? [] : all
+        updateVisibleCardViews()
+    }
+
+    /// Selects every top-level object. From a menu this enters selection mode, so taps can
+    /// then drop objects; ⌘A on a keyboard just selects, like desktop.
+    private func selectAllCards(entersSelectionMode: Bool = true) {
+        if entersSelectionMode, !isSelectionMode {
+            setSelectionMode(true)
+        }
+        selectedCardIDs = selectableCardIDs
+        updateVisibleCardViews()
+    }
+
+    private func updateSelectionBar() {
+        guard isViewLoaded, isSelectionMode else { return }
+        let count = selectedCardIDs.count
+        selectionCountLabel.text = count == 0
+            ? "Select Objects"
+            : (count == 1 ? "1 Selected" : "\(count) Selected")
+
+        let all = selectableCardIDs
+        var selectAllConfig = selectAllButton.configuration ?? .plain()
+        selectAllConfig.title = (!all.isEmpty && all.isSubset(of: selectedCardIDs)) ? "Deselect All" : "Select All"
+        selectAllButton.configuration = selectAllConfig
+        selectAllButton.isEnabled = !all.isEmpty
+
+        selectionActionsButton.isEnabled = count > 0
+        selectionActionsButton.menu = count > 0 ? makeSelectionActionsMenu() : nil
+    }
+
+    /// The selection bar's menu: what the object menu offers for several objects at once.
+    private func makeSelectionActionsMenu() -> UIMenu {
+        let ids = Array(selectedCardIDs)
+        let selectedCards = canvasState?.cards.filter { selectedCardIDs.contains($0.id) } ?? []
+
+        let clipboard = UIMenu(options: .displayInline, preferredElementSize: .medium, children: [
+            UIAction(title: "Cut", image: UIImage(systemName: "scissors")) { [weak self] _ in
+                self?.cutCardsToClipboard(ids)
+            },
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.copyCardsToClipboard(ids)
+            },
+        ])
+
+        var organize: [UIMenuElement] = []
+        if !(selectedCards.count == 1 && selectedCards[0].kind == "folder") {
+            organize.append(UIAction(title: "Group into Folder", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                self?.groupSelectedCards()
+            })
+        }
+        if selectedCards.contains(where: { $0.kind == "folder" }) {
+            organize.append(UIAction(title: "Ungroup", image: UIImage(systemName: "folder.badge.minus")) { [weak self] _ in
+                self?.ungroupCards(ids)
+            })
+        }
+
+        let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.removeSelectedCards(ids)
+        }
+
+        let title = ids.count == 1 ? "1 object" : "\(ids.count) objects"
+        return UIMenu(title: title, children: [
+            clipboard,
+            UIMenu(options: .displayInline, children: organize),
+            UIMenu(options: .displayInline, children: [delete]),
+        ])
+    }
+
     private func configureGestures() {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCanvasPan(_:)))
         canvasPanGesture = pan
@@ -648,6 +871,7 @@ final class CanvasViewController: UIViewController {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = self
+        doubleTapGesture = doubleTap
         viewportContainer.addGestureRecognizer(doubleTap)
         tap.require(toFail: doubleTap)
 
@@ -781,6 +1005,7 @@ final class CanvasViewController: UIViewController {
                     webPreviewPath: webPreviewPath
                 )
                 existing.isSelectedCard = isSelected
+                existing.showsResizeHandles = selectedCardIDs.count == 1
                 existing.canvasZoom = zoomScale
                 existing.cornerRadiusPercent = cardCornerRadiusPercent
                 worldView.bringSubviewToFront(existing)
@@ -796,6 +1021,7 @@ final class CanvasViewController: UIViewController {
                     webPreviewPath: webPreviewPath
                 )
                 view.isSelectedCard = isSelected
+                view.showsResizeHandles = selectedCardIDs.count == 1
                 view.canvasZoom = zoomScale
                 view.cornerRadiusPercent = cardCornerRadiusPercent
                 worldView.addSubview(view)
@@ -977,9 +1203,22 @@ final class CanvasViewController: UIViewController {
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         let loc = gesture.location(in: viewportContainer)
         endAnyActiveTextEditing()
+        // In selection mode, or with Shift or Command held (iPad keyboard), a tap adds the
+        // object to the selection or removes it, and a tap on empty canvas keeps the selection.
+        let toggles = isSelectionMode || !gesture.modifierFlags.isDisjoint(with: [.shift, .command])
         if let hit = hitCardView(at: loc) {
-            selectedCardIDs = [hit.card.id]
-        } else {
+            let id = hit.card.id
+            if !toggles {
+                selectedCardIDs = [id]
+            } else if selectedCardIDs.contains(id) {
+                selectedCardIDs.remove(id)
+            } else {
+                selectedCardIDs.insert(id)
+            }
+            if toggles {
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+        } else if !toggles {
             selectedCardIDs.removeAll()
         }
         updateVisibleCardViews()
@@ -1931,6 +2170,13 @@ final class CanvasViewController: UIViewController {
         let paste = UIKeyCommand(title: "Paste Cards", action: #selector(keyPaste), input: "v", modifierFlags: .command)
         let delete = UIKeyCommand(title: "Delete Cards", action: #selector(keyDelete), input: "\u{8}", modifierFlags: [])
         commands.append(contentsOf: [undo, redo, save, copy, paste, delete])
+        // Leave ⌘A to text being edited in a card.
+        if !cardViews.values.contains(where: { $0.isEditingText }) {
+            commands.append(UIKeyCommand(title: "Select All", action: #selector(keySelectAll), input: "a", modifierFlags: .command))
+        }
+        if isSelectionMode {
+            commands.append(UIKeyCommand(title: "Done", action: #selector(keyEndSelectionMode), input: UIKeyCommand.inputEscape, modifierFlags: []))
+        }
         return commands
     }
 
@@ -1940,6 +2186,8 @@ final class CanvasViewController: UIViewController {
     @objc private func keyCopy() { copyCardsToClipboard(Array(selectedCardIDs)) }
     @objc private func keyPaste() { pasteFromClipboard(at: nil) }
     @objc private func keyDelete() { removeSelectedCards(Array(selectedCardIDs)) }
+    @objc private func keySelectAll() { selectAllCards(entersSelectionMode: false) }
+    @objc private func keyEndSelectionMode() { setSelectionMode(false) }
 }
 
 // MARK: - UIGestureRecognizerDelegate
@@ -1951,7 +2199,7 @@ extension CanvasViewController: UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if let touched = touch.view, touched.isDescendant(of: toolbarBlur) {
+        if let touched = touch.view, touched.isDescendant(of: toolbarBlur) || touched.isDescendant(of: selectionBar) {
             return false
         }
         if let touched = touch.view, let card = cardView(containing: touched) {
@@ -2305,11 +2553,15 @@ extension CanvasViewController {
             },
         ])
 
-        var organize: [UIMenuElement] = [
-            UIAction(title: "Duplicate", image: UIImage(systemName: "square.on.square")) { [weak self] _ in
-                self?.duplicateCard(card.id)
-            },
-        ]
+        var organize: [UIMenuElement] = []
+        if !isSelectionMode {
+            organize.append(UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
+                self?.setSelectionMode(true)
+            })
+        }
+        organize.append(UIAction(title: "Duplicate", image: UIImage(systemName: "square.on.square")) { [weak self] _ in
+            self?.duplicateCard(card.id)
+        })
         let selectedCards = canvasState?.cards.filter { selection.contains($0.id) } ?? []
         if !(selectedCards.count == 1 && selectedCards[0].kind == "folder") {
             organize.append(UIAction(title: "Group into Folder", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
@@ -2436,7 +2688,10 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         // shows (`willDisplayMenuFor`): a press that turns into a drag must not select.
         if let hit = hitCardView(at: location) {
             let cardID = hit.card.id
-            let selection = selectedCardIDs.contains(cardID) ? selectedCardIDs : [cardID]
+            // In selection mode, pressing an unselected object adds it to the selection.
+            let selection = selectedCardIDs.contains(cardID)
+                ? selectedCardIDs
+                : (isSelectionMode ? selectedCardIDs.union([cardID]) : [cardID])
             return UIContextMenuConfiguration(identifier: cardID as NSString, previewProvider: nil) { [weak self, weak hit] _ in
                 guard let self, let hit else { return nil }
                 return self.makeCardMenu(for: hit, selection: selection, pasteAt: worldPt)
@@ -2454,6 +2709,7 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
                     UIMenu(title: "Insert", image: UIImage(systemName: "plus"), children: addMenu.children),
                     paste,
                 ]),
+                UIMenu(options: .displayInline, children: self.makeSelectActions()),
                 UIMenu(options: .displayInline, children: self.makeUndoRedoActions()),
             ])
         }
@@ -2482,7 +2738,11 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
     ) {
         guard let id = configuration.identifier as? String else { return }
         if !selectedCardIDs.contains(id) {
-            selectedCardIDs = [id]
+            if isSelectionMode {
+                selectedCardIDs.insert(id)
+            } else {
+                selectedCardIDs = [id]
+            }
             updateVisibleCardViews()
         }
         // The lifted snapshot stands in for the object, so don't show it twice.
