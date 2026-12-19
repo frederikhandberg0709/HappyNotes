@@ -708,6 +708,22 @@ final class NotesStore {
         }
     }
 
+    func mediaUsages(path: String, spaceRoot: String) async throws -> MediaUsagesDto {
+        let bookmarkManager = self.bookmarkManager
+        let presenter = workspaceMonitor.activeFilePresenter
+        return try await performBackground { controller in
+            try bookmarkManager.withAccess(toPath: spaceRoot) {
+                try FileCoordinatorHelper.coordinateReading(
+                    at: URL(fileURLWithPath: spaceRoot),
+                    options: .withoutChanges,
+                    presenter: presenter
+                ) { root in
+                    try controller.mediaUsages(folder: root.path, path: path)
+                }
+            }
+        }
+    }
+
     func folderStats(folder: String) async throws -> FolderStatsDto {
         let bookmarkManager = self.bookmarkManager
         let controller = self.controller

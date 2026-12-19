@@ -442,6 +442,71 @@ final class TabsTests: XCTestCase {
         XCTAssertEqual(container.content.additionalSafeAreaInsets.top, 0)
     }
 
+    func testWhereUsedLayouts() async throws {
+        let (store, space) = try await makeStoreWithSpace()
+        let media = try entry(for: writeFile("Photo.png", in: space), store: store)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 200)).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 120, height: 200))
+        }
+        let sheet = MediaUsagesViewController(store: store, media: media, space: space) { _ in }
+        let navigation = UINavigationController(rootViewController: sheet)
+        navigation.isToolbarHidden = false
+        let hostController = UIViewController()
+        host(hostController)
+        for name in ["First.md", "Second.md"] {
+            let note = try writeNote(name, in: space)
+            try "![](Photo.png)".write(to: note, atomically: true, encoding: .utf8)
+            TabThumbnailStore.shared.store(image, forPath: note.path, style: hostController.traitCollection.userInterfaceStyle)
+        }
+        hostController.present(navigation, animated: false)
+        let collection = try XCTUnwrap(sheet.collectionView)
+        try await waitUntil { collection.visibleCells.count == 2 }
+        let toggleItem = try XCTUnwrap(sheet.toolbarItems?.first { $0.customView is UISegmentedControl })
+        if #available(iOS 26.0, *) {
+            XCTAssertTrue(toggleItem.hidesSharedBackground)
+        }
+        let toggle = try XCTUnwrap(toggleItem.customView as? UISegmentedControl)
+        try await waitUntil { toggle.window != nil }
+        let toggleFrame = toggle.convert(toggle.bounds, to: navigation.view)
+        XCTAssertGreaterThan(toggleFrame.midY, navigation.view.bounds.height * 0.75)
+        let first = IndexPath(item: 0, section: 0)
+        let second = IndexPath(item: 1, section: 0)
+        let row = try XCTUnwrap(collection.cellForItem(at: first))
+        func filenameGap() throws -> CGFloat {
+            let header = try XCTUnwrap(collection.supplementaryView(
+                forElementKind: UICollectionView.elementKindSectionHeader, at: first
+            ))
+            let label = try XCTUnwrap(header.firstSubview(ofType: UILabel.self))
+            let item = try XCTUnwrap(collection.layoutAttributesForItem(at: first))
+            return item.frame.minY - label.convert(label.bounds, to: collection).maxY
+        }
+        let listGap = try filenameGap()
+        // UIKit can add a few points of vertical padding around the label.
+        XCTAssertGreaterThanOrEqual(listGap, 7)
+        XCTAssertLessThanOrEqual(listGap, 14)
+        XCTAssertLessThan(row.bounds.height, 120)
+        XCTAssertTrue(row.contentView.firstSubview(ofType: UIImageView.self)?.image === image)
+        toggle.selectedSegmentIndex = 1
+        toggle.sendActions(for: .valueChanged)
+        collection.layoutIfNeeded()
+        let card = try XCTUnwrap(collection.layoutAttributesForItem(at: first))
+        XCTAssertEqual(try filenameGap(), listGap, accuracy: 1)
+        XCTAssertGreaterThan(card.size.height, 160)
+        let gridCell = try XCTUnwrap(collection.cellForItem(at: first))
+        let preview = try XCTUnwrap(gridCell.contentView.firstSubview(ofType: UIImageView.self))
+        XCTAssertTrue(preview.image === image)
+        XCTAssertGreaterThan(preview.bounds.height, 100)
+        if sheet.traitCollection.userInterfaceIdiom == .phone {
+            let next = try XCTUnwrap(collection.layoutAttributesForItem(at: second))
+            XCTAssertGreaterThan(next.frame.minY, card.frame.maxY)
+        }
+        toggle.selectedSegmentIndex = 0
+        toggle.sendActions(for: .valueChanged)
+        collection.layoutIfNeeded()
+        XCTAssertLessThan(try XCTUnwrap(collection.layoutAttributesForItem(at: first)).size.height, 120)
+    }
+
     func testThumbnailStoreKeepsSnapshotsPerAppearanceAndDropsStaleOnes() throws {
         let thumbnails = TabThumbnailStore(directory: tempDir.appendingPathComponent("Thumbs", isDirectory: true))
         let note = tempDir.appendingPathComponent("Note.md")

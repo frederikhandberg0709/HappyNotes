@@ -831,6 +831,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_list_directory(
     ): Int
+    external fun uniffi_notes_ffi_checksum_method_notescontroller_media_usages(
+    ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_move_items(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_notescontroller_move_tab(
@@ -964,6 +966,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_notes_ffi_checksum_method_canvassession_save_as(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_save_web_preview_bytes(
+    ): Int
+    external fun uniffi_notes_ffi_checksum_method_canvassession_set_geometries(
     ): Int
     external fun uniffi_notes_ffi_checksum_method_canvassession_set_geometry(
     ): Int
@@ -1228,6 +1232,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_notes_ffi_fn_method_notescontroller_list_directory(`ptr`: Long,`folder`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_notescontroller_media_usages(`ptr`: Long,`folder`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_move_items(`ptr`: Long,`sourcePaths`: RustBuffer.ByValue,`destinationDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_notes_ffi_fn_method_notescontroller_move_tab(`ptr`: Long,`fromIndex`: Int,`toIndex`: Int,uniffi_out_err: Pointer, 
@@ -1366,6 +1372,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_notes_ffi_fn_method_canvassession_save_web_preview_bytes(`ptr`: Long,`cardId`: RustBuffer.ByValue,`pngBytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_notes_ffi_fn_method_canvassession_set_geometries(`ptr`: Long,`changes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_notes_ffi_fn_method_canvassession_set_geometry(`ptr`: Long,`cardId`: RustBuffer.ByValue,`position`: RustBuffer.ByValue,`size`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_notes_ffi_fn_method_canvassession_set_guide_viewport(`ptr`: Long,`rect`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1768,6 +1776,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_list_directory() and 0xFFFF) != 17451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_media_usages() and 0xFFFF) != 14156) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_notes_ffi_checksum_method_notescontroller_move_items() and 0xFFFF) != 782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1967,6 +1978,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_save_web_preview_bytes() and 0xFFFF) != 17827) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_notes_ffi_checksum_method_canvassession_set_geometries() and 0xFFFF) != 12978) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_notes_ffi_checksum_method_canvassession_set_geometry() and 0xFFFF) != 48268) {
@@ -2875,6 +2889,12 @@ public interface CanvasSessionInterface {
      */
     fun `saveWebPreviewBytes`(`cardId`: kotlin.String, `pngBytes`: kotlin.ByteArray): kotlin.String?
     
+    /**
+     * Sets the geometry of several cards as one undo step (resizing a selection together).
+     * Nothing changes unless every card can take its new geometry.
+     */
+    fun `setGeometries`(`changes`: List<CanvasGeometryDto>): kotlin.Boolean
+    
     fun `setGeometry`(`cardId`: kotlin.String, `position`: CanvasPositionDto, `size`: CanvasSizeDto): kotlin.Boolean
     
     fun `setGuideViewport`(`rect`: GuideRectDto)
@@ -3462,6 +3482,25 @@ open class CanvasSession: Disposable, AutoCloseable, CanvasSessionInterface
         
         FfiConverterString.lower(`cardId`),
         FfiConverterByteArray.lower(`pngBytes`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sets the geometry of several cards as one undo step (resizing a selection together).
+     * Nothing changes unless every card can take its new geometry.
+     */
+    @Throws(NotesException::class)override fun `setGeometries`(`changes`: List<CanvasGeometryDto>): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_canvassession_set_geometries(
+        it,
+        
+        FfiConverterSequenceTypeCanvasGeometryDto.lower(`changes`),_status)
 }
     }
     )
@@ -5535,6 +5574,8 @@ public interface NotesControllerInterface {
     
     fun `listDirectory`(`folder`: kotlin.String): List<FileEntryDto>
     
+    fun `mediaUsages`(`folder`: kotlin.String, `path`: kotlin.String): MediaUsagesDto
+    
     fun `moveItems`(`sourcePaths`: List<kotlin.String>, `destinationDir`: kotlin.String): MoveItemsOutcomeDto
     
     fun `moveTab`(`fromIndex`: kotlin.UInt, `toIndex`: kotlin.UInt): kotlin.Boolean
@@ -6111,6 +6152,22 @@ open class NotesController: Disposable, AutoCloseable, NotesControllerInterface
         it,
         
         FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(NotesException::class)override fun `mediaUsages`(`folder`: kotlin.String, `path`: kotlin.String): MediaUsagesDto {
+            return FfiConverterTypeMediaUsagesDto.lift(
+    callWithHandle {
+    uniffiRustCallWithError(NotesException) { _status ->
+    UniffiLib.uniffi_notes_ffi_fn_method_notescontroller_media_usages(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`path`),_status)
 }
     }
     )
@@ -7422,6 +7479,52 @@ public object FfiConverterTypeCanvasCopyPayloadDto: FfiConverterRustBuffer<Canva
             FfiConverterString.write(value.`serializedCards`, buf)
             FfiConverterString.write(value.`plainText`, buf)
             FfiConverterSequenceString.write(value.`filePaths`, buf)
+    }
+}
+
+
+
+/**
+ * A card's new position and size, for `set_geometries`.
+ */
+data class CanvasGeometryDto (
+    var `cardId`: kotlin.String
+    , 
+    var `position`: CanvasPositionDto
+    , 
+    var `size`: CanvasSizeDto
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCanvasGeometryDto: FfiConverterRustBuffer<CanvasGeometryDto> {
+    override fun read(buf: ByteBuffer): CanvasGeometryDto {
+        return CanvasGeometryDto(
+            FfiConverterString.read(buf),
+            FfiConverterTypeCanvasPositionDto.read(buf),
+            FfiConverterTypeCanvasSizeDto.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CanvasGeometryDto) = (
+            FfiConverterString.allocationSize(value.`cardId`) +
+            FfiConverterTypeCanvasPositionDto.allocationSize(value.`position`) +
+            FfiConverterTypeCanvasSizeDto.allocationSize(value.`size`)
+    )
+
+    override fun write(value: CanvasGeometryDto, buf: ByteBuffer) {
+            FfiConverterString.write(value.`cardId`, buf)
+            FfiConverterTypeCanvasPositionDto.write(value.`position`, buf)
+            FfiConverterTypeCanvasSizeDto.write(value.`size`, buf)
     }
 }
 
@@ -9464,6 +9567,44 @@ public object FfiConverterTypeMediaLayoutDto: FfiConverterRustBuffer<MediaLayout
             FfiConverterDouble.write(value.`captionHeight`, buf)
             FfiConverterDouble.write(value.`captionFontSize`, buf)
             FfiConverterDouble.write(value.`totalHeight`, buf)
+    }
+}
+
+
+
+data class MediaUsagesDto (
+    var `documents`: List<FileEntryDto>
+    , 
+    var `incomplete`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaUsagesDto: FfiConverterRustBuffer<MediaUsagesDto> {
+    override fun read(buf: ByteBuffer): MediaUsagesDto {
+        return MediaUsagesDto(
+            FfiConverterSequenceTypeFileEntryDto.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaUsagesDto) = (
+            FfiConverterSequenceTypeFileEntryDto.allocationSize(value.`documents`) +
+            FfiConverterBoolean.allocationSize(value.`incomplete`)
+    )
+
+    override fun write(value: MediaUsagesDto, buf: ByteBuffer) {
+            FfiConverterSequenceTypeFileEntryDto.write(value.`documents`, buf)
+            FfiConverterBoolean.write(value.`incomplete`, buf)
     }
 }
 
@@ -14441,6 +14582,34 @@ public object FfiConverterSequenceTypeCanvasCardDto: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeCanvasCardDto.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCanvasGeometryDto: FfiConverterRustBuffer<List<CanvasGeometryDto>> {
+    override fun read(buf: ByteBuffer): List<CanvasGeometryDto> {
+        val len = buf.getInt()
+        return List<CanvasGeometryDto>(len) {
+            FfiConverterTypeCanvasGeometryDto.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CanvasGeometryDto>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCanvasGeometryDto.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CanvasGeometryDto>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCanvasGeometryDto.write(it, buf)
         }
     }
 }

@@ -2563,6 +2563,8 @@ public protocol NotesControllerProtocol: AnyObject, Sendable {
     
     func listDirectory(folder: String) throws  -> [FileEntryDto]
     
+    func mediaUsages(folder: String, path: String) throws  -> MediaUsagesDto
+    
     func moveItems(sourcePaths: [String], destinationDir: String)  -> MoveItemsOutcomeDto
     
     func moveTab(fromIndex: UInt32, toIndex: UInt32)  -> Bool
@@ -3005,6 +3007,17 @@ open func listDirectory(folder: String)throws  -> [FileEntryDto]  {
     uniffi_notes_ffi_fn_method_notescontroller_list_directory(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(folder),uniffiCallStatus
+    )
+})
+}
+    
+open func mediaUsages(folder: String, path: String)throws  -> MediaUsagesDto  {
+    return try  FfiConverterTypeMediaUsagesDto_lift(try rustCallWithError(FfiConverterTypeNotesError_lift) {
+        uniffiCallStatus in
+    uniffi_notes_ffi_fn_method_notescontroller_media_usages(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(folder),
+        FfiConverterString.lower(path),uniffiCallStatus
     )
 })
 }
@@ -6734,6 +6747,60 @@ public func FfiConverterTypeMediaLayoutDto_lift(_ buf: RustBuffer) throws -> Med
 #endif
 @Sendable public func FfiConverterTypeMediaLayoutDto_lower(_ value: MediaLayoutDto) -> RustBuffer {
     return FfiConverterTypeMediaLayoutDto.lower(value)
+}
+
+
+public struct MediaUsagesDto: Equatable, Hashable {
+    public var documents: [FileEntryDto]
+    public var incomplete: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(documents: [FileEntryDto], incomplete: Bool) {
+        self.documents = documents
+        self.incomplete = incomplete
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MediaUsagesDto: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaUsagesDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaUsagesDto {
+        return
+            try MediaUsagesDto(
+                documents: FfiConverterSequenceTypeFileEntryDto.read(from: &buf), 
+                incomplete: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MediaUsagesDto, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeFileEntryDto.write(value.documents, into: &buf)
+        FfiConverterBool.write(value.incomplete, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaUsagesDto_lift(_ buf: RustBuffer) throws -> MediaUsagesDto {
+    return try FfiConverterTypeMediaUsagesDto.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMediaUsagesDto_lower(_ value: MediaUsagesDto) -> RustBuffer {
+    return FfiConverterTypeMediaUsagesDto.lower(value)
 }
 
 
@@ -13771,6 +13838,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_list_directory() != 17451) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notes_ffi_checksum_method_notescontroller_media_usages() != 14156) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notes_ffi_checksum_method_notescontroller_move_items() != 782) {

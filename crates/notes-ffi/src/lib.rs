@@ -47,7 +47,7 @@ pub use dto::{
     CachedLinkPreviewDto, ChosenMediaFolderDto, ClosedCanvasRewriteReportDto,
     ControllerRevisionsDto, EntryKindDto, FileEntryDto, FileSearchGroupDto, FolderStatsDto,
     GeneralSettingsDto, GlobalSearchLineMatchDto, GroupedAttachmentDto, HttpResponseDto,
-    ImportedMediaDto, MarkdownEditorSettingsDto, MediaAlignmentDto, MediaFolderModeDto,
+    ImportedMediaDto, MarkdownEditorSettingsDto, MediaAlignmentDto, MediaFolderModeDto, MediaUsagesDto,
     PastedMediaLinkDto,
     MoveItemsOutcomeDto,
     MovedItemDto, MultiSpaceSearchResponseDto, OpenTabSearchInputDto, PathSearchMatchDto,
@@ -302,6 +302,16 @@ impl NotesController {
         let entries = notes_core::workspace::directory_entries(Path::new(&folder))
             .map_err(|err| NotesError::from(err.to_string()))?;
         Ok(entries.into_iter().map(Into::into).collect())
+    }
+
+    pub fn media_usages(&self, folder: String, path: String) -> Result<MediaUsagesDto, NotesError> {
+        let (documents, incomplete) =
+            notes_core::workspace::media_usages(Path::new(&folder), Path::new(&path))
+                .map_err(|err| NotesError::from(err.to_string()))?;
+        Ok(MediaUsagesDto {
+            documents: documents.into_iter().map(Into::into).collect(),
+            incomplete,
+        })
     }
 
     pub fn folder_stats(&self, folder: String) -> Result<FolderStatsDto, NotesError> {

@@ -1536,6 +1536,67 @@ pub fn collect_document_attachments(
     attachments.into_groups()
 }
 
+/// Find each saved document once, using the same resolved references as the
+/// attachments panel. Report incomplete scans separately from an empty result.
+pub fn media_usages(root: &Path, media: &Path) -> std::io::Result<(Vec<DirectoryEntry>, bool)> {
+    let target = fs::canonicalize(media)?;
+    let mut matches = Vec::new();
+    let mut incomplete = false;
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let entries = match directory_entries(&folder) {
+            Ok(entries) => entries,
+            Err(error) if folder == root => return Err(error),
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
+        };
+        for entry in entries {
+            if !matches!(
+                entry.kind,
+                EntryKind::Folder | EntryKind::Markdown | EntryKind::Canvas
+            ) || entry.path.is_symlink()
+            {
+                continue;
+            }
+            if crate::storage::path_is_dataless(&entry.path) {
+                incomplete = true;
+                continue;
+            }
+            let attachments = match entry.kind {
+                EntryKind::Folder => {
+                    folders.push(entry.path);
+                    continue;
+                }
+                EntryKind::Markdown => {
+                    let Ok(source) = fs::read_to_string(&entry.path) else {
+                        incomplete = true;
+                        continue;
+                    };
+                    collect_document_attachments(&source, entry.path.parent(), Some(root))
+                }
+                EntryKind::Canvas => {
+                    let mut canvas = crate::canvas_store::CanvasStore::new();
+                    if canvas.load(entry.path.clone(), Some(root)).is_err() {
+                        incomplete = true;
+                        continue;
+                    }
+                    canvas.collect_attachments(Some(root))
+                }
+                _ => continue,
+            };
+            if attachments.iter().any(|item| {
+                !item.local_path.is_empty() && same_path(Path::new(&item.local_path), &target)
+            }) {
+                matches.push(entry);
+            }
+        }
+    }
+    matches.sort_by_cached_key(|entry| (entry.name.to_lowercase(), entry.path.clone()));
+    Ok((matches, incomplete))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1550,6 +1611,50 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("{prefix}_{stamp}_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn media_usages_resolve_files_and_report_partial_results() {
+        use crate::canvas::{CanvasDocument, NewCard, Position};
+
+        let root = unique_dir("media_usages");
+        let nested = root.join("Notes");
+        fs::create_dir(&nested).unwrap();
+        let image = root.join("My photo.png");
+        let video = root.join("Clip.mp4");
+        fs::write(&image, []).unwrap();
+        fs::write(&video, []).unwrap();
+        fs::write(nested.join("My photo.png"), []).unwrap();
+        fs::write(
+            nested.join("Match.md"),
+            "![photo](../My%20photo.png) [again](<../My photo.png>)",
+        )
+        .unwrap();
+        fs::write(nested.join("Other.md"), "![](My%20photo.png)").unwrap();
+        fs::write(root.join(".Hidden.md"), "![](My%20photo.png)").unwrap();
+        let (found, incomplete) = media_usages(&root, &image).unwrap();
+        assert!(!incomplete);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Match.md");
+        assert!(media_usages(&root, &video).unwrap().0.is_empty());
+
+        let mut board = CanvasDocument::default();
+        board
+            .add(
+                Position { x: 0.0, y: 0.0 },
+                NewCard::File {
+                    kind: "video",
+                    relative_path: "Clip.mp4",
+                },
+            )
+            .unwrap();
+        fs::write(nested.join("Board.canvas.json"), board.encode().unwrap()).unwrap();
+        fs::write(root.join("Broken.canvas.json"), "invalid").unwrap();
+        let (found, incomplete) = media_usages(&root, &video).unwrap();
+        assert!(incomplete);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Board.canvas.json");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

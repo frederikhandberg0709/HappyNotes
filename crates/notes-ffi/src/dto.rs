@@ -212,6 +212,12 @@ impl From<DirectoryEntry> for FileEntryDto {
     }
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MediaUsagesDto {
+    pub documents: Vec<FileEntryDto>,
+    pub incomplete: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct FolderStatsDto {
     pub file_count: u64,
