@@ -10916,7 +10916,7 @@ public func FfiConverterTypeNewCanvasCardDto_lift(_ buf: RustBuffer) throws -> N
  * Typed error returned across the UniFFI boundary to Swift and Kotlin callers.
  */
 public 
-enum NotesError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+enum NotesError: Swift.Error, Equatable, Hashable {
 
     
     
@@ -10931,10 +10931,6 @@ enum NotesError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
 
-    
-    public var errorDescription: String? {
-        String(reflecting: self)
-    }
     
 }
 

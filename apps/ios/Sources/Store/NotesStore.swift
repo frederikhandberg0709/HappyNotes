@@ -1106,3 +1106,19 @@ final class NotesStore {
         }
     }
 }
+
+/// Alerts show `error.localizedDescription`, so give Rust errors their plain message
+/// (UniFFI's own conformance is turned off in `crates/notes-ffi/uniffi.toml`; its default
+/// reads `NotesError.Message(detail: "…")`).
+extension NotesError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .Message(let detail):
+            return detail
+        case .SessionNotFound(let sessionId):
+            return "Session \(sessionId) was not found or has been closed."
+        case .InvalidId(let value):
+            return "Invalid UUID: \(value)"
+        }
+    }
+}

@@ -475,11 +475,51 @@ const INSTAGRAM_RESTRICTED: &str =
 /// Picks the media URL to download from an Instagram embed page (see [`instagram_embed_url`]):
 /// the video for a video, or the full-size image for a photo. For a carousel,
 /// `one_based_index` selects the item. Returns `(url, is_video)`.
+///
+/// Most videos carry their data in the page's `contextJSON`; many photo posts leave it
+/// `null` and only render the photo as an `<img class="EmbeddedMediaImage">`, which is used
+/// instead unless `link_is_video` (a reel's `<img>` is only its poster frame).
 pub fn pick_instagram_media_url(
     embed_html: &[u8],
     one_based_index: usize,
+    link_is_video: bool,
 ) -> Result<(String, bool), String> {
     let html = String::from_utf8_lossy(embed_html);
+    match instagram_context_media_url(&html, one_based_index) {
+        Ok(found) => Ok(found),
+        Err(error) if link_is_video => Err(error),
+        Err(error) => instagram_embedded_image_url(&html)
+            .map(|url| (url, false))
+            .ok_or(error),
+    }
+}
+
+/// The largest image of the embed page's `<img class="EmbeddedMediaImage">`.
+fn instagram_embedded_image_url(html: &str) -> Option<String> {
+    let mut rest = html;
+    while let Some(pos) = rest.find("<img") {
+        let tag_slice = &rest[pos..];
+        let end = find_tag_end(tag_slice)?;
+        let attrs = parse_html_attributes(&tag_slice[4..end]);
+        rest = &tag_slice[end..];
+        let is_embedded_media = attrs
+            .get("class")
+            .is_some_and(|class| class.split_whitespace().any(|c| c == "EmbeddedMediaImage"));
+        if !is_embedded_media {
+            continue;
+        }
+        let attr = |name: &str| decode_html_entities(attrs.get(name).map_or("", String::as_str));
+        return pick_best_srcset_url(&attr("srcset"), None)
+            .or_else(|| resolve_html_url(&attr("src"), None))
+            .filter(|url| starts_with_http_scheme(url));
+    }
+    None
+}
+
+fn instagram_context_media_url(
+    html: &str,
+    one_based_index: usize,
+) -> Result<(String, bool), String> {
     const KEY: &str = "\"contextJSON\":";
     let start = html.find(KEY).ok_or(INSTAGRAM_RESTRICTED)? + KEY.len();
     // `contextJSON` is a JSON string holding another JSON document.
@@ -658,7 +698,8 @@ pub fn resolve_media_download_url(
         if !(200..300).contains(&response.status) || response.body.is_empty() {
             return Err(INSTAGRAM_RESTRICTED.into());
         }
-        return pick_instagram_media_url(&response.body, link.one_based_index).map(|(url, _)| url);
+        return pick_instagram_media_url(&response.body, link.one_based_index, link.is_video)
+            .map(|(url, _)| url);
     }
     let Some((status_id, want_video, index)) = parse_x_media_link(trimmed) else {
         if !starts_with_http_scheme(trimmed) {
@@ -2593,7 +2634,7 @@ mod tests {
                 "video_url":"https://scontent.cdninstagram.com/o1/v/clip.mp4?_nc_cat=1&oe=6B"}"#,
         );
         assert_eq!(
-            pick_instagram_media_url(&video, 1).unwrap(),
+            pick_instagram_media_url(&video, 1, false).unwrap(),
             (
                 "https://scontent.cdninstagram.com/o1/v/clip.mp4?_nc_cat=1&oe=6B".into(),
                 true
@@ -2604,7 +2645,7 @@ mod tests {
             r#"{"is_video":false,"display_url":"https://scontent.cdninstagram.com/full.jpg"}"#,
         );
         assert_eq!(
-            pick_instagram_media_url(&photo, 1).unwrap(),
+            pick_instagram_media_url(&photo, 1, false).unwrap(),
             ("https://scontent.cdninstagram.com/full.jpg".into(), false)
         );
 
@@ -2616,22 +2657,34 @@ mod tests {
                 ]}}"#,
         );
         assert_eq!(
-            pick_instagram_media_url(&carousel, 1).unwrap().0,
+            pick_instagram_media_url(&carousel, 1, false).unwrap().0,
             "https://cdn.example/1.jpg"
         );
         assert_eq!(
-            pick_instagram_media_url(&carousel, 2).unwrap().0,
+            pick_instagram_media_url(&carousel, 2, false).unwrap().0,
             "https://cdn.example/2.mp4"
         );
         assert_eq!(
-            pick_instagram_media_url(&carousel, 9).unwrap().0,
+            pick_instagram_media_url(&carousel, 9, false).unwrap().0,
             "https://cdn.example/2.mp4"
         );
 
         // A login wall or an embed without media data.
-        assert!(pick_instagram_media_url(b"<html>Log in</html>", 1).is_err());
-        assert!(pick_instagram_media_url(br#"{"contextJSON":null}"#, 1).is_err());
-        assert!(pick_instagram_media_url(&instagram_embed_page("null"), 1).is_err());
+        assert!(pick_instagram_media_url(b"<html>Log in</html>", 1, false).is_err());
+        assert!(pick_instagram_media_url(br#"{"contextJSON":null}"#, 1, false).is_err());
+        assert!(pick_instagram_media_url(&instagram_embed_page("null"), 1, false).is_err());
+
+        // A photo post whose embed has no `contextJSON` data, only the rendered `<img>`.
+        let photo_only = br#"<div class="EmbeddedMedia"><img class="EmbeddedMediaImage" alt="Instagram post"
+            src="https://cdn.example/p.jpg?stp=dst-jpegr_e35_p640x640&amp;_nc_cat=1"
+            srcset="https://cdn.example/p.jpg?stp=dst-jpegr_e35_tt6&amp;_nc_cat=1 3072w,https://cdn.example/p.jpg?stp=dst-jpegr_e35_p1080x1080&amp;_nc_cat=1 1080w"
+            /></div><script>{"isSidecar":false,"contextJSON":null}</script>"#;
+        assert_eq!(
+            pick_instagram_media_url(photo_only, 1, false).unwrap(),
+            ("https://cdn.example/p.jpg?stp=dst-jpegr_e35_tt6&_nc_cat=1".into(), false)
+        );
+        // For a reel that `<img>` is only the poster frame.
+        assert!(pick_instagram_media_url(photo_only, 1, true).is_err());
     }
 
     #[test]

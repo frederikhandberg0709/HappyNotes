@@ -36,8 +36,9 @@ fn instagram_embed_fetch_limit() -> usize {
 }
 
 fn pick_instagram_media_url(url: &str, embed_html: &[u8]) -> ffi::ResolvedMediaDto {
-    let index = web_media::parse_instagram_media_link(url).map_or(1, |link| link.one_based_index);
-    match web_media::pick_instagram_media_url(embed_html, index) {
+    let (index, link_is_video) = web_media::parse_instagram_media_link(url)
+        .map_or((1, false), |link| (link.one_based_index, link.is_video));
+    match web_media::pick_instagram_media_url(embed_html, index, link_is_video) {
         Ok((url, is_video)) => ffi::ResolvedMediaDto {
             url,
             is_video,
