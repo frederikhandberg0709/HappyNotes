@@ -195,6 +195,7 @@ fn main() {
             .qml_file("qml/Main.qml")
             .qml_file("qml/MediaViewer.qml")
             .qml_file("qml/ModalDialog.qml")
+            .qml_file("qml/ModalTextField.qml")
             .qml_file("qml/NavigationButton.qml")
             .qml_file("qml/NoteLinkPopup.qml")
             .qml_file("qml/NoteSidebar.qml")

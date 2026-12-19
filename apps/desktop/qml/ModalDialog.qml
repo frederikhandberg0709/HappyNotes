@@ -22,7 +22,10 @@ import Notes.Editor
 //
 // Return triggers the focused button, or the accept button when none has focus. Escape
 // and the cancel button reject. Children declared inside the dialog appear between the
-// message and the buttons, for inputs such as a TextField.
+// message and the buttons, for inputs such as a ModalTextField.
+//
+// A dialog that must validate before closing sets closesOnAccept to false and handles
+// acceptRequested(), calling accept() itself once the action succeeds.
 T.Dialog {
     id: dialog
 
@@ -42,6 +45,10 @@ T.Dialog {
     // Optional third button on the leading edge, such as “Don't Save”. It emits discarded().
     property string discardText: ""
     property bool acceptEnabled: true
+    // When false, the accept button and Return emit acceptRequested() and leave the dialog open.
+    property bool closesOnAccept: true
+    // Item that takes keyboard focus when the dialog opens, such as a text field.
+    property Item initialFocusItem: null
     property real preferredWidth: 400
     // Item whose live pixels blur behind the card. Defaults to the window's content item;
     // pass windowBackdropTarget in editor windows so the opaque window fill is included.
@@ -49,6 +56,18 @@ T.Dialog {
     property bool darkMode: AppearanceSettings.darkTheme
 
     default property alias content: customContent.data
+
+    signal acceptRequested()
+
+    // Accepts through the accept button's path, honouring acceptEnabled and closesOnAccept.
+    function requestAccept() {
+        if (!acceptEnabled)
+            return
+        if (closesOnAccept)
+            accept()
+        else
+            acceptRequested()
+    }
 
     readonly property real cardRadius: 14
     readonly property Item effectiveBackdropSource: backdropSource
@@ -82,7 +101,7 @@ T.Dialog {
     dim: true
     closePolicy: T.Popup.CloseOnEscape
 
-    onOpened: card.forceActiveFocus()
+    onOpened: (initialFocusItem ?? card).forceActiveFocus()
 
     T.Overlay.modal: Rectangle {
         color: Qt.alpha("#000000", dialog.darkMode ? 0.36 : 0.16)
@@ -239,8 +258,7 @@ T.Dialog {
             if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
                 return
             event.accepted = true
-            if (dialog.acceptEnabled)
-                dialog.accept()
+            dialog.requestAccept()
         }
 
         ColumnLayout {
@@ -360,7 +378,7 @@ T.Dialog {
                     accentColor: dialog.accentColor
                     darkMode: dialog.darkMode
                     enabled: dialog.acceptEnabled
-                    onClicked: dialog.accept()
+                    onClicked: dialog.requestAccept()
                 }
             }
         }

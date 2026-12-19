@@ -4051,25 +4051,29 @@ AppearanceWindow {
         }
     }
 
-    Dialog {
+    ModalDialog {
         id: renameDialog
         property string targetUrl: ""
         property bool isDir: false
+        property string fileKind: "file"
         property string originalName: ""
         property string extensionSuffix: ""
         property string visibleExtensionSuffix: ""
         property string errorMessage: ""
 
-        anchors.centerIn: Overlay.overlay
-        implicitWidth: Math.min(400, Math.max(300, window.width - 64))
+        backdropSource: windowBackdropTarget
         title: isDir ? qsTr("Rename Folder") : qsTr("Rename File")
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape
+        iconName: ({ folder: "folder", markdown: "file-text", canvas: "layout-dashboard",
+                     image: "image", video: "video" })[fileKind] ?? "file"
+        acceptText: qsTr("Rename")
+        acceptEnabled: renameField.text.trim().length > 0
+        closesOnAccept: false
+        initialFocusItem: renameField
 
         function openForItem(entry) {
             targetUrl = entry.url || "";
             isDir = !!entry.isDir;
+            fileKind = isDir ? "folder" : (targetUrl.length > 0 ? workspaceNote.fileKind(targetUrl) : "file");
             originalName = entry.name || "";
             errorMessage = "";
             if (isDir) {
@@ -4112,53 +4116,26 @@ AppearanceWindow {
             }
         }
 
-        contentItem: ColumnLayout {
-            spacing: 8
+        onAcceptRequested: attemptCommit()
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 4
-
-                TextField {
-                    id: renameField
-                    Layout.fillWidth: true
-                    selectByMouse: true
-                    onTextEdited: renameDialog.errorMessage = ""
-                    onAccepted: renameDialog.attemptCommit()
-                }
-
-                Label {
-                    visible: !renameDialog.isDir && renameDialog.visibleExtensionSuffix.length > 0
-                    text: renameDialog.visibleExtensionSuffix
-                    textFormat: Text.PlainText
-                    color: Qt.alpha(window.palette.windowText, 0.42)
-                }
-            }
-
-            Label {
-                Layout.fillWidth: true
-                visible: renameDialog.errorMessage.length > 0
-                text: renameDialog.errorMessage
-                textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
-                color: "#ef4444"
-                font.pixelSize: 12
-            }
+        ModalTextField {
+            id: renameField
+            Layout.fillWidth: true
+            Accessible.name: renameDialog.isDir ? qsTr("Folder name") : qsTr("File name")
+            suffix: renameDialog.isDir ? "" : renameDialog.visibleExtensionSuffix
+            invalid: renameDialog.errorMessage.length > 0
+            onTextEdited: renameDialog.errorMessage = ""
+            onAccepted: renameDialog.requestAccept()
         }
 
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Cancel")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-                onClicked: renameDialog.reject()
-            }
-            Button {
-                text: qsTr("Rename")
-                highlighted: true
-                enabled: renameField.text.trim().length > 0
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                onClicked: renameDialog.attemptCommit()
-            }
+        Label {
+            Layout.fillWidth: true
+            visible: renameDialog.errorMessage.length > 0
+            text: renameDialog.errorMessage
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: "#ef4444"
+            font.pixelSize: 12
         }
     }
 
