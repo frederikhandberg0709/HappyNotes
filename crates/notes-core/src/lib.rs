@@ -254,6 +254,8 @@ pub struct DocumentSpans {
     pub code_blocks: Vec<CodeBlockSpan>,
     /// Inline and standalone display formulas in source order.
     pub math: Vec<MathSpan>,
+    /// Top-level thematic breaks (`---`, `***`, `___`) without their line breaks.
+    pub rules: Vec<Range<usize>>,
 }
 
 #[derive(Debug)]
@@ -678,6 +680,11 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                 excluded_list_ranges.push(range.clone());
                 if let Some(para) = current_paragraph.as_mut() {
                     para.code_or_html_ranges.push(range);
+                }
+            }
+            Event::Rule => {
+                if blockquote_depth == 0 && list_depth == 0 && table_depth == 0 {
+                    spans.rules.push(media::trim_line_breaks(source, range));
                 }
             }
             Event::InlineHtml(_) => {

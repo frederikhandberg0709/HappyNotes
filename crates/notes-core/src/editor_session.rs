@@ -54,6 +54,8 @@ use crate::{
 pub const MEDIA_TOP_PADDING: i32 = 12;
 pub const MEDIA_BOTTOM_PADDING: i32 = 12;
 pub const MEDIA_REVEALED_GAP: i32 = 8;
+const RULE_RESERVED_HEIGHT: i32 = 18;
+const RULE_VERTICAL_MARGIN: i32 = 4;
 pub const HEADING_TOP_PADDING: [i32; 6] = [18, 14, 11, 8, 6, 4];
 pub const HEADING_BOTTOM_PADDING: [i32; 6] = [8, 6, 5, 4, 3, 2];
 pub const LIST_BASE_GUTTER: i32 = 24;
@@ -2161,9 +2163,9 @@ pub fn apply_reading_formatting(
                     start: range.start,
                     end: range.end,
                     active: false,
-                    reserved_height: 18,
-                    top_margin: 4,
-                    bottom_margin: 4,
+                    reserved_height: RULE_RESERVED_HEIGHT,
+                    top_margin: RULE_VERTICAL_MARGIN,
+                    bottom_margin: RULE_VERTICAL_MARGIN,
                 });
             }
             let end = source[..block.end].trim_end_matches(['\r', '\n']).len();
@@ -2684,6 +2686,37 @@ pub fn markdown_formatting_with_collapse(
                 body_end: position(section.body.end),
                 collapsed: collapse_tracker.collapsed_ids.contains(&section.id),
                 title: section.id.text.clone(),
+            });
+        }
+    }
+
+    // Horizontal rules: drawn as a line unless the caret is on them, in which case
+    // the raw `---` is shown as syntax. Reading mode adds its own.
+    if reading.is_none() {
+        for rule in &spans.rules {
+            if is_range_hidden_by_collapse(rule, &collapsed_byte_ranges) {
+                continue;
+            }
+            let range = utf16_range(rule.clone());
+            let active = selection
+                .as_ref()
+                .is_some_and(|selection| range_is_active(rule, selection));
+            if active {
+                ranges.add_markers(true, [range]);
+                continue;
+            }
+            ranges.media.push(MediaBlockFormat {
+                start: range.start,
+                end: range.end,
+                active: false,
+                reserved_height: RULE_RESERVED_HEIGHT,
+                top_margin: RULE_VERTICAL_MARGIN,
+                bottom_margin: RULE_VERTICAL_MARGIN,
+            });
+            ranges.reading_decorations.push(ReadingDecoration {
+                kind: "rule".to_string(),
+                start: range.start,
+                end: range.end,
             });
         }
     }
@@ -3628,6 +3661,34 @@ mod tests {
         InlineFormat, LineInsertPosition, ListToggleKind, ParagraphDuplicateDirection,
         ParagraphMoveDirection, SearchOptions, SyntaxTokenKind,
     };
+
+    #[test]
+    fn live_horizontal_rules_render_until_the_caret_enters_them() {
+        let source = "Above\n\n---\n\nBelow\n\nTitle\n---\n";
+        let rule = (7, 10);
+
+        let formatting = markdown_formatting(source, 0, 0);
+        let rules: Vec<_> = formatting
+            .reading_decorations
+            .iter()
+            .filter(|decoration| decoration.kind == "rule")
+            .map(|decoration| (decoration.start, decoration.end))
+            .collect();
+        // The setext underline belongs to a heading, not a rule.
+        assert_eq!(rules, vec![rule]);
+        let block = formatting
+            .media
+            .iter()
+            .find(|block| (block.start, block.end) == rule)
+            .expect("rule reserves a collapsed block");
+        assert!(!block.active);
+        assert!(block.reserved_height > 0);
+
+        let formatting = markdown_formatting(source, 8, 8);
+        assert!(formatting.reading_decorations.is_empty());
+        assert!(formatting.media.is_empty());
+        assert!(formatting.revealed.chunks_exact(2).any(|r| (r[0], r[1]) == rule));
+    }
 
     #[test]
     fn reading_mode_keeps_markup_hidden_during_selection_and_reserves_rendered_blocks() {
