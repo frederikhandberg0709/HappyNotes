@@ -398,12 +398,138 @@ pub fn parse_x_media_link(url: &str) -> Option<(String, bool, usize)> {
     Some((id.to_string(), is_video, index))
 }
 
+/// A post, reel or IGTV link on Instagram, such as:
+/// - `https://www.instagram.com/reel/<shortcode>/`
+/// - `https://www.instagram.com/p/<shortcode>/?img_index=2`
+/// - `https://www.instagram.com/<user>/reel/<shortcode>/`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstagramMediaLink {
+    pub shortcode: String,
+    /// True for reels and IGTV; a `/p/` post can be either, so it counts as an image.
+    pub is_video: bool,
+    /// The carousel item from `img_index` (1 when absent).
+    pub one_based_index: usize,
+}
+
+pub fn parse_instagram_media_link(url: &str) -> Option<InstagramMediaLink> {
+    let trimmed = url.trim();
+    if !starts_with_http_scheme(trimmed) {
+        return None;
+    }
+    let after_scheme = trimmed.find("://").map(|i| &trimmed[i + 3..])?;
+    let slash = after_scheme.find('/')?;
+    let host = after_scheme[..slash].to_ascii_lowercase();
+    if !matches!(
+        host.as_str(),
+        "instagram.com" | "www.instagram.com" | "m.instagram.com"
+    ) {
+        return None;
+    }
+    let rest = &after_scheme[slash..];
+    let path = strip_query_and_fragment(rest);
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let kind_pos = segments.iter().take(2).position(|s| {
+        matches!(
+            s.to_ascii_lowercase().as_str(),
+            "p" | "reel" | "reels" | "tv"
+        )
+    })?;
+    let shortcode = *segments.get(kind_pos + 1)?;
+    if shortcode.is_empty()
+        || !shortcode
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    let is_video = !segments[kind_pos].eq_ignore_ascii_case("p");
+    let one_based_index = rest
+        .split_once('?')
+        .map(|(_, q)| q.split('#').next().unwrap_or(q))
+        .and_then(|query| {
+            query.split('&').find_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
+                key.eq_ignore_ascii_case("img_index")
+                    .then(|| value.parse::<usize>().ok())
+                    .flatten()
+            })
+        })
+        .filter(|&n| n >= 1)
+        .unwrap_or(1);
+    Some(InstagramMediaLink {
+        shortcode: shortcode.to_string(),
+        is_video,
+        one_based_index,
+    })
+}
+
+/// Instagram's public embed page for a post. Requested with a non-browser User-Agent it is
+/// rendered on the server and carries the post's media URLs, so no login is needed.
+pub fn instagram_embed_url(shortcode: &str) -> String {
+    format!("https://www.instagram.com/p/{shortcode}/embed/captioned/")
+}
+
+const INSTAGRAM_RESTRICTED: &str =
+    "Could not get the media from this Instagram post (the post may be private, or Instagram may require a login).";
+
+/// Picks the media URL to download from an Instagram embed page (see [`instagram_embed_url`]):
+/// the video for a video, or the full-size image for a photo. For a carousel,
+/// `one_based_index` selects the item. Returns `(url, is_video)`.
+pub fn pick_instagram_media_url(
+    embed_html: &[u8],
+    one_based_index: usize,
+) -> Result<(String, bool), String> {
+    let html = String::from_utf8_lossy(embed_html);
+    const KEY: &str = "\"contextJSON\":";
+    let start = html.find(KEY).ok_or(INSTAGRAM_RESTRICTED)? + KEY.len();
+    // `contextJSON` is a JSON string holding another JSON document.
+    let context_json: String = serde_json::Deserializer::from_str(&html[start..])
+        .into_iter::<String>()
+        .next()
+        .and_then(Result::ok)
+        .ok_or(INSTAGRAM_RESTRICTED)?;
+    let context: serde_json::Value =
+        serde_json::from_str(&context_json).map_err(|_| INSTAGRAM_RESTRICTED.to_string())?;
+    let media = context
+        .pointer("/gql_data/shortcode_media")
+        .filter(|m| m.is_object())
+        .ok_or(INSTAGRAM_RESTRICTED)?;
+
+    fn media_url(node: &serde_json::Value) -> Option<(String, bool)> {
+        let is_video = node
+            .get("is_video")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let key = if is_video { "video_url" } else { "display_url" };
+        node.get(key)
+            .and_then(|v| v.as_str())
+            .filter(|url| starts_with_http_scheme(url))
+            .map(|url| (url.to_string(), is_video))
+    }
+
+    let children = media
+        .pointer("/edge_sidecar_to_children/edges")
+        .and_then(|v| v.as_array())
+        .filter(|edges| !edges.is_empty());
+    let resolved = match children {
+        Some(edges) => {
+            let index = one_based_index.saturating_sub(1).min(edges.len() - 1);
+            edges[index].get("node").and_then(media_url)
+        }
+        None => media_url(media),
+    };
+    resolved
+        .ok_or_else(|| "No downloadable image or video was found on this Instagram post.".into())
+}
+
 /// Largest image download accepted from a remote URL.
 pub const MAX_REMOTE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 /// Largest video download accepted from a remote URL.
 pub const MAX_REMOTE_VIDEO_BYTES: u64 = 250 * 1024 * 1024;
 /// Largest X syndication API response read while resolving a post's media.
 pub const MAX_X_SYNDICATION_BYTES: usize = 4 * 1024 * 1024;
+/// Largest Instagram embed page read while resolving a post's media.
+pub const MAX_INSTAGRAM_EMBED_BYTES: usize = 4 * 1024 * 1024;
 
 /// Public syndication endpoint (the one X's embed widget uses) that describes a post's
 /// media without a login.
@@ -514,13 +640,26 @@ pub fn pick_x_media_url(
     })
 }
 
-/// The URL to download for a pasted or dropped media link: an X post link is resolved to its
-/// video/image file through `fetcher` (blocking); any other link is returned as is.
+/// The URL to download for a pasted or dropped media link: an X or Instagram post link is
+/// resolved to its video/image file through `fetcher` (blocking); any other link is returned
+/// as is.
 pub fn resolve_media_download_url(
     fetcher: &dyn crate::platform::HttpFetcher,
     url: &str,
 ) -> Result<String, String> {
     let trimmed = url.trim();
+    if let Some(link) = parse_instagram_media_link(trimmed) {
+        let response = fetcher
+            .get(
+                &instagram_embed_url(&link.shortcode),
+                MAX_INSTAGRAM_EMBED_BYTES,
+            )
+            .map_err(|_| INSTAGRAM_RESTRICTED.to_string())?;
+        if !(200..300).contains(&response.status) || response.body.is_empty() {
+            return Err(INSTAGRAM_RESTRICTED.into());
+        }
+        return pick_instagram_media_url(&response.body, link.one_based_index).map(|(url, _)| url);
+    }
     let Some((status_id, want_video, index)) = parse_x_media_link(trimmed) else {
         if !starts_with_http_scheme(trimmed) {
             return Err("Only HTTP and HTTPS media URLs can be downloaded.".into());
@@ -549,6 +688,10 @@ pub fn media_link_source_label(url: &str) -> String {
         rest = stripped;
     }
     let cleaned = strip_query_and_fragment(rest).trim_end_matches('/');
+    if let Some(link) = parse_instagram_media_link(trimmed) {
+        let kind = if link.is_video { "reel" } else { "p" };
+        return format!("instagram.com/{kind}/{}", link.shortcode);
+    }
     if parse_x_media_link(trimmed).is_some() {
         let mut segments = cleaned.split('/');
         if let (Some(host), Some(user)) = (segments.next(), segments.next()) {
@@ -585,7 +728,7 @@ pub fn url_looks_like_media(url: &str) -> bool {
     if is_supported_data_uri(trimmed) {
         return true;
     }
-    if parse_x_media_link(trimmed).is_some() {
+    if parse_x_media_link(trimmed).is_some() || parse_instagram_media_link(trimmed).is_some() {
         return true;
     }
     if format_from_url_path(trimmed).is_some() {
@@ -619,6 +762,9 @@ pub fn url_is_likely_video(url: &str) -> bool {
     }
     if let Some((_, is_video, _)) = parse_x_media_link(trimmed) {
         return is_video;
+    }
+    if let Some(link) = parse_instagram_media_link(trimmed) {
+        return link.is_video;
     }
     if let Some(fmt) = format_from_url_path(trimmed) {
         return fmt.is_video();
@@ -1518,6 +1664,10 @@ fn default_label(is_video: bool) -> String {
 }
 
 fn label_from_url(url: &str, is_video: bool) -> String {
+    if let Some(link) = parse_instagram_media_link(url) {
+        let ext = if link.is_video { "mp4" } else { "jpg" };
+        return format!("instagram-{}.{ext}", link.shortcode);
+    }
     if let Some((id, video, _)) = parse_x_media_link(url) {
         return if video {
             format!("x-{id}.mp4")
@@ -2379,6 +2529,145 @@ mod tests {
         );
         assert!(resolve_media_download_url(&fetcher, "ftp://example.com/a.png").is_err());
         assert_eq!(fetcher.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn recognizes_instagram_post_reel_and_tv_links() {
+        let reel = "https://www.instagram.com/reel/DaKhfduO-z0/?hvrq=cjYwazV0OGgza3k1";
+        assert!(url_looks_like_media(reel));
+        assert!(url_is_likely_video(reel));
+        assert_eq!(
+            parse_instagram_media_link(reel),
+            Some(InstagramMediaLink {
+                shortcode: "DaKhfduO-z0".into(),
+                is_video: true,
+                one_based_index: 1,
+            })
+        );
+        let cands = extract_drop_candidates("", &[], reel, false, "");
+        assert_eq!(cands.len(), 1);
+        assert!(cands[0].is_video);
+        assert_eq!(cands[0].label, "instagram-DaKhfduO-z0.mp4");
+        assert_eq!(
+            media_link_source_label(reel),
+            "instagram.com/reel/DaKhfduO-z0"
+        );
+
+        let post =
+            parse_instagram_media_link("https://instagram.com/p/Cx_1-a/?img_index=3").unwrap();
+        assert_eq!(
+            (post.shortcode.as_str(), post.is_video, post.one_based_index),
+            ("Cx_1-a", false, 3)
+        );
+        assert!(
+            parse_instagram_media_link("https://www.instagram.com/someuser/reel/ABC123/").is_some()
+        );
+        assert!(
+            parse_instagram_media_link("https://m.instagram.com/tv/ABC123")
+                .unwrap()
+                .is_video
+        );
+
+        assert!(parse_instagram_media_link("https://www.instagram.com/someuser/").is_none());
+        assert!(parse_instagram_media_link("https://www.instagram.com/explore/tags/p/").is_none());
+        assert!(parse_instagram_media_link("https://example.com/reel/ABC123/").is_none());
+        assert!(!url_looks_like_media("https://www.instagram.com/someuser/"));
+    }
+
+    fn instagram_embed_page(shortcode_media: &str) -> Vec<u8> {
+        let context = format!(
+            r#"{{"context":{{"type":"GraphVideo"}},"gql_data":{{"shortcode_media":{shortcode_media}}}}}"#
+        );
+        let encoded = serde_json::to_string(&context).unwrap();
+        format!(
+            r#"<script>s.handle({{"isSidecar":false,"contextJSON":{encoded},"x":1}});</script>"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn picks_instagram_video_photo_and_carousel_item() {
+        let video = instagram_embed_page(
+            r#"{"__typename":"GraphVideo","is_video":true,
+                "display_url":"https://scontent.cdninstagram.com/poster.jpg",
+                "video_url":"https://scontent.cdninstagram.com/o1/v/clip.mp4?_nc_cat=1&oe=6B"}"#,
+        );
+        assert_eq!(
+            pick_instagram_media_url(&video, 1).unwrap(),
+            (
+                "https://scontent.cdninstagram.com/o1/v/clip.mp4?_nc_cat=1&oe=6B".into(),
+                true
+            )
+        );
+
+        let photo = instagram_embed_page(
+            r#"{"is_video":false,"display_url":"https://scontent.cdninstagram.com/full.jpg"}"#,
+        );
+        assert_eq!(
+            pick_instagram_media_url(&photo, 1).unwrap(),
+            ("https://scontent.cdninstagram.com/full.jpg".into(), false)
+        );
+
+        let carousel = instagram_embed_page(
+            r#"{"is_video":false,"display_url":"https://cdn.example/cover.jpg",
+                "edge_sidecar_to_children":{"edges":[
+                    {"node":{"is_video":false,"display_url":"https://cdn.example/1.jpg"}},
+                    {"node":{"is_video":true,"display_url":"https://cdn.example/2.jpg","video_url":"https://cdn.example/2.mp4"}}
+                ]}}"#,
+        );
+        assert_eq!(
+            pick_instagram_media_url(&carousel, 1).unwrap().0,
+            "https://cdn.example/1.jpg"
+        );
+        assert_eq!(
+            pick_instagram_media_url(&carousel, 2).unwrap().0,
+            "https://cdn.example/2.mp4"
+        );
+        assert_eq!(
+            pick_instagram_media_url(&carousel, 9).unwrap().0,
+            "https://cdn.example/2.mp4"
+        );
+
+        // A login wall or an embed without media data.
+        assert!(pick_instagram_media_url(b"<html>Log in</html>", 1).is_err());
+        assert!(pick_instagram_media_url(br#"{"contextJSON":null}"#, 1).is_err());
+        assert!(pick_instagram_media_url(&instagram_embed_page("null"), 1).is_err());
+    }
+
+    #[test]
+    fn resolves_instagram_links_through_the_embed_page() {
+        use crate::platform::{HttpFetcher, HttpResponse};
+        use std::sync::Mutex;
+
+        struct Fake(Mutex<Vec<String>>, Vec<u8>);
+        impl HttpFetcher for Fake {
+            fn get(&self, url: &str, _max_bytes: usize) -> Result<HttpResponse, String> {
+                self.0.lock().unwrap().push(url.to_string());
+                Ok(HttpResponse {
+                    status: 200,
+                    content_type: Some("text/html".into()),
+                    final_url: None,
+                    body: self.1.clone(),
+                })
+            }
+        }
+
+        let fetcher = Fake(
+            Mutex::new(Vec::new()),
+            instagram_embed_page(r#"{"is_video":true,"video_url":"https://cdn.example/v.mp4"}"#),
+        );
+        assert_eq!(
+            resolve_media_download_url(
+                &fetcher,
+                "https://www.instagram.com/reel/DaKhfduO-z0/?hvrq=x"
+            )
+            .unwrap(),
+            "https://cdn.example/v.mp4"
+        );
+        assert_eq!(
+            fetcher.0.lock().unwrap().as_slice(),
+            ["https://www.instagram.com/p/DaKhfduO-z0/embed/captioned/"]
+        );
     }
 
     #[test]

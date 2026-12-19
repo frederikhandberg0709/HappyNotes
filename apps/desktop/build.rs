@@ -346,6 +346,7 @@ fn main() {
         "src/spaces.rs",
         "src/tab_manager.rs",
         "src/web_media.rs",
+        "src/web_media_bridge.rs",
         "src/window_manager.rs",
     ]);
     match target_os.as_str() {

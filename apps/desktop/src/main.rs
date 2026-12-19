@@ -12,6 +12,7 @@ mod settings_bridge;
 mod spaces;
 mod tab_manager;
 mod web_media;
+mod web_media_bridge;
 mod window_manager;
 
 use std::{

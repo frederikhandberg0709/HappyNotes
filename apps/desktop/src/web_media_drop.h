@@ -108,6 +108,9 @@ private:
                                   bool wantVideo,
                                   int oneBasedIndex,
                                   const QString &originalUrl);
+    void resolveInstagramMediaAndDownload(const QString &jobId,
+                                          const QUrl &embedUrl,
+                                          const QString &originalUrl);
     void cleanupDownload(const QString &jobId, bool removeTempFile);
     void setDragState(bool dragging, const QPointF &pos);
 

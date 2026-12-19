@@ -1,5 +1,7 @@
 #include "web_media_drop.h"
 
+#include "notes-desktop/src/web_media_bridge.cxx.h"
+
 #include <QBuffer>
 #include <QClipboard>
 #include <QDir>
@@ -151,6 +153,12 @@ bool urlLooksLikeMedia(const QUrl &url)
     XMediaLink xLink;
     if (parseXMediaUrl(url, xLink))
         return true;
+
+    if (isAllowedHttpUrl(url)) {
+        const QByteArray utf8 = url.toString().toUtf8();
+        if (notes_web_media::is_instagram_media_link(rust::Str(utf8.constData(), size_t(utf8.size()))))
+            return true;
+    }
 
     const QString path = url.path();
     const QString ext = QFileInfo(path).suffix();
@@ -501,6 +509,15 @@ void WebMediaDropArea::startDownload(const QString &jobId,
         return;
     }
 
+    const QByteArray urlUtf8 = urlStr.trimmed().toUtf8();
+    const rust::String embedUrl =
+        notes_web_media::instagram_embed_url(rust::Str(urlUtf8.constData(), size_t(urlUtf8.size())));
+    if (!embedUrl.empty()) {
+        resolveInstagramMediaAndDownload(
+            jobId, QUrl(QString::fromUtf8(embedUrl.data(), qsizetype(embedUrl.size()))), urlStr.trimmed());
+        return;
+    }
+
     // Try without a foreign Referer first (many CDNs accept clean requests); on 403 retry with Referer.
     beginRequest(jobId, url, referer.trimmed(), isVideo, false, false);
 }
@@ -623,6 +640,75 @@ void WebMediaDropArea::resolveXMediaAndDownload(const QString &jobId,
 
                 beginRequest(jobId, resolvedMediaUrl, originalUrl, wantVideo, false, false);
             });
+}
+
+void WebMediaDropArea::resolveInstagramMediaAndDownload(const QString &jobId,
+                                                        const QUrl &embedUrl,
+                                                        const QString &originalUrl)
+{
+    QNetworkRequest request(embedUrl);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::UserVerifiedRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    request.setMaximumRedirectsAllowed(kMaxRedirects);
+    request.setRawHeader("Accept", "text/html");
+    // Instagram renders the embed's media data on the server only for non-browser clients;
+    // a desktop-browser User-Agent gets an empty shell that loads it with JavaScript.
+    request.setRawHeader("User-Agent", "HappyNotes/Desktop");
+
+    QNetworkReply *reply = network_.get(request);
+    resolveReplies_.insert(jobId, reply);
+    const qint64 maxBytes = qint64(notes_web_media::instagram_embed_fetch_limit());
+
+    QTimer::singleShot(15000, reply, [reply]() {
+        if (reply->isRunning())
+            reply->abort();
+    });
+
+    connect(reply, &QNetworkReply::redirected, reply, [reply](const QUrl &target) {
+        const QUrl resolved = reply->url().resolved(target);
+        if (isAllowedHttpUrl(resolved))
+            reply->redirectAllowed();
+        else
+            reply->abort();
+    });
+
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply, maxBytes](qint64 received, qint64) {
+        if (received > maxBytes)
+            reply->abort();
+    });
+
+    connect(reply, &QNetworkReply::finished, this, [this, jobId, reply, originalUrl]() {
+        const bool tracked = resolveReplies_.value(jobId) == reply;
+        if (tracked)
+            resolveReplies_.remove(jobId);
+
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body =
+            (reply->error() == QNetworkReply::NoError) ? reply->readAll() : QByteArray{};
+        reply->deleteLater();
+
+        if (!tracked)
+            return;
+
+        const QByteArray urlUtf8 = originalUrl.toUtf8();
+        const notes_web_media::ResolvedMediaDto resolved = notes_web_media::pick_instagram_media_url(
+            rust::Str(urlUtf8.constData(), size_t(urlUtf8.size())),
+            rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(body.constData()),
+                                            size_t(body.size())));
+        const QUrl mediaUrl(QString::fromUtf8(resolved.url.data(), qsizetype(resolved.url.size())));
+        if (!resolved.error.empty() || !isAllowedHttpUrl(mediaUrl)) {
+            emit downloadFailed(
+                jobId,
+                QString::fromUtf8(resolved.error.data(), qsizetype(resolved.error.size())),
+                httpStatus);
+            return;
+        }
+
+        beginRequest(jobId, mediaUrl, originalUrl, resolved.is_video, false, false);
+    });
 }
 
 void WebMediaDropArea::beginRequest(const QString &jobId,
