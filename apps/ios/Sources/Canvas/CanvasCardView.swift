@@ -82,6 +82,7 @@ final class CanvasCardView: UIView {
             guard oldValue != canvasZoom else { return }
             surfaceView.layer.borderWidth = restingBorderWidth / chromeZoom
             missingFileView?.zoom = chromeZoom
+            folderView?.canvasZoom = canvasZoom
             setNeedsLayout()
         }
     }
@@ -93,6 +94,7 @@ final class CanvasCardView: UIView {
     var cornerRadiusPercent: CGFloat = 5 {
         didSet {
             guard oldValue != cornerRadiusPercent else { return }
+            folderView?.cornerRadiusPercent = cornerRadiusPercent
             setNeedsLayout()
         }
     }
@@ -172,9 +174,11 @@ final class CanvasCardView: UIView {
     private var webBar: UIView?
     private var webURLLabel: UILabel?
 
+    /// A folder draws itself, with its cards fanning out above it when it opens.
+    private(set) var folderView: CanvasFolderView?
+
     private var cachedExcerpt: String?
     private var cachedLinkPreview: CachedLinkPreviewDto?
-    private var childCount: Int = 0
     private var cachedWebPreviewPath: String?
 
     init(card: CanvasCardDto) {
@@ -274,6 +278,11 @@ final class CanvasCardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if let folderView {
+            // Bounds and center, since the folder scales itself in when it is created.
+            folderView.bounds = CGRect(origin: .zero, size: bounds.size)
+            folderView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
         let visible = visibleBounds
         let radius = cornerRadius
         surfaceView.frame = visible
@@ -311,7 +320,10 @@ final class CanvasCardView: UIView {
     /// Only the visible part of the card takes touches; around a media card's letterboxed
     /// media they go to whatever is underneath, like desktop.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        visibleBounds.contains(point)
+        if let folderView {
+            return folderView.containsInteractivePoint(convert(point, to: folderView))
+        }
+        return visibleBounds.contains(point)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -378,7 +390,6 @@ final class CanvasCardView: UIView {
         card newCard: CanvasCardDto,
         excerpt: String? = nil,
         linkPreview: CachedLinkPreviewDto? = nil,
-        folderChildCount: Int = 0,
         webPreviewPath: String? = nil
     ) {
         let kindChanged = card.kind != newCard.kind
@@ -386,7 +397,6 @@ final class CanvasCardView: UIView {
         self.card = newCard
         if let excerpt { self.cachedExcerpt = excerpt }
         if let linkPreview { self.cachedLinkPreview = linkPreview }
-        self.childCount = folderChildCount
         self.cachedWebPreviewPath = webPreviewPath
 
         if !isEditingText {
@@ -478,6 +488,8 @@ final class CanvasCardView: UIView {
         webBar = nil
         webURLLabel = nil
         missingFileView = nil
+        folderView?.removeFromSuperview()
+        folderView = nil
     }
 
     private func rebuildContentForKind() {
@@ -791,43 +803,13 @@ final class CanvasCardView: UIView {
             }
 
         case "folder":
-            let stack = UIStackView()
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            stack.axis = .vertical
-            stack.alignment = .center
-            stack.spacing = 6
-            stack.isLayoutMarginsRelativeArrangement = true
-            stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
-
-            let icon = UIImageView(image: UIImage(systemName: "folder.fill"))
-            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
-            icon.tintColor = tintColor
-            iconView = icon
-
-            let title = UILabel()
-            title.font = .systemFont(ofSize: 15, weight: .semibold)
-            title.textColor = .label
-            title.textAlignment = .center
-            title.numberOfLines = 2
-            headerLabel = title
-
-            let count = UILabel()
-            count.font = .systemFont(ofSize: 12)
-            count.textColor = .secondaryLabel
-            footerLabel = count
-
-            stack.addArrangedSubview(UIView())
-            stack.addArrangedSubview(icon)
-            stack.addArrangedSubview(title)
-            stack.addArrangedSubview(count)
-            stack.addArrangedSubview(UIView())
-            contentContainer.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: contentContainer.topAnchor),
-                stack.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-                stack.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
-            ])
+            let folder = CanvasFolderView(frame: CGRect(origin: .zero, size: bounds.size))
+            folder.canvasZoom = canvasZoom
+            folder.cornerRadiusPercent = cornerRadiusPercent
+            folder.isSelected = isSelectedCard
+            // Above the (hidden) surface, below the selection border and resize handles.
+            insertSubview(folder, aboveSubview: surfaceView)
+            folderView = folder
 
         default:
             buildMissingFileContent()
@@ -882,11 +864,10 @@ final class CanvasCardView: UIView {
         let customBg = card.backgroundColor.flatMap(AppAppearance.rawColor(hex:))
         let customBorder = card.borderColor.flatMap(AppAppearance.rawColor(hex:))
 
-        if card.kind == "folder" {
-            surfaceView.backgroundColor = customBg ?? UIColor.secondarySystemBackground.withAlphaComponent(0.92)
-        } else {
-            surfaceView.backgroundColor = customBg ?? .secondarySystemGroupedBackground
-        }
+        // A folder has no card behind it, only its own shape.
+        surfaceView.isHidden = folderView != nil
+        layer.shadowOpacity = folderView != nil ? 0 : 0.08
+        surfaceView.backgroundColor = customBg ?? .secondarySystemGroupedBackground
         let defaultBorder = UIColor.separator.resolvedColor(with: traitCollection)
         surfaceView.layer.borderColor = (customBorder ?? defaultBorder).cgColor
         surfaceView.layer.borderWidth = restingBorderWidth / chromeZoom
@@ -965,11 +946,6 @@ final class CanvasCardView: UIView {
                 }
             }
 
-        case "folder":
-            headerLabel?.text = card.title?.isEmpty == false ? card.title : "Folder"
-            footerLabel?.text = childCount == 1 ? "1 card" : "\(childCount) cards"
-            iconView?.tintColor = tintColor
-
         default:
             break
         }
@@ -1003,7 +979,9 @@ final class CanvasCardView: UIView {
     private func updateSelectionAppearance() {
         let accent = (tintColor ?? .systemBlue).resolvedColor(with: traitCollection)
         selectionBorder.strokeColor = accent.cgColor
-        selectionBorder.isHidden = !isSelectedCard
+        // A selected folder highlights its front and name instead.
+        selectionBorder.isHidden = !isSelectedCard || folderView != nil
+        folderView?.isSelected = isSelectedCard
         for handle in resizeHandles.values {
             handle.isHidden = !(isSelectedCard && showsResizeHandles)
             if let dot = handle.viewWithTag(99) {

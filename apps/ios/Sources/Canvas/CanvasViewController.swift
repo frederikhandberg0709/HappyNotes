@@ -197,9 +197,36 @@ final class CanvasViewController: UIViewController {
     private(set) var selectedCardIDs: Set<String> = [] {
         didSet {
             guard oldValue != selectedCardIDs else { return }
+            // Only a selected folder stays open, like desktop.
+            if let openFolderID, !selectedCardIDs.contains(openFolderID) {
+                self.openFolderID = nil
+            }
             updateSelectionBar()
         }
     }
+    /// The folder whose cards fan out above it.
+    private var openFolderID: String? {
+        didSet {
+            guard oldValue != openFolderID else { return }
+            updateVisibleCardViews()
+        }
+    }
+    /// Cards on their way between the canvas and a folder, by ID: "entering", "waiting" to
+    /// leave, or "leaving". Like desktop's `cardFlights`.
+    private var flightPhases: [String: String] = [:]
+    private var flightViews: [CanvasFolderFlightView] = []
+    /// Folders that were ungrouped, kept until their cards have flown out.
+    private var departingCardViews: [String: CanvasCardView] = [:]
+    /// Holds the flying cards above every card, in world coordinates like `worldView`.
+    private let flightLayerView = UIView()
+    /// The folder that the cards being dragged would drop into.
+    private var dropFolderID: String?
+    /// Where cards that drop into a folder start their flight, when not at their saved place.
+    private var pendingFlightHomes: [String: CGRect] = [:]
+    /// A card dragged out of a folder is already in its place, so it doesn't fly.
+    private var pendingDraggedOutID: String?
+    /// Pans the canvas so an opened folder's cards show.
+    private var folderRevealClock: CanvasFolderClock?
     /// Selection mode, entered with Select: tapping an object adds it to the selection or
     /// removes it, and tapping empty canvas keeps the selection. The selection bar at the
     /// bottom shows the count, Select All, the selection's actions and Done.
@@ -215,6 +242,8 @@ final class CanvasViewController: UIViewController {
         case movingCards(startFrames: [String: CGRect], anchorID: String, initialRect: CGRect)
         case resizingCard(cardID: String, corner: CanvasResizeCorner, initialRect: CGRect)
         case marquee(startPoint: CGPoint)
+        case draggingFolderMember(folderID: String)
+        case scrollingFolderFan(folderID: String)
     }
 
     private var dragMode: DragMode = .none
@@ -619,6 +648,12 @@ final class CanvasViewController: UIViewController {
         worldView.clipsToBounds = false
         viewportContainer.addSubview(worldView)
 
+        flightLayerView.layer.anchorPoint = .zero
+        flightLayerView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        flightLayerView.clipsToBounds = false
+        flightLayerView.isUserInteractionEnabled = false
+        viewportContainer.addSubview(flightLayerView)
+
         guideOverlay.frame = viewportContainer.bounds
         viewportContainer.addSubview(guideOverlay)
 
@@ -939,37 +974,83 @@ final class CanvasViewController: UIViewController {
         guard let session else { return }
         do {
             let state = try session.state()
+            // Cards that moved between the canvas and a folder fly there, like desktop.
+            let flights = canvasState.map { planFolderFlights(from: $0, to: state) } ?? []
+            if !flights.isEmpty {
+                finishFolderFlights()
+            }
             canvasState = state
             refreshNavigationMenu()
             let validIDs = Set(state.cards.map(\.id))
             selectedCardIDs = selectedCardIDs.intersection(validIDs)
-            syncCardViews(for: state)
+            if let openFolderID, !validIDs.contains(openFolderID) {
+                self.openFolderID = nil
+            }
+            for flight in flights {
+                flightPhases[flight.card.id] = flight.phase
+            }
+            let departing = Set(flights.filter(\.folderLeaves).map(\.folderID))
+            syncCardViews(for: state, keeping: departing)
             applyWorldTransform()
+            startFolderFlights(flights)
         } catch {
             showErrorAlert(title: "Canvas Error", message: error.localizedDescription)
         }
     }
 
-    private func syncCardViews(for state: CanvasStateDto) {
+    /// Drops the views of cards that are gone. The folders in `departing` stay until their
+    /// cards have flown out of them.
+    private func syncCardViews(for state: CanvasStateDto, keeping departing: Set<String> = []) {
         let validIDs = Set(state.cards.map(\.id))
         for (id, view) in cardViews where !validIDs.contains(id) {
-            view.removeFromSuperview()
+            if departing.contains(id) {
+                view.isUserInteractionEnabled = false
+                departingCardViews[id] = view
+            } else {
+                view.removeFromSuperview()
+            }
             cardViews.removeValue(forKey: id)
         }
         updateVisibleCardViews()
+    }
+
+    /// Each folder's cards, from back to front like desktop's folder contents.
+    private func folderMembers(in state: CanvasStateDto) -> [String: [CanvasCardDto]] {
+        var members: [String: [(offset: Int, card: CanvasCardDto)]] = [:]
+        for (offset, card) in state.cards.enumerated() {
+            if let folderID = card.folderId {
+                members[folderID, default: []].append((offset, card))
+            }
+        }
+        return members.mapValues { cards in
+            cards.sorted { ($0.card.zIndex, $0.offset) < ($1.card.zIndex, $1.offset) }.map(\.card)
+        }
+    }
+
+    private func folderMember(_ card: CanvasCardDto) -> CanvasFolderView.Member {
+        CanvasFolderView.Member(card: card, excerpt: excerptForCard(card), linkPreview: linkPreviewCache[card.id])
+    }
+
+    /// Passes the folder's state to its view.
+    private func configureFolder(_ view: CanvasCardView, card: CanvasCardDto, members: [CanvasCardDto]) {
+        guard let folder = view.folderView else { return }
+        folder.flights = flightPhases
+        folder.configure(
+            title: card.title?.isEmpty == false ? card.title! : "Folder",
+            members: members.map(folderMember)
+        )
+        folder.isOpen = openFolderID == card.id
+        folder.isDropTarget = dropFolderID == card.id
+        folder.onExpandedChange = { [weak self] in
+            self?.updateVisibleCardViews()
+        }
     }
 
     private func updateVisibleCardViews() {
         guard let state = canvasState else { return }
         let visibleWorld = visibleWorldRect().insetBy(dx: -320 / max(zoomScale, 0.2), dy: -320 / max(zoomScale, 0.2))
 
-        // Count children per folder so folder cards display accurate counts.
-        var folderCounts: [String: Int] = [:]
-        for card in state.cards {
-            if let fid = card.folderId {
-                folderCounts[fid, default: 0] += 1
-            }
-        }
+        let membersByFolder = folderMembers(in: state)
 
         // Top-level cards (cards inside a folder stay collapsed inside the folder until opened/ungrouped).
         let topLevel = state.cards
@@ -987,51 +1068,56 @@ final class CanvasViewController: UIViewController {
             let isSelected = selectedCardIDs.contains(card.id)
             let isActiveWeb = cardViews[card.id]?.isWebActive == true
             let isEditing = cardViews[card.id]?.isEditingText == true
-            guard visibleWorld.intersects(cardRect) || isSelected || isActiveWeb || isEditing else {
+            // An open folder's cards reach far above it.
+            let isOpenFolder = card.id == openFolderID
+            guard visibleWorld.intersects(cardRect) || isSelected || isActiveWeb || isEditing || isOpenFolder else {
                 continue
             }
             keepMounted.insert(card.id)
 
             let excerpt = excerptForCard(card)
             let webPreviewPath = webPreviewPathForCard(card)
-            let count = folderCounts[card.id] ?? 0
 
+            let view: CanvasCardView
             if let existing = cardViews[card.id] {
-                existing.update(
-                    card: card,
-                    excerpt: excerpt,
-                    linkPreview: linkPreviewCache[card.id],
-                    folderChildCount: count,
-                    webPreviewPath: webPreviewPath
-                )
-                existing.isSelectedCard = isSelected
-                existing.showsResizeHandles = selectedCardIDs.count == 1
-                existing.canvasZoom = zoomScale
-                existing.cornerRadiusPercent = cardCornerRadiusPercent
+                view = existing
                 worldView.bringSubviewToFront(existing)
             } else {
-                let view = CanvasCardView(card: card)
+                view = CanvasCardView(card: card)
                 view.delegate = self
                 mediaAspects[card.id] = view.mediaAspect ?? mediaAspects[card.id]
-                view.update(
-                    card: card,
-                    excerpt: excerpt,
-                    linkPreview: linkPreviewCache[card.id],
-                    folderChildCount: count,
-                    webPreviewPath: webPreviewPath
-                )
-                view.isSelectedCard = isSelected
-                view.showsResizeHandles = selectedCardIDs.count == 1
-                view.canvasZoom = zoomScale
-                view.cornerRadiusPercent = cardCornerRadiusPercent
                 worldView.addSubview(view)
                 cardViews[card.id] = view
+            }
+            view.update(
+                card: card,
+                excerpt: excerpt,
+                linkPreview: linkPreviewCache[card.id],
+                webPreviewPath: webPreviewPath
+            )
+            view.isSelectedCard = isSelected
+            // An open folder's cards cover its corners.
+            view.showsResizeHandles = selectedCardIDs.count == 1 && !isOpenFolder
+            view.canvasZoom = zoomScale
+            view.cornerRadiusPercent = cardCornerRadiusPercent
+            // A card that flies to or from a folder shows in its flight instead.
+            view.isHidden = flightPhases[card.id] != nil
+            if card.kind == "folder" {
+                configureFolder(view, card: card, members: membersByFolder[card.id] ?? [])
             }
         }
 
         for (id, view) in cardViews where !keepMounted.contains(id) {
             view.removeFromSuperview()
             cardViews.removeValue(forKey: id)
+        }
+        // An open folder covers the cards around it until every card is back inside.
+        for view in cardViews.values where view.folderView?.isExpanded == true {
+            worldView.bringSubviewToFront(view)
+        }
+        for view in departingCardViews.values {
+            view.folderView?.flights = flightPhases
+            view.canvasZoom = zoomScale
         }
     }
 
@@ -1100,6 +1186,7 @@ final class CanvasViewController: UIViewController {
     private func applyWorldTransform() {
         worldView.transform = CGAffineTransform(translationX: panOffset.x, y: panOffset.y)
             .scaledBy(x: zoomScale, y: zoomScale)
+        flightLayerView.transform = worldView.transform
         gridView.panOffset = panOffset
         gridView.zoomScale = zoomScale
         guideOverlay.panOffset = panOffset
@@ -1206,9 +1293,20 @@ final class CanvasViewController: UIViewController {
         // In selection mode, or with Shift or Command held (iPad keyboard), a tap adds the
         // object to the selection or removes it, and a tap on empty canvas keeps the selection.
         let toggles = isSelectionMode || !gesture.modifierFlags.isDisjoint(with: [.shift, .command])
+        if !toggles, let member = folderMemberHit(at: loc) {
+            activateFolderMember(member.card)
+            return
+        }
         if let hit = hitCardView(at: loc) {
             let id = hit.card.id
-            if !toggles {
+            if !toggles, hit.card.kind == "folder", isOnFolderBody(hit, at: loc) {
+                // A tap opens the folder, like desktop's click. A tap on an open folder closes it.
+                if openFolderID == id {
+                    selectedCardIDs.removeAll()
+                } else {
+                    toggleFolder(id)
+                }
+            } else if !toggles {
                 selectedCardIDs = [id]
             } else if selectedCardIDs.contains(id) {
                 selectedCardIDs.remove(id)
@@ -1226,10 +1324,28 @@ final class CanvasViewController: UIViewController {
 
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
         let loc = gesture.location(in: viewportContainer)
+        if !isSelectionMode, let member = folderMemberHit(at: loc) {
+            activateFolderMember(member.card)
+            return
+        }
         guard let hit = hitCardView(at: loc) else {
             // Double-tap empty space inserts a new text card at that spot.
             let worldPt = screenToWorld(loc)
             insertCard(.text(text: ""), at: worldPt, startEditing: true)
+            return
+        }
+        if hit.card.kind == "folder" {
+            // Like desktop: a double tap on the name renames the folder; on the folder it opens it once.
+            if !isOnFolderBody(hit, at: loc) {
+                selectedCardIDs = [hit.card.id]
+                updateVisibleCardViews()
+                promptRenameCard(hit.card)
+            } else if openFolderID == hit.card.id {
+                selectedCardIDs.removeAll()
+                updateVisibleCardViews()
+            } else {
+                toggleFolder(hit.card.id)
+            }
             return
         }
         selectedCardIDs = [hit.card.id]
@@ -1248,8 +1364,6 @@ final class CanvasViewController: UIViewController {
             }
         case "web":
             hit.activateWebView()
-        case "folder":
-            presentFolderSheet(for: hit.card)
         default:
             break
         }
@@ -1265,9 +1379,16 @@ final class CanvasViewController: UIViewController {
             stopPanDeceleration()
             endAnyActiveTextEditing()
             didPinchDuringPanGesture = isPinching || (now - pinchEndedAt < 0.15)
+            // A card in an open folder's fan is dragged out of it; a scroll over the fan moves
+            // its cards along.
+            let folderStart = gesture.numberOfTouches == 0 ? loc : (panTouchDownLocation ?? loc)
+            if !didPinchDuringPanGesture, gesture.numberOfTouches <= 1,
+               let folderMode = folderPanMode(for: gesture, at: folderStart)
+            {
+                dragMode = folderMode
             // On mobile, an object must already be selected before dragging moves it;
             // dragging anywhere else (including unselected objects) pans the canvas.
-            if gesture.numberOfTouches == 1,
+            } else if gesture.numberOfTouches == 1,
                !gesture.modifierFlags.contains(.alternate),
                !didPinchDuringPanGesture,
                let hit = hitCardView(at: panTouchDownLocation ?? loc),
@@ -1369,6 +1490,20 @@ final class CanvasViewController: UIViewController {
                         cardViews[id]?.frame = frame.offsetBy(dx: rawDx, dy: rawDy)
                     }
                 }
+                updateDropFolder(at: loc, movingIDs: Set(startFrames.keys))
+
+            case .draggingFolderMember(let folderID):
+                guard let folder = cardViews[folderID]?.folderView else { break }
+                folder.updateDrag(
+                    translation: CGPoint(x: translation.x / zoomScale, y: translation.y / zoomScale),
+                    location: folder.convert(loc, from: viewportContainer)
+                )
+
+            case .scrollingFolderFan(let folderID):
+                gesture.setTranslation(.zero, in: viewportContainer)
+                guard let folder = cardViews[folderID]?.folderView else { break }
+                let delta = abs(translation.x) > abs(translation.y) ? translation.x : translation.y
+                folder.scrollFan(by: delta / max(24, 68 * folder.unit * zoomScale))
 
             default:
                 break
@@ -1390,7 +1525,11 @@ final class CanvasViewController: UIViewController {
                 didPinchDuringPanGesture = false
             case .movingCards(let startFrames, let anchorID, let initialRect):
                 endGuides()
-                if let finalFrame = cardViews[anchorID]?.frame {
+                let dropTarget = dropFolderID
+                setDropFolder(nil, movingIDs: Set(startFrames.keys))
+                if let dropTarget, gesture.state == .ended {
+                    dropCards(startFrames, into: dropTarget)
+                } else if let finalFrame = cardViews[anchorID]?.frame {
                     let dx = Double(finalFrame.minX - initialRect.minX)
                     let dy = Double(finalFrame.minY - initialRect.minY)
                     if abs(dx) > 0.25 || abs(dy) > 0.25 {
@@ -1401,6 +1540,18 @@ final class CanvasViewController: UIViewController {
                         }
                     }
                 }
+            case .draggingFolderMember(let folderID):
+                guard let view = cardViews[folderID], let folder = view.folderView else { break }
+                if gesture.state == .ended, let out = folder.finishDrag() {
+                    takeOutOfFolder(
+                        memberID: out.memberID,
+                        center: CGPoint(x: view.frame.minX + out.center.x, y: view.frame.minY + out.center.y)
+                    )
+                } else {
+                    folder.cancelDrag()
+                }
+            case .scrollingFolderFan(let folderID):
+                cardViews[folderID]?.folderView?.settleFan()
             default:
                 break
             }
@@ -1425,6 +1576,8 @@ final class CanvasViewController: UIViewController {
     }
 
     func stopPanDeceleration() {
+        folderRevealClock?.stop()
+        folderRevealClock = nil
         decelerationDisplayLink?.invalidate()
         decelerationDisplayLink = nil
         panDeceleration = nil
@@ -1674,8 +1827,10 @@ final class CanvasViewController: UIViewController {
             selectedCardIDs = [folderID]
             refreshStateFromSession()
             scheduleAutosave()
-            if let folder = canvasState?.cards.first(where: { $0.id == folderID }) {
-                promptRenameCard(folder)
+            // Ask for the name once the cards have flown into the folder.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (flightViews.isEmpty ? 0 : 0.55)) { [weak self] in
+                guard let self, let folder = self.canvasState?.cards.first(where: { $0.id == folderID }) else { return }
+                self.promptRenameCard(folder)
             }
         }
     }
@@ -2018,41 +2173,452 @@ final class CanvasViewController: UIViewController {
         present(nav, animated: true)
     }
 
-    private func presentFolderSheet(for folderCard: CanvasCardDto) {
-        guard let state = canvasState else { return }
-        let children = state.cards.filter { $0.folderId == folderCard.id }
-        let sheet = UIAlertController(
-            title: folderCard.title?.isEmpty == false ? folderCard.title : "Folder",
-            message: children.isEmpty ? "This folder is empty." : "\(children.count) cards inside this folder.",
-            preferredStyle: .actionSheet
+    // MARK: - Folders
+
+    /// Opens the folder, or closes it when it is open, like desktop's `toggleFolder`.
+    private func toggleFolder(_ id: String) {
+        if openFolderID == id {
+            openFolderID = nil
+            return
+        }
+        selectedCardIDs = [id]
+        openFolderID = id
+        updateVisibleCardViews()
+        revealOpenFolder()
+    }
+
+    /// Whether a touch on `cardView`, a folder, lands on the folder rather than its name.
+    private func isOnFolderBody(_ cardView: CanvasCardView, at screenPoint: CGPoint) -> Bool {
+        guard let folder = cardView.folderView else { return true }
+        return folder.convert(screenPoint, from: viewportContainer).y < folder.labelTop
+    }
+
+    /// The card in the open folder's fan under `screenPoint`.
+    private func folderMemberHit(at screenPoint: CGPoint) -> (folderID: String, card: CanvasCardDto)? {
+        guard let id = openFolderID, let folder = cardViews[id]?.folderView else { return nil }
+        guard let index = folder.memberIndex(at: folder.convert(screenPoint, from: viewportContainer)) else { return nil }
+        return (id, folder.members[index].card)
+    }
+
+    private func folderPanMode(for gesture: UIPanGestureRecognizer, at point: CGPoint) -> DragMode? {
+        guard let id = openFolderID, let folder = cardViews[id]?.folderView else { return nil }
+        let local = folder.convert(point, from: viewportContainer)
+        if gesture.numberOfTouches == 0 {
+            guard folder.canScrollFan, folder.fanAreaContains(local) else { return nil }
+            gesture.setTranslation(.zero, in: viewportContainer)
+            return .scrollingFolderFan(folderID: id)
+        }
+        guard let index = folder.memberIndex(at: local) else { return nil }
+        folder.beginDrag(index: index)
+        return .draggingFolderMember(folderID: id)
+    }
+
+    /// Opens a card from a folder, like desktop's `openFolderMember`.
+    private func activateFolderMember(_ card: CanvasCardDto) {
+        switch card.kind {
+        case "link", "web":
+            if let raw = card.url, let url = URL(string: raw) {
+                UIApplication.shared.open(url)
+            }
+        case "text":
+            break
+        default:
+            if card.relativePath != nil {
+                openCardTarget(card)
+            }
+        }
+    }
+
+    /// Pans just enough to show the cards that fan out above the open folder. A fan wider
+    /// than the screen is centered instead.
+    private func revealOpenFolder() {
+        guard let id = openFolderID,
+              let card = canvasState?.cards.first(where: { $0.id == id }),
+              cardViews[id]?.folderView?.members.isEmpty == false
+        else { return }
+        let unit = card.size.width / 196 * zoomScale
+        let corner = worldToScreen(CGPoint(x: card.position.x, y: card.position.y))
+        let bounds = viewportContainer.bounds
+        let insets = view.safeAreaInsets
+        func shift(_ start: CGFloat, _ end: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            if end - start > high - low {
+                return (low + high) / 2 - (start + end) / 2
+            }
+            return max(low - start, 0) + min(high - end, 0)
+        }
+        let dx = shift(corner.x - 85 * unit, corner.x + 281 * unit, insets.left + 12, bounds.width - insets.right - 12)
+        let dy = shift(
+            corner.y - 185 * unit,
+            corner.y + card.size.height * zoomScale,
+            insets.top + 12,
+            bounds.height - insets.bottom - 72
         )
-        for child in children.prefix(8) {
-            let label = child.title ?? child.relativePath ?? child.markdownSource?.prefix(30).description ?? child.kind
-            sheet.addAction(UIAlertAction(title: "Take Out: \(label)", style: .default) { [weak self] _ in
-                guard let self, let session = self.session else { return }
-                let releasePos = CanvasPositionDto(
-                    x: folderCard.position.x + folderCard.size.width + 24,
-                    y: folderCard.position.y
-                )
-                if (try? session.takeOutOfFolder(cardId: child.id, position: releasePos)) == true {
-                    self.selectedCardIDs = [child.id]
-                    self.refreshStateFromSession()
-                    self.scheduleAutosave()
+        guard abs(dx) > 0.5 || abs(dy) > 0.5 else { return }
+        stopPanDeceleration()
+        var progress = CanvasFolderAnimatedValue(0)
+        progress.animate(to: 1, duration: 0.42, easing: .outCubic)
+        var applied: CGFloat = 0
+        let clock = CanvasFolderClock { [weak self] now in
+            guard let self else { return false }
+            _ = progress.step(now)
+            let step = progress.value - applied
+            applied = progress.value
+            self.panOffset = CGPoint(x: self.panOffset.x + dx * step, y: self.panOffset.y + dy * step)
+            self.applyWorldTransform()
+            return progress.isAnimating
+        }
+        folderRevealClock = clock
+        clock.start()
+    }
+
+    /// Takes a card dragged out of the open folder and leaves it centered at `center`.
+    private func takeOutOfFolder(memberID: String, center: CGPoint) {
+        guard let session, let card = canvasState?.cards.first(where: { $0.id == memberID }) else { return }
+        let position = CanvasPositionDto(
+            x: Double(center.x) - card.size.width / 2,
+            y: Double(center.y) - card.size.height / 2
+        )
+        pendingDraggedOutID = memberID
+        defer { pendingDraggedOutID = nil }
+        if (try? session.takeOutOfFolder(cardId: memberID, position: position)) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    /// Places the card in the first free spot beside its folder, like desktop.
+    private func takeOutBesideFolder(folderID: String, memberID: String) {
+        guard let session, let state = canvasState,
+              let folder = state.cards.first(where: { $0.id == folderID })
+        else { return }
+        var x = folder.position.x + folder.size.width + 24
+        var y = folder.position.y
+        while state.cards.contains(where: { abs($0.position.x - x) < 1 && abs($0.position.y - y) < 1 }) {
+            x += 24
+            y += 24
+        }
+        if (try? session.takeOutOfFolder(cardId: memberID, position: CanvasPositionDto(x: x, y: y))) == true {
+            refreshStateFromSession()
+            scheduleAutosave()
+        }
+    }
+
+    /// The front folder under `screenPoint` that dragged cards would drop into.
+    private func folderAt(_ screenPoint: CGPoint, excluding excluded: Set<String>) -> String? {
+        guard let state = canvasState else { return nil }
+        let point = screenToWorld(screenPoint)
+        let folders = state.cards
+            .filter { $0.folderId == nil && $0.kind == "folder" && !excluded.contains($0.id) }
+            .sorted { $0.zIndex > $1.zIndex }
+        for folder in folders {
+            let unit = folder.size.width / 196
+            let body = CGRect(
+                x: folder.position.x + 3.25 * unit,
+                y: folder.position.y + 4 * unit,
+                width: 189.5 * unit,
+                height: 141.5 * unit
+            )
+            if body.contains(point) {
+                return folder.id
+            }
+        }
+        return nil
+    }
+
+    private func updateDropFolder(at screenPoint: CGPoint, movingIDs: Set<String>) {
+        // Folders don't go into folders.
+        let movesFolder = canvasState?.cards.contains { movingIDs.contains($0.id) && $0.kind == "folder" } ?? false
+        setDropFolder(movesFolder ? nil : folderAt(screenPoint, excluding: movingIDs), movingIDs: movingIDs)
+    }
+
+    /// Marks the folder that dragged cards would drop into. The cards fade a little, to show
+    /// the folder behind them.
+    private func setDropFolder(_ id: String?, movingIDs: Set<String>) {
+        guard id != dropFolderID else { return }
+        let previous = dropFolderID
+        dropFolderID = id
+        for folderID in [previous, id].compactMap({ $0 }) {
+            cardViews[folderID]?.folderView?.isDropTarget = folderID == id
+        }
+        let views = movingIDs.compactMap { cardViews[$0] }
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            for view in views {
+                view.alpha = id == nil ? 1 : 0.6
+            }
+        }
+    }
+
+    /// Drops the dragged cards into a folder. They fly in from where they were let go.
+    private func dropCards(_ startFrames: [String: CGRect], into folderID: String) {
+        guard let session else { return }
+        let ids = Array(startFrames.keys)
+        for id in ids {
+            if let frame = cardViews[id]?.frame {
+                pendingFlightHomes[id] = frame
+            }
+        }
+        defer { pendingFlightHomes = [:] }
+        if (try? session.addToFolder(folderId: folderID, cardIds: ids)) == true {
+            selectedCardIDs = [folderID]
+            refreshStateFromSession()
+            scheduleAutosave()
+        } else {
+            for (id, frame) in startFrames {
+                cardViews[id]?.frame = frame
+            }
+        }
+    }
+
+    // MARK: Folder flights
+
+    private struct PlannedFolderFlight {
+        var card: CanvasCardDto
+        var entering: Bool
+        var folderID: String
+        var index: Int
+        /// The folder's opening in canvas coordinates, for cards that leave.
+        var door: CanvasFolderView.Door?
+        var waits: Bool
+        var folderLeaves: Bool
+        /// A folder made for the cards that fly into it, which grows in.
+        var folderIsNew = false
+        var home: CGRect
+        /// The card as it looked on the canvas, for cards that enter.
+        var snapshot: UIImage?
+
+        var phase: String { entering ? "entering" : waits ? "waiting" : "leaving" }
+    }
+
+    /// Finds the cards that moved between the canvas and a folder, like desktop's `planFlights`.
+    private func planFolderFlights(from old: CanvasStateDto, to new: CanvasStateDto) -> [PlannedFolderFlight] {
+        guard viewIfLoaded?.window != nil else { return [] }
+        let oldOnCanvas = Dictionary(old.cards.filter { $0.folderId == nil }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var oldInFolder: [String: (folderID: String, index: Int)] = [:]
+        for (folderID, members) in folderMembers(in: old) {
+            for (index, member) in members.enumerated() {
+                oldInFolder[member.id] = (folderID, index)
+            }
+        }
+        let newIDs = Set(new.cards.map(\.id))
+        let newOnCanvas = new.cards.filter { $0.folderId == nil }
+        let newFolderIDs = Set(newOnCanvas.filter { $0.kind == "folder" }.map(\.id))
+        let oldIDs = Set(old.cards.map(\.id))
+        var flights: [PlannedFolderFlight] = []
+
+        for (folderID, members) in folderMembers(in: new) where newFolderIDs.contains(folderID) {
+            for (index, member) in members.enumerated() {
+                guard let card = oldOnCanvas[member.id] else { continue }
+                let isMedia = card.kind == "image" || card.kind == "video"
+                // Media looks the same in a folder. Other cards blend into their folder look.
+                let snapshot = isMedia ? nil : cardViews[card.id].flatMap(renderSnapshot)
+                flights.append(PlannedFolderFlight(
+                    card: card,
+                    entering: true,
+                    folderID: folderID,
+                    index: index,
+                    door: nil,
+                    waits: false,
+                    folderLeaves: false,
+                    home: pendingFlightHomes[card.id]
+                        ?? CGRect(x: card.position.x, y: card.position.y, width: card.size.width, height: card.size.height),
+                    snapshot: snapshot
+                ))
+                flights[flights.count - 1].folderIsNew = !oldIDs.contains(folderID)
+            }
+        }
+        for next in newOnCanvas {
+            guard let source = oldInFolder[next.id],
+                  next.id != pendingDraggedOutID,
+                  let folderView = cardViews[source.folderID]?.folderView,
+                  let folderCard = old.cards.first(where: { $0.id == source.folderID })
+            else { continue }
+            let leaves = !newIDs.contains(source.folderID)
+            var door = folderView.doorGeometry(index: source.index)
+            door.center.x += folderCard.position.x
+            door.center.y += folderCard.position.y
+            flights.append(PlannedFolderFlight(
+                card: next,
+                entering: false,
+                folderID: source.folderID,
+                index: source.index,
+                door: door,
+                waits: leaves && !folderView.isOpen,
+                folderLeaves: leaves,
+                home: CGRect(x: next.position.x, y: next.position.y, width: next.size.width, height: next.size.height),
+                snapshot: nil
+            ))
+        }
+        return flights
+    }
+
+    private func startFolderFlights(_ planned: [PlannedFolderFlight]) {
+        guard !planned.isEmpty, let state = canvasState else { return }
+        var appearing: Set<String> = []
+        for flight in planned {
+            let id = flight.card.id
+            let door: CanvasFolderView.Door
+            if let planned = flight.door {
+                door = planned
+            } else if let folderView = cardViews[flight.folderID]?.folderView,
+                      let folder = state.cards.first(where: { $0.id == flight.folderID })
+            {
+                var opening = folderView.doorGeometry(index: flight.index)
+                opening.center.x += folder.position.x
+                opening.center.y += folder.position.y
+                door = opening
+                if flight.folderIsNew {
+                    appearing.insert(flight.folderID)
                 }
+            } else {
+                // The folder isn't on screen: the card goes straight in.
+                flightPhases[id] = nil
+                continue
+            }
+
+            var overlay = flight.snapshot
+            if !flight.entering, flight.card.kind != "image", flight.card.kind != "video", let view = cardViews[id] {
+                view.isHidden = false
+                overlay = renderSnapshot(of: view)
+                view.isHidden = true
+            }
+            let flightView = CanvasFolderFlightView(
+                member: folderMember(flight.card),
+                entering: flight.entering,
+                door: door,
+                home: CGPoint(x: flight.home.midX, y: flight.home.midY),
+                overlay: overlay,
+                waits: flight.waits,
+                delay: Double(min(flightViews.count, 10)) * 0.024 + (flight.waits ? 0.18 : 0),
+                cornerRadiusPercent: cardCornerRadiusPercent,
+                zoom: zoomScale
+            )
+            flightView.onLaunch = { [weak self] in
+                guard let self, !flight.entering else { return }
+                self.setFlightPhase(id, "leaving")
+            }
+            flightView.onFinish = { [weak self, weak flightView] in
+                guard let self, let flightView else { return }
+                self.finishFolderFlight(flightView)
+            }
+            flightLayerView.addSubview(flightView)
+            flightViews.append(flightView)
+            flightView.start()
+        }
+        // A folder made for cards that fly into it grows in.
+        for id in appearing {
+            cardViews[id]?.folderView?.playAppear()
+        }
+        applyFlightPhases()
+    }
+
+    private func setFlightPhase(_ id: String, _ phase: String?) {
+        flightPhases[id] = phase
+        applyFlightPhases()
+    }
+
+    /// Shows each flying card in its flight rather than its place, and fades out ungrouped
+    /// folders once their cards have left.
+    private func applyFlightPhases() {
+        for view in cardViews.values {
+            view.isHidden = flightPhases[view.card.id] != nil
+            view.folderView?.flights = flightPhases
+        }
+        for view in departingCardViews.values {
+            guard let folder = view.folderView else { continue }
+            folder.flights = flightPhases
+            if !folder.isLaunching, view.alpha == 1 {
+                UIView.animate(withDuration: 0.26) {
+                    view.alpha = 0
+                }
+            }
+        }
+    }
+
+    private func finishFolderFlight(_ flightView: CanvasFolderFlightView) {
+        flightPhases[flightView.cardID] = nil
+        flightView.removeFromSuperview()
+        flightViews.removeAll { $0 === flightView }
+        if flightViews.isEmpty {
+            finishFolderFlights()
+        } else {
+            applyFlightPhases()
+        }
+    }
+
+    /// Puts every card where it belongs.
+    private func finishFolderFlights() {
+        for view in flightViews {
+            view.stop()
+            view.removeFromSuperview()
+        }
+        flightViews.removeAll()
+        flightPhases.removeAll()
+        for view in departingCardViews.values {
+            view.removeFromSuperview()
+        }
+        departingCardViews.removeAll()
+        applyFlightPhases()
+    }
+
+    /// A picture of `view` as it looks on the canvas.
+    private func renderSnapshot(of view: UIView) -> UIImage? {
+        let size = view.bounds.size
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(max(1, zoomScale * (view.window?.screen.scale ?? 2)), 1024 / max(size.width, size.height))
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            view.layer.render(in: context.cgContext)
+        }
+    }
+
+    private func makeFolderMemberMenu(folderID: String, member: CanvasCardDto) -> UIMenu {
+        var open: [UIMenuElement] = []
+        let isMissing = member.relativePath != nil && member.resolvedPath == nil
+        if let raw = member.url, let url = URL(string: raw), member.relativePath == nil {
+            open.append(UIAction(title: "Open in Browser", image: UIImage(systemName: "safari")) { _ in
+                UIApplication.shared.open(url)
+            })
+        } else {
+            open.append(UIAction(
+                title: "Open",
+                image: UIImage(systemName: "arrow.up.right.square"),
+                attributes: member.resolvedPath == nil ? .disabled : []
+            ) { [weak self] _ in
+                self?.openCardTarget(member)
+            })
+            if let resolved = member.resolvedPath, store.canOpenInTab(path: resolved) {
+                open.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                    self?.openCardTarget(member, inNewTab: true)
+                })
+            }
+        }
+        if isMissing {
+            open.append(UIAction(title: "Locate File…", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                self?.relinkingCardID = member.id
+                self?.presentDocumentPicker(forRelink: true)
             })
         }
-        sheet.addAction(UIAlertAction(title: "Ungroup All", style: .default) { [weak self] _ in
-            self?.ungroupCards([folderCard.id])
-        })
-        sheet.addAction(UIAlertAction(title: "Rename Folder…", style: .default) { [weak self] _ in
-            self?.promptRenameCard(folderCard)
-        })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let pop = sheet.popoverPresentationController, let source = cardViews[folderCard.id] {
-            pop.sourceView = source
-            pop.sourceRect = source.bounds
+        let organize: [UIMenuElement] = [
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.copyCardsToClipboard([member.id])
+            },
+            UIAction(title: "Take out of Folder", image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in
+                self?.takeOutBesideFolder(folderID: folderID, memberID: member.id)
+            },
+        ]
+        let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            guard let self, let session = self.session else { return }
+            if (try? session.removeCards(cardIds: [member.id])) == true {
+                self.refreshStateFromSession()
+                self.scheduleAutosave()
+            }
         }
-        present(sheet, animated: true)
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: open),
+            UIMenu(options: .displayInline, children: organize),
+            UIMenu(options: .displayInline, children: [delete]),
+        ])
     }
 
     private func openCardTarget(_ card: CanvasCardDto, inNewTab: Bool = false) {
@@ -2483,8 +3049,9 @@ extension CanvasViewController {
                 cardView?.beginInlineTextEditing()
             })
         case "folder":
-            primary.append(UIAction(title: "Open", image: UIImage(systemName: "folder")) { [weak self] _ in
-                self?.presentFolderSheet(for: card)
+            let isOpen = openFolderID == card.id
+            primary.append(UIAction(title: isOpen ? "Close" : "Open", image: UIImage(systemName: isOpen ? "folder" : "folder.fill")) { [weak self] _ in
+                self?.toggleFolder(card.id)
             })
         case "web":
             primary.append(UIAction(title: "Open in Browser", image: UIImage(systemName: "safari")) { _ in
@@ -2611,7 +3178,57 @@ extension CanvasViewController {
     /// opens and closes. The real object is hidden while the snapshot stands in for it.
     /// The canvas menu lifts nothing: it is anchored to an invisible point where the press
     /// landed, instead of UIKit's default of lifting the whole canvas.
+    fileprivate static let memberMenuPrefix = "folder-member:"
+
+    /// The ID of the folder card whose menu `configuration` shows, if it is one.
+    fileprivate static func folderMemberID(of configuration: UIContextMenuConfiguration) -> String? {
+        guard let id = configuration.identifier as? String, id.hasPrefix(memberMenuPrefix) else { return nil }
+        return String(id.dropFirst(memberMenuPrefix.count))
+    }
+
+    /// Lifts a card from an open folder's fan, upright and at its size on screen.
+    private func folderMemberPreview(memberID: String) -> UITargetedPreview? {
+        guard let folderID = openFolderID,
+              let folder = cardViews[folderID]?.folderView,
+              let thumbnail = folder.thumbnailView(forMemberID: memberID),
+              thumbnail.window != nil
+        else { return nil }
+        let previewView: UIView
+        let key = Self.memberMenuPrefix + memberID
+        if let cached = cardMenuPreview, cached.cardID == key {
+            previewView = cached.view
+        } else {
+            let scale = zoomScale
+            let size = CGSize(width: thumbnail.bounds.width * scale, height: thumbnail.bounds.height * scale)
+            guard size.width >= 1, size.height >= 1 else { return nil }
+            let shadowOpacity = thumbnail.layer.shadowOpacity
+            thumbnail.layer.shadowOpacity = 0
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                context.cgContext.scaleBy(x: scale, y: scale)
+                thumbnail.layer.render(in: context.cgContext)
+            }
+            thumbnail.layer.shadowOpacity = shadowOpacity
+            previewView = UIImageView(image: image)
+            cardMenuPreview = (key, previewView)
+        }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(
+            roundedRect: CGRect(origin: .zero, size: previewView.bounds.size),
+            cornerRadius: thumbnail.cornerRadius * zoomScale
+        )
+        parameters.backgroundColor = .clear
+        let center = thumbnail.superview?.convert(thumbnail.center, to: viewportContainer) ?? .zero
+        return UITargetedPreview(
+            view: previewView,
+            parameters: parameters,
+            target: UIPreviewTarget(container: viewportContainer, center: center)
+        )
+    }
+
     fileprivate func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        if let memberID = Self.folderMemberID(of: configuration) {
+            return folderMemberPreview(memberID: memberID)
+        }
         if let id = configuration.identifier as? String {
             guard let cardView = cardViews[id], cardView.window != nil else { return nil }
             let previewView: UIView
@@ -2683,6 +3300,13 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
                 break
             }
         }
+        // A card in an open folder's fan has its own menu, like desktop's.
+        if !isSelectionMode, let member = folderMemberHit(at: location) {
+            let identifier = Self.memberMenuPrefix + member.card.id
+            return UIContextMenuConfiguration(identifier: identifier as NSString, previewProvider: nil) { [weak self] _ in
+                self?.makeFolderMemberMenu(folderID: member.folderID, member: member.card)
+            }
+        }
         // The canvas's interaction serves the object menu too, so one press shows one menu.
         // Pressing an unselected object selects only it, but not until the menu actually
         // shows (`willDisplayMenuFor`): a press that turns into a drag must not select.
@@ -2736,6 +3360,13 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         willDisplayMenuFor configuration: UIContextMenuConfiguration,
         animator: UIContextMenuInteractionAnimating?
     ) {
+        if let memberID = Self.folderMemberID(of: configuration) {
+            // The lifted card leaves its place in the fan empty, like a card shown elsewhere on desktop.
+            if let folderID = openFolderID {
+                cardViews[folderID]?.folderView?.hiddenMemberID = memberID
+            }
+            return
+        }
         guard let id = configuration.identifier as? String else { return }
         if !selectedCardIDs.contains(id) {
             if isSelectionMode {
@@ -2754,6 +3385,23 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         willEndFor configuration: UIContextMenuConfiguration,
         animator: UIContextMenuInteractionAnimating?
     ) {
+        if Self.folderMemberID(of: configuration) != nil {
+            let restore = { [weak self] in
+                guard let self else { return }
+                for view in self.cardViews.values {
+                    view.folderView?.hiddenMemberID = nil
+                }
+                if self.cardMenuPreview?.cardID.hasPrefix(Self.memberMenuPrefix) == true {
+                    self.cardMenuPreview = nil
+                }
+            }
+            if let animator {
+                animator.addCompletion(restore)
+            } else {
+                restore()
+            }
+            return
+        }
         guard let id = configuration.identifier as? String else { return }
         // Bring the object back once the snapshot has settled into its place.
         let restore = { [weak self] in

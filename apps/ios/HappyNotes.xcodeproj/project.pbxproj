@@ -77,6 +77,7 @@
 		A00000090000000000000051 /* NotesStore+Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000051 /* NotesStore+Canvas.swift */; };
 		A00000090000000000000056 /* NotesStore+WebMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000056 /* NotesStore+WebMedia.swift */; };
 		A00000090000000000000052 /* CanvasGuideOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000052 /* CanvasGuideOverlayView.swift */; };
+		A00000090000000000000059 /* CanvasFolderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000059 /* CanvasFolderView.swift */; };
 		A00000090000000000000053 /* CanvasCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000053 /* CanvasCardView.swift */; };
 		A00000090000000000000054 /* CanvasViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000054 /* CanvasViewController.swift */; };
 		A00000090000000000000055 /* CanvasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000055 /* CanvasTests.swift */; };
@@ -168,6 +169,7 @@
 		A00000080000000000000051 /* NotesStore+Canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotesStore+Canvas.swift"; sourceTree = "<group>"; };
 		A00000080000000000000056 /* NotesStore+WebMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotesStore+WebMedia.swift"; sourceTree = "<group>"; };
 		A00000080000000000000052 /* CanvasGuideOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasGuideOverlayView.swift; sourceTree = "<group>"; };
+		A00000080000000000000059 /* CanvasFolderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasFolderView.swift; sourceTree = "<group>"; };
 		A00000080000000000000053 /* CanvasCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasCardView.swift; sourceTree = "<group>"; };
 		A00000080000000000000054 /* CanvasViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasViewController.swift; sourceTree = "<group>"; };
 		A00000080000000000000055 /* CanvasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasTests.swift; sourceTree = "<group>"; };
@@ -328,6 +330,7 @@
 			children = (
 				A00000080000000000000052 /* CanvasGuideOverlayView.swift */,
 				A00000080000000000000053 /* CanvasCardView.swift */,
+				A00000080000000000000059 /* CanvasFolderView.swift */,
 				A00000080000000000000054 /* CanvasViewController.swift */,
 			);
 			path = Canvas;
@@ -562,6 +565,7 @@
 				A00000090000000000000056 /* NotesStore+WebMedia.swift in Sources */,
 				A00000090000000000000052 /* CanvasGuideOverlayView.swift in Sources */,
 				A00000090000000000000053 /* CanvasCardView.swift in Sources */,
+				A00000090000000000000059 /* CanvasFolderView.swift in Sources */,
 				A00000090000000000000054 /* CanvasViewController.swift in Sources */,
 				A00000090000000000000041 /* TabThumbnailStore.swift in Sources */,
 				A00000090000000000000057 /* TabOverviewTransition.swift in Sources */,
