@@ -26,7 +26,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 
 namespace {
 constexpr qint64 kMaxImageBytes = 50LL * 1024 * 1024;
@@ -112,35 +111,6 @@ bool parseXMediaUrl(const QUrl &url, XMediaLink &out)
     out.isVideo = match.captured(2).compare(QLatin1String("video"), Qt::CaseInsensitive) == 0;
     out.oneBasedIndex = std::max(1, match.captured(3).toInt());
     return true;
-}
-
-QString xSyndicationToken(const QString &statusId)
-{
-    bool ok = false;
-    const double idVal = statusId.toDouble(&ok);
-    if (!ok || idVal <= 0.0)
-        return QStringLiteral("4");
-    const double scaled = (idVal / 1e15) * 3.14159265358979323846;
-    // Base-36 encoding of integer + fractional digits, matching widgets.js's token generator.
-    static constexpr char kDigits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
-    const qint64 whole = static_cast<qint64>(std::floor(scaled));
-    double frac = scaled - static_cast<double>(whole);
-    QString out;
-    if (whole > 0) {
-        qint64 n = whole;
-        while (n > 0) {
-            out.prepend(QLatin1Char(kDigits[n % 36]));
-            n /= 36;
-        }
-    }
-    for (int i = 0; i < 10 && frac > 1e-12; ++i) {
-        frac *= 36.0;
-        const int digit = std::clamp(static_cast<int>(std::floor(frac)), 0, 35);
-        out.append(QLatin1Char(kDigits[digit]));
-        frac -= digit;
-    }
-    out.remove(QLatin1Char('0'));
-    return out.isEmpty() ? QStringLiteral("4") : out;
 }
 
 bool urlLooksLikeMedia(const QUrl &url)
@@ -528,14 +498,11 @@ void WebMediaDropArea::resolveXMediaAndDownload(const QString &jobId,
                                                 int oneBasedIndex,
                                                 const QString &originalUrl)
 {
-    QUrl apiUrl(QStringLiteral("https://cdn.syndication.twimg.com/tweet-result"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("id"), statusId);
-    query.addQueryItem(QStringLiteral("lang"), QStringLiteral("en"));
-    query.addQueryItem(QStringLiteral("token"), xSyndicationToken(statusId));
-    apiUrl.setQuery(query);
+    const QByteArray statusIdUtf8 = statusId.toUtf8();
+    const rust::String apiUrl = notes_web_media::x_post_api_url(
+        rust::Str(statusIdUtf8.constData(), size_t(statusIdUtf8.size())));
 
-    QNetworkRequest request(apiUrl);
+    QNetworkRequest request(QUrl(QString::fromUtf8(apiUrl.data(), qsizetype(apiUrl.size()))));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::UserVerifiedRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
@@ -548,6 +515,7 @@ void WebMediaDropArea::resolveXMediaAndDownload(const QString &jobId,
 
     QNetworkReply *reply = network_.get(request);
     resolveReplies_.insert(jobId, reply);
+    const qint64 maxBytes = qint64(notes_web_media::x_post_fetch_limit());
 
     QTimer::singleShot(15000, reply, [reply]() {
         if (reply->isRunning())
@@ -559,6 +527,11 @@ void WebMediaDropArea::resolveXMediaAndDownload(const QString &jobId,
         if (isAllowedHttpUrl(resolved))
             reply->redirectAllowed();
         else
+            reply->abort();
+    });
+
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply, maxBytes](qint64 received, qint64) {
+        if (received > maxBytes)
             reply->abort();
     });
 
@@ -585,55 +558,16 @@ void WebMediaDropArea::resolveXMediaAndDownload(const QString &jobId,
                     return;
                 }
 
-                const QJsonObject rootObj = QJsonDocument::fromJson(body).object();
-                const QJsonArray mediaDetails = rootObj.value(QStringLiteral("mediaDetails")).toArray();
-
-                QUrl resolvedMediaUrl;
-                auto pickVideoVariant = [](const QJsonArray &variants) -> QUrl {
-                    QUrl bestUrl;
-                    qint64 bestBitrate = -1;
-                    for (const QJsonValue &val : variants) {
-                        const QJsonObject v = val.toObject();
-                        const QString ct = v.value(QStringLiteral("content_type")).toString().toLower();
-                        if (ct != QLatin1String("video/mp4") && ct != QLatin1String("video/webm"))
-                            continue;
-                        const QUrl candidate(v.value(QStringLiteral("url")).toString());
-                        if (!isAllowedHttpUrl(candidate))
-                            continue;
-                        const qint64 bitrate = v.value(QStringLiteral("bitrate")).toInteger(0);
-                        if (!bestUrl.isValid() || bitrate >= bestBitrate) {
-                            bestBitrate = bitrate;
-                            bestUrl = candidate;
-                        }
-                    }
-                    return bestUrl;
-                };
-
-                if (!mediaDetails.isEmpty()) {
-                    const int idx = std::clamp(oneBasedIndex - 1, 0, static_cast<int>(mediaDetails.size()) - 1);
-                    const QJsonObject item = mediaDetails.at(idx).toObject();
-                    if (wantVideo) {
-                        const QJsonArray variants =
-                            item.value(QStringLiteral("video_info")).toObject().value(QStringLiteral("variants")).toArray();
-                        resolvedMediaUrl = pickVideoVariant(variants);
-                    } else {
-                        const QUrl photoUrl(item.value(QStringLiteral("media_url_https")).toString());
-                        if (isAllowedHttpUrl(photoUrl))
-                            resolvedMediaUrl = photoUrl;
-                    }
-                }
-
-                if (!resolvedMediaUrl.isValid() && wantVideo) {
-                    const QJsonArray variants =
-                        rootObj.value(QStringLiteral("video")).toObject().value(QStringLiteral("variants")).toArray();
-                    resolvedMediaUrl = pickVideoVariant(variants);
-                }
-
-                if (!resolvedMediaUrl.isValid()) {
+                const notes_web_media::ResolvedMediaDto resolved = notes_web_media::pick_x_media_url(
+                    rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(body.constData()),
+                                                    size_t(body.size())),
+                    wantVideo,
+                    size_t(std::max(1, oneBasedIndex)));
+                const QUrl resolvedMediaUrl(QString::fromUtf8(resolved.url.data(), qsizetype(resolved.url.size())));
+                if (!resolved.error.empty() || !isAllowedHttpUrl(resolvedMediaUrl)) {
                     emit downloadFailed(
                         jobId,
-                        QStringLiteral("No downloadable %1 was found on this X post.")
-                            .arg(wantVideo ? QStringLiteral("video") : QStringLiteral("image")),
+                        QString::fromUtf8(resolved.error.data(), qsizetype(resolved.error.size())),
                         httpStatus);
                     return;
                 }

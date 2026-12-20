@@ -17,6 +17,13 @@ mod ffi {
         fn instagram_embed_url(url: &str) -> String;
         fn instagram_embed_fetch_limit() -> usize;
         fn pick_instagram_media_url(url: &str, embed_html: &[u8]) -> ResolvedMediaDto;
+        fn x_post_api_url(status_id: &str) -> String;
+        fn x_post_fetch_limit() -> usize;
+        fn pick_x_media_url(
+            post_json: &[u8],
+            want_video: bool,
+            one_based_index: usize,
+        ) -> ResolvedMediaDto;
     }
 }
 
@@ -42,6 +49,34 @@ fn pick_instagram_media_url(url: &str, embed_html: &[u8]) -> ffi::ResolvedMediaD
         Ok((url, is_video)) => ffi::ResolvedMediaDto {
             url,
             is_video,
+            error: String::new(),
+        },
+        Err(error) => ffi::ResolvedMediaDto {
+            url: String::new(),
+            is_video: false,
+            error,
+        },
+    }
+}
+
+/// The JSON lookup to fetch for an X post's media.
+fn x_post_api_url(status_id: &str) -> String {
+    web_media::x_post_api_url(status_id)
+}
+
+fn x_post_fetch_limit() -> usize {
+    web_media::MAX_X_POST_JSON_BYTES
+}
+
+fn pick_x_media_url(
+    post_json: &[u8],
+    want_video: bool,
+    one_based_index: usize,
+) -> ffi::ResolvedMediaDto {
+    match web_media::pick_x_media_url(post_json, want_video, one_based_index) {
+        Ok(url) => ffi::ResolvedMediaDto {
+            url,
+            is_video: want_video,
             error: String::new(),
         },
         Err(error) => ffi::ResolvedMediaDto {

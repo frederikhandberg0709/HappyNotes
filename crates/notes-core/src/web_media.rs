@@ -566,68 +566,31 @@ fn instagram_context_media_url(
 pub const MAX_REMOTE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 /// Largest video download accepted from a remote URL.
 pub const MAX_REMOTE_VIDEO_BYTES: u64 = 250 * 1024 * 1024;
-/// Largest X syndication API response read while resolving a post's media.
-pub const MAX_X_SYNDICATION_BYTES: usize = 4 * 1024 * 1024;
+/// Largest X post-lookup response read while resolving a post's media.
+pub const MAX_X_POST_JSON_BYTES: usize = 4 * 1024 * 1024;
 /// Largest Instagram embed page read while resolving a post's media.
 pub const MAX_INSTAGRAM_EMBED_BYTES: usize = 4 * 1024 * 1024;
 
-/// Public syndication endpoint (the one X's embed widget uses) that describes a post's
-/// media without a login.
-pub fn x_syndication_api_url(status_id: &str) -> String {
-    format!(
-        "https://cdn.syndication.twimg.com/tweet-result?id={status_id}&lang=en&token={}",
-        x_syndication_token(status_id)
-    )
+const X_RESTRICTED: &str =
+    "Could not extract media from this X post (the post may be private or restricted).";
+const X_NO_MEDIA: &str = "No image or video was found on this X post.";
+
+/// Endpoint that describes an X post's media as JSON without a login: FxTwitter's public
+/// API. X's own embed endpoint (`cdn.syndication.twimg.com/tweet-result`) started answering
+/// 403 to anything but its obfuscated, signed widget requests in December 2026.
+pub fn x_post_api_url(status_id: &str) -> String {
+    format!("https://api.fxtwitter.com/status/{status_id}")
 }
 
-/// The `token` query value the syndication endpoint expects, matching widgets.js:
-/// `(id / 1e15 * π)` in base 36 with every `0` removed.
-fn x_syndication_token(status_id: &str) -> String {
-    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let Ok(id) = status_id.parse::<f64>() else {
-        return "4".into();
-    };
-    if id <= 0.0 {
-        return "4".into();
-    }
-    let scaled = (id / 1e15) * std::f64::consts::PI;
-    let mut whole = scaled.floor() as u64;
-    let mut frac = scaled - scaled.floor();
-    let mut integer_digits = Vec::new();
-    while whole > 0 {
-        integer_digits.push(DIGITS[(whole % 36) as usize]);
-        whole /= 36;
-    }
-    integer_digits.reverse();
-    let mut out = String::from_utf8(integer_digits).unwrap_or_default();
-    for _ in 0..10 {
-        if frac <= 1e-12 {
-            break;
-        }
-        frac *= 36.0;
-        let digit = (frac.floor() as usize).min(35);
-        out.push(DIGITS[digit] as char);
-        frac -= digit as f64;
-    }
-    out.retain(|c| c != '0');
-    if out.is_empty() {
-        "4".into()
-    } else {
-        out
-    }
-}
-
-/// Picks the media URL to download from an X syndication API response: the highest-bitrate
-/// MP4/WebM variant for a video, or the full-size image for a photo.
+/// Picks the media URL to download from an X post's FxTwitter JSON (`tweet.media.all`): the
+/// highest-bitrate MP4/WebM variant for a video or GIF, or the full-size image for a photo.
 pub fn pick_x_media_url(
-    syndication_json: &[u8],
+    post_json: &[u8],
     want_video: bool,
     one_based_index: usize,
 ) -> Result<String, String> {
-    let root: serde_json::Value = serde_json::from_slice(syndication_json).map_err(|_| {
-        "Could not extract media from this X post (the post may be private or restricted)."
-            .to_string()
-    })?;
+    let root: serde_json::Value =
+        serde_json::from_slice(post_json).map_err(|_| X_RESTRICTED.to_string())?;
 
     fn best_video_variant(variants: Option<&serde_json::Value>) -> Option<String> {
         let mut best: Option<(i64, String)> = None;
@@ -654,23 +617,39 @@ pub fn pick_x_media_url(
         best.map(|(_, url)| url)
     }
 
-    let mut resolved = None;
-    if let Some(details) = root.get("mediaDetails").and_then(|v| v.as_array()) {
-        if !details.is_empty() {
-            let index = one_based_index.saturating_sub(1).min(details.len() - 1);
-            let item = &details[index];
-            resolved = if want_video {
-                best_video_variant(item.get("video_info").and_then(|v| v.get("variants")))
-            } else {
-                item.get("media_url_https")
-                    .and_then(|v| v.as_str())
-                    .filter(|url| starts_with_http_scheme(url))
-                    .map(ToOwned::to_owned)
-            };
+    fn http_str(value: Option<&serde_json::Value>) -> Option<String> {
+        value
+            .and_then(|v| v.as_str())
+            .filter(|url| starts_with_http_scheme(url))
+            .map(ToOwned::to_owned)
+    }
+
+    // Every item has `type` (photo/video/gif) and `url`; videos and GIFs also `variants`.
+    fn fx_item_url(item: &serde_json::Value, want_video: bool) -> Option<String> {
+        let is_video = item.get("type").and_then(|v| v.as_str()) != Some("photo");
+        match (want_video, is_video) {
+            (true, true) => {
+                best_video_variant(item.get("variants")).or_else(|| http_str(item.get("url")))
+            }
+            (false, false) => http_str(item.get("url")),
+            (false, true) => http_str(item.get("thumbnail_url")),
+            (true, false) => None,
         }
     }
+
+    let Some(all) = root
+        .get("tweet")
+        .and_then(|t| t.get("media"))
+        .and_then(|m| m.get("all"))
+        .and_then(|v| v.as_array())
+        .filter(|all| !all.is_empty())
+    else {
+        return Err(X_NO_MEDIA.into());
+    };
+    let index = one_based_index.saturating_sub(1).min(all.len() - 1);
+    let mut resolved = fx_item_url(&all[index], want_video);
     if resolved.is_none() && want_video {
-        resolved = best_video_variant(root.get("video").and_then(|v| v.get("variants")));
+        resolved = all.iter().find_map(|item| fx_item_url(item, true));
     }
     resolved.ok_or_else(|| {
         format!(
@@ -707,13 +686,11 @@ pub fn resolve_media_download_url(
         }
         return Ok(trimmed.to_string());
     };
-    let restricted =
-        "Could not extract media from this X post (the post may be private or restricted).";
     let response = fetcher
-        .get(&x_syndication_api_url(&status_id), MAX_X_SYNDICATION_BYTES)
-        .map_err(|_| restricted.to_string())?;
+        .get(&x_post_api_url(&status_id), MAX_X_POST_JSON_BYTES)
+        .map_err(|_| X_RESTRICTED.to_string())?;
     if !(200..300).contains(&response.status) || response.body.is_empty() {
-        return Err(restricted.into());
+        return Err(X_RESTRICTED.into());
     }
     pick_x_media_url(&response.body, want_video, index)
 }
@@ -2492,41 +2469,53 @@ mod tests {
     }
 
     #[test]
-    fn builds_x_syndication_token_like_widgets_js() {
-        // Accepted by cdn.syndication.twimg.com for this post.
-        assert_eq!(x_syndication_token("2133150408675598827"), "565hml8u9o73w");
-        assert_eq!(x_syndication_token("not-a-number"), "4");
-        assert!(x_syndication_api_url("2133150408675598827")
-            .ends_with("tweet-result?id=2133150408675598827&lang=en&token=565hml8u9o73w"));
+    fn builds_x_post_api_url() {
+        assert_eq!(
+            x_post_api_url("2133150408675598827"),
+            "https://api.fxtwitter.com/status/2133150408675598827"
+        );
     }
 
     #[test]
     fn picks_highest_bitrate_x_video_and_full_photo() {
-        let json = br#"{
-            "mediaDetails": [
-                {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/a.jpg"},
-                {"type": "video", "video_info": {"variants": [
-                    {"content_type": "application/x-mpegURL", "url": "https://video.twimg.com/pl/x.m3u8"},
-                    {"content_type": "video/mp4", "bitrate": 256000, "url": "https://video.twimg.com/vid/low.mp4"},
-                    {"content_type": "video/mp4", "bitrate": 2176000, "url": "https://video.twimg.com/vid/high.mp4"},
-                    {"content_type": "video/mp4", "bitrate": 832000, "url": "https://video.twimg.com/vid/mid.mp4"}
-                ]}}
-            ]
-        }"#;
+        // Trimmed from api.fxtwitter.com/status/<id>.
+        let json = br#"{"code": 200, "tweet": {"media": {"all": [
+            {"type": "photo", "url": "https://pbs.twimg.com/media/a.jpg?name=orig"},
+            {"type": "video",
+             "url": "https://video.twimg.com/vid/high.mp4",
+             "thumbnail_url": "https://pbs.twimg.com/thumb/v.jpg",
+             "variants": [
+                {"content_type": "application/x-mpegURL", "bitrate": 0, "url": "https://video.twimg.com/pl/x.m3u8"},
+                {"content_type": "video/mp4", "bitrate": 256000, "url": "https://video.twimg.com/vid/low.mp4"},
+                {"content_type": "video/mp4", "bitrate": 2176000, "url": "https://video.twimg.com/vid/high.mp4"},
+                {"content_type": "video/mp4", "bitrate": 832000, "url": "https://video.twimg.com/vid/mid.mp4"}
+            ]}
+        ]}}}"#;
         assert_eq!(
             pick_x_media_url(json, true, 2).unwrap(),
             "https://video.twimg.com/vid/high.mp4"
         );
         assert_eq!(
             pick_x_media_url(json, false, 1).unwrap(),
-            "https://pbs.twimg.com/media/a.jpg"
+            "https://pbs.twimg.com/media/a.jpg?name=orig"
+        );
+        // A /video/1 link whose first item is a photo still finds the post's video.
+        assert_eq!(
+            pick_x_media_url(json, true, 1).unwrap(),
+            "https://video.twimg.com/vid/high.mp4"
+        );
+        // A /photo/ link to a video item gets its still frame.
+        assert_eq!(
+            pick_x_media_url(json, false, 2).unwrap(),
+            "https://pbs.twimg.com/thumb/v.jpg"
         );
         // An index past the end falls back to the last item.
         assert_eq!(
             pick_x_media_url(json, true, 9).unwrap(),
             "https://video.twimg.com/vid/high.mp4"
         );
-        assert!(pick_x_media_url(br#"{"mediaDetails": []}"#, true, 1).is_err());
+        assert!(pick_x_media_url(br#"{"tweet": {"media": {"all": []}}}"#, true, 1).is_err());
+        assert!(pick_x_media_url(br#"{"tweet": {"text": "no media"}}"#, false, 1).is_err());
         assert!(pick_x_media_url(b"<html>", true, 1).is_err());
     }
 
@@ -2543,9 +2532,9 @@ mod tests {
                     status: 200,
                     content_type: Some("application/json".into()),
                     final_url: None,
-                    body: br#"{"mediaDetails":[{"video_info":{"variants":[
+                    body: br#"{"tweet":{"media":{"all":[{"type":"video","variants":[
                         {"content_type":"video/mp4","bitrate":1,"url":"https://video.twimg.com/v.mp4"}
-                    ]}}]}"#
+                    ]}]}}}"#
                         .to_vec(),
                 })
             }
@@ -2562,7 +2551,7 @@ mod tests {
         );
         assert_eq!(
             fetcher.0.lock().unwrap().as_slice(),
-            [x_syndication_api_url("2133150408675598827")]
+            [x_post_api_url("2133150408675598827")]
         );
         assert_eq!(
             resolve_media_download_url(&fetcher, " https://example.com/clip.mp4 ").unwrap(),
