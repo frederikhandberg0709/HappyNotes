@@ -1776,44 +1776,12 @@ final class MediaUsagesViewController: UICollectionViewController {
     private var grid = false
     private var mediaPreview: Task<UIImage?, Never>?
 
-    private static func layout(grid: Bool) -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { _, environment in
-            let section: NSCollectionLayoutSection
-            if grid {
-                let width = environment.container.effectiveContentSize.width
-                let columns = environment.traitCollection.userInterfaceIdiom == .phone
-                    ? 1 : max(1, Int(width / 300))
-                let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(260))
-                let group = NSCollectionLayoutGroup.horizontal(
-                    layoutSize: size, repeatingSubitem: NSCollectionLayoutItem(layoutSize: size), count: columns
-                )
-                group.interItemSpacing = .fixed(14)
-                section = NSCollectionLayoutSection(group: group)
-                section.interGroupSpacing = 14
-                section.contentInsets = .init(top: 0, leading: 18, bottom: 18, trailing: 18)
-            } else {
-                var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-                configuration.backgroundColor = .clear
-                section = .list(using: configuration, layoutEnvironment: environment)
-                // The shared filename header supplies the spacing in both layouts.
-                section.contentInsets.top = 0
-            }
-            section.boundarySupplementaryItems = [
-                NSCollectionLayoutBoundarySupplementaryItem(
-                    layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(56)),
-                    elementKind: UICollectionView.elementKindSectionHeader, alignment: .top
-                )
-            ]
-            return section
-        }
-    }
-
     init(store: NotesStore, media: FileEntryDto, space: SpaceDto, openDocument: @escaping (FileEntryDto) -> Void) {
         self.store = store
         self.media = media
         self.space = space
         self.openDocument = openDocument
-        super.init(collectionViewLayout: Self.layout(grid: false))
+        super.init(collectionViewLayout: FilePreviewLayout.layout(grid: false))
     }
 
     @available(*, unavailable)
@@ -1828,37 +1796,16 @@ final class MediaUsagesViewController: UICollectionViewController {
             }
         )
         collectionView.backgroundColor = .clear
-        collectionView.register(MediaUsageCell.self, forCellWithReuseIdentifier: "list")
-        collectionView.register(MediaUsageCell.self, forCellWithReuseIdentifier: "grid")
+        collectionView.register(FilePreviewCell.self, forCellWithReuseIdentifier: "list")
+        collectionView.register(FilePreviewCell.self, forCellWithReuseIdentifier: "grid")
         collectionView.register(
             UICollectionViewListCell.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
             withReuseIdentifier: "header"
         )
-        let toggle = UISegmentedControl(items: [
-            UIImage(systemName: "list.bullet")!,
-            UIImage(systemName: "square.grid.2x2")!,
-        ])
-        toggle.imageForSegment(at: 0)?.accessibilityLabel = "List"
-        toggle.imageForSegment(at: 1)?.accessibilityLabel = "Grid"
-        toggle.setWidth(64, forSegmentAt: 0)
-        toggle.setWidth(64, forSegmentAt: 1)
-        toggle.selectedSegmentIndex = 0
-        toggle.addAction(UIAction { [weak self, weak toggle] _ in
-            guard let self, let toggle else { return }
-            let first = collectionView.indexPathsForVisibleItems.min()
-            grid = toggle.selectedSegmentIndex == 1
-            collectionView.setCollectionViewLayout(Self.layout(grid: grid), animated: false)
-            collectionView.reloadData()
-            if let first, first.item > 0 {
-                collectionView.scrollToItem(at: first, at: .top, animated: false)
-            } else {
-                collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
-            }
-        }, for: .valueChanged)
-        let toggleItem = UIBarButtonItem(customView: toggle)
-        if #available(iOS 26.0, *) {
-            // The segmented control already draws its own glass background.
-            toggleItem.hidesSharedBackground = true
+        let toggleItem = FilePreviewLayout.makeToggleItem(grid: grid) { [weak self] grid in
+            guard let self else { return }
+            self.grid = grid
+            FilePreviewLayout.switchLayout(of: collectionView, grid: grid) { self.collectionView.reloadData() }
         }
         toolbarItems = [.flexibleSpace(), toggleItem, .flexibleSpace()]
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: MediaUsagesViewController, _) in
@@ -1910,134 +1857,39 @@ final class MediaUsagesViewController: UICollectionViewController {
     override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(
             withReuseIdentifier: grid ? "grid" : "list", for: indexPath
-        ) as! MediaUsageCell
+        ) as! FilePreviewCell
         let entry = documents[indexPath.item]
         let folder = URL(fileURLWithPath: entry.path).deletingLastPathComponent()
         let depth = URL(fileURLWithPath: space.path).pathComponents.count
         let location = ([space.name] + folder.pathComponents.dropFirst(depth)).joined(separator: " / ")
-        cell.configure(entry, location: location, grid: grid)
-        let style = traitCollection.userInterfaceStyle
-        let thumbnails = TabThumbnailStore.shared
-        if let snapshot = thumbnails.snapshot(forPath: entry.path, style: style) {
-            cell.show(snapshot, for: entry.path)
-        } else if entry.kind == .canvas {
-            // Quick Look would show the canvas JSON. Share one media decode across cards.
-            if mediaPreview == nil {
-                mediaPreview = Task { [media, store] in
-                    let token = store.bookmarkManager.beginScopedAccess(forPath: media.path)
-                    defer { token?.invalidate() }
-                    return try? await MediaFileLoader.loadPreview(
-                        atPath: media.path, isVideo: media.kind == .video, maxPixelSize: 800,
-                        cacheKey: media.path + "#where-used"
-                    ).image
-                }
-            }
-            Task { [weak cell, mediaPreview] in
-                if let image = await mediaPreview?.value { cell?.show(image, for: entry.path) }
-            }
-        } else {
-            thumbnails.fallbackThumbnail(
-                forPath: entry.path, size: CGSize(width: 360, height: 480),
-                scale: traitCollection.displayScale, style: style, bookmarkManager: store.bookmarkManager
-            ) { [weak cell] image in
-                if let image { cell?.show(image, for: entry.path) }
-            }
+        cell.configure(
+            kind: entry.kind, path: entry.path, title: FileDisplayFormatting.attributedDisplayName(for: entry),
+            subtitle: location, showsDisclosure: true, grid: grid
+        )
+        cell.loadPreview(path: entry.path, kind: entry.kind, bookmarkManager: store.bookmarkManager) { [weak self] in
+            await self?.canvasPreview()
         }
         return cell
+    }
+
+    /// A canvas without a tab snapshot shows the media it uses: one decode shared across cards.
+    private func canvasPreview() async -> UIImage? {
+        if mediaPreview == nil {
+            mediaPreview = Task { [media, store] in
+                let token = store.bookmarkManager.beginScopedAccess(forPath: media.path)
+                defer { token?.invalidate() }
+                return try? await MediaFileLoader.loadPreview(
+                    atPath: media.path, isVideo: media.kind == .video, maxPixelSize: 800,
+                    cacheKey: media.path + "#where-used"
+                ).image
+            }
+        }
+        return await mediaPreview?.value
     }
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let document = documents[indexPath.item]
         dismiss(animated: true) { [openDocument] in openDocument(document) }
-    }
-}
-
-private final class MediaUsageCell: UICollectionViewListCell {
-    private var gridCard: UIView?
-
-    override var isHighlighted: Bool {
-        didSet {
-            guard oldValue != isHighlighted, let gridCard else { return }
-            if UIAccessibility.isReduceMotionEnabled {
-                gridCard.transform = .identity
-                gridCard.alpha = isHighlighted ? 0.8 : 1
-                return
-            }
-            gridCard.alpha = 1
-            let target = isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
-            UIView.animate(
-                withDuration: isHighlighted ? 0.18 : 0.25,
-                delay: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]
-            ) {
-                gridCard.transform = target
-            }
-        }
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        gridCard?.layer.removeAllAnimations()
-        gridCard?.transform = .identity
-        gridCard?.alpha = 1
-    }
-
-    private let preview = UIImageView()
-    private let details = UIListContentView(configuration: .subtitleCell())
-    private var path: String?
-
-    func configure(_ entry: FileEntryDto, location: String, grid: Bool) {
-        if preview.superview == nil {
-            let stack = UIStackView(arrangedSubviews: [preview, details])
-            stack.axis = grid ? .vertical : .horizontal
-            stack.alignment = grid ? .fill : .center
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            contentView.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: grid ? 0 : 8),
-                stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: grid ? 0 : -8),
-                stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: grid ? 0 : 14),
-                stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            ])
-            if grid {
-                preview.heightAnchor.constraint(equalTo: preview.widthAnchor, multiplier: 0.55).isActive = true
-                automaticallyUpdatesBackgroundConfiguration = false
-                backgroundConfiguration = .clear()
-                stack.layer.cornerRadius = 18
-                stack.layer.cornerCurve = .continuous
-                stack.clipsToBounds = true
-                stack.backgroundColor = .secondarySystemGroupedBackground
-                gridCard = stack
-            } else {
-                preview.widthAnchor.constraint(equalToConstant: 54).isActive = true
-                preview.heightAnchor.constraint(equalToConstant: 54).isActive = true
-                preview.layer.cornerRadius = 9
-                accessories = [.disclosureIndicator()]
-            }
-            preview.clipsToBounds = true
-            preview.backgroundColor = .tertiarySystemFill
-            preview.tintColor = .secondaryLabel
-            preview.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-            preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            isAccessibilityElement = true
-            accessibilityTraits = .button
-        }
-        path = entry.path
-        preview.contentMode = .center
-        preview.image = UIImage(systemName: FileDisplayFormatting.symbolName(for: entry.kind))
-        var content = UIListContentConfiguration.subtitleCell()
-        content.attributedText = FileDisplayFormatting.attributedDisplayName(for: entry)
-        content.secondaryText = location
-        content.secondaryTextProperties.color = .secondaryLabel
-        if grid { content.image = preview.image }
-        details.configuration = content
-        accessibilityLabel = entry.name + ", " + location
-    }
-
-    func show(_ image: UIImage, for path: String) {
-        guard self.path == path else { return }
-        preview.contentMode = .scaleAspectFill
-        preview.image = image
     }
 }
 

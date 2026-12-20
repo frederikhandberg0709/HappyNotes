@@ -530,6 +530,65 @@ final class TabsTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(collection.layoutAttributesForItem(at: first)).size.height, 120)
     }
 
+    func testOpenQuicklyListAndGridShowPreviews() async throws {
+        UserDefaults.standard.removeObject(forKey: QuickOpenViewController.gridDefaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: QuickOpenViewController.gridDefaultsKey) }
+        let (store, space) = try await makeStoreWithSpace()
+        let ideas = try entry(for: writeNote("Ideas.md", in: space), store: store)
+        let root = RootTabBarController(store: store)
+        host(root)
+        let files = root.filesController
+        files.openFile(ideas, inSpace: space, placement: .selectedTab)
+        try await settle(files)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 200)).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 120, height: 200))
+        }
+        TabThumbnailStore.shared.store(image, forPath: ideas.path, style: root.traitCollection.userInterfaceStyle)
+
+        let navigation = QuickOpenViewController.makePresentation(
+            store: store, activeFile: ideas.path, spaceName: space.name
+        ) { _ in }
+        let quickOpen = try XCTUnwrap(navigation.viewControllers.first as? QuickOpenViewController)
+        XCTAssertFalse(quickOpen.grid)
+        root.present(navigation, animated: false)
+        let collection = try XCTUnwrap(quickOpen.view.firstSubview(ofType: UICollectionView.self))
+        try await waitUntil { quickOpen.hits.contains { $0.name == "Ideas.md" } && !collection.visibleCells.isEmpty }
+        let index = try XCTUnwrap(quickOpen.hits.firstIndex { $0.name == "Ideas.md" })
+        let indexPath = IndexPath(item: index, section: 0)
+
+        let toggle = try XCTUnwrap(quickOpen.layoutToggle)
+        XCTAssertEqual(toggle.selectedSegmentIndex, 0)
+        // In a bar, so it keeps the Liquid Glass look of Where Used's toolbar toggle.
+        XCTAssertNotNil(sequence(first: toggle as UIView, next: \.superview).first { $0 is UIToolbar })
+        // With the keyboard down it sits at the bottom, where Where Used's toolbar is.
+        quickOpen.view.endEditing(true)
+        try await waitUntil {
+            quickOpen.view.layoutIfNeeded()
+            return toggle.convert(toggle.bounds, to: quickOpen.view).maxY > quickOpen.view.bounds.height * 0.85
+        }
+        let row = try XCTUnwrap(collection.cellForItem(at: indexPath))
+        XCTAssertLessThan(row.bounds.height, 120)
+        XCTAssertTrue(row.contentView.firstSubview(ofType: UIImageView.self)?.image === image)
+
+        toggle.selectedSegmentIndex = 1
+        toggle.sendActions(for: .valueChanged)
+        collection.layoutIfNeeded()
+        XCTAssertTrue(quickOpen.grid)
+        XCTAssertGreaterThan(try XCTUnwrap(collection.layoutAttributesForItem(at: indexPath)).size.height, 160)
+        let card = try XCTUnwrap(collection.cellForItem(at: indexPath))
+        XCTAssertTrue(card.contentView.firstSubview(ofType: UIImageView.self)?.image === image)
+        func labels(in view: UIView) -> [UILabel] {
+            ((view as? UILabel).map { [$0] } ?? []) + view.subviews.flatMap(labels)
+        }
+        XCTAssertTrue(labels(in: card.contentView).contains { $0.text == "Active" && !$0.isHidden })
+
+        // The choice is remembered for the next Open Quickly.
+        let next = QuickOpenViewController(store: store, activeFile: ideas.path, spaceName: space.name)
+        XCTAssertTrue(next.grid)
+        navigation.dismiss(animated: false)
+    }
+
     func testThumbnailStoreKeepsSnapshotsPerAppearanceAndDropsStaleOnes() throws {
         let thumbnails = TabThumbnailStore(directory: tempDir.appendingPathComponent("Thumbs", isDirectory: true))
         let note = tempDir.appendingPathComponent("Note.md")

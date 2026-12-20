@@ -6,8 +6,10 @@ import UIKit
 /// (`refreshQuickOpenFromTabs`, `searchQuickOpen`); labels match the desktop
 /// Open Quickly overlay.
 ///
-/// Shown as a sheet on iPhone and as a centered form sheet on iPad (see
-/// `QuickOpenViewController.makePresentation`).
+/// Results show as a list or as a grid of preview cards (the same List/Grid
+/// toggle as Where Used, remembered between uses; it rides above the keyboard).
+/// Shown as a sheet on iPhone and
+/// as a centered form sheet on iPad (see `QuickOpenViewController.makePresentation`).
 @MainActor
 final class QuickOpenViewController: UIViewController {
     /// Called with the chosen file. The presenter dismisses this screen.
@@ -23,10 +25,16 @@ final class QuickOpenViewController: UIViewController {
     private(set) var hits: [QuickOpenHitDto] = []
     private var totalMatches: UInt64 = 0
     private let emptyView = UIContentUnavailableView(configuration: .empty())
+    private(set) var layoutToggle: UISegmentedControl!
+    private var layoutToggleBar: UIToolbar!
     private var didFocusSearchField = false
     private var isIndexing = false
+    private(set) var grid = UserDefaults.standard.bool(forKey: QuickOpenViewController.gridDefaultsKey) {
+        didSet { UserDefaults.standard.set(grid, forKey: Self.gridDefaultsKey) }
+    }
 
     static let resultLimit = 60
+    static let gridDefaultsKey = "QuickOpenShowsGrid"
 
     init(store: NotesStore, activeFile: String?, spaceName: String?) {
         self.store = store
@@ -94,10 +102,15 @@ final class QuickOpenViewController: UIViewController {
         definesPresentationContext = true
 
         configureCollectionView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: QuickOpenViewController, _) in
+            // Previews are per appearance.
+            self.reloadCells()
+        }
         emptyView.frame = view.bounds
         emptyView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         emptyView.isHidden = true
         view.addSubview(emptyView)
+        configureLayoutToggle()
 
         // Show what the current index has right away, then re-index the Space
         // with the latest tabs and recent files.
@@ -149,22 +162,22 @@ final class QuickOpenViewController: UIViewController {
     // MARK: - Setup
 
     private func configureCollectionView() {
-        var listConfiguration = UICollectionLayoutListConfiguration(appearance: .plain)
-        listConfiguration.headerMode = .supplementary
-        let layout = UICollectionViewCompositionalLayout.list(using: listConfiguration)
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        collectionView = UICollectionView(
+            frame: view.bounds, collectionViewLayout: FilePreviewLayout.layout(grid: grid, listAppearance: .plain)
+        )
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView.backgroundColor = .clear
         collectionView.keyboardDismissMode = .onDrag
         collectionView.delegate = self
         collectionView.accessibilityIdentifier = "QuickOpenResults"
         view.addSubview(collectionView)
 
-        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, key in
-            guard let self, let hit = self.hitsByKey[key] else { return }
-            self.configure(cell, with: hit)
-        }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, key in
-            collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: key)
+        let listRegistration = cellRegistration(grid: false)
+        let gridRegistration = cellRegistration(grid: true)
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] collectionView, indexPath, key in
+            collectionView.dequeueConfiguredReusableCell(
+                using: self?.grid == true ? gridRegistration : listRegistration, for: indexPath, item: key
+            )
         }
         let headerRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader
@@ -172,34 +185,80 @@ final class QuickOpenViewController: UIViewController {
             var content = UIListContentConfiguration.plainHeader()
             content.text = self?.headerTitle
             header.contentConfiguration = content
+            header.backgroundConfiguration = .clear()
         }
         dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
             collectionView.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
         }
     }
 
-    private func configure(_ cell: UICollectionViewListCell, with hit: QuickOpenHitDto) {
-        let kind = FileDisplayFormatting.entryKind(from: hit.kind)
-        var content = UIListContentConfiguration.subtitleCell()
-        content.image = UIImage(systemName: FileDisplayFormatting.symbolName(for: kind))
-        content.imageProperties.tintColor = FileDisplayFormatting.symbolTintColor(for: kind)
-        content.attributedText = FileDisplayFormatting.attributedHighlightedFileName(
-            baseName: hit.baseName,
-            visibleExtension: hit.visibleExtension,
-            baseMatches: hit.baseMatches,
-            extensionMatches: hit.extensionMatches
-        )
-        content.secondaryText = hit.relativeDir.isEmpty ? (hit.inWorkspace ? spaceName : hit.path.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }) : hit.relativeDir
-        content.secondaryTextProperties.color = .secondaryLabel
-        content.secondaryTextProperties.lineBreakMode = .byTruncatingHead
-        cell.contentConfiguration = content
-
-        var accessories: [UICellAccessory] = []
-        if let badge = Self.badge(for: hit) {
-            accessories.append(.label(text: badge, options: .init(font: .preferredFont(forTextStyle: .caption1))))
+    /// The List/Grid toggle floats at the bottom like Where Used's toolbar, and
+    /// above the keyboard while it is up, so it is always reachable.
+    private func configureLayoutToggle() {
+        let (bar, toggle) = FilePreviewLayout.makeFloatingToggleBar(grid: grid) { [weak self] grid in
+            self?.setGrid(grid)
         }
-        cell.accessories = accessories
-        cell.accessibilityLabel = [hit.baseName + hit.visibleExtension, Self.badge(for: hit)].compactMap { $0 }.joined(separator: ", ")
+        layoutToggle = toggle
+        layoutToggleBar = bar
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            // With the keyboard down the guide's top is the bottom safe area.
+            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Let the last results scroll clear of the toggle (and the keyboard under it).
+        guard view.window != nil else { return }
+        let covered = view.bounds.maxY - layoutToggleBar.frame.minY - view.safeAreaInsets.bottom
+        if collectionView.contentInset.bottom != covered {
+            collectionView.contentInset.bottom = covered
+            collectionView.verticalScrollIndicatorInsets.bottom = covered
+        }
+    }
+
+    private func cellRegistration(grid: Bool) -> UICollectionView.CellRegistration<FilePreviewCell, String> {
+        UICollectionView.CellRegistration { [weak self] cell, _, key in
+            guard let self, let hit = self.hitsByKey[key] else { return }
+            self.configure(cell, with: hit, grid: grid)
+        }
+    }
+
+    private func configure(_ cell: FilePreviewCell, with hit: QuickOpenHitDto, grid: Bool) {
+        let kind = FileDisplayFormatting.entryKind(from: hit.kind)
+        cell.configure(
+            kind: kind,
+            path: hit.path,
+            title: FileDisplayFormatting.attributedHighlightedFileName(
+                baseName: hit.baseName,
+                visibleExtension: hit.visibleExtension,
+                baseMatches: hit.baseMatches,
+                extensionMatches: hit.extensionMatches
+            ),
+            subtitle: hit.relativeDir.isEmpty
+                ? (hit.inWorkspace ? spaceName : hit.path.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path })
+                : hit.relativeDir,
+            subtitleLineBreakMode: .byTruncatingHead,
+            badge: Self.badge(for: hit),
+            grid: grid
+        )
+        if let path = hit.path {
+            cell.loadPreview(path: path, kind: kind, modifiedMs: hit.modifiedMs, bookmarkManager: store.bookmarkManager)
+        }
+    }
+
+    private func setGrid(_ grid: Bool) {
+        self.grid = grid
+        FilePreviewLayout.switchLayout(of: collectionView, grid: grid, listAppearance: .plain) { self.reloadCells() }
+    }
+
+    /// Recreates every cell, for a layout or appearance change.
+    private func reloadCells() {
+        dataSource.applySnapshotUsingReloadData(dataSource.snapshot())
     }
 
     /// "Active", "Open" or "Recent", as on desktop.
