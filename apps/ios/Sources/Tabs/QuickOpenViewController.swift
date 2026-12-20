@@ -205,8 +205,15 @@ final class QuickOpenViewController: UIViewController {
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // With the keyboard down the guide's top is the bottom safe area.
-            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        // Sits where a toolbar would, and stays 12 points clear of the keyboard when it's up.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        let resting = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        resting.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            resting,
+            bar.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor),
+            bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
         ])
     }
 
