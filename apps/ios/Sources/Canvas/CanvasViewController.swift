@@ -290,6 +290,23 @@ final class CanvasViewController: UIViewController {
     /// The on-screen-size stand-in lifted for an object's menu, kept so dismissal
     /// shrinks the same view back into place.
     private var cardMenuPreview: (cardID: String, view: UIView)?
+    /// Whether an object's menu is up or on its way out. See `performAfterCardMenu`.
+    private var cardMenuShowing = false
+    private var afterCardMenu: (() -> Void)?
+    /// The card whose media shows in the media viewer. Hidden on the canvas meanwhile, so
+    /// its media is never in two places, like desktop's `inMediaViewer`.
+    private var mediaViewerCardID: String? {
+        didSet {
+            guard oldValue != mediaViewerCardID else { return }
+            if let oldValue {
+                cardViews[oldValue]?.alpha = 1
+            }
+            if let mediaViewerCardID {
+                cardViews[mediaViewerCardID]?.alpha = 0
+            }
+            applyMediaViewerFolderHiding()
+        }
+    }
 
     // Autosave & observers
     private var autosaveTimer: Timer?
@@ -1104,6 +1121,9 @@ final class CanvasViewController: UIViewController {
             } else {
                 view = CanvasCardView(card: card)
                 view.delegate = self
+                if card.id == mediaViewerCardID {
+                    view.alpha = 0
+                }
                 mediaAspects[card.id] = view.mediaAspect ?? mediaAspects[card.id]
                 worldView.addSubview(view)
                 cardViews[card.id] = view
@@ -1402,7 +1422,7 @@ final class CanvasViewController: UIViewController {
         case "markdown", "note":
             openCardTarget(hit.card)
         case "image", "video":
-            openCardTarget(hit.card)
+            openMediaViewer(for: hit.card)
         case "link":
             if let raw = hit.card.url, let url = URL(string: raw) {
                 UIApplication.shared.open(url)
@@ -2268,6 +2288,8 @@ final class CanvasViewController: UIViewController {
             }
         case "text":
             break
+        case "image", "video" where card.resolvedPath != nil:
+            openMediaViewer(for: card)
         default:
             if card.relativePath != nil {
                 openCardTarget(card)
@@ -2631,7 +2653,11 @@ final class CanvasViewController: UIViewController {
                 image: UIImage(systemName: "arrow.up.right.square"),
                 attributes: member.resolvedPath == nil ? .disabled : []
             ) { [weak self] _ in
-                self?.openCardTarget(member)
+                if member.kind == "image" || member.kind == "video" {
+                    self?.performAfterCardMenu { self?.openMediaViewer(for: member) }
+                } else {
+                    self?.openCardTarget(member)
+                }
             })
             if let resolved = member.resolvedPath, store.canOpenInTab(path: resolved) {
                 open.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
@@ -2665,6 +2691,181 @@ final class CanvasViewController: UIViewController {
             UIMenu(options: .displayInline, children: organize),
             UIMenu(options: .displayInline, children: [delete]),
         ])
+    }
+
+    // MARK: - Media Viewer
+
+    /// Shows an image or video card's media in front of the canvas, zooming out of the card,
+    /// with the canvas's other images and videos to swipe through, like desktop's
+    /// `openMediaViewer`. "Open in New Tab" opens it in a tab instead.
+    private func openMediaViewer(for card: CanvasCardDto) {
+        guard let resolved = card.resolvedPath else {
+            relinkingCardID = card.id
+            presentDocumentPicker(forRelink: true)
+            return
+        }
+        guard presentedViewController == nil, viewIfLoaded?.window != nil else { return }
+        endAnyActiveTextEditing()
+
+        let attachments = session.flatMap { session in
+            try? store.bookmarkManager.withAccess(toPath: canvasPath) {
+                try session.collectAttachments()
+            }
+        } ?? []
+        var items = attachments.compactMap { attachment -> CanvasMediaViewerController.Item? in
+            guard attachment.canPreview, !attachment.isMissing, !attachment.isRemote,
+                  attachment.isImage || attachment.isVideo, !attachment.localPath.isEmpty
+            else { return nil }
+            return makeMediaViewerItem(
+                path: attachment.localPath,
+                isVideo: attachment.isVideo,
+                fileName: attachment.fileName,
+                cardIDs: attachment.occurrences.map(\.cardId).filter { !$0.isEmpty }
+            )
+        }
+        var index = items.firstIndex { $0.cardIDs.contains(card.id) }
+        if index == nil {
+            items = [makeMediaViewerItem(
+                path: resolved,
+                isVideo: card.kind == "video",
+                fileName: URL(fileURLWithPath: resolved).lastPathComponent,
+                cardIDs: [card.id]
+            )]
+            index = 0
+        }
+
+        let viewer = CanvasMediaViewerController(
+            items: items,
+            startIndex: index ?? 0,
+            openedCardID: card.id,
+            accessToken: store.bookmarkManager.beginScopedAccess(forPath: canvasPath)
+        )
+        viewer.homeProvider = { [weak self] item, preferredCardID in
+            self?.mediaViewerHome(for: item, preferredCardID: preferredCardID)
+        }
+        viewer.onHomeCardChange = { [weak self] id in
+            self?.mediaViewerCardID = id
+        }
+        present(viewer, animated: false)
+    }
+
+    private func makeMediaViewerItem(
+        path: String,
+        isVideo: Bool,
+        fileName: String,
+        cardIDs: [String]
+    ) -> CanvasMediaViewerController.Item {
+        // The preview the cards already show, so the media flies in at once.
+        let cardPaths = cardIDs.compactMap { id in canvasState?.cards.first { $0.id == id }?.resolvedPath }
+        let preview = (cardPaths + [path]).lazy
+            .compactMap { MediaFileLoader.cachedPreview(forKey: "\($0)#\(isVideo)") }
+            .first
+        var aspect: CGFloat?
+        if let size = preview?.naturalSize, size.width > 0, size.height > 0 {
+            aspect = size.width / size.height
+        } else {
+            aspect = cardIDs.lazy.compactMap { self.mediaAspects[$0] }.first
+        }
+        return CanvasMediaViewerController.Item(
+            path: path,
+            isVideo: isVideo,
+            fileName: fileName,
+            cardIDs: cardIDs,
+            preview: preview?.image,
+            aspect: aspect
+        )
+    }
+
+    /// The opened card when it shows `item` and is on screen, else the first of the item's
+    /// cards that is, like desktop.
+    private func mediaViewerHome(
+        for item: CanvasMediaViewerController.Item,
+        preferredCardID: String?
+    ) -> (cardID: String, home: CanvasMediaViewerController.Home)? {
+        var ids = item.cardIDs
+        if let preferredCardID, let index = ids.firstIndex(of: preferredCardID) {
+            ids.remove(at: index)
+            ids.insert(preferredCardID, at: 0)
+        }
+        for id in ids {
+            if let home = mediaHome(forCardID: id) {
+                return (id, home)
+            }
+        }
+        return nil
+    }
+
+    /// Where a card on the canvas, or in the open folder's fan, shows its media on screen.
+    private func mediaHome(forCardID id: String) -> CanvasMediaViewerController.Home? {
+        guard viewportContainer.window != nil else { return nil }
+        let source: (view: UIView, rect: CGRect, cornerRadius: CGFloat)
+        if let cardView = cardViews[id], cardView.card.folderId == nil, !cardView.isHidden {
+            source = (cardView, cardView.visibleBounds, cardView.cornerRadius)
+        } else if let folderID = openFolderID,
+                  let thumbnail = cardViews[folderID]?.folderView?.thumbnailView(forMemberID: id),
+                  thumbnail.window != nil
+        {
+            source = (thumbnail, thumbnail.bounds, thumbnail.cornerRadius)
+        } else {
+            return nil
+        }
+        let rect = source.rect
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        // Corners in window coordinates, so a card turned in the fan keeps its angle.
+        let origin = source.view.convert(CGPoint(x: rect.minX, y: rect.minY), to: nil)
+        let right = source.view.convert(CGPoint(x: rect.maxX, y: rect.minY), to: nil)
+        let bottom = source.view.convert(CGPoint(x: rect.minX, y: rect.maxY), to: nil)
+        let center = source.view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+        let size = CGSize(
+            width: hypot(right.x - origin.x, right.y - origin.y),
+            height: hypot(bottom.x - origin.x, bottom.y - origin.y)
+        )
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let viewport = viewportContainer.convert(viewportContainer.bounds, to: nil)
+        let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+        guard viewport.intersects(frame) else { return nil }
+        return CanvasMediaViewerController.Home(
+            center: center,
+            size: size,
+            rotation: atan2(right.y - origin.y, right.x - origin.x),
+            cornerRadius: source.cornerRadius * size.width / rect.width
+        )
+    }
+
+    /// Leaves the place of a folder's card empty while the media viewer shows it.
+    private func applyMediaViewerFolderHiding() {
+        for view in cardViews.values {
+            guard let folder = view.folderView else { continue }
+            let hidden = folder.members.contains { $0.card.id == mediaViewerCardID } ? mediaViewerCardID : nil
+            if folder.hiddenMemberID != hidden {
+                folder.hiddenMemberID = hidden
+            }
+        }
+    }
+
+    /// Runs `action` once an object's menu has put its preview back, so media zooms out of
+    /// the card rather than from under the menu. Runs it now when no menu is up.
+    private func performAfterCardMenu(_ action: @escaping () -> Void) {
+        guard cardMenuShowing else {
+            action()
+            return
+        }
+        afterCardMenu = action
+        // The menu has faded by then, though its animator can report done much later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.runAfterCardMenu()
+        }
+    }
+
+    private func finishCardMenu() {
+        cardMenuShowing = false
+        runAfterCardMenu()
+    }
+
+    private func runAfterCardMenu() {
+        let action = afterCardMenu
+        afterCardMenu = nil
+        action?()
     }
 
     private func openCardTarget(_ card: CanvasCardDto, inNewTab: Bool = false) {
@@ -3268,7 +3469,12 @@ extension CanvasViewController {
                 })
             } else if let resolved = card.resolvedPath {
                 primary.append(UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
-                    self?.openCardTarget(card)
+                    if card.kind == "image" || card.kind == "video" {
+                        // Zooms out of the card once the menu has put it back.
+                        self?.performAfterCardMenu { self?.openMediaViewer(for: card) }
+                    } else {
+                        self?.openCardTarget(card)
+                    }
                 })
                 if store.canOpenInTab(path: resolved) {
                     primary.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
@@ -3546,6 +3752,9 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         willDisplayMenuFor configuration: UIContextMenuConfiguration,
         animator: UIContextMenuInteractionAnimating?
     ) {
+        if Self.folderMemberID(of: configuration) != nil || configuration.identifier is String {
+            cardMenuShowing = true
+        }
         if let memberID = Self.folderMemberID(of: configuration) {
             // The lifted card leaves its place in the fan empty, like a card shown elsewhere on desktop.
             if let folderID = openFolderID {
@@ -3577,9 +3786,11 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
                 for view in self.cardViews.values {
                     view.folderView?.hiddenMemberID = nil
                 }
+                self.applyMediaViewerFolderHiding()
                 if self.cardMenuPreview?.cardID.hasPrefix(Self.memberMenuPrefix) == true {
                     self.cardMenuPreview = nil
                 }
+                self.finishCardMenu()
             }
             if let animator {
                 animator.addCompletion(restore)
@@ -3592,10 +3803,11 @@ extension CanvasViewController: UIContextMenuInteractionDelegate {
         // Bring the object back once the snapshot has settled into its place.
         let restore = { [weak self] in
             guard let self else { return }
-            self.cardViews[id]?.alpha = 1
+            self.cardViews[id]?.alpha = id == self.mediaViewerCardID ? 0 : 1
             if self.cardMenuPreview?.cardID == id {
                 self.cardMenuPreview = nil
             }
+            self.finishCardMenu()
         }
         if let animator {
             animator.addCompletion(restore)

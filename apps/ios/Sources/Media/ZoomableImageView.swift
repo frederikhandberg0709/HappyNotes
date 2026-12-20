@@ -28,6 +28,12 @@ final class ZoomableImageView: UIScrollView, UIScrollViewDelegate {
     /// Called when the image starts or stops being zoomed past its fitted size.
     var onZoomedChange: ((Bool) -> Void)?
 
+    /// Called when a pinch lets go well below the fitted size, to close the viewer
+    /// showing the image. Without it, the image just springs back.
+    var onPinchClose: (() -> Void)?
+    private static let pinchCloseScale: CGFloat = 0.8
+    private weak var observedPinch: UIPinchGestureRecognizer?
+
     private(set) var isZoomed = false
 
     let imageView = UIImageView()
@@ -69,6 +75,7 @@ final class ZoomableImageView: UIScrollView, UIScrollViewDelegate {
             updateZoomScales()
         }
         updateContentInsets()
+        observePinchIfNeeded()
     }
 
     func resetZoom(animated: Bool) {
@@ -171,6 +178,20 @@ final class ZoomableImageView: UIScrollView, UIScrollViewDelegate {
         guard zoomed != isZoomed else { return }
         isZoomed = zoomed
         onZoomedChange?(zoomed)
+    }
+
+    /// The pinch only exists once the image can zoom.
+    private func observePinchIfNeeded() {
+        guard let pinch = pinchGestureRecognizer, pinch !== observedPinch else { return }
+        pinch.addTarget(self, action: #selector(handlePinchState(_:)))
+        observedPinch = pinch
+    }
+
+    @objc private func handlePinchState(_ pinch: UIPinchGestureRecognizer) {
+        guard pinch.state == .ended, let onPinchClose, imageView.image != nil,
+              zoomScale < minimumZoomScale * Self.pinchCloseScale
+        else { return }
+        onPinchClose()
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {

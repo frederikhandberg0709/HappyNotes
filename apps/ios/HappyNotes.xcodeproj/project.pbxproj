@@ -51,6 +51,7 @@
 		A0000009000000000000001E /* MediaFileLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000023 /* MediaFileLoader.swift */; };
 		A0000009000000000000001F /* ZoomableImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000024 /* ZoomableImageView.swift */; };
 		A00000090000000000000020 /* MediaViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000025 /* MediaViewerViewController.swift */; };
+		A0000009000000000000005A /* CanvasMediaViewerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000005A /* CanvasMediaViewerController.swift */; };
 		A00000090000000000000023 /* MarkdownLayoutManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000028 /* MarkdownLayoutManager.swift */; };
 		A00000090000000000000024 /* MathSVGRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000080000000000000029 /* MathSVGRenderer.swift */; };
 		A00000090000000000000025 /* TableCellHTMLRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000008000000000000002A /* TableCellHTMLRenderer.swift */; };
@@ -143,6 +144,7 @@
 		A00000080000000000000023 /* MediaFileLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaFileLoader.swift; sourceTree = "<group>"; };
 		A00000080000000000000024 /* ZoomableImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomableImageView.swift; sourceTree = "<group>"; };
 		A00000080000000000000025 /* MediaViewerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViewerViewController.swift; sourceTree = "<group>"; };
+		A0000008000000000000005A /* CanvasMediaViewerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasMediaViewerController.swift; sourceTree = "<group>"; };
 		A00000080000000000000028 /* MarkdownLayoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLayoutManager.swift; sourceTree = "<group>"; };
 		A00000080000000000000029 /* MathSVGRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathSVGRenderer.swift; sourceTree = "<group>"; };
 		A0000008000000000000002A /* TableCellHTMLRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableCellHTMLRenderer.swift; sourceTree = "<group>"; };
@@ -396,6 +398,7 @@
 			children = (
 				A00000080000000000000023 /* MediaFileLoader.swift */,
 				A00000080000000000000024 /* ZoomableImageView.swift */,
+				A0000008000000000000005A /* CanvasMediaViewerController.swift */,
 				A00000080000000000000025 /* MediaViewerViewController.swift */,
 				A00000080000000000000033 /* DocumentMediaPagerViewController.swift */,
 			);
@@ -593,6 +596,7 @@
 				A0000009000000000000001E /* MediaFileLoader.swift in Sources */,
 				A0000009000000000000001F /* ZoomableImageView.swift in Sources */,
 				A00000090000000000000020 /* MediaViewerViewController.swift in Sources */,
+				A0000009000000000000005A /* CanvasMediaViewerController.swift in Sources */,
 				A0000009000000000000002E /* DocumentMediaPagerViewController.swift in Sources */,
 				A0000009000000000000002D /* NoteFindSession.swift in Sources */,
 				A0000009000000000000002C /* CodeLanguagePickerViewController.swift in Sources */,
