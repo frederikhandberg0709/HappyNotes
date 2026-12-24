@@ -26,6 +26,7 @@ mod note_links;
 pub mod platform;
 mod quick_open;
 pub mod quick_open_service;
+mod quotes;
 mod reading;
 mod search;
 pub mod search_service;
@@ -74,6 +75,7 @@ pub use note_links::{
 pub use quick_open::{
     rank_quick_open, search_quick_open, QuickOpenCandidate, QuickOpenMatch, QuickOpenSearchResult,
 };
+pub use quotes::QuoteSpan;
 pub use reading::{reading_spans, ReadingSpans};
 pub use search::{
     find_matches, find_reading_matches, reading_selected_text, replace_all_matches, replace_match,
@@ -256,6 +258,10 @@ pub struct DocumentSpans {
     pub math: Vec<MathSpan>,
     /// Top-level thematic breaks (`---`, `***`, `___`) without their line breaks.
     pub rules: Vec<Range<usize>>,
+    /// Blockquotes in source order, outer quotes before the ones nested in them.
+    pub quotes: Vec<QuoteSpan>,
+    /// The `>` markers of `quotes` with their indentation and following space.
+    pub quote_markers: Vec<Range<usize>>,
 }
 
 #[derive(Debug)]
@@ -298,6 +304,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
     let mut prose: Vec<Range<usize>> = Vec::new();
     let mut link_or_image_depth = 0;
     let mut blockquote_depth = 0usize;
+    let mut quote_ranges: Vec<Range<usize>> = Vec::new();
     let mut list_depth = 0usize;
     let mut next_list_id = 0usize;
     let mut list_stack: Vec<(usize, bool)> = Vec::new();
@@ -382,6 +389,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
                     }
                     Tag::BlockQuote(_) => {
                         blockquote_depth += 1;
+                        quote_ranges.push(range.clone());
                         excluded_list_ranges.push(range);
                         continue;
                     }
@@ -710,6 +718,7 @@ pub fn document_spans(source: &str) -> DocumentSpans {
             _ => {}
         }
     }
+    (spans.quotes, spans.quote_markers) = quotes::quote_spans(source, &quote_ranges);
     lists::augment_empty_list_items(
         source,
         &mut spans.list_items,

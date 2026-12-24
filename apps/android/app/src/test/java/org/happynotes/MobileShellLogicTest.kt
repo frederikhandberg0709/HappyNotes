@@ -5,6 +5,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.happynotes.ffi.MarkdownFormattingDto
+import org.happynotes.ffi.ReadingDecorationDto
 import org.happynotes.ffi.Utf16TextEditDto
 import org.happynotes.ui.CanvasViewportMath
 import org.happynotes.ui.MarkdownPalette
@@ -28,7 +29,8 @@ class MobileShellLogicTest {
 
     private fun emptyFormatting(
         bold: List<Int> = emptyList(),
-        hidden: List<Int> = emptyList()
+        hidden: List<Int> = emptyList(),
+        readingDecorations: List<ReadingDecorationDto> = emptyList()
     ) = MarkdownFormattingDto(
         headings = emptyList(),
         listBlocks = emptyList(),
@@ -51,7 +53,7 @@ class MobileShellLogicTest {
         revealed = emptyList(),
         hidden = hidden,
         collapsedRanges = emptyList(),
-        readingDecorations = emptyList()
+        readingDecorations = readingDecorations
     )
 
     @Test
@@ -66,6 +68,26 @@ class MobileShellLogicTest {
         assertEquals(6, result.offsetMapping.originalToTransformed(8))
         assertEquals(8, result.offsetMapping.transformedToOriginal(6))
         assertEquals(12, result.offsetMapping.originalToTransformed(raw.length))
+        assertEquals(raw.length, result.offsetMapping.transformedToOriginal(result.text.length))
+    }
+
+    @Test
+    fun markdownVisualTransformationDrawsBarsForQuoteMarkers() {
+        val raw = "Intro\n> **a** > b\n> > c"
+        val fmt = emptyFormatting(
+            bold = listOf(10, 11),
+            hidden = listOf(6, 8, 8, 10, 11, 13, 18, 22),
+            readingDecorations = listOf(
+                ReadingDecorationDto(kind = "quote", start = 6, end = 23, depth = 0),
+                ReadingDecorationDto(kind = "quote", start = 18, end = 23, depth = 1)
+            )
+        )
+        val result = MarkdownVisualTransformation(fmt, hideSyntax = true, palette = palette)
+            .filter(AnnotatedString(raw))
+        assertEquals("Intro\n▎ a > b\n▎ ▎ c", result.text.text)
+        // Only the bars are muted, not the quoted text.
+        val muted = result.text.spanStyles.filter { it.item.color == palette.mutedColor }
+        assertEquals(listOf("▎", "▎", "▎"), muted.map { result.text.text.substring(it.start, it.end) })
         assertEquals(raw.length, result.offsetMapping.transformedToOriginal(result.text.length))
     }
 

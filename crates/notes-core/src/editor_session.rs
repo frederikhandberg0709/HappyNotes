@@ -27,6 +27,7 @@ use crate::{
     list_shift_enter, list_tab,
     math::{MathRenderCache, RenderedMathOverlay},
     move_paragraph, position_after_table, position_before_table, range_is_active,
+    reading::source_line_range,
     reading_selected_text,
     reading_spans, reconcile_collapsed_on_edit, render_cell_html_with_search,
     render_cell_plain_text, repair_collapsed_caret, replace_all_matches, replace_match,
@@ -133,11 +134,15 @@ pub struct SyntaxHighlightSpan {
     pub kind: u8,
 }
 
+/// Block chrome drawn by the frontend in Live Preview and Reading Mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadingDecoration {
+    /// `quote` or `rule`.
     pub kind: String,
     pub start: i32,
     pub end: i32,
+    /// Number of blockquotes around a `quote`.
+    pub depth: i32,
 }
 
 #[derive(Default, Debug)]
@@ -251,6 +256,29 @@ impl MarkdownFormatting {
             start + delimiter_width,
             highlight_math(body),
         );
+    }
+
+    fn is_collapsed_at(&self, position: i32) -> bool {
+        self.collapsed_ranges
+            .chunks_exact(2)
+            .any(|hidden| (hidden[0]..hidden[1]).contains(&position))
+    }
+
+    fn add_rule(&mut self, range: Range<i32>) {
+        self.media.push(MediaBlockFormat {
+            start: range.start,
+            end: range.end,
+            active: false,
+            reserved_height: RULE_RESERVED_HEIGHT,
+            top_margin: RULE_VERTICAL_MARGIN,
+            bottom_margin: RULE_VERTICAL_MARGIN,
+        });
+        self.reading_decorations.push(ReadingDecoration {
+            kind: "rule".to_string(),
+            start: range.start,
+            end: range.end,
+            depth: 0,
+        });
     }
 
     pub(crate) fn add_markers(
@@ -2148,33 +2176,12 @@ pub fn apply_reading_formatting(
         ranges.collapsed_ranges.extend([range.start, range.end]);
     }
 
-    for (kind, blocks) in [("quote", &spans.quotes), ("rule", &spans.rules)] {
-        for block in blocks {
-            let range = utf16_range(block.clone());
-            if ranges
-                .collapsed_ranges
-                .chunks_exact(2)
-                .any(|hidden| (hidden[0]..hidden[1]).contains(&range.start))
-            {
-                continue;
-            }
-            if kind == "rule" {
-                ranges.media.push(MediaBlockFormat {
-                    start: range.start,
-                    end: range.end,
-                    active: false,
-                    reserved_height: RULE_RESERVED_HEIGHT,
-                    top_margin: RULE_VERTICAL_MARGIN,
-                    bottom_margin: RULE_VERTICAL_MARGIN,
-                });
-            }
-            let end = source[..block.end].trim_end_matches(['\r', '\n']).len();
-            ranges.reading_decorations.push(ReadingDecoration {
-                kind: kind.to_string(),
-                start: range.start,
-                end: position(end),
-            });
+    for rule in &spans.rules {
+        let range = utf16_range(rule.clone());
+        if ranges.is_collapsed_at(range.start) {
+            continue;
         }
+        ranges.add_rule(range);
     }
 }
 
@@ -2238,6 +2245,8 @@ pub fn source_markdown_formatting(
             }
         }
     }
+
+    ranges.add_markers(true, spans.quote_markers.iter().cloned().map(utf16_range));
 
     for table in &spans.tables {
         ranges.add_markers(true, [utf16_range(table.delimiter.clone())]);
@@ -2705,19 +2714,7 @@ pub fn markdown_formatting_with_collapse(
                 ranges.add_markers(true, [range]);
                 continue;
             }
-            ranges.media.push(MediaBlockFormat {
-                start: range.start,
-                end: range.end,
-                active: false,
-                reserved_height: RULE_RESERVED_HEIGHT,
-                top_margin: RULE_VERTICAL_MARGIN,
-                bottom_margin: RULE_VERTICAL_MARGIN,
-            });
-            ranges.reading_decorations.push(ReadingDecoration {
-                kind: "rule".to_string(),
-                start: range.start,
-                end: range.end,
-            });
+            ranges.add_rule(range);
         }
     }
 
@@ -2772,6 +2769,33 @@ pub fn markdown_formatting_with_collapse(
     }
     if let Some(reading) = reading {
         apply_reading_formatting(source, reading, &mut ranges);
+    }
+
+    // Blockquotes: `>` markers are hidden except on lines touched by the caret or selection.
+    // Reading mode hides its own.
+    for quote in &spans.quotes {
+        let range = utf16_range(quote.source.clone());
+        if ranges.is_collapsed_at(range.start) {
+            continue;
+        }
+        ranges.reading_decorations.push(ReadingDecoration {
+            kind: "quote".to_string(),
+            start: range.start,
+            end: range.end,
+            depth: quote.depth as i32,
+        });
+    }
+    if reading.is_none() {
+        for marker in &spans.quote_markers {
+            if is_range_hidden_by_collapse(marker, &collapsed_byte_ranges) {
+                continue;
+            }
+            let line = source_line_range(source, marker.clone());
+            let visible = selection
+                .as_ref()
+                .is_some_and(|selection| range_is_active(&line, selection));
+            ranges.add_markers(visible, [utf16_range(marker.clone())]);
+        }
     }
     ranges.math = spans
         .math
@@ -3688,6 +3712,73 @@ mod tests {
         assert!(formatting.reading_decorations.is_empty());
         assert!(formatting.media.is_empty());
         assert!(formatting.revealed.chunks_exact(2).any(|r| (r[0], r[1]) == rule));
+    }
+
+    #[test]
+    fn live_blockquotes_hide_markers_except_on_the_caret_line() {
+        let source = "Mission 🌿:\n> **Our mission**\n> > nested\n\nAfter\n\n# Folded\n> secret\n";
+        let text = |ranges: &[i32]| -> Vec<&str> {
+            ranges
+                .chunks_exact(2)
+                .map(|r| {
+                    &source[byte_offset(source, r[0]).unwrap()..byte_offset(source, r[1]).unwrap()]
+                })
+                .collect()
+        };
+        let quotes = |formatting: &super::MarkdownFormatting| -> Vec<(String, i32)> {
+            formatting
+                .reading_decorations
+                .iter()
+                .filter(|decoration| decoration.kind == "quote")
+                .map(|d| (text(&[d.start, d.end])[0].to_string(), d.depth))
+                .collect()
+        };
+        let expected = vec![
+            ("> **Our mission**\n> > nested".to_string(), 0),
+            ("> > nested".to_string(), 1),
+            ("> secret".to_string(), 0),
+        ];
+
+        let formatting = markdown_formatting(source, 0, 0);
+        assert_eq!(quotes(&formatting), expected);
+        let hidden = text(&formatting.hidden);
+        assert_eq!(hidden.iter().filter(|marker| **marker == "> ").count(), 2);
+        assert!(hidden.contains(&"> > "));
+        assert!(text(&formatting.revealed).is_empty());
+
+        // The caret reveals its own line only; the quote stays decorated.
+        let caret = super::utf16_offset(source, source.find("mission**").unwrap());
+        let formatting = markdown_formatting(source, caret, caret);
+        assert_eq!(quotes(&formatting), expected);
+        assert!(text(&formatting.revealed).contains(&"> "));
+        assert!(text(&formatting.hidden).contains(&"> > "));
+
+        // Quotes in collapsed sections aren't drawn.
+        let mut session = EditorSession::new();
+        session.toggle_heading_collapse(source, 0, 0, 0).unwrap();
+        let heights = HashMap::new();
+        for reading_mode in [false, true] {
+            let presentation = session.update_live_presentation(PresentationRequest {
+                source,
+                selection_start: 0,
+                selection_end: 0,
+                reading_mode,
+                table_heights: &heights,
+                media_heights: &heights,
+                link_color_hex: "#000000",
+                note_dir: None,
+                workspace_dir: None,
+                math_size: 16.0,
+                math_ink_color: "#000000",
+                text_width: 400.0,
+                device_pixel_ratio: 1.0,
+            });
+            assert_eq!(quotes(&presentation.formatting), expected[..2]);
+        }
+
+        let formatting = source_markdown_formatting(source, None, None);
+        assert!(formatting.hidden.is_empty() && formatting.reading_decorations.is_empty());
+        assert!(text(&formatting.revealed).contains(&"> > "));
     }
 
     #[test]

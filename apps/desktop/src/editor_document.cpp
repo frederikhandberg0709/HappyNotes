@@ -364,6 +364,7 @@ public:
                               && matches(ranges.revealed, revealed_)
                               && matches(ranges.hidden, hidden_)
                               && matches(ranges.collapsed_ranges, collapsedRanges_)
+                              && matches(ranges.quotes, quotes_)
                               && markerColor == markerColor_
                               && linkColor == linkColor_
                               && darkMode == darkMode_
@@ -397,6 +398,7 @@ public:
         revealed_.assign(ranges.revealed.begin(), ranges.revealed.end());
         hidden_.assign(ranges.hidden.begin(), ranges.hidden.end());
         collapsedRanges_.assign(ranges.collapsed_ranges.begin(), ranges.collapsed_ranges.end());
+        quotes_.assign(ranges.quotes.begin(), ranges.quotes.end());
         markerColor_ = markerColor;
         linkColor_ = linkColor;
         darkMode_ = darkMode;
@@ -560,7 +562,7 @@ private:
         };
         for (auto *ranges : {&inlineCode_, &mathSource_, &tablePipes_, &bold_, &italic_, &highlight_,
                              &strikethrough_, &checkedTasks_, &links_, &brokenLinks_, &revealed_,
-                             &hidden_, &collapsedRanges_, &searchMatches_, &activeSearchMatches_}) {
+                             &hidden_, &collapsedRanges_, &quotes_, &searchMatches_, &activeSearchMatches_}) {
             for (std::size_t i = 0; i + 1 < ranges->size(); i += 2) {
                 auto &start = (*ranges)[i];
                 auto &end = (*ranges)[i + 1];
@@ -720,6 +722,11 @@ private:
                 setFormat(listBlock.separator_pos - blockStart, 1, hiddenSeparator);
             }
         }
+        // Likewise for quote lines with nothing after their markers.
+        if (length > 0 && coversLine(quotes_, blockStart, blockEnd)
+            && coversLine(hidden_, blockStart, blockEnd)) {
+            setFormat(length - 1, 1, hiddenSeparator);
+        }
         formatInlineMath(blockStart, length);
     }
 
@@ -727,6 +734,15 @@ private:
     static bool matches(rust::Slice<const T> incoming, const std::vector<T> &stored)
     {
         return std::equal(incoming.begin(), incoming.end(), stored.begin(), stored.end());
+    }
+
+    static bool coversLine(const std::vector<std::int32_t> &ranges, int start, int end)
+    {
+        for (std::size_t i = 0; i + 1 < ranges.size(); i += 2) {
+            if (ranges[i] <= start && end <= ranges[i + 1])
+                return true;
+        }
+        return false;
     }
 
     bool isBlockCollapsed(const QTextBlock &block, int docLen) const
@@ -853,6 +869,15 @@ private:
             }
             if (listBlock.separator_pos >= 0 && separatorAdvance > 0.0) {
                 desiredTextIndents[blockNum] = -separatorAdvance;
+            }
+        }
+
+        // Each level of quoting makes room for its bar, drawn by NoteTabView.qml.
+        constexpr qreal kQuoteIndent = 14.0;
+        for (std::size_t i = 0; i + 1 < quotes_.size(); i += 2) {
+            for (QTextBlock block = doc->findBlock(quotes_[i]);
+                 block.isValid() && block.position() <= quotes_[i + 1]; block = block.next()) {
+                desiredLeftMargins[block.blockNumber()] += kQuoteIndent;
             }
         }
 
@@ -1430,6 +1455,8 @@ private:
     std::vector<std::int32_t> brokenLinks_;
     std::vector<std::int32_t> revealed_;
     std::vector<std::int32_t> hidden_;
+    // One pair per blockquote; nested quotes overlap the ones around them.
+    std::vector<std::int32_t> quotes_;
     std::vector<std::int32_t> collapsedRanges_;
     std::vector<std::int32_t> searchMatches_;
     std::vector<std::int32_t> activeSearchMatches_;

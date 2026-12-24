@@ -10516,6 +10516,8 @@ data class ReadingDecorationDto (
     var `start`: kotlin.Int
     , 
     var `end`: kotlin.Int
+    , 
+    var `depth`: kotlin.Int
     
 ){
     
@@ -10535,19 +10537,22 @@ public object FfiConverterTypeReadingDecorationDto: FfiConverterRustBuffer<Readi
             FfiConverterString.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
         )
     }
 
     override fun allocationSize(value: ReadingDecorationDto) = (
             FfiConverterString.allocationSize(value.`kind`) +
             FfiConverterInt.allocationSize(value.`start`) +
-            FfiConverterInt.allocationSize(value.`end`)
+            FfiConverterInt.allocationSize(value.`end`) +
+            FfiConverterInt.allocationSize(value.`depth`)
     )
 
     override fun write(value: ReadingDecorationDto, buf: ByteBuffer) {
             FfiConverterString.write(value.`kind`, buf)
             FfiConverterInt.write(value.`start`, buf)
             FfiConverterInt.write(value.`end`, buf)
+            FfiConverterInt.write(value.`depth`, buf)
     }
 }
 

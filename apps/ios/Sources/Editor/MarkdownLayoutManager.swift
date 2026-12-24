@@ -3,7 +3,7 @@ import UIKit
 /// TextKit 1 layout manager for the live Markdown editor.
 ///
 /// Draws the block chrome that sits *behind* the text layer, so it never covers
-/// the caret or selection: fenced code block cards, Reading blockquote bars and
+/// the caret or selection: fenced code block cards, blockquote bars and
 /// horizontal rules. Rust decides where these blocks are (`CodeBlockFormatDto`,
 /// `ReadingDecorationDto`); this class only paints them.
 final class MarkdownLayoutManager: NSLayoutManager {
@@ -22,6 +22,8 @@ final class MarkdownLayoutManager: NSLayoutManager {
 
         var kind: Kind
         var range: NSRange
+        /// Number of blockquotes around a `.quote`.
+        var depth = 0
     }
 
     var codeCards: [CodeCard] = []
@@ -33,6 +35,8 @@ final class MarkdownLayoutManager: NSLayoutManager {
 
     static let codeCardHorizontalInset: CGFloat = 0
     static let codeCardCornerRadius: CGFloat = 10
+    /// Text indentation per level of quoting, which leaves room for the level's bar.
+    static let quoteIndent: CGFloat = 14
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
@@ -77,7 +81,12 @@ final class MarkdownLayoutManager: NSLayoutManager {
             case .quote:
                 quoteBarColor.setFill()
                 UIBezierPath(
-                    roundedRect: CGRect(x: rect.minX, y: rect.minY + 2, width: 3, height: max(0, rect.height - 4)),
+                    roundedRect: CGRect(
+                        x: rect.minX + CGFloat(decoration.depth) * Self.quoteIndent,
+                        y: rect.minY + 2,
+                        width: 3,
+                        height: max(0, rect.height - 4)
+                    ),
                     cornerRadius: 1.5
                 ).fill()
             case .rule:

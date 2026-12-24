@@ -120,6 +120,43 @@ final class RichBlocksEditorTests: XCTestCase {
         XCTAssertLessThan(two.minY - one.maxY, 30, "collapsed lines must not leave a gap")
     }
 
+    func testBlockquotesHideMarkersAndIndentBesideTheirBars() async throws {
+        let source = "Mission Statement:\n> **Our mission** is [here](https://example.com)\n> > nested\n\nAfter"
+        let text = source as NSString
+        let (editor, _) = try await makeEditor(contents: source)
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        settle(editor)
+
+        let quote = text.range(of: "> **Our").location
+        let nested = text.range(of: "> > nested").location
+        let storage = editor.textStorage
+        func attribute(_ key: NSAttributedString.Key, at index: Int) -> Any? {
+            storage.attribute(key, at: index, effectiveRange: nil)
+        }
+        func headIndent(at index: Int) -> CGFloat? {
+            (attribute(.paragraphStyle, at: index) as? NSParagraphStyle)?.headIndent
+        }
+
+        for marker in [quote, nested, nested + 2] {
+            XCTAssertEqual(attribute(.happyNotesHiddenSyntax, at: marker) as? Bool, true)
+        }
+        XCTAssertEqual(headIndent(at: quote), MarkdownLayoutManager.quoteIndent)
+        XCTAssertEqual(headIndent(at: nested), MarkdownLayoutManager.quoteIndent * 2)
+        XCTAssertEqual(headIndent(at: text.range(of: "After").location), 0)
+        XCTAssertEqual(editor.layoutManager.decorations.map(\.kind), [.quote, .quote])
+        XCTAssertEqual(editor.layoutManager.decorations.map(\.depth), [0, 1])
+        // Quoted text isn't faded.
+        XCTAssertEqual(attribute(.foregroundColor, at: text.range(of: "mission**").location) as? UIColor, .label)
+
+        // The caret reveals the markers of its own line while the editor has focus.
+        XCTAssertTrue(editor.textView.becomeFirstResponder())
+        editor.textView.selectedRange = NSRange(location: nested + 5, length: 0)
+        settle(editor)
+        XCTAssertNil(attribute(.happyNotesHiddenSyntax, at: nested))
+        XCTAssertEqual(attribute(.happyNotesHiddenSyntax, at: quote) as? Bool, true)
+        XCTAssertEqual(editor.layoutManager.decorations.count, 2)
+    }
+
     func testInlineMathReservesTheFormulaWidth() async throws {
         let source = "A $x^2 + y^2$ B"
         let (editor, _) = try await makeEditor(contents: source)

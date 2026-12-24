@@ -7877,13 +7877,15 @@ public struct ReadingDecorationDto: Equatable, Hashable {
     public var kind: String
     public var start: Int32
     public var end: Int32
+    public var depth: Int32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(kind: String, start: Int32, end: Int32) {
+    public init(kind: String, start: Int32, end: Int32, depth: Int32) {
         self.kind = kind
         self.start = start
         self.end = end
+        self.depth = depth
     }
 
     
@@ -7904,7 +7906,8 @@ public struct FfiConverterTypeReadingDecorationDto: FfiConverterRustBuffer {
             try ReadingDecorationDto(
                 kind: FfiConverterString.read(from: &buf), 
                 start: FfiConverterInt32.read(from: &buf), 
-                end: FfiConverterInt32.read(from: &buf)
+                end: FfiConverterInt32.read(from: &buf), 
+                depth: FfiConverterInt32.read(from: &buf)
         )
     }
 
@@ -7912,6 +7915,7 @@ public struct FfiConverterTypeReadingDecorationDto: FfiConverterRustBuffer {
         FfiConverterString.write(value.kind, into: &buf)
         FfiConverterInt32.write(value.start, into: &buf)
         FfiConverterInt32.write(value.end, into: &buf)
+        FfiConverterInt32.write(value.depth, into: &buf)
     }
 }
 

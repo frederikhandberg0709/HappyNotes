@@ -134,6 +134,7 @@ mod ffi {
         revealed: &'a [i32],
         hidden: &'a [i32],
         collapsed_ranges: &'a [i32],
+        quotes: &'a [i32],
     }
 
     unsafe extern "C++" {
@@ -2397,6 +2398,13 @@ fn apply_formatting_to_document(
         })
         .collect();
 
+    let quotes: Vec<i32> = formatting
+        .reading_decorations
+        .iter()
+        .filter(|decoration| decoration.kind == "quote")
+        .flat_map(|quote| [quote.start, quote.end])
+        .collect();
+
     let ranges = ffi::FormattingRanges {
         headings: &headings,
         list_blocks: &list_blocks,
@@ -2419,6 +2427,7 @@ fn apply_formatting_to_document(
         revealed: &formatting.revealed,
         hidden: &formatting.hidden,
         collapsed_ranges: &formatting.collapsed_ranges,
+        quotes: &quotes,
     };
     ffi::apply_markdown_formatting(
         document,
@@ -2469,6 +2478,7 @@ fn reading_decorations_variant(items: &[ReadingDecoration]) -> QList<QVariant> {
         );
         map.insert(QString::from("start"), QVariant::from(&item.start));
         map.insert(QString::from("end"), QVariant::from(&item.end));
+        map.insert(QString::from("depth"), QVariant::from(&item.depth));
         list.append(QVariant::from(&map));
     }
     list

@@ -12,7 +12,6 @@ pub struct ReadingSpans {
     pub inline_code: Vec<Range<usize>>,
     pub hidden_markers: Vec<Range<usize>>,
     pub headings: Vec<crate::HeadingSpan>,
-    pub quotes: Vec<Range<usize>>,
     pub rules: Vec<Range<usize>>,
     focus_blocks: Vec<Range<usize>>,
 }
@@ -42,7 +41,7 @@ impl ReadingSpans {
     }
 }
 
-fn source_line_range(source: &str, range: Range<usize>) -> Range<usize> {
+pub(crate) fn source_line_range(source: &str, range: Range<usize>) -> Range<usize> {
     let start = source[..range.start]
         .rfind(['\r', '\n'])
         .map_or(0, |pos| pos + 1);
@@ -68,12 +67,11 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
         inline_code: Vec::new(),
         hidden_markers: Vec::new(),
         headings: Vec::new(),
-        quotes: Vec::new(),
         rules: Vec::new(),
         focus_blocks: Vec::new(),
     };
     let mut image: Option<MediaSpan> = None;
-    let mut quote_end = 0;
+    let mut quote_ranges = Vec::new();
     for (event, range) in parser.into_offset_iter() {
         if range.is_empty() {
             continue;
@@ -122,23 +120,7 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
                     }
                 }
             }
-            Event::Start(Tag::BlockQuote(_)) if range.end > quote_end => {
-                quote_end = range.end;
-                for line in crate::media::line_ranges(source, range.clone()) {
-                    let prefix = source[line.clone()].trim_start_matches([' ', '\t']);
-                    let mut end = line.end - prefix.len();
-                    while source.as_bytes().get(end) == Some(&b'>') {
-                        end += 1;
-                        if source.as_bytes().get(end) == Some(&b' ') {
-                            end += 1;
-                        }
-                    }
-                    if end > line.start && prefix.starts_with('>') {
-                        result.hidden_markers.push(line.start..end);
-                    }
-                }
-                result.quotes.push(range);
-            }
+            Event::Start(Tag::BlockQuote(_)) => quote_ranges.push(range),
             Event::Rule => result
                 .rules
                 .push(crate::media::trim_line_breaks(source, range)),
@@ -186,6 +168,8 @@ pub fn reading_spans(source: &str) -> ReadingSpans {
             _ => {}
         }
     }
+    let (_, quote_markers) = crate::quotes::quote_spans(source, &quote_ranges);
+    result.hidden_markers.extend(quote_markers);
     result
 }
 

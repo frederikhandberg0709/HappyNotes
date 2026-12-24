@@ -154,6 +154,21 @@ final class MarkdownPresentationApplier {
                 storage.addAttribute(.paragraphStyle, value: style, range: range)
             }
 
+            // Blockquotes: text beside a bar, indented once per nesting level.
+            for quote in formatting.readingDecorations where quote.kind == "quote" {
+                guard let range = Self.clampedRange(start: quote.start, end: quote.end, maxLength: totalLength) else {
+                    continue
+                }
+                decorations.append(.init(kind: .quote, range: range, depth: Int(quote.depth)))
+                storage.enumerateAttribute(.paragraphStyle, in: range, options: []) { value, subRange, _ in
+                    let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle)
+                        ?? Self.defaultParagraphStyle()
+                    style.firstLineHeadIndent += MarkdownLayoutManager.quoteIndent
+                    style.headIndent += MarkdownLayoutManager.quoteIndent
+                    storage.addAttribute(.paragraphStyle, value: style, range: subRange)
+                }
+            }
+
             // 4. Fenced code blocks: monospace body inside a card, hidden inactive fences,
             //    a header bar above the first line, and semantic syntax colors.
             for block in formatting.codeBlocks {
@@ -328,7 +343,7 @@ final class MarkdownPresentationApplier {
                 Self.distribute(height: total, over: lines, storage: storage)
             }
 
-            // 13. Media, display math, and Reading rules: inactive blocks replace their
+            // 13. Media, display math, and rules: inactive blocks replace their
             //     hidden source line with the preview; revealed ones keep the source and
             //     add the preview below it.
             for media in formatting.media {
@@ -428,27 +443,12 @@ final class MarkdownPresentationApplier {
                 }
             }
 
-            // 17. Reading decorations (blockquote bars and horizontal rules).
-            for decoration in formatting.readingDecorations {
+            // 17. Horizontal rules.
+            for decoration in formatting.readingDecorations where decoration.kind == "rule" {
                 guard let range = Self.clampedRange(start: decoration.start, end: max(decoration.end, decoration.start + 1), maxLength: totalLength) else {
                     continue
                 }
-                switch decoration.kind {
-                case "quote":
-                    decorations.append(.init(kind: .quote, range: range))
-                    storage.enumerateAttribute(.paragraphStyle, in: range, options: []) { value, subRange, _ in
-                        let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle)
-                            ?? Self.defaultParagraphStyle()
-                        style.firstLineHeadIndent += 14
-                        style.headIndent += 14
-                        storage.addAttribute(.paragraphStyle, value: style, range: subRange)
-                    }
-                    storage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: range)
-                case "rule":
-                    decorations.append(.init(kind: .rule, range: range))
-                default:
-                    break
-                }
+                decorations.append(.init(kind: .rule, range: range))
             }
         }
 

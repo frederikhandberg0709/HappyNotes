@@ -176,6 +176,7 @@ pub struct ReadingDecorationDto {
     pub kind: String,
     pub start: i32,
     pub end: i32,
+    pub depth: i32,
 }
 
 impl From<ReadingDecoration> for ReadingDecorationDto {
@@ -184,6 +185,7 @@ impl From<ReadingDecoration> for ReadingDecorationDto {
             kind: v.kind,
             start: v.start,
             end: v.end,
+            depth: v.depth,
         }
     }
 }

@@ -101,6 +101,7 @@ import org.happynotes.ffi.NoteSession
 import org.happynotes.ffi.OutlineEntryDto
 import org.happynotes.ffi.PastedMediaLinkDto
 import org.happynotes.ffi.PresentationRequestDto
+import org.happynotes.ffi.ReadingDecorationDto
 import org.happynotes.ffi.SearchOptionsDto
 import org.happynotes.ffi.SettingsDto
 import org.happynotes.ffi.Utf16TextEditDto
@@ -167,6 +168,10 @@ class MarkdownVisualTransformation(
         val hiddenMask = BooleanArray(n)
         if (hideSyntax) {
             markPairsHidden(fmt.hidden, raw, hiddenMask, activeComposition)
+        }
+        val quotes = fmt.readingDecorations.filter { it.kind == "quote" }
+        val quoteBars = quoteMarkers(quotes, raw, hiddenMask)
+        if (hideSyntax) {
             markPairsHidden(fmt.collapsedRanges, raw, hiddenMask, activeComposition)
         }
 
@@ -178,7 +183,7 @@ class MarkdownVisualTransformation(
         for (i in 0 until n) {
             origToTrans[i] = transIdx
             if (!hiddenMask[i]) {
-                visibleBuilder.append(raw[i])
+                visibleBuilder.append(if (i in quoteBars) QUOTE_BAR else raw[i])
                 transToOrigList.add(i)
                 transIdx++
             }
@@ -205,6 +210,11 @@ class MarkdownVisualTransformation(
                 addStyle(pairs[i], pairs[i + 1], style)
                 i += 2
             }
+        }
+
+        // Blockquote bars, which stand in for the `>` markers.
+        for (bar in quoteBars) {
+            addStyle(bar, bar + 1, SpanStyle(color = palette.mutedColor))
         }
 
         // Headings
@@ -279,6 +289,36 @@ class MarkdownVisualTransformation(
     }
 
     companion object {
+        private const val QUOTE_BAR = '▎'
+
+        /**
+         * Positions of the hidden `>` markers at the start of quoted lines. Un-hides them and
+         * their spaces in [hiddenMask], so a bar can be drawn in place of each marker.
+         */
+        private fun quoteMarkers(
+            quotes: List<ReadingDecorationDto>,
+            raw: String,
+            hiddenMask: BooleanArray
+        ): Set<Int> {
+            val bars = mutableSetOf<Int>()
+            // Nested quotes lie within the outermost ones.
+            for (quote in quotes) {
+                if (quote.depth > 0) continue
+                val end = quote.end.coerceIn(0, raw.length)
+                var i = quote.start.coerceIn(0, end)
+                while (i < end) {
+                    while (i < end && hiddenMask[i] && (raw[i] == '>' || raw[i] == ' ')) {
+                        if (raw[i] == '>') bars.add(i)
+                        hiddenMask[i] = false
+                        i++
+                    }
+                    while (i < end && raw[i] != '\n') i++
+                    i++
+                }
+            }
+            return bars
+        }
+
         fun markPairsHidden(
             pairs: List<Int>,
             raw: String,

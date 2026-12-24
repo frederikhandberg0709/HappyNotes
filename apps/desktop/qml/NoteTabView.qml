@@ -3290,7 +3290,8 @@ Item {
                             ? editor.positionToRectangle(decoration.start) : Qt.rect(0, 0, 0, 0)
                         readonly property rect lastLine: editor.mediaLayoutVersion >= 0
                             ? editor.positionToRectangle(decoration.end) : Qt.rect(0, 0, 0, 0)
-                        x: editor.textLeft - (rule ? 0 : 10)
+                        // Matches kQuoteIndent in editor_document.cpp.
+                        x: editor.textLeft + (rule ? 0 : decoration.depth * 14)
                         y: firstLine.y + (rule ? 8 : 0)
                         width: rule ? editor.textWidth : 2
                         height: rule ? 1 : Math.max(firstLine.height, lastLine.y + lastLine.height - firstLine.y)

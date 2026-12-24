@@ -1,6 +1,9 @@
 use std::ops::Range;
 
-use crate::{document_spans, formatting::is_word_char, InlineKind, TextEdit};
+use crate::{
+    document_spans, formatting::is_word_char, range_is_active, reading::source_line_range, InlineKind,
+    TextEdit,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextMenuTarget {
@@ -176,6 +179,16 @@ fn hidden_markers(source: &str, formatted_selection: Option<&Range<usize>>) -> V
                     side: MarkerSide::Opening,
                 });
             }
+        }
+    }
+
+    for marker in &spans.quote_markers {
+        let line = source_line_range(source, marker.clone());
+        if !formatted_selection.is_some_and(|sel| range_is_active(&line, sel)) {
+            markers.push(HiddenMarker {
+                range: marker.clone(),
+                side: MarkerSide::Opening,
+            });
         }
     }
 
