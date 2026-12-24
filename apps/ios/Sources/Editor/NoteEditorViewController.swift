@@ -43,6 +43,8 @@ final class NoteEditorViewController: UIViewController {
     /// part of the keyboard frame) instead of stopping at its top edge.
     private var textViewBelowToolbarConstraint: NSLayoutConstraint?
     private let markerOverlayContainer = PassthroughOverlayView()
+    /// Only receives touches on a link or revealed media source; see `tapTarget(at:)`.
+    private let linkTap = UITapGestureRecognizer()
     private var markerViews: [UIView] = []
     private var currentListMarkers: [RenderedListMarkerDto] = []
     private var currentFormatting: MarkdownFormattingDto?
@@ -460,7 +462,7 @@ final class NoteEditorViewController: UIViewController {
         markerOverlayContainer.isUserInteractionEnabled = true
         textView.addSubview(markerOverlayContainer)
 
-        let linkTap = UITapGestureRecognizer(target: self, action: #selector(handleTextViewTap(_:)))
+        linkTap.addTarget(self, action: #selector(handleTextViewTap(_:)))
         linkTap.cancelsTouchesInView = false
         linkTap.delegate = self
         textView.addGestureRecognizer(linkTap)
@@ -1173,14 +1175,37 @@ final class NoteEditorViewController: UIViewController {
 
     // MARK: - Link Hit-Testing & Navigation
 
-    @objc private func handleTextViewTap(_ gesture: UITapGestureRecognizer) {
-        guard gesture.state == .ended, let session, textStorage.length > 0 else { return }
+    /// What a tap in the note's text acts on instead of placing the caret.
+    enum TextTapTarget: Equatable {
+        /// Revealed media source (`![alt](photo.png)`) starting at `start`.
+        case media(start: Int32)
+        /// A link, and the caret position under the finger for editing it.
+        case link(destination: String, caret: Int)
+    }
 
-        let pointInView = gesture.location(in: textView)
+    @objc private func handleTextViewTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        switch tapTarget(at: gesture.location(in: textView)) {
+        case let .media(start):
+            openDocumentMedia(startingAt: start)
+        case let .link(destination, caret):
+            handleLinkTap(destination) { [weak self] in
+                self?.editLink(atCaret: caret)
+            }
+        case nil:
+            break
+        }
+    }
+
+    /// The link or media source under `pointInView` (in text view coordinates), or
+    /// nil when a tap there should place the caret.
+    func tapTarget(at pointInView: CGPoint) -> TextTapTarget? {
+        guard let session, textStorage.length > 0 else { return nil }
+
         // Ignore taps inside interactive list marker / checkbox gutter buttons.
         for markerView in markerViews where markerView.isUserInteractionEnabled {
             if markerView.frame.insetBy(dx: -6, dy: -6).contains(pointInView) {
-                return
+                return nil
             }
         }
 
@@ -1195,47 +1220,101 @@ final class NoteEditorViewController: UIViewController {
             fractionOfDistanceBetweenInsertionPoints: &fraction
         )
         guard charIndex < textStorage.length, fraction > 0.0, fraction < 1.0 else {
-            return
+            return nil
         }
 
         // Verify the tap actually hit the glyph bounding rect (not trailing empty space).
         let glyphIndex = layoutManager.glyphIndexForCharacter(at: charIndex)
-        guard glyphIndex < layoutManager.numberOfGlyphs else { return }
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
         let glyphRect = layoutManager.boundingRect(
             forGlyphRange: NSRange(location: glyphIndex, length: 1),
             in: textContainer
         )
-        guard glyphRect.insetBy(dx: -6, dy: -4).contains(point) else { return }
-
-        // If the caret is already inside this link (so it is revealed for editing), let the user edit it.
-        if textView.isFirstResponder, let formatting = currentFormatting {
-            let linkRanges = MarkdownPresentationApplier.clampedRanges(
-                pairs: formatting.links + formatting.brokenLinks,
-                maxLength: textStorage.length
-            )
-            let sel = textView.selectedRange
-            if let tappedRange = linkRanges.first(where: { NSLocationInRange(charIndex, $0) }),
-               sel.location >= tappedRange.location && sel.location <= tappedRange.location + tappedRange.length
-            {
-                return
-            }
-        }
+        guard glyphRect.insetBy(dx: -6, dy: -4).contains(point) else { return nil }
 
         // Revealed media source (`![alt](photo.png)`) opens the media viewer.
         if let media = (try? session.mediaLinkAtPosition(utf16Position: Int32(charIndex), allowRemoteMedia: false)) ?? nil,
            !media.isMissing, media.canPreview, !NSLocationInRange(textView.selectedRange.location, NSRange(location: Int(media.start), length: Int(media.end - media.start) + 1))
         {
-            openDocumentMedia(startingAt: media.start)
-            return
+            return .media(start: media.start)
         }
 
         guard let destination = (try? session.linkAtPosition(utf16Position: Int32(charIndex))) ?? nil,
               !destination.isEmpty
         else {
+            return nil
+        }
+        // A link that already has the caret is revealed for editing: taps move the caret in it.
+        if textView.isFirstResponder, caretIsInLink(to: destination, near: charIndex) {
+            return nil
+        }
+        let character = (textStorage.string as NSString).rangeOfComposedCharacterSequence(at: charIndex)
+        return .link(destination: destination, caret: fraction > 0.5 ? NSMaxRange(character) : character.location)
+    }
+
+    /// Whether the caret is in, or right after, the link to `destination` around `charIndex`.
+    private func caretIsInLink(to destination: String, near charIndex: Int) -> Bool {
+        let caret = textView.selectedRange.location
+        let text = textStorage.string as NSString
+        let paragraph = text.paragraphRange(for: NSRange(location: charIndex, length: 0))
+        guard caret >= paragraph.location, caret <= NSMaxRange(paragraph) else { return false }
+        return [caret, caret - 1].contains { position in
+            position >= paragraph.location
+                && ((try? session?.linkAtPosition(utf16Position: Int32(position))) ?? nil) == destination
+        }
+    }
+
+    /// Asks whether to open or edit a tapped link. Notes that can't be edited
+    /// (Reading mode) open it right away.
+    private func handleLinkTap(_ destination: String, edit: @escaping () -> Void) {
+        guard textView.isEditable else {
+            openLinkDestination(destination)
             return
         }
+        guard presentedViewController == nil else { return }
+        present(
+            Self.makeLinkAlert(
+                destination: destination,
+                open: { [weak self] in self?.openLinkDestination(destination) },
+                edit: edit
+            ),
+            animated: true
+        )
+    }
 
-        openLinkDestination(destination)
+    static func makeLinkAlert(
+        destination: String,
+        open: @escaping () -> Void,
+        edit: @escaping () -> Void
+    ) -> UIAlertController {
+        // Web addresses are shown exactly as written; note paths without their escapes.
+        let shown = destination.contains("://") ? destination : destination.removingPercentEncoding ?? destination
+        let maxLength = 120
+        let alert = UIAlertController(
+            title: "Link",
+            message: shown.count > maxLength ? shown.prefix(maxLength) + "…" : shown,
+            preferredStyle: .alert
+        )
+        let openAction = UIAlertAction(title: "Open", style: .default) { _ in open() }
+        alert.addAction(openAction)
+        alert.addAction(UIAlertAction(title: "Edit", style: .default) { _ in edit() })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.preferredAction = openAction
+        return alert
+    }
+
+    /// Puts the caret in the link, which reveals its Markdown for editing.
+    func editLink(atCaret caret: Int) {
+        guard textView.isEditable else { return }
+        if activeTableCell != nil {
+            endTableEditing(commitUndo: true)
+        }
+        // Select first so gaining focus reveals the link, not the old caret's line.
+        textView.selectedRange = NSRange(location: min(caret, textStorage.length), length: 0)
+        if !textView.isFirstResponder {
+            textView.becomeFirstResponder()
+        }
+        textView.scrollRangeToVisible(textView.selectedRange)
     }
 
     private func openLinkDestination(_ destination: String) {
@@ -1586,6 +1665,25 @@ extension NoteEditorViewController: UIGestureRecognizerDelegate {
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === linkTap else { return true }
+        // Tables, media and other overlays handle their own taps.
+        if let view = touch.view, view.isDescendant(of: markerOverlayContainer) { return false }
+        return tapTarget(at: touch.location(in: textView)) != nil
+    }
+
+    /// Tapping a link must not also place the caret and raise the keyboard, so the
+    /// text view's own taps wait for `linkTap`, which only gets touches on links.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === linkTap
+            && otherGestureRecognizer.view === textView
+            && !(otherGestureRecognizer is UIPanGestureRecognizer)
+            && !(otherGestureRecognizer is UILongPressGestureRecognizer)
     }
 }
 
@@ -2405,8 +2503,11 @@ extension NoteEditorViewController: RenderedTableViewDelegate {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
-    func renderedTable(_ view: RenderedTableView, didTapLink destination: String) {
-        openLinkDestination(destination)
+    func renderedTable(_ view: RenderedTableView, didTapLink destination: String, row: Int, column: Int) {
+        handleLinkTap(destination) { [weak self, weak view] in
+            guard let self, let view else { return }
+            renderedTable(view, didTapCellAtRow: row, column: column)
+        }
     }
 
     func renderedTableDidEndEditing(_ view: RenderedTableView) {

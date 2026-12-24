@@ -61,7 +61,7 @@ protocol RenderedTableViewDelegate: AnyObject {
     func renderedTableDidRequestAppendRow(_ view: RenderedTableView)
     func renderedTableDidRequestAppendColumn(_ view: RenderedTableView)
     func renderedTable(_ view: RenderedTableView, moveColumn from: Int, to: Int)
-    func renderedTable(_ view: RenderedTableView, didTapLink destination: String)
+    func renderedTable(_ view: RenderedTableView, didTapLink destination: String, row: Int, column: Int)
     func renderedTableDidEndEditing(_ view: RenderedTableView)
 }
 
@@ -486,7 +486,7 @@ final class RenderedTableView: UIView {
         if editingCell.map({ $0.row == view.row && $0.column == view.column }) != true,
            let link = view.link(at: gesture.location(in: view))
         {
-            delegate?.renderedTable(self, didTapLink: link)
+            delegate?.renderedTable(self, didTapLink: link, row: view.row, column: view.column)
             return
         }
         delegate?.renderedTable(self, didTapCellAtRow: view.row, column: view.column)

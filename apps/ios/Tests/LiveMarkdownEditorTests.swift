@@ -208,7 +208,47 @@ final class LiveMarkdownEditorTests: XCTestCase {
         XCTAssertNil(try session.linkAtPosition(utf16Position: 1))
     }
 
+    func testTappingALinkOffersItUntilItIsBeingEdited() async throws {
+        let contents = "Intro\n\n- [Example](https://example.com)\n\nEnd"
+        let (store, noteURL, _) = try await makeWorkspaceWithNote(name: "Tap.md", contents: contents)
+        let session = try await store.openNoteSession(path: noteURL.path)
+        let editor = makeMountedEditor(store: store, notePath: noteURL.path, session: session)
+
+        let index = (contents as NSString).range(of: "ample](").location
+        guard case let .link(destination, caret) = editor.tapTarget(at: point(in: editor, at: index)) else {
+            return XCTFail("Expected a link under the tap")
+        }
+        XCTAssertEqual(destination, "https://example.com")
+        XCTAssertTrue(index ... index + 1 ~= caret)
+        XCTAssertNil(editor.tapTarget(at: point(in: editor, at: 1)))
+
+        // Editing puts the caret in the link; further taps in it move the caret.
+        editor.editLink(atCaret: caret)
+        XCTAssertTrue(editor.textView.isFirstResponder)
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: caret, length: 0))
+        XCTAssertNil(editor.tapTarget(at: point(in: editor, at: index)))
+        let urlIndex = (contents as NSString).range(of: "example.com").location
+        XCTAssertNil(editor.tapTarget(at: point(in: editor, at: urlIndex)))
+    }
+
+    func testLinkAlertOffersOpenAndEdit() {
+        let alert = NoteEditorViewController.makeLinkAlert(destination: "My%20Note.md", open: {}, edit: {})
+        XCTAssertEqual(alert.message, "My Note.md")
+        XCTAssertEqual(alert.actions.map(\.title), ["Open", "Edit", "Cancel"])
+    }
+
     // MARK: - Helpers
+
+    /// The center of a character, in text view coordinates.
+    private func point(in editor: NoteEditorViewController, at index: Int) -> CGPoint {
+        let glyph = editor.layoutManager.glyphIndexForCharacter(at: index)
+        let rect = editor.layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: glyph, length: 1),
+            in: editor.textContainer
+        )
+        let inset = editor.textView.textContainerInset
+        return CGPoint(x: rect.midX + inset.left, y: rect.midY + inset.top)
+    }
 
     private func makeWorkspaceWithNote(
         name: String,
