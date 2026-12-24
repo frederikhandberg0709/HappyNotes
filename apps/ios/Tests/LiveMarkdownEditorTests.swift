@@ -54,6 +54,8 @@ final class LiveMarkdownEditorTests: XCTestCase {
         XCTAssertTrue(boldFont?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
 
         // Move caret inside "bold" -> ** delimiters become revealed with positive glyph width.
+        // Syntax is revealed only while the editor has focus.
+        XCTAssertTrue(editor.textView.becomeFirstResponder())
         editor.textView.selectedRange = NSRange(location: 9, length: 0)
         editor.refreshPresentation()
         editor.layoutManager.ensureLayout(for: editor.textContainer)
