@@ -40,11 +40,13 @@ final class SpaceMediaPickerViewController: UIViewController {
         let parent: String?
         /// Child paths, in listing order. Empty for files.
         var children: [String]
+        var badge: String?
     }
 
     private let store: NotesStore
     private let spaceRootPath: String
     private let spaceName: String
+    private let canvasPaths: Set<String>
     private let onPick: ([FileEntryDto]) -> Void
     private let onImportFromPhotos: (UIViewController) -> Void
     private let onOpenInNewTab: (FileEntryDto, RestorableState) -> Void
@@ -115,6 +117,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         store: NotesStore,
         spaceRootPath: String,
         spaceName: String,
+        canvasPaths: [String],
         onPick: @escaping ([FileEntryDto]) -> Void,
         onImportFromPhotos: @escaping (UIViewController) -> Void,
         onOpenInNewTab: @escaping (FileEntryDto, RestorableState) -> Void,
@@ -123,6 +126,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         self.store = store
         self.spaceRootPath = spaceRootPath
         self.spaceName = spaceName
+        self.canvasPaths = Set(canvasPaths.map(BookmarkManager.normalizePath))
         self.onPick = onPick
         self.onImportFromPhotos = onImportFromPhotos
         self.onOpenInNewTab = onOpenInNewTab
@@ -146,6 +150,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         store: NotesStore,
         spaceRootPath: String,
         spaceName: String,
+        canvasPaths: [String],
         onPick: @escaping ([FileEntryDto]) -> Void,
         onImportFromPhotos: @escaping (UIViewController) -> Void,
         onOpenInNewTab: @escaping (FileEntryDto, RestorableState) -> Void,
@@ -155,6 +160,7 @@ final class SpaceMediaPickerViewController: UIViewController {
             store: store,
             spaceRootPath: spaceRootPath,
             spaceName: spaceName,
+            canvasPaths: canvasPaths,
             onPick: onPick,
             onImportFromPhotos: onImportFromPhotos,
             onOpenInNewTab: onOpenInNewTab,
@@ -330,7 +336,10 @@ final class SpaceMediaPickerViewController: UIViewController {
                 nodes[entry.path] = Node(entry: entry, depth: depth, parent: parent, children: children)
                 kept.append(entry.path)
             } else if entry.kind == .image || entry.kind == .video {
-                nodes[entry.path] = Node(entry: entry, depth: depth, parent: parent, children: [])
+                let onCanvas = canvasPaths.contains(BookmarkManager.normalizePath(entry.path))
+                nodes[entry.path] = Node(
+                    entry: entry, depth: depth, parent: parent, children: [], badge: onCanvas ? "On Canvas" : nil
+                )
                 kept.append(entry.path)
             }
         }
@@ -360,6 +369,7 @@ final class SpaceMediaPickerViewController: UIViewController {
             cell.configure(
                 kind: entry.kind, path: path, title: FileDisplayFormatting.attributedDisplayName(for: entry),
                 subtitle: node.parent.map { URL(fileURLWithPath: $0).lastPathComponent },
+                badge: node.badge,
                 previewMode: .scaleAspectFit, grid: true
             )
             cell.accessories = [.multiselect(displayed: .whenEditing)]
@@ -384,11 +394,9 @@ final class SpaceMediaPickerViewController: UIViewController {
 
         let isVideo = entry.kind == .video
         let key = Self.thumbnailKey(for: entry.path)
-        if let cached = MediaFileLoader.cachedPreview(forKey: key) {
-            cell.configureMedia(entry, thumbnail: cached.image, thumbnailSize: Self.thumbnailSize)
-            return
-        }
-        cell.configureMedia(entry, thumbnail: nil, thumbnailSize: Self.thumbnailSize)
+        let cached = MediaFileLoader.cachedPreview(forKey: key)
+        cell.configureMedia(entry, thumbnail: cached?.image, thumbnailSize: Self.thumbnailSize, badge: node.badge)
+        guard cached == nil else { return }
         let path = entry.path
         Task { @MainActor [weak self] in
             guard (try? await MediaFileLoader.loadPreview(
@@ -797,8 +805,11 @@ private final class MediaPeekViewController: UIViewController {
 /// that turns to point down when expanded; images and videos show a thumbnail.
 private final class SpaceMediaPickerCell: UICollectionViewListCell {
     private let chevronView = UIImageView()
-    /// nil until first configured, so a fresh cell gets its accessories.
-    private var isShowingChevron: Bool?
+    private enum AccessoryState: Equatable {
+        case folder
+        case media(badge: String?)
+    }
+    private var accessoryState: AccessoryState?
 
     private lazy var chevronAccessory = UICellAccessory.customView(
         configuration: UICellAccessory.CustomViewConfiguration(
@@ -842,16 +853,16 @@ private final class SpaceMediaPickerCell: UICollectionViewListCell {
         content.imageProperties.reservedLayoutSize = CGSize(width: 28, height: 28)
         contentConfiguration = content
 
-        if isShowingChevron != true {
+        if accessoryState != .folder {
             accessories = [chevronAccessory]
-            isShowingChevron = true
+            accessoryState = .folder
         }
         setExpanded(isExpanded, folderName: entry.name, animated: false)
         accessibilityLabel = entry.name
         accessibilityTraits = .button
     }
 
-    func configureMedia(_ entry: FileEntryDto, thumbnail: UIImage?, thumbnailSize: CGSize) {
+    func configureMedia(_ entry: FileEntryDto, thumbnail: UIImage?, thumbnailSize: CGSize, badge: String?) {
         var content = defaultContentConfiguration()
         content.attributedText = FileDisplayFormatting.attributedDisplayName(for: entry)
         content.textProperties.numberOfLines = 1
@@ -870,12 +881,16 @@ private final class SpaceMediaPickerCell: UICollectionViewListCell {
         content.imageProperties.reservedLayoutSize = thumbnailSize
         contentConfiguration = content
 
-        if isShowingChevron != false {
-            // The checkmark circle shows while the picker is selecting.
-            accessories = [.multiselect(displayed: .whenEditing)]
-            isShowingChevron = false
+        if accessoryState != .media(badge: badge) {
+            var items: [UICellAccessory] = [.multiselect(displayed: .whenEditing)]
+            if let badge {
+                items.append(.label(text: badge, options: .init(font: .preferredFont(forTextStyle: .caption1))))
+            }
+            accessories = items
+            accessoryState = .media(badge: badge)
         }
-        accessibilityLabel = FileDisplayFormatting.plainDisplayName(for: entry)
+        accessibilityLabel = [FileDisplayFormatting.plainDisplayName(for: entry), badge].compactMap { $0 }.joined(separator: ", ")
+        accessibilityHint = nil
         accessibilityValue = entry.kind == .video ? "Video" : "Image"
         accessibilityTraits = .button
     }

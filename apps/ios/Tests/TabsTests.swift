@@ -542,11 +542,15 @@ final class TabsTests: XCTestCase {
             UIColor.blue.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 120, height: 200))
         }
-        try png.write(to: folder.appendingPathComponent("Portrait.png"))
+        let used = folder.appendingPathComponent("Portrait.png")
+        try png.write(to: used)
+        // A different file with the same name must not inherit the badge.
+        try png.write(to: folder.deletingLastPathComponent().appendingPathComponent("Portrait.png"))
         let root = UIViewController()
         host(root)
         let navigation = SpaceMediaPickerViewController.makePresentation(
             store: store, spaceRootPath: space.path, spaceName: space.name,
+            canvasPaths: [used.path],
             onPick: { _ in }, onImportFromPhotos: { _ in }, onOpenInNewTab: { _, _ in }
         )
         navigation.sheetPresentationController?.selectedDetentIdentifier = .large
@@ -559,13 +563,18 @@ final class TabsTests: XCTestCase {
         let portrait = IndexPath(item: 1, section: 0)
         try await waitUntil { collection.cellForItem(at: assets)?.accessibilityLabel == "Assets" }
         picker.collectionView(collection, didSelectItemAt: assets)
-        try await waitUntil { collection.cellForItem(at: portrait)?.accessibilityLabel == "Portrait.png" }
+        try await waitUntil { collection.cellForItem(at: portrait)?.accessibilityLabel == "Portrait.png, On Canvas" }
+        let unused = IndexPath(item: 2, section: 0)
+        XCTAssertEqual(collection.cellForItem(at: unused)?.accessibilityLabel, "Portrait.png")
+        let row = try XCTUnwrap(collection.cellForItem(at: portrait) as? UICollectionViewListCell)
+        XCTAssertEqual(row.accessories.count, 2)
 
         toggle.selectedSegmentIndex = 1
         toggle.sendActions(for: .valueChanged)
         collection.layoutIfNeeded()
         XCTAssertTrue(UserDefaults.standard.bool(forKey: key))
         let card = try XCTUnwrap(collection.cellForItem(at: portrait) as? FilePreviewCell)
+        XCTAssertEqual(card.accessibilityLabel, "Portrait.png, Assets, On Canvas")
         let preview = try XCTUnwrap(card.contentView.firstSubview(ofType: UIImageView.self))
         try await waitUntil { preview.image?.isSymbolImage == false }
         XCTAssertGreaterThan(preview.bounds.height, 100)

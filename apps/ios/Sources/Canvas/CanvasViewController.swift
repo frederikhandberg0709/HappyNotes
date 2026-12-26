@@ -997,6 +997,9 @@ final class CanvasViewController: UIViewController {
             }
             session = opened
             refreshStateFromSession()
+            if viewIfLoaded?.window != nil {
+                reopenMediaPickerIfLeftOpen()
+            }
             if !hasCenteredInitialViewport, viewportContainer.bounds.width > 0 {
                 hasCenteredInitialViewport = true
                 zoomToFit(animated: false)
@@ -2159,7 +2162,8 @@ final class CanvasViewController: UIViewController {
     }
 
     private func reopenMediaPickerIfLeftOpen() {
-        guard presentedViewController == nil,
+        // The tab may appear before its session (and attachment list) is ready.
+        guard session != nil, presentedViewController == nil,
               let pending = Self.mediaPickersToRestore.removeValue(forKey: mediaPickerRestorationKey)
         else {
             return
@@ -2186,6 +2190,7 @@ final class CanvasViewController: UIViewController {
             store: store,
             spaceRootPath: spaceRootPath,
             spaceName: spaceName,
+            canvasPaths: canvasAttachments().map(\.localPath),
             onPick: { [weak self] entries in
                 self?.insertFileCards(entries.map(\.path), at: worldPoint)
             },
@@ -2228,12 +2233,16 @@ final class CanvasViewController: UIViewController {
         present(picker, animated: true)
     }
 
-    private func presentAttachmentsPanel() {
-        guard let session else { return }
-        let attachments = (try? store.bookmarkManager.withAccess(toPath: canvasPath) {
+    private func canvasAttachments() -> [GroupedAttachmentDto] {
+        guard let session else { return [] }
+        return (try? store.bookmarkManager.withAccess(toPath: canvasPath) {
             try session.collectAttachments()
         }) ?? []
-        let sheet = NoteAttachmentsViewController(attachments: attachments)
+    }
+
+    private func presentAttachmentsPanel() {
+        guard session != nil else { return }
+        let sheet = NoteAttachmentsViewController(attachments: canvasAttachments())
         sheet.delegate = self
         let nav = UINavigationController(rootViewController: sheet)
         present(nav, animated: true)
@@ -2707,12 +2716,7 @@ final class CanvasViewController: UIViewController {
         guard presentedViewController == nil, viewIfLoaded?.window != nil else { return }
         endAnyActiveTextEditing()
 
-        let attachments = session.flatMap { session in
-            try? store.bookmarkManager.withAccess(toPath: canvasPath) {
-                try session.collectAttachments()
-            }
-        } ?? []
-        var items = attachments.compactMap { attachment -> CanvasMediaViewerController.Item? in
+        var items = canvasAttachments().compactMap { attachment -> CanvasMediaViewerController.Item? in
             guard attachment.canPreview, !attachment.isMissing, !attachment.isRemote,
                   attachment.isImage || attachment.isVideo, !attachment.localPath.isEmpty
             else { return nil }
