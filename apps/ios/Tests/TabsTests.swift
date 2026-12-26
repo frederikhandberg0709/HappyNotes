@@ -530,6 +530,60 @@ final class TabsTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(collection.layoutAttributesForItem(at: first)).size.height, 120)
     }
 
+    func testSpaceMediaPickerKeepsFoldersAndSelectionAcrossLayouts() async throws {
+        let key = SpaceMediaPickerViewController.gridDefaultsKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        let (store, space) = try await makeStoreWithSpace()
+        let folder = URL(fileURLWithPath: space.path).appendingPathComponent("Assets")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 200)).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 120, height: 200))
+        }
+        try png.write(to: folder.appendingPathComponent("Portrait.png"))
+        let root = UIViewController()
+        host(root)
+        let navigation = SpaceMediaPickerViewController.makePresentation(
+            store: store, spaceRootPath: space.path, spaceName: space.name,
+            onPick: { _ in }, onImportFromPhotos: { _ in }, onOpenInNewTab: { _, _ in }
+        )
+        navigation.sheetPresentationController?.selectedDetentIdentifier = .large
+        root.present(navigation, animated: false)
+        let picker = try XCTUnwrap(navigation.viewControllers.first as? SpaceMediaPickerViewController)
+        let collection = try XCTUnwrap(picker.view.firstSubview(ofType: UICollectionView.self))
+        let toggle = try XCTUnwrap(picker.toolbarItems?.first?.customView as? UISegmentedControl)
+        XCTAssertEqual(toggle.selectedSegmentIndex, 0)
+        let assets = IndexPath(item: 0, section: 0)
+        let portrait = IndexPath(item: 1, section: 0)
+        try await waitUntil { collection.cellForItem(at: assets)?.accessibilityLabel == "Assets" }
+        picker.collectionView(collection, didSelectItemAt: assets)
+        try await waitUntil { collection.cellForItem(at: portrait)?.accessibilityLabel == "Portrait.png" }
+
+        toggle.selectedSegmentIndex = 1
+        toggle.sendActions(for: .valueChanged)
+        collection.layoutIfNeeded()
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: key))
+        let card = try XCTUnwrap(collection.cellForItem(at: portrait) as? FilePreviewCell)
+        let preview = try XCTUnwrap(card.contentView.firstSubview(ofType: UIImageView.self))
+        try await waitUntil { preview.image?.isSymbolImage == false }
+        XCTAssertGreaterThan(preview.bounds.height, 100)
+        XCTAssertEqual(preview.contentMode, .scaleAspectFit)
+
+        picker.collectionView(collection, didBeginMultipleSelectionInteractionAt: portrait)
+        collection.selectItem(at: portrait, animated: false, scrollPosition: [])
+        picker.collectionView(collection, didSelectItemAt: portrait)
+        picker.collectionViewDidEndMultipleSelectionInteraction(collection)
+        XCTAssertEqual(picker.toolbarItems?.last?.title, "Insert")
+        toggle.selectedSegmentIndex = 0
+        toggle.sendActions(for: .valueChanged)
+        collection.layoutIfNeeded()
+        XCTAssertEqual(collection.indexPathsForSelectedItems, [portrait])
+        XCTAssertLessThan(try XCTUnwrap(collection.cellForItem(at: portrait)).bounds.height, 120)
+        XCTAssertEqual(collection.cellForItem(at: assets)?.accessibilityValue, "Expanded")
+    }
+
     func testOpenQuicklyListAndGridShowPreviews() async throws {
         UserDefaults.standard.removeObject(forKey: QuickOpenViewController.gridDefaultsKey)
         defer { UserDefaults.standard.removeObject(forKey: QuickOpenViewController.gridDefaultsKey) }
