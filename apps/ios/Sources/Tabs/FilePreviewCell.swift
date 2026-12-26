@@ -2,7 +2,7 @@ import UIKit
 
 /// A file row (list) or card (grid) with a preview of the file: the tab snapshot
 /// when there is one, the picture itself for images and videos, or a Quick Look
-/// thumbnail. Used by Where Used and Open Quickly, which share the List/Grid
+/// thumbnail. Where Used, Open Quickly and the media picker share the List/Grid
 /// toggle and layouts in `FilePreviewLayout`.
 final class FilePreviewCell: UICollectionViewListCell {
     private var gridCard: UIView?
@@ -35,6 +35,12 @@ final class FilePreviewCell: UICollectionViewListCell {
     }
 
     private let preview = UIImageView()
+    var previewImage: UIImage? {
+        guard let image = preview.image, !image.isSymbolImage else { return nil }
+        return image
+    }
+
+    private var previewMode: UIView.ContentMode = .scaleAspectFill
     private let details = UIListContentView(configuration: .subtitleCell())
     private let badgeLabel = UILabel()
     private var path: String?
@@ -51,6 +57,7 @@ final class FilePreviewCell: UICollectionViewListCell {
         subtitleLineBreakMode: NSLineBreakMode = .byTruncatingTail,
         badge: String? = nil,
         showsDisclosure: Bool = false,
+        previewMode: UIView.ContentMode = .scaleAspectFill,
         grid: Bool
     ) {
         if preview.superview == nil {
@@ -97,6 +104,7 @@ final class FilePreviewCell: UICollectionViewListCell {
             accessibilityTraits = .button
         }
         self.path = path
+        self.previewMode = previewMode
         preview.contentMode = .center
         preview.image = UIImage(systemName: FileDisplayFormatting.symbolName(for: kind))
         var content = UIListContentConfiguration.subtitleCell()
@@ -130,7 +138,7 @@ final class FilePreviewCell: UICollectionViewListCell {
     /// Shows `image` as the preview, unless the cell was reused for another file.
     func show(_ image: UIImage, for path: String) {
         guard self.path == path else { return }
-        preview.contentMode = .scaleAspectFill
+        preview.contentMode = previewMode
         preview.image = image
     }
 
@@ -187,14 +195,15 @@ final class FilePreviewCell: UICollectionViewListCell {
     }
 }
 
-/// The List/Grid layouts and toggle shared by Where Used and Open Quickly.
+/// The List/Grid layouts and toggle shared by file preview sheets.
 @MainActor
 enum FilePreviewLayout {
     /// A list (in `listAppearance`) or a grid of cards: one column on iPhone, as
-    /// many 300-point columns as fit on iPad. Both have one section header.
+    /// many 300-point columns as fit on iPad.
     static func layout(
         grid: Bool,
-        listAppearance: UICollectionLayoutListConfiguration.Appearance = .insetGrouped
+        listAppearance: UICollectionLayoutListConfiguration.Appearance = .insetGrouped,
+        showsHeader: Bool = true
     ) -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout { _, environment in
             let section: NSCollectionLayoutSection
@@ -209,14 +218,14 @@ enum FilePreviewLayout {
                 group.interItemSpacing = .fixed(14)
                 section = NSCollectionLayoutSection(group: group)
                 section.interGroupSpacing = 14
-                section.contentInsets = .init(top: 0, leading: 18, bottom: 18, trailing: 18)
+                section.contentInsets = .init(top: showsHeader ? 0 : 18, leading: 18, bottom: 18, trailing: 18)
             } else {
                 var configuration = UICollectionLayoutListConfiguration(appearance: listAppearance)
                 configuration.backgroundColor = .clear
                 section = .list(using: configuration, layoutEnvironment: environment)
-                // The section header supplies the spacing in both layouts.
-                section.contentInsets.top = 0
+                if showsHeader { section.contentInsets.top = 0 }
             }
+            guard showsHeader else { return section }
             section.boundarySupplementaryItems = [
                 NSCollectionLayoutBoundarySupplementaryItem(
                     layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(56)),
@@ -280,10 +289,12 @@ enum FilePreviewLayout {
         of collectionView: UICollectionView,
         grid: Bool,
         listAppearance: UICollectionLayoutListConfiguration.Appearance = .insetGrouped,
+        showsHeader: Bool = true,
         reload: () -> Void
     ) {
         let first = collectionView.indexPathsForVisibleItems.min()
-        collectionView.setCollectionViewLayout(layout(grid: grid, listAppearance: listAppearance), animated: false)
+        let next = layout(grid: grid, listAppearance: listAppearance, showsHeader: showsHeader)
+        collectionView.setCollectionViewLayout(next, animated: false)
         reload()
         if let first, first.item > 0, first.item < collectionView.numberOfItems(inSection: first.section) {
             collectionView.scrollToItem(at: first, at: .top, animated: false)

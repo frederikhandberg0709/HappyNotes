@@ -6,7 +6,8 @@ import UIKit
 ///
 /// Shows the Space's images and videos as a folder tree like the Files list:
 /// folders expand and collapse in place, and folders without any images or videos
-/// are left out. Picking a file references it where it already is. The toolbar's
+/// are left out. Grid shows large preview cards in the same tree.
+/// Picking a file references it where it already is. The toolbar's
 /// "Import from Photos…" brings new ones in from the photo library instead.
 ///
 /// "Select" (or a two-finger swipe down the list, as in Files) picks several at
@@ -26,6 +27,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         var query: String
         var contentOffset: CGPoint
         var isFullHeight: Bool
+        var grid: Bool
         var isSelecting = false
         /// Chosen files, in the order they were chosen.
         var selectedPaths: [String] = []
@@ -52,6 +54,17 @@ final class SpaceMediaPickerViewController: UIViewController {
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private let emptyView = UIContentUnavailableView(configuration: .loading())
+    static let gridDefaultsKey = "SpaceMediaPickerShowsGrid"
+    private var grid: Bool
+    private lazy var layoutToggle = FilePreviewLayout.makeToggleItem(grid: grid) { [weak self] grid in
+        guard let self else { return }
+        self.grid = grid
+        UserDefaults.standard.set(grid, forKey: Self.gridDefaultsKey)
+        FilePreviewLayout.switchLayout(of: collectionView, grid: grid, showsHeader: false) {
+            self.collectionView.reloadData()
+            self.restoreSelection()
+        }
+    }
 
     /// Every kept folder and media file, by path.
     private var nodes: [String: Node] = [:]
@@ -114,6 +127,7 @@ final class SpaceMediaPickerViewController: UIViewController {
         self.onImportFromPhotos = onImportFromPhotos
         self.onOpenInNewTab = onOpenInNewTab
         self.stateToRestore = stateToRestore
+        self.grid = stateToRestore?.grid ?? UserDefaults.standard.bool(forKey: Self.gridDefaultsKey)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -226,6 +240,7 @@ final class SpaceMediaPickerViewController: UIViewController {
             query: query,
             contentOffset: collectionView.contentOffset,
             isFullHeight: sheet?.selectedDetentIdentifier == .large,
+            grid: grid,
             isSelecting: isSelecting,
             selectedPaths: selectedPaths
         )
@@ -271,13 +286,12 @@ final class SpaceMediaPickerViewController: UIViewController {
             }
             navigationItem.rightBarButtonItem = doneSelectingButton
             insertSelectedButton.isEnabled = count > 0
-            toolbarItems = [.flexibleSpace(), insertSelectedButton, .flexibleSpace()]
         } else {
             // Same wording as desktop's file dialog for this action.
             navigationItem.title = "Choose an image or video"
             navigationItem.rightBarButtonItem = selectButton
-            toolbarItems = [.flexibleSpace(), importButton, .flexibleSpace()]
         }
+        toolbarItems = [layoutToggle, .flexibleSpace(), isSelecting ? insertSelectedButton : importButton]
         // Swiping the sheet away would lose the chosen files.
         isModalInPresentation = count > 0
     }
@@ -326,10 +340,7 @@ final class SpaceMediaPickerViewController: UIViewController {
     // MARK: - Collection View
 
     private func configureCollectionView() {
-        var listConfiguration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        listConfiguration.showsSeparators = true
-        listConfiguration.backgroundColor = .clear
-        let layout = UICollectionViewCompositionalLayout.list(using: listConfiguration)
+        let layout = FilePreviewLayout.layout(grid: grid, showsHeader: false)
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = .clear
@@ -343,8 +354,23 @@ final class SpaceMediaPickerViewController: UIViewController {
             guard let self, let node = self.nodes[path] else { return }
             self.configure(cell, with: node)
         }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, path in
-            collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: path)
+        let gridRegistration = UICollectionView.CellRegistration<FilePreviewCell, String> { [weak self] cell, _, path in
+            guard let self, let node = self.nodes[path] else { return }
+            let entry = node.entry
+            cell.configure(
+                kind: entry.kind, path: path, title: FileDisplayFormatting.attributedDisplayName(for: entry),
+                subtitle: node.parent.map { URL(fileURLWithPath: $0).lastPathComponent },
+                previewMode: .scaleAspectFit, grid: true
+            )
+            cell.accessories = [.multiselect(displayed: .whenEditing)]
+            cell.accessibilityValue = FileDisplayFormatting.kindDescription(for: entry.kind)
+            cell.loadPreview(path: path, kind: entry.kind, bookmarkManager: self.store.bookmarkManager)
+        }
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] collectionView, indexPath, path in
+            if let self, self.grid, self.nodes[path]?.entry.isDir == false {
+                return collectionView.dequeueConfiguredReusableCell(using: gridRegistration, for: indexPath, item: path)
+            }
+            return collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: path)
         }
     }
 
@@ -371,7 +397,7 @@ final class SpaceMediaPickerViewController: UIViewController {
                 maxPixelSize: Self.thumbnailPixelSize,
                 cacheKey: key
             )) != nil,
-                let self
+                let self, !self.grid
             else {
                 return
             }
@@ -550,7 +576,8 @@ extension SpaceMediaPickerViewController: UICollectionViewDelegate {
         else {
             return nil
         }
-        let thumbnail = MediaFileLoader.cachedPreview(forKey: Self.thumbnailKey(for: path))?.image
+        let card = collectionView.cellForItem(at: indexPath) as? FilePreviewCell
+        let thumbnail = card?.previewImage ?? MediaFileLoader.cachedPreview(forKey: Self.thumbnailKey(for: path))?.image
         return UIContextMenuConfiguration(
             identifier: path as NSString,
             previewProvider: { [store] in
