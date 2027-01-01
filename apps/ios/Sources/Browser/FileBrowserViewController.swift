@@ -1682,6 +1682,7 @@ final class FileBrowserViewController: UIViewController {
             ) { [weak self] _ in
                 self?.duplicate(entry: entry)
             },
+            FilesAppRevealer.makeAction(forPath: entry.path, isDirectory: entry.isDir),
         ])
         let trashAction = UIAction(
             title: "Move to Trash",

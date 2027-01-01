@@ -166,7 +166,7 @@ final class DocumentTabStripView: UIView {
         TabMenus.menu(
             forTab: id,
             tabCount: orderedIDs.count,
-            hasFile: tabsByID[id]?.path != nil,
+            filePath: tabsByID[id]?.path,
             delegate: delegate
         )
     }

@@ -158,17 +158,20 @@ final class NoteAttachmentsViewController: UITableViewController, UISearchResult
                     self.delegate?.noteAttachments(self, preview: item)
                 })
             }
-            actions.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: "Copy Markdown Link", image: UIImage(systemName: "link")) { _ in
-                    UIPasteboard.general.string = item.markdownSyntax
-                },
-                UIAction(
-                    title: item.isRemote ? "Copy URL" : "Copy Path",
-                    image: UIImage(systemName: "doc.on.doc")
-                ) { _ in
-                    UIPasteboard.general.string = item.isRemote ? item.reference : item.displayPath
-                },
-            ]))
+            var secondaryActions: [UIMenuElement] = []
+            if !item.isRemote && !item.isMissing && !item.localPath.isEmpty {
+                secondaryActions.append(FilesAppRevealer.makeAction(forPath: item.localPath))
+            }
+            secondaryActions.append(UIAction(title: "Copy Markdown Link", image: UIImage(systemName: "link")) { _ in
+                UIPasteboard.general.string = item.markdownSyntax
+            })
+            secondaryActions.append(UIAction(
+                title: item.isRemote ? "Copy URL" : "Copy Path",
+                image: UIImage(systemName: "doc.on.doc")
+            ) { _ in
+                UIPasteboard.general.string = item.isRemote ? item.reference : item.displayPath
+            })
+            actions.append(UIMenu(options: .displayInline, children: secondaryActions))
             return UIMenu(children: actions)
         }
     }

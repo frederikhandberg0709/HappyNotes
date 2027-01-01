@@ -701,6 +701,10 @@ final class SpacesSidebarViewController: UIViewController {
             )
         }
 
+        if row.accessState == .accessible {
+            items.append(FilesAppRevealer.makeAction(forPath: space.path, isDirectory: true))
+        }
+
         items.append(
             UIAction(
                 title: space.pinned ? "Unpin Space" : "Pin Space",

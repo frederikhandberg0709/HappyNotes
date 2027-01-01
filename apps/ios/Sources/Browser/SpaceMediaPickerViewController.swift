@@ -636,14 +636,15 @@ extension SpaceMediaPickerViewController {
                 },
             ]),
         ]
+        var secondaryActions: [UIMenuElement] = []
         if store.canOpenInTab(path: entry.path) {
-            sections.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                    guard let self else { return }
-                    self.onOpenInNewTab(entry, self.currentState)
-                },
-            ]))
+            secondaryActions.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                guard let self else { return }
+                self.onOpenInNewTab(entry, self.currentState)
+            })
         }
+        secondaryActions.append(FilesAppRevealer.makeAction(forPath: entry.path))
+        sections.append(UIMenu(options: .displayInline, children: secondaryActions))
         sections.append(UIMenu(options: .displayInline, children: [
             UIAction(title: "Move to Trash", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                 self?.confirmTrash(entry)

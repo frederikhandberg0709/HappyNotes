@@ -457,6 +457,10 @@ final class BookmarksViewController: UIViewController {
         ) { [weak self] _ in
             self?.reveal(bookmark)
         }
+        let revealInFilesApp = FilesAppRevealer.makeAction(
+            forPath: bookmark.absolutePath,
+            attributes: missingAttributes
+        )
         let copyPath = UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { _ in
             UIPasteboard.general.string = bookmark.absolutePath
         }
@@ -483,7 +487,7 @@ final class BookmarksViewController: UIViewController {
         }
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: openActions),
-            UIMenu(options: .displayInline, children: [reveal, copyPath]),
+            UIMenu(options: .displayInline, children: [reveal, revealInFilesApp, copyPath]),
             UIMenu(options: .displayInline, children: [remove]),
         ])
     }

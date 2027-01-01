@@ -173,4 +173,90 @@ final class CanvasTests: XCTestCase {
         XCTAssertGreaterThan(strongDx, gentleDistance * 3.0)
         XCTAssertLessThan(strongDy, -gentleDistance * 1.5)
     }
+
+    func testFilesAppRevealerBuildsSharedDocumentsURLs() {
+        XCTAssertNil(FilesAppRevealer.revealURL(forPath: ""))
+
+        let fileURL = FilesAppRevealer.revealURL(
+            forPath: "/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Space/Architecture/gate #1?.jpg",
+            isDirectory: false
+        )
+        XCTAssertEqual(
+            fileURL?.absoluteString,
+            "shareddocuments:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Space/Architecture/gate%20%231%3F.jpg?reveal=true"
+        )
+
+        let dirURL = FilesAppRevealer.revealURL(
+            forPath: "/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Space/Architecture",
+            isDirectory: true
+        )
+        XCTAssertEqual(
+            dirURL?.absoluteString,
+            "shareddocuments:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Space/Architecture/"
+        )
+    }
+
+    func testCanvasCardAndFolderMemberMenusRevealFileInFilesApp() async throws {
+        let entry = try await store.createCanvasFile(in: spacePath)
+        let imageURL = URL(fileURLWithPath: spacePath).appendingPathComponent("Gate.png")
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        try png.write(to: imageURL)
+
+        let vc = CanvasViewController(store: store, canvasPath: entry.path, spaceRootPath: spacePath)
+        vc.loadViewIfNeeded()
+        await vc.loadCanvasSession()
+
+        vc.insertCard(.file(path: imageURL.path), at: CGPoint(x: 40, y: 40))
+        vc.insertCard(.text(text: "Plain note"), at: CGPoint(x: 240, y: 40))
+        let cards = try XCTUnwrap(vc.canvasState?.cards)
+        let imageCard = try XCTUnwrap(cards.first { $0.kind == "image" })
+        let textCard = try XCTUnwrap(cards.first { $0.kind == "text" })
+
+        let imageMenu = try XCTUnwrap(vc.cardMenuForTesting(cardID: imageCard.id))
+        let imageTitles = flattenMenuActions(imageMenu).map(\.title)
+        let openIndex = try XCTUnwrap(imageTitles.firstIndex(of: "Open in New Tab"))
+        let revealIndex = try XCTUnwrap(imageTitles.firstIndex(of: FilesAppRevealer.menuTitle))
+        let renameIndex = try XCTUnwrap(imageTitles.firstIndex(of: "Rename"))
+        XCTAssertEqual(revealIndex, openIndex + 1)
+        XCTAssertEqual(renameIndex, revealIndex + 1)
+
+        let textMenu = try XCTUnwrap(vc.cardMenuForTesting(cardID: textCard.id))
+        XCTAssertFalse(flattenMenuActions(textMenu).map(\.title).contains(FilesAppRevealer.menuTitle))
+
+        var openedURLs: [URL] = []
+        let previousOpener = FilesAppRevealer.urlOpener
+        FilesAppRevealer.urlOpener = { openedURLs.append($0) }
+        defer { FilesAppRevealer.urlOpener = previousOpener }
+
+        let revealAction = try XCTUnwrap(
+            flattenMenuActions(imageMenu).first { $0.title == FilesAppRevealer.menuTitle }
+        )
+        revealAction.performWithSender(nil, target: nil)
+        XCTAssertEqual(
+            openedURLs,
+            [try XCTUnwrap(FilesAppRevealer.revealURL(forPath: imageURL.path, isDirectory: false))]
+        )
+
+        // Grouping into a folder exposes the same action on the folder member menu.
+        let folderID = try XCTUnwrap(vc.groupCardsForTesting([imageCard.id, textCard.id]))
+        let folderMenu = try XCTUnwrap(vc.cardMenuForTesting(cardID: folderID))
+        XCTAssertFalse(flattenMenuActions(folderMenu).map(\.title).contains(FilesAppRevealer.menuTitle))
+
+        let memberMenu = try XCTUnwrap(vc.folderMemberMenuForTesting(folderID: folderID, memberID: imageCard.id))
+        XCTAssertTrue(flattenMenuActions(memberMenu).map(\.title).contains(FilesAppRevealer.menuTitle))
+
+        let textMemberMenu = try XCTUnwrap(vc.folderMemberMenuForTesting(folderID: folderID, memberID: textCard.id))
+        XCTAssertFalse(flattenMenuActions(textMemberMenu).map(\.title).contains(FilesAppRevealer.menuTitle))
+    }
+
+    private func flattenMenuActions(_ menu: UIMenu) -> [UIAction] {
+        menu.children.flatMap { child -> [UIAction] in
+            if let action = child as? UIAction { return [action] }
+            if let submenu = child as? UIMenu { return flattenMenuActions(submenu) }
+            return []
+        }
+    }
 }

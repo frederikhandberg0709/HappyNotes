@@ -577,6 +577,10 @@ final class NoteEditorViewController: UIViewController {
             UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak self] _ in
                 self?.promptRename()
             },
+            FilesAppRevealer.makeAction { [weak self] in
+                guard let self else { return nil }
+                return (try? self.session?.path()) ?? self.notePath
+            },
             // Deferred so the title reflects bookmarks changed elsewhere since the last open.
             UIDeferredMenuElement.uncached { [weak self] completion in
                 completion(self?.makeBookmarkMenuElements() ?? [])

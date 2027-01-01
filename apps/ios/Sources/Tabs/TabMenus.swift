@@ -31,19 +31,20 @@ enum TabMenus {
         tab.kind == .empty ? "plus.square.dashed" : FileDisplayFormatting.symbolName(for: tab.entryKind)
     }
 
-    /// Context menu for one tab: Show in Files, Close Tab, Close Other Tabs, Close All Tabs.
+    /// Context menu for one tab: Show in Files, Reveal in Files App, Close Tab, Close Other Tabs, Close All Tabs.
     static func menu(
         forTab id: Int32,
         tabCount: Int,
-        hasFile: Bool,
+        filePath: String?,
         delegate: DocumentTabActionsDelegate?
     ) -> UIMenu {
         var sections: [UIMenuElement] = []
-        if hasFile {
+        if let filePath, !filePath.isEmpty {
             sections.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "Show in Files", image: UIImage(systemName: "folder")) { [weak delegate] _ in
                     delegate?.tabActions(showTabInFiles: id)
                 },
+                FilesAppRevealer.makeAction(forPath: filePath),
             ]))
         }
         sections.append(UIMenu(options: .displayInline, children: [

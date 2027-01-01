@@ -1627,6 +1627,7 @@ extension SearchViewController: UICollectionViewDelegate {
                             inSpacePath: spacePath
                         )
                     })
+                    actions.append(FilesAppRevealer.makeAction(forPath: item.path, isDirectory: true))
                 } else {
                     let entry = self.makeFileEntry(
                         path: item.path,
@@ -1664,6 +1665,7 @@ extension SearchViewController: UICollectionViewDelegate {
                             inSpacePath: spacePath
                         )
                     })
+                    actions.append(FilesAppRevealer.makeAction(forPath: item.path))
                 }
                 actions.append(UIAction(
                     title: "Copy Path",
@@ -1716,6 +1718,7 @@ extension SearchViewController: UICollectionViewDelegate {
                             inSpacePath: spacePath
                         )
                     })
+                    actions.append(FilesAppRevealer.makeAction(forPath: path))
                 }
 
                 let collapseKey = self.fileCollapseKey(spacePath: spacePath, groupKey: group.key)

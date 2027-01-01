@@ -561,6 +561,8 @@ final class CanvasViewController: UIViewController {
             self?.setGridDotsShown(!gridDotsShown)
         }
 
+        let revealAction = FilesAppRevealer.makeAction(forPath: canvasPath)
+
         let saveAction = UIAction(
             title: "Save",
             image: UIImage(systemName: "square.and.arrow.down")
@@ -581,7 +583,7 @@ final class CanvasViewController: UIViewController {
             UIMenu(options: .displayInline, children: makeSelectActions()),
             UIMenu(options: .displayInline, children: makeUndoRedoActions()),
             UIMenu(options: .displayInline, children: [attachmentsAction, zoomFitAction, guidelinesAction, gridDotsAction]),
-            UIMenu(options: .displayInline, children: [bookmarkAction, saveAction]),
+            UIMenu(options: .displayInline, children: [bookmarkAction, revealAction, saveAction]),
             UIMenu(options: .displayInline, children: [trashAction]),
         ])
     }
@@ -2668,10 +2670,13 @@ final class CanvasViewController: UIViewController {
                     self?.openCardTarget(member)
                 }
             })
-            if let resolved = member.resolvedPath, store.canOpenInTab(path: resolved) {
-                open.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                    self?.openCardTarget(member, inNewTab: true)
-                })
+            if let resolved = member.resolvedPath {
+                if store.canOpenInTab(path: resolved) {
+                    open.append(UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                        self?.openCardTarget(member, inNewTab: true)
+                    })
+                }
+                open.append(FilesAppRevealer.makeAction(forPath: resolved))
             }
         }
         if isMissing {
@@ -3485,6 +3490,7 @@ extension CanvasViewController {
                         self?.openCardTarget(card, inNewTab: true)
                     })
                 }
+                primary.append(FilesAppRevealer.makeAction(forPath: resolved))
             }
         }
         // Folders rename their title; file-backed objects rename the file they show.
@@ -3559,6 +3565,25 @@ extension CanvasViewController {
             UIMenu(options: .displayInline, children: organize),
             UIMenu(options: .displayInline, children: [delete]),
         ])
+    }
+
+    func cardMenuForTesting(cardID: String) -> UIMenu? {
+        guard let cardView = cardViews[cardID] else { return nil }
+        return makeCardMenu(for: cardView, selection: [cardID], pasteAt: .zero)
+    }
+
+    func folderMemberMenuForTesting(folderID: String, memberID: String) -> UIMenu? {
+        guard let member = canvasState?.cards.first(where: { $0.id == memberID && $0.folderId == folderID })
+        else { return nil }
+        return makeFolderMemberMenu(folderID: folderID, member: member)
+    }
+
+    func groupCardsForTesting(_ cardIDs: [String]) -> String? {
+        guard let session,
+              let folderID = try? session.groupCards(cardIds: cardIDs, minimumWidth: 260)
+        else { return nil }
+        refreshStateFromSession()
+        return folderID
     }
 
     /// The view UIKit lifts while a menu is open and shrinks back into on dismissal.

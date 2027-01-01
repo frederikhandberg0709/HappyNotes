@@ -306,7 +306,7 @@ extension TabOverviewViewController: UICollectionViewDelegate {
             return TabMenus.menu(
                 forTab: id,
                 tabCount: self.orderedIDs.count,
-                hasFile: self.tabsByID[id]?.path != nil,
+                filePath: self.tabsByID[id]?.path,
                 delegate: self.actions
             )
         }

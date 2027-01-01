@@ -54,7 +54,7 @@ final class BookmarksTests: XCTestCase {
         screen.setFilterForTesting("")
 
         let menu = try XCTUnwrap(screen.contextMenuForTesting(path: "Ideas.md"))
-        XCTAssertEqual(flattenMenuActions(menu).map(\.title), ["Open", "Open in New Tab", "Show in Files", "Copy Path", "Remove Bookmark"])
+        XCTAssertEqual(flattenMenuActions(menu).map(\.title), ["Open", "Open in New Tab", "Show in Files", "Reveal in Files App", "Copy Path", "Remove Bookmark"])
 
         let ideasBookmark = try XCTUnwrap(store.bookmarks().first { $0.path == "Ideas.md" })
         screen.remove(ideasBookmark)
@@ -149,6 +149,7 @@ final class BookmarksTests: XCTestCase {
         let menu = try XCTUnwrap(screen.contextMenuForTesting(path: "Gone.md"))
         let actions = flattenMenuActions(menu)
         XCTAssertTrue(actions.first { $0.title == "Open" }?.attributes.contains(.disabled) ?? false)
+        XCTAssertTrue(actions.first { $0.title == FilesAppRevealer.menuTitle }?.attributes.contains(.disabled) ?? false)
         XCTAssertFalse(actions.first { $0.title == "Remove Bookmark" }?.attributes.contains(.disabled) ?? true)
     }
 
